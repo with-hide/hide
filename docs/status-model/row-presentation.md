@@ -7,7 +7,7 @@
 
 Where each kind of item shows is written once, in the notice table (`hide-core/src/agent_state/notice_table.rs`, written to `contracts/notice-surfaces.json`, [contracts/README.md](../../contracts/README.md#notice-surfaces)): every kind of item the operator can be shown against every surface, the sidebar's 내 차례 and 읽을 것, the task list's groups with 쉬는 중, a row's mark, a bot's tile, the automation line's number, the Missions screen with the phone's Missions list, the phone's lists and its 알림 tab, a notice, the app's number and the device tile.
 The core's lists and the screens still decide where an item goes; `runtime::tests::notice_table` holds the core's lists to the table and `web/src/noticeSurfaces.test.ts` the screens' own derivations, so a new kind of item, or a new place one shows, is a new row or column there in the same change.
-The cells a surface does not keep yet are its known gaps, each with its number on the notice map of 2026-12-05 and the reason; they close as the screens move onto one core list, and none is added.
+The cells a surface does not keep yet are its known gaps, each with its number on the notice map of 2026-12-05 and the reason; they close as the screens move onto one core list, and none is added but where the operator moves a row ahead of a surface that does not read its list yet: a Hide Bot thread's finished reply not read stands in 읽을 것 as a session's finished turn does (mission-132 bot-reads, gap 9), and the phone, which mission-135 brings onto the desktop's list, does not show it yet.
 
 ## Row presentation and phone notifications
 

@@ -28,11 +28,11 @@ const contract = table as unknown as { surfaces: { surface: string }[]; kinds: {
 
 const LOCAL = "local";
 const PEER = "other";
-const OWN = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" } as const;
+const OWN = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you", desk_reads: "done" } as const;
 
 /** What the core sends with one item in it: this Mac's scope, its sections, a paired machine's work and the phone's frames. */
 type World = {
-  scope?: { groups?: { needs_you: number; done: number }; mission_asks?: string[]; automation_asks?: string[]; automation_looks?: string[]; desk_asks?: number[] };
+  scope?: { groups?: { needs_you: number; done: number }; mission_asks?: string[]; automation_asks?: string[]; automation_looks?: string[]; desk_asks?: number[]; desk_reads?: number[] };
   missions?: Mission[];
   automations?: Automation[];
   desk?: Partial<DeskThreadsSection>;
@@ -88,8 +88,9 @@ function automationWorld(item: Automation, lists: { asks?: string[]; looks?: str
   };
 }
 
-function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean): Fixture {
-  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: 0 }, desk_asks: asks ? [1] : [] }, desk, threadTabs: [1], phone: { botAsks: asks ? [asking as unknown as PhoneBotAsk] : [] } } };
+/** A thread as the core sends it: the scope names it when it asks (`desk_asks`) or has a reply to read (`desk_reads`). */
+function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean, reads = false): Fixture {
+  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: reads ? 1 : 0 }, desk_asks: asks ? [1] : [], desk_reads: reads ? [1] : [] }, desk, threadTabs: [1], phone: { botAsks: asks ? [asking as unknown as PhoneBotAsk] : [] } } };
 }
 
 function agentWorld(group: "needs_you" | "done" | "working" | "seen"): Fixture {
@@ -122,7 +123,7 @@ const FIXTURES: Record<string, () => Fixture> = {
   bot_automation_no_post: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, look_run: 1, unseen: 1, records: [run(false, { state: "failed", reason: "desk_not_started" })] } as Partial<Automation>), { looks: ["item"] }),
   bot_automation_paused: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, paused: { reason: "bot_deleted", at_unix_ms: 1 } } as Partial<Automation>), { asks: ["item"] }),
   bot_thread_asks: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, true),
-  bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("quiet", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }] } as unknown as DeskThreadsSection, false),
+  bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("quiet", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }], reads: [1] } as unknown as DeskThreadsSection, false, true),
   bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
   bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false),
   // Off, the core names no ask and sends no bots frame; the section keeps the thread's row and its resting list.

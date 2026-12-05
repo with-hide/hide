@@ -356,17 +356,17 @@
       "kind": "bot_thread_unread_reply",
       "says": "A Hide Bot thread's finished reply not read yet",
       "shows": {
-        "sidebar": null,
-        "tasks": null,
+        "sidebar": "done",
+        "tasks": "done",
         "row_mark": "done",
         "bot_tile": "done",
         "automation_count": null,
         "missions": null,
-        "phone": null,
+        "phone": "done",
         "phone_tab": null,
         "push": null,
         "app_badge": null,
-        "device_tile": null
+        "device_tile": "done"
       }
     },
     {
@@ -560,6 +560,14 @@
       "today": null,
       "decider": "core",
       "reason": "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs)."
+    },
+    {
+      "number": 9,
+      "kind": "bot_thread_unread_reply",
+      "surface": "phone",
+      "today": null,
+      "decider": "core",
+      "reason": "The phone's bots frame carries the asks and no list to read; mission-135 brings the phone onto the desktop's list (hide-core/src/agent_state/tally/phone/bots.rs)."
     },
     {
       "number": 7,

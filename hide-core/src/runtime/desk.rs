@@ -5143,6 +5143,79 @@ mod tests {
         assert_eq!(needs_you(&mut runtime), (vec![], before));
     }
 
+    /// mission-132 bot-reads: a thread is a session whose parent is its bot,
+    /// so its finished reply no window has read is its line to read on this
+    /// machine's scope, counted with the finished agents and never in Needs
+    /// You, until it is read; a reply Hide AI read as a question stands in
+    /// Needs You instead, and switching Hide Bot off takes the line away.
+    #[test]
+    fn an_unread_finished_reply_is_its_threads_line_to_read_until_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received, tag) = talking(root.path());
+        let lines = |runtime: &mut Runtime| {
+            runtime.snapshot_delta_payload(0);
+            let scope = &runtime.snapshot.navigator.agent_scope;
+            (
+                scope.desk_reads.clone(),
+                scope.desk_asks.clone(),
+                scope.groups.done,
+                scope.needs_you_lines,
+            )
+        };
+        let (_, _, done, needs_you) = lines(&mut runtime);
+        let (thread, reply) = answered(&mut runtime, tag, "12장으로 줄였어요");
+        assert_eq!(
+            lines(&mut runtime),
+            (vec![thread], vec![], done + 1, needs_you)
+        );
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_deref().unwrap().reads,
+            [thread]
+        );
+
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread, "through": reply})
+        ));
+        assert_eq!(lines(&mut runtime), (vec![], vec![], done, needs_you));
+
+        // Made unread again, it is a line to read again.
+        assert!(event(
+            &mut runtime,
+            "desk_thread_seen",
+            json!({"thread": thread, "unread": true})
+        ));
+        assert_eq!(lines(&mut runtime).0, [thread]);
+
+        // While its bot thinks it is at work, not a line to read.
+        assert!(send(&mut runtime, Some(thread), json!({"text": "질문 하나"})));
+        let next = sent(&received);
+        assert_eq!(lines(&mut runtime).0, Vec::<u64>::new());
+        let (_, question) = answered(&mut runtime, next.tag, "A와 B 중 어느 쪽으로 할까요?");
+        assert!(runtime.desk_report(Report::Verdict {
+            thread,
+            reply: question,
+            read: read_as("A와 B 중 고르기", true),
+        }));
+        assert_eq!(
+            lines(&mut runtime),
+            (vec![], vec![thread], done, needs_you + 1)
+        );
+
+        // Answered, its next reply is to read again, and off it is not.
+        assert!(send(&mut runtime, Some(thread), json!({"text": "A로"})));
+        let last = sent(&received);
+        answered(&mut runtime, last.tag, "A로 했어요");
+        assert_eq!(lines(&mut runtime).0, [thread]);
+        assert!(event(
+            &mut runtime,
+            "desk_settings_set",
+            json!({"enabled": false})
+        ));
+        assert_eq!(lines(&mut runtime), (vec![], vec![], done, needs_you));
+    }
+
     #[test]
     fn as_the_agent_each_request_is_a_card_of_its_options_but_a_hide_line() {
         let root = tempfile::tempdir().unwrap();

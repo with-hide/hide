@@ -861,6 +861,15 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
     }
 }
 
+/// Whether thread `row` is a line to read (mission-132 bot-reads): a session
+/// whose parent is its bot, it stands there as a session's finished turn
+/// does, with a reply no window has read while it asks nothing and nothing
+/// of it is at work, its mark the quiet one; a thread that asks stands in
+/// Needs You instead, and one at work among the working.
+fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
+    row.unread && ask.is_none() && row.mark == crate::agent_state::RowMark::Quiet
+}
+
 /// The head's counts: asking, and thinking, waiting and working together.
 pub(super) fn desk_thread_counts(
     states: impl Iterator<Item = DeskThreadState>,
@@ -1322,11 +1331,15 @@ impl Runtime {
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
         let mut resting = Vec::new();
+        let mut reads = Vec::new();
         for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
             let ask = self.desk_thread_ask(line, facts);
             let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref());
             states.push((line.number, row.state));
+            if reads_as_finished(&row, ask.as_ref()) {
+                reads.push((row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms), row.number));
+            }
             match ask {
                 Some((ask, None)) => asks.push(ask),
                 Some((ask, Some(_))) => resting.push(ask),
@@ -1352,6 +1365,7 @@ impl Runtime {
         }
         asks.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
         resting.sort_by_key(|ask| (ask.since_unix_ms, ask.thread));
+        reads.sort_unstable();
         let by_number: HashMap<u64, DeskThreadState> = states.iter().copied().collect();
         if by_number != self.desk.thread_states {
             self.desk.thread_states = by_number;
@@ -1399,6 +1413,7 @@ impl Runtime {
             }),
             asks,
             resting,
+            reads: reads.into_iter().map(|(_, number)| number).collect(),
             unreadable: threads.unreadable(),
             bots,
         };
@@ -1495,20 +1510,31 @@ impl Runtime {
     }
 
     /// The Hide Bot threads that ask, each its own Needs You line on this
-    /// machine's scope (D-29, B54); none while Hide Bot is off.
+    /// machine's scope (D-29, B54), and those that hold a finished reply not
+    /// read, each its own line to read there as a session's finished turn
+    /// (mission-132 bot-reads); none while Hide Bot is off.
     pub(in crate::runtime) fn publish_desk_asks(&mut self) -> bool {
-        let asks: Vec<u64> = self
+        let section = self
             .snapshot
             .desk_threads
             .as_deref()
-            .filter(|_| self.desk.stored.settings.enabled)
+            .filter(|_| self.desk.stored.settings.enabled);
+        let asks: Vec<u64> = section
             .map(|section| section.asks.iter().map(|ask| ask.thread).collect())
             .unwrap_or_default();
-        let mut by_device = std::collections::BTreeMap::new();
-        if !asks.is_empty() {
-            by_device.insert(self.node.as_str().to_owned(), asks);
-        }
-        self.agent_scope_cache.note_desk_asks(by_device) && self.refresh_agent_scopes()
+        let reads: Vec<u64> = section
+            .map(|section| section.reads.clone())
+            .unwrap_or_default();
+        let node = self.node.as_str();
+        let by_device = |lines: Vec<u64>| {
+            let mut by_device = std::collections::BTreeMap::new();
+            if !lines.is_empty() {
+                by_device.insert(node.to_owned(), lines);
+            }
+            by_device
+        };
+        let (asks, reads) = (by_device(asks), by_device(reads));
+        self.agent_scope_cache.note_desk_asks(asks, reads) && self.refresh_agent_scopes()
     }
 
     /// The 내 차례 line thread `line` puts up (D-29), and the item the

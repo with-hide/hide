@@ -5,7 +5,8 @@
 // which thread a count press opens next, which rows the center list draws
 // and what the replies tab's chip line gathers.
 
-import type { DeskJob, DeskOutput } from "./desk";
+import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
+import { markdownPlainText } from "./markdownPlain";
 import type { MessageKey } from "./i18n/catalogs";
 import { rowPulls } from "./prMark";
 import type { AgentRow, DeskGlanceFile, DeskMission, DeskThreadRow, DeskThreadsSection, DeskThreadState, SessionPull } from "./snapshot";
@@ -167,3 +168,44 @@ export function threadShelf(thread: number, cards: readonly DeskJob[], rows: Rea
   return { missions, outputs, pulls, pullPane, outputProject };
 }
 
+/**
+ * The Views thread `thread`'s chip line gathers (`threadShelf`) that the operator has not looked at, as a session's
+ * 볼 것 chip names its own (mission-132 bot-reads): the first of them, the newest a session's card or 개요 lists, the
+ * project it opens in, and how many there are; none while every View was looked at.
+ */
+export function threadToLook(thread: number, cards: readonly DeskJob[], files: readonly DeskGlanceFile[]): { output: DeskOutput; project: string | null; count: number } | null {
+  const shelf = threadShelf(thread, cards.filter((card) => card.thread === thread), new Map(), files);
+  const toLook = shelf.outputs.filter((output) => output.kind !== "pr" && !output.seen);
+  const output = toLook[0];
+  return output ? { output, project: shelf.outputProject.get(outputKey(output)) ?? null, count: toLook.length } : null;
+}
+
+/**
+ * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`) and its mentions read as
+ * their names (`mentionWords`), read over the preview's
+ * first 200 characters so a line of marks alone (a code fence's opening) gives way to the words after it; a reply of
+ * marks alone and no words shows its first line as written, the only thing it has to show.
+ */
+function firstWords(reply: string): string {
+  const text = mentionWords(reply);
+  return markdownPlainText(text).split("\n")[0] || text.split("\n").find((line) => line.trim())?.trim() || text;
+}
+
+/**
+ * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
+ * else the session its reply started, else the letter it handed.
+ */
+export function previewText(row: Pick<DeskThreadRow, "preview" | "summary">, jobs: Readonly<Record<string, DeskJob>>, t: (key: MessageKey, options?: Record<string, unknown>) => string): { text: string; summary: boolean } | null {
+  const preview = row.preview;
+  if (!preview) return null;
+  switch (preview.kind) {
+    case "text":
+      return row.summary !== null ? { text: row.summary, summary: true } : { text: firstWords(preview.text), summary: false };
+    case "job": {
+      const title = jobs[preview.job_id]?.title;
+      return title ? { text: title, summary: false } : null;
+    }
+    case "handed":
+      return { text: t("desk.list.handed", { name: preview.name, line: preview.line }), summary: false };
+  }
+}
