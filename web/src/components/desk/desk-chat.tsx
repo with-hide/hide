@@ -613,6 +613,7 @@ function itemOnRail(item: DeskItem): boolean {
     case "user":
     case "reply":
     case "model":
+    case "profile":
     case "approval":
     case "notice":
     case "ask":
@@ -796,6 +797,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "user":
         return { key: "me", at: item.at_ms, agent: null };
       case "model":
+      case "profile":
         return null;
       case "session_end":
         // A session the thread started that ended stands in the bot's message, as its letter does (option B).
@@ -848,6 +850,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           <RuleLine align="center" className="px-lg py-sm" data-desk-item="model">
             <SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
             <span className="truncate">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</span>
+          </RuleLine>
+        );
+      case "profile":
+        // A line between messages: the thread's profile changed, and its next turn opens in that account (mission-132).
+        return (
+          <RuleLine align="center" className="px-lg py-sm" data-desk-item="profile">
+            <SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+            <span className="truncate">{t("desk.profile", { profile: item.name ?? t("agentProfiles.builtIn") })}</span>
           </RuleLine>
         );
       case "approval":

@@ -3268,16 +3268,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_commands_check", payload: { agent } });
     },
 
-    /** The agent, model or effort under the composer (B4, B8, B9); a model or effort left null keeps the current one. */
-    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null, bot?: string) {
+    /** The agent, its profile (`default` for its built-in one, mission-132), model or effort under the composer (B4, B8, B9); a model, effort or profile left null keeps the current one. */
+    deskSelect(agent: DeskAgentId | null, model: string | null, effort: string | null, bot?: string, profile?: string) {
       // An older core refuses a field it does not know, so `bot` goes only to one that lists bots (PRD Hide Bot 2 B8).
       const named = bot !== undefined && useShellStore.getState().desk?.bots !== undefined;
-      dispatch({ schema_version: 2, kind: "desk_select", payload: named ? { bot, agent, model, effort } : { agent, model, effort } });
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { ...(named ? { bot } : {}), agent, model, effort, ...(profile !== undefined ? { profile } : {}) } });
     },
 
-    /** A thread's model or effort, in its own box (PRD hide-bot-threads D-10, B30): its agent never changes. */
-    deskThreadSelect(thread: number, model: string | null, effort: string | null) {
-      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort } });
+    /** A thread's model, effort or profile, in its own box (PRD hide-bot-threads D-10, B30; mission-132): its agent never changes, and a new profile opens its next turn in that profile's account, carrying the conversation. */
+    deskThreadSelect(thread: number, model: string | null, effort: string | null, profile?: string) {
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort, ...(profile !== undefined ? { profile } : {}) } });
     },
 
     /** `다시 받기` after an agent's adapter failed to install (B5). */

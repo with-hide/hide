@@ -12586,6 +12586,22 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "desk_agent_state", &states);
         checked.insert("desk_agent_state");
+        let refusals = [
+            crate::model::DeskProfileRefusal::Gone,
+            crate::model::DeskProfileRefusal::Removing,
+            crate::model::DeskProfileRefusal::SignedOut,
+            crate::model::DeskProfileRefusal::Program,
+        ];
+        for refusal in refusals {
+            match refusal {
+                crate::model::DeskProfileRefusal::Gone
+                | crate::model::DeskProfileRefusal::Removing
+                | crate::model::DeskProfileRefusal::SignedOut
+                | crate::model::DeskProfileRefusal::Program => {}
+            }
+        }
+        assert_wire(&contract, "desk_profile_refusal", &refusals);
+        checked.insert("desk_profile_refusal");
         assert_wire(
             &contract,
             "desk_reply_state",

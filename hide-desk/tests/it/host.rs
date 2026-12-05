@@ -425,6 +425,7 @@ fn a_command_desk_s_agent_runs_finds_desk_s_own_hide_before_the_account_s() {
             account: None,
             desk: &desk,
             capability: Some(&root.path().join("desk.json")),
+            profile: None,
         },
     )
     .unwrap();
@@ -472,6 +473,7 @@ fn the_agent_has_the_account_s_environment_but_no_pane_identity_or_hide_s_own() 
             account: Some(&account),
             desk: &desk,
             capability: Some(&root.path().join("desk.json")),
+            profile: None,
         },
     )
     .unwrap();

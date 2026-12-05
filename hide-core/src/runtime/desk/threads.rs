@@ -2194,6 +2194,7 @@ mod tests {
             agent: Some(AdapterId::CLAUDE),
             model: None,
             effort: None,
+            profile: None,
             session: None,
             guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),

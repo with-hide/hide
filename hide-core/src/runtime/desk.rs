@@ -27,6 +27,8 @@ mod named;
 mod opens;
 mod overview;
 mod parent;
+mod profiles;
+pub(super) use profiles::kept as kept_profile;
 mod record;
 mod seat;
 mod seats;
@@ -228,6 +230,10 @@ struct CatalogAgent {
     id: AdapterId,
     enabled: bool,
     signed_in: Option<bool>,
+    /// Its profiles on this machine as a bot's box lists them
+    /// (mission-132), so a change of the machine's list composes the bar
+    /// again.
+    profiles: Vec<crate::model::DeskAgentProfileSnapshot>,
 }
 
 /// What of the catalog decides which agents' commands are read and when:
@@ -524,6 +530,11 @@ pub(super) struct SelectPayload {
     model: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    /// The agent's profile by id, `default` for its built-in one
+    /// (mission-132): for the next post, or the thread's from its next
+    /// turn on.
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1403,6 +1414,11 @@ impl Runtime {
             return Err(code);
         }
         let agent = selection.agent.ok_or("no_agent")?;
+        // A profile a bot cannot take refuses the post with why, never
+        // falling back to another (mission-132).
+        if let Some(refusal) = self.desk_profile_refusal(agent, selection.profile.as_deref()) {
+            return Err(refusal.code());
+        }
         // An automation's post may wait for its agent to be read or set up
         // (`desk_automation_post`); the operator's goes to one that is ready.
         if to_agent.is_none() && self.desk_agent_state(agent) != DeskAgentState::Ready {
@@ -1468,6 +1484,7 @@ impl Runtime {
             opener,
             model: selection.model,
             effort: selection.effort,
+            profile: selection.profile,
             ..ThreadLine::new(at_ms, Some(agent), &named, &files)
         };
         // The thread belongs to the project its bot works in as it starts,
@@ -1920,11 +1937,17 @@ impl Runtime {
         };
         let node = self.own_node();
         let bot = Box::new(self.desk_bot_seat(thread));
-        let open = self
+        let profile = self
             .desk
-            .seats
-            .get(seat)
-            .is_some_and(|seat| seat.host.open && seat.thread == Some(thread));
+            .threads
+            .line(thread)
+            .and_then(|line| line.profile.clone());
+        let request = self.desk_launch_request(agent, profile.as_deref());
+        // A process in another profile than the thread's is not its: the
+        // runner ends it and opens one in the thread's (mission-132).
+        let open = self.desk.seats.get(seat).is_some_and(|seat| {
+            seat.host.open && seat.thread == Some(thread) && seat.profile == profile
+        });
         let recent = if open {
             hide_desk::Recent::default()
         } else {
@@ -1971,6 +1994,7 @@ impl Runtime {
             return;
         };
         held.thread = Some(thread);
+        held.profile = profile;
         held.turn = Some(Turn {
             tag,
             thread,
@@ -2005,6 +2029,7 @@ impl Runtime {
                 retell,
                 model,
                 effort,
+                profile: request,
                 kind,
                 placement: match self.desk.stored.settings.location {
                     DeskLocation::Desk => hide_desk::Placement::PerTask,
@@ -2304,7 +2329,7 @@ impl Runtime {
     /// end (D-10), sent to its process at once while it holds a seat and
     /// with the next open otherwise; without a thread, the choice for the
     /// next post, the only one that names an agent.
-    fn desk_select(&mut self, payload: SelectPayload) -> bool {
+    fn desk_select(&mut self, mut payload: SelectPayload) -> bool {
         let Some(thread) = payload.thread else {
             return self.desk_select_next(payload);
         };
@@ -2317,11 +2342,22 @@ impl Runtime {
         let Some(agent) = line.agent else {
             return refused("no_agent");
         };
+        let switched = match payload.profile.take() {
+            Some(profile) => self.desk_thread_profile(thread, agent, profile),
+            None => Ok(false),
+        };
+        let switched = match switched {
+            Ok(switched) => switched,
+            Err(code) => return refused(code),
+        };
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
         let (before_model, before_effort) = (line.model.clone(), line.effort.clone());
         let model = payload.model.or(before_model.clone());
         let effort = payload.effort.or(before_effort.clone());
         if model == before_model && effort == before_effort {
-            return false;
+            return switched;
         }
         let seated = self.desk.seats.of(thread).filter(|seat| {
             self.desk
@@ -2371,6 +2407,43 @@ impl Runtime {
         true
     }
 
+    /// Thread `thread` of `agent` switched to the profile `profile` from its
+    /// box (mission-132), refused while a bot cannot take it: its next turn
+    /// opens a new session in that profile's account, carrying the
+    /// conversation as a session that could not be loaded again does
+    /// (`seat::Send::carried`), and a line in the conversation says so. The
+    /// turn under way, if any, ends in the process it started in; the seat's
+    /// runner ends that process before the next turn
+    /// (`seat::SeatWorker::send`). Whether it moved.
+    fn desk_thread_profile(
+        &mut self,
+        thread: u64,
+        agent: AdapterId,
+        profile: String,
+    ) -> Result<bool, &'static str> {
+        let profile = profiles::kept(Some(profile));
+        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
+            return Err(refusal.code());
+        }
+        let name = profile.as_deref().map(|id| {
+            self.desk_launch_request(agent, Some(id))
+                .profile()
+                .map_or_else(|| id.to_owned(), |(_, name)| name)
+        });
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return Err("thread_not_found");
+        };
+        if line.profile == profile {
+            return Ok(false);
+        }
+        line.profile = profile;
+        line.session = None;
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Profile { id, name });
+        self.desk.threads.changed(thread);
+        Ok(true)
+    }
+
     /// The agent, model and effort bot `payload.bot`'s next post takes;
     /// only an agent the box offers is chosen, switched on in the catalog
     /// (D-79).
@@ -2380,7 +2453,7 @@ impl Runtime {
             Err(code) => return refused(code),
         };
         // A made bot's box is kept in `bots.json`, within its caps.
-        if [&payload.model, &payload.effort]
+        if [&payload.model, &payload.effort, &payload.profile]
             .into_iter()
             .flatten()
             .any(|value| value.len() > crate::model::DESK_BOT_VALUE_BYTES)
@@ -2394,18 +2467,30 @@ impl Runtime {
             if self.desk_agent_state(agent) == DeskAgentState::Off {
                 return refused("agent_not_offered");
             }
+            // A profile of another agent does not carry over.
             crate::model::DeskSelection {
                 agent: Some(agent),
                 model: payload.model,
                 effort: payload.effort,
+                profile: profiles::kept(payload.profile),
             }
         } else {
             crate::model::DeskSelection {
                 agent: selection.agent,
                 model: payload.model.or(selection.model.clone()),
                 effort: payload.effort.or(selection.effort.clone()),
+                profile: match payload.profile {
+                    Some(profile) => profiles::kept(Some(profile)),
+                    None => selection.profile.clone(),
+                },
             }
         };
+        if next.profile != selection.profile
+            && let Some(agent) = next.agent
+            && let Some(refusal) = self.desk_profile_refusal(agent, next.profile.as_deref())
+        {
+            return refused(refusal.code());
+        }
         self.desk_selection_set(&bot, next)
     }
 
@@ -3616,6 +3701,7 @@ impl Runtime {
                     login_command: id.login_command(),
                     models: known.models,
                     efforts: known.efforts,
+                    profiles: agent.profiles,
                 }
             })
             .collect();
@@ -3648,6 +3734,7 @@ impl Runtime {
                         .catalog_kit_agent(node, row.id)
                         .is_some_and(|agent| agent.enabled),
                     signed_in: self.catalog_provider(row.id).and_then(signed_in),
+                    profiles: self.desk_agent_profiles(id),
                 }
             })
             .collect()

@@ -593,3 +593,37 @@ fn a_session_line_resumes_in_the_account_its_machine_says_holds_it() {
         SESSION_ACCOUNT_UNPROVEN
     );
 }
+
+/// mission-132: a Hide Bot seat starts with the answer a pane's start reads
+/// (`resolve`), its variables and program handed to the process Hide starts
+/// itself; the built-in default hands nothing.
+#[test]
+fn a_bot_seat_takes_the_profile_its_machine_answered_as_a_pane_s_start_does() {
+    let node = Node::answering(Ok(serde_json::to_value(ProfileLaunch::Ready(
+        ProfileStart {
+            program: Some(hide_node_link::profiles::ProfileProgram {
+                file: hide_platform::path::to_wire_lossy(
+                    &std::env::temp_dir().join("claude-work"),
+                ),
+                leading: Vec::new(),
+            }),
+            ..start("work")
+        },
+    ))
+    .unwrap()));
+    let launch = resolve(Some(&node), &request("p1", "work")).unwrap();
+    let run = launch.desk_run().unwrap().expect("a profile's run");
+    let run = run.as_run();
+    assert_eq!(run.name, "work");
+    assert_eq!(run.env, start("work").env.as_slice());
+    assert_eq!(
+        run.program.map(|(file, leading)| (file.to_path_buf(), leading.len())),
+        Some((std::env::temp_dir().join("claude-work"), 0))
+    );
+    assert_eq!(
+        resolve(None, &Request::default_of("claude"))
+            .unwrap()
+            .desk_run(),
+        Ok(None)
+    );
+}

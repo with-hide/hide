@@ -3310,6 +3310,7 @@ impl Runtime {
                     agent: Some(picked.agent.ok_or("automation_agent_unknown")?),
                     model: value(&picked.model)?,
                     effort: value(&picked.effort)?,
+                    profile: super::desk::kept_profile(value(&picked.profile)?),
                 })
             }
         };

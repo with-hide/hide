@@ -536,6 +536,7 @@ impl Runtime {
             agent: line.agent,
             model: line.model.clone(),
             effort: line.effort.clone(),
+            profile: line.profile.clone(),
             head: DeskThreadHeadSnapshot {
                 item: body.head.item,
                 text: body.head.text.clone(),

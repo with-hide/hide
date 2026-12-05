@@ -329,6 +329,7 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
 }
 
 export function DeskScreen({ actions }: { actions: Actions }) {
+  const usage = useShellStore((s) => s.usage);
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   // Switched off while in front, the room goes and the panel before it comes back (B41).
@@ -518,7 +519,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     >
       <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-      <DeskAgentBar agents={desk.agents} selection={selection} onAgent={(id) => actions.deskSelect(id, null, null, botId)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} onAgentSettings={() => actions.openSettings("agents")} />
+      <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} onAgentSettings={() => actions.openSettings("agents")} />
     </DeskComposer>
   );
   const head = (
@@ -901,6 +902,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
   const queueHover = useMessageHover();
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
+  const usage = useShellStore((s) => s.usage);
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
   const live = useShellStore((s) => s.deskLive?.threads?.[String(thread)] ?? null);
@@ -1091,7 +1093,7 @@ function ThreadReplies({ thread, row, read, cards, tabs, actions, room, box, pos
               {blocked ? (
                 <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
               ) : agent && desk ? (
-                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null }} onAgent={() => undefined} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
+                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
               ) : null}
             </DeskComposer>
           </div>

@@ -189,6 +189,11 @@ pub(crate) struct ThreadLine {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The agent's profile its session opens in, by id (mission-132): the
+    /// one its post took, changed only from its box; none for the built-in
+    /// one, as every thread before profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// The thread's ACP session, told Hide Bot's guide, loaded again on its
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -452,6 +457,7 @@ impl ThreadLine {
             agent,
             model: None,
             effort: None,
+            profile: None,
             session: None,
             guide: None,
             text: text[..end].to_owned(),

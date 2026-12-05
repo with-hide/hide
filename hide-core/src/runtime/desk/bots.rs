@@ -625,6 +625,7 @@ impl Runtime {
                 .or(self.desk.stored.selection.agent),
             model: None,
             effort: None,
+            profile: None,
             selection: DeskSelection::default(),
             project: None,
             words: String::new(),
@@ -705,8 +706,8 @@ impl Runtime {
         {
             return Err("desk_bots_large");
         }
-        let own =
-            (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
+        let own = (bot.agent, &bot.model, &bot.effort, &bot.profile)
+            != (before.agent, &before.model, &before.effort, &before.profile);
         // The default bot's agent is copied where an older Hide reads it,
         // once its record is on disk (B8).
         let copy = bot.is_default() && bot.agent != before.agent;
@@ -757,7 +758,7 @@ impl Runtime {
         {
             return Err("desk_bot_words_long");
         }
-        if [&edit.model, &edit.effort]
+        if [&edit.model, &edit.effort, &edit.profile]
             .into_iter()
             .flatten()
             .flatten()
@@ -794,12 +795,26 @@ impl Runtime {
             if edit.effort.is_none() {
                 bot.effort = None;
             }
+            if edit.profile.is_none() {
+                bot.profile = None;
+            }
         }
         if let Some(model) = &edit.model {
             bot.model.clone_from(model);
         }
         if let Some(effort) = &edit.effort {
             bot.effort.clone_from(effort);
+        }
+        if let Some(profile) = &edit.profile {
+            let profile = super::profiles::kept(profile.clone());
+            // A profile a bot cannot take is refused with why (mission-132).
+            if profile != bot.profile
+                && let Some(agent) = bot.agent
+                && let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref())
+            {
+                return Err(refusal.code());
+            }
+            bot.profile = profile;
         }
         if let Some(look) = edit.look {
             bot.look = look;
@@ -1136,6 +1151,7 @@ impl Runtime {
                 agent: own.agent,
                 model: own.model,
                 effort: own.effort,
+                profile: own.profile,
                 selection: self.desk_selection(&bot.id).clone(),
                 project: bot.project.as_ref().map(|project| DeskBotProject {
                     id: project.id.clone(),

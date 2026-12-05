@@ -615,7 +615,9 @@ pub(super) fn launch_for(
     adapter: AdapterId,
     places: &crate::desk::DeskPlaces,
     capability: Option<&std::path::Path>,
+    profile: Option<&crate::launch::DeskRun>,
 ) -> Result<(adapter::Launch, Option<std::path::PathBuf>), String> {
+    let profile = profile.map(crate::launch::DeskRun::as_run);
     let package = match adapter.pin() {
         Some(_) => Some((
             install::installed(&places.adapters, adapter)
@@ -626,7 +628,10 @@ pub(super) fn launch_for(
         )),
         None => None,
     };
-    let own_cli = match adapter.own_cli() {
+    // A profile's own program in the CLI's place needs no CLI of the
+    // agent's own (`adapter::ProgramSlot`).
+    let replaced = profile.is_some_and(|profile| profile.program.is_some());
+    let own_cli = match adapter.own_cli().filter(|_| !replaced) {
         Some(cli) => Some(
             programs::find_cli(cli)
                 .ok_or_else(|| format!("{cli} is missing"))?
@@ -650,6 +655,7 @@ pub(super) fn launch_for(
             account: account.as_deref(),
             desk: &places.desk,
             capability,
+            profile,
         },
     )?;
     Ok((launch, own_cli))
