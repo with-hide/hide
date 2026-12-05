@@ -1,5 +1,5 @@
 import { EllipsisIcon } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useAgentLogosShown } from "../agentLogoMode";
 import type { Actions } from "../actions";
 import { deviceScope, type ToolCell } from "../agentScope";
@@ -21,9 +21,9 @@ import { KindIcon } from "./kind-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { FoldLane } from "./sidebar-agent-row";
-import { SessionRowBody } from "./session-row";
+import { RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
-import { ToolLabel } from "./tool-mark";
+import { InToolCell, ToolLabel } from "./tool-mark";
 
 /**
  * The missions `deviceId`'s scope names as its own Needs You items, the ones
@@ -120,10 +120,11 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * are 지휘 다시 열기 while no Conductor holds the mission, which starts one,
  * 터미널로 이동 for a safety net its Conductor holds, and 확인하기; opening
  * the row, or 확인하기, opens the mission's map.
- * It reads as the agent rows beside it do: the mission's mark in the logo's
- * place (shown as the logos are), how long the node has waited at the end of
- * the title line, the project as the place line, and the buttons on the
- * columns of the lines above.
+ * It reads as the agent rows beside it do, on a session row's three lines
+ * (mission-132 ②): the mission's mark in the logo's place (shown as the logos
+ * are), how long the node has waited at the end of the title line, what it
+ * asks, the project (or the tool that keeps the mission) and the device chip on
+ * line three, and the buttons on the columns of the lines above.
  * The 프로젝트 list's Needs You and the 태스크 list's 내 차례 both draw it;
  * A mission of another device than the one in front names it with the
  * device chip, as an agent row of that device does.
@@ -137,12 +138,14 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
   const project = useMissionPlace(ask);
   const place = placed ? project : null;
   const device = useMissionDevice(ask);
+  // In a tool's cell every mission is the tool's, so none names it (PRD hide-external-control B40).
+  const tool = useContext(InToolCell) ? undefined : ask.mission.tool;
   const name = [ask.mission.title, device, t("mission.attention"), missionAskText(ask, t), missionAskMore(ask, t), place].filter(Boolean).join(", ");
   const menu = missionRowMenu(ask, actions, t);
   const more = t("taskLens.more", { name: ask.mission.title });
   return (
     <EntryContextMenu asChild label={more} title={ask.mission.title} items={menu.items} onSelect={menu.select} data-mission-ask-context={ask.mission.id}>
-    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={"node" in ask.lead ? ask.lead.node.key : ask.lead.kind === "landing" ? ask.lead.nodes[0]?.key : undefined} data-mission-ask-net={ask.lead.kind === "safety_net" || undefined} className={cn("group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent")} style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-mission-ask={ask.mission.id} data-mission-ask-node={"node" in ask.lead ? ask.lead.node.key : ask.lead.kind === "landing" ? ask.lead.nodes[0]?.key : undefined} data-mission-ask-net={ask.lead.kind === "safety_net" || undefined} className="group/row relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -162,17 +165,15 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.mission.title}</span>
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
           <MissionRowTime ask={ask} label={more} menu={menu} />
           <FoldLane />
         </>}
+        detail={<span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>}
+        foot={tool || place || device ? <>
+          {tool ? <ToolLabel tool={tool} separated={false} className="pointer-events-none" /> : place ? <RowPlace data-mission-ask-place={place}>{place}</RowPlace> : null}
+          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+        </> : null}
       >
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline gap-xs text-caption leading-(--size-sidebar-line-detail)"><ToolLabel tool={ask.mission.tool} /><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>
-        {place ? (
-          <span aria-hidden="true" data-mission-ask-place={place} className="pointer-events-none truncate text-caption leading-(--size-sidebar-line-detail) text-muted-foreground">
-            {place}
-          </span>
-        ) : null}
         <MissionAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
     </li>

@@ -94,8 +94,9 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
     await expect(ask).toHaveAttribute("data-desk-ask-kind", "question");
     await expect(ask.locator("[data-hide-bot-face]")).toBeVisible();
     await expect(ask).toContainText("어제 머지된 PR 요약해 줘");
-    // Its line names the bot that asks before the question (PRD Hide Bot 2 B18, drawing ①).
-    await expect(ask.locator("[data-desk-ask-line]")).toHaveText(`Hide · ${QUESTION}`);
+    // A session row's three lines (mission-132 ②): the question on line two, the bot that asks where a project stands.
+    await expect(ask.locator("[data-session-row-detail] [data-desk-ask-line]")).toHaveText(QUESTION);
+    await expect(ask.locator("[data-session-row-foot] [data-desk-ask-bot]")).toHaveText("Hide");
 
     // Its press opens Hide Bot on the thread's replies tab, from the Workspace.
     await page.locator('[data-desk-ask-open="1"]').click();

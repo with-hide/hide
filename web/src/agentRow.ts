@@ -108,11 +108,22 @@ export function treeLine(agent: Pick<AgentRow, "state" | "status_code" | "mark">
   return agent.status_code === "error" || stateLine(agent) || line.mode === "waiting" ? line : null;
 }
 
-/** A project tree's row keeps to one line, so it draws a tree line but a waiting one: its ring says it waits and its hint says what for. */
-export function projectTreeLine(agent: Pick<AgentRow, "state" | "status_code" | "mark">): RowLine | null {
-  const line = treeLine(agent);
-  return line?.mode === "waiting" ? null : line;
+/**
+ * The line a session row draws as its second line, in every list of the sidebar (mission-132 ②): the
+ * question while the row asks the operator (`request`, which stays until it is answered and dims once read),
+ * the result while it waits to be read (`news`, the end of the checks it waited on, the work that vanished)
+ * and is not at work again (a resumed session's unread result is its last turn's, not what it does now),
+ * and nothing otherwise; what it works on, waits for or left is its hover's. A row whose own state decides its
+ * line (`stateLine`: waking, a sleep that failed, starting, unknown) keeps it, since its mark alone cannot say
+ * it, as a sleeping session's row says its wake (status-marks B16, B31).
+ */
+export function detailLine(agent: Pick<AgentRow, "status_code" | "mark" | "state">, line: RowLine | null): RowLine | null {
+  if (!line) return null;
+  if (line.mode === "request" || stateLine(agent)) return line;
+  return RESULT_MODES.has(line.mode) && !agent.state.working ? line : null;
 }
+
+const RESULT_MODES: ReadonlySet<LineMode> = new Set<LineMode>(["news", "checks_passed", "checks_failed", "vanished"]);
 
 /** What a finished turn left still running, as its line's tail: its background tasks (B27), the children still working under a root (`· 자식 N개 작업 중`) and the subagents its session still runs (`· 서브 N개 남음`), or null when none. */
 export function leftTail(t: TFunction<"translation">, agent: LeftAgent): string | null {

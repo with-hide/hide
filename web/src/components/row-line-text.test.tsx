@@ -52,7 +52,7 @@ it("keeps the lead and the tail whole and cuts only the sentence, with one separ
   }
 });
 
-it("draws a waiting dot still and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
+it("draws a waiting dot still with no second line and names it by its whole line, and draws a sleeping row's moon with no line, undimmed", async () => {
   await clientI18n.changeLanguage("ko");
   const menu: AgentRowMenu = { items: () => [], onSelect: () => {}, rename: () => {} };
   const waiting: AgentRow = legacyAgentRow({ id: "w", pane_id: "w", identity_label: "CI 확인", agent_kind: "claude", mark: "waiting", group: "working", status_code: "waiting", wait: "checks", activity: "stopped", changed_at_unix_ms: null, emphasized: false, unread: false });
@@ -62,7 +62,8 @@ it("draws a waiting dot still and names it by its whole line, and draws a sleepi
   const { container, unmount } = await render(<ul>{row(waiting)}{row(sleeping)}</ul>);
   try {
     const item = (pane: string) => container.querySelector(`[data-pane="${pane}"]`)!;
-    expect(item("w").querySelector("[data-agent-line]")!.textContent).toBe("CI 기다림 · PR #58");
+    // A row's second line is only a question or a result (mission-132 ②): what it waits on is its name's and hover's.
+    expect(item("w").querySelector("[data-agent-line]")).toBeNull();
     // A waiting agent is the working grey dot standing still, and says so (status-marks D-25, B36; operator decisions 2026-12-02, 2026-12-03).
     expect(item("w").querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("waiting");
     expect(item("w").querySelector("[data-mark] svg")?.innerHTML).not.toContain("animate");

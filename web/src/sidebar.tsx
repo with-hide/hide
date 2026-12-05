@@ -834,7 +834,6 @@ function RaisedAgentRow({ listed: { agent, device, chip }, context }: { listed: 
       // The device in front is the whole list, so no row of its own names it (PRD home-device-rail B2); another device's Needs You row does.
       device={chip ?? null}
       place={context.placeOf(device, agent.pane_id)}
-      placeInHead
       depth={0}
       ask={agent.state.needs_you}
       selected={agent.pane_id === context.focusRowPane}
@@ -1845,7 +1844,7 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
           return (
             <li key={`more:${line.parent}`} className="flex items-stretch rounded-sm pr-xs hover:bg-accent" style={{ paddingLeft: inset }}>
               <TreeRails place={line.place} />
-              <Button variant="text" size="inline" data-tree-more={line.count} className="min-w-0 flex-1 justify-start py-xs pl-xxs text-caption" onClick={() => setShownAll((before) => new Set(before).add(line.parent))}>
+              <Button variant="text" size="inline" data-tree-more={line.count} className="min-w-0 flex-1 justify-start py-xxs pl-xxs text-caption" onClick={() => setShownAll((before) => new Set(before).add(line.parent))}>
                 <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
                 <span className="min-w-0 truncate">{t("agentSessions.tree.more", { count: line.count })}</span>
               </Button>

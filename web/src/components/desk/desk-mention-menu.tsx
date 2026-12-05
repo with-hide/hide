@@ -87,6 +87,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
     return (
       <CommandItem key={one.id} value={`session:${one.id}`} onSelect={() => onSession(one)} className={INDENT[Math.min(row.depth, INDENT.length - 1)]} data-desk-mention-session={one.id} data-desk-mention-depth={row.depth}>
         <SessionRowBody
+          size="menu"
           mark={<><StatusMark mark={one.mark} /><AgentMark kind={one.agent_kind} /></>}
           head={<>
             <span className="min-w-0 shrink truncate font-medium">

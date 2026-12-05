@@ -115,7 +115,9 @@ test("the 태스크 list groups the device's tasks, folds children and resting o
     await expect(restingFirst.locator('[data-task-line="resting"]')).toContainText(QUESTION);
     await expect(group("needs_you").locator(`[data-task-row="${question}"]`)).toHaveCount(0);
     await expect(row(stopped)).toHaveAttribute("data-task-state", "resting");
-    await expect(row(stopped)).toContainText("테스트 환경이 없어 멈췄어요");
+    // Read, what its stop left is no question or result, so it is the row's hover, not its second line (mission-132 ②).
+    await expect(row(stopped).locator("[data-task-line]")).toHaveCount(0);
+    await expect(row(stopped).locator('[data-task-focus="row"]')).toHaveAttribute("title", /테스트 환경이 없어 멈췄어요/);
     // B10: the chevron opens the children in place and closes them again.
     await tasks.locator(`[data-task-chevron="${parent}"]`).click();
     await expect(tasks.locator(`[data-task-child="${child}"]`)).toContainText("하위 작업 검증");
@@ -139,7 +141,10 @@ test("the 태스크 list groups the device's tasks, folds children and resting o
     await page.keyboard.press("ArrowDown");
     await expect(group("needs_you").locator('[data-task-focus="row"]').first()).toBeFocused();
     // B18: Resolve from the ⋯ menu is saved, and the row stays under 쉬는 중.
+    // The ⋯ shows under focus as under the pointer, and focus keeps it shown when a later change slides the rows
+    // above and leaves a still pointer on the neighbour (with-hide/hide#3451).
     await hoverSettledTaskRow(row(stopped), "resting");
+    await row(stopped).locator('[data-task-focus="row"]').focus();
     await tasks.locator(`[data-task-more="${stopped}"]`).click();
     await page.locator(`[data-task-menu="${stopped}"] [data-menu-item="resolve"]`).click();
     await expect.poll(resolved(daemon, stopped)).toBe(true);
@@ -202,6 +207,7 @@ test("세션 닫기 in a task's ⋯ menu closes its pane, though its checkout is
     await openTaskFolds(page);
     const row = tasks.locator(`[data-task-row="${behind}"]`);
     await hoverSettledTaskRow(row, "resting");
+    await row.locator('[data-task-focus="row"]').focus();
     await tasks.locator(`[data-task-more="${behind}"]`).click();
     await page.locator(`[data-task-menu="${behind}"] [data-menu-item="close"]`).click();
     await expect.poll(() => sent.get("close_pane")).toBe(1);
