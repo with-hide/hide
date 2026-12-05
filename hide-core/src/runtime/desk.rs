@@ -3788,6 +3788,7 @@ impl Runtime {
             known.effort_config = Some(effort.config_id.clone());
             known.efforts = list(effort);
         }
+        let taught = self.desk.stored.selection.clone();
         let selection = &mut self.desk.stored.selection;
         let mut changed = known != before;
         if selection.agent == Some(adapter) {
@@ -3808,6 +3809,9 @@ impl Runtime {
             .choices
             .retain(|(stored, _)| *stored != adapter);
         self.desk.stored.choices.push((adapter, known));
+        if self.desk.stored.selection != taught {
+            self.desk_preloads_taught(&taught);
+        }
         changed
     }
 

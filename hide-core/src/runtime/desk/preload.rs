@@ -349,6 +349,36 @@ impl Runtime {
         ready.then_some(wanted)
     }
 
+    /// The box's pick `before` took the session's current model and effort
+    /// where it named none (`learn_choices`): a bot's box's process opened
+    /// in `before` runs that pick still, so it follows, and the post takes
+    /// it rather than opening a second one.
+    pub(super) fn desk_preloads_taught(&mut self, before: &DeskSelection) {
+        let now = self.desk.stored.selection.clone();
+        let follows: Vec<usize> = self
+            .desk
+            .seats
+            .iter()
+            .filter(|(_, held)| {
+                held.preload.as_ref().is_some_and(|preload| {
+                    preload.pick.as_ref() == Some(before)
+                        && matches!(&preload.for_box, DeskBox::Post(bot) if *self.desk_selection(bot) == now)
+                })
+            })
+            .map(|(seat, _)| seat)
+            .collect();
+        for seat in follows {
+            if let Some(preload) = self
+                .desk
+                .seats
+                .get_mut(seat)
+                .and_then(|held| held.preload.as_mut())
+            {
+                preload.pick = Some(now.clone());
+            }
+        }
+    }
+
     /// Whether the process `held` holds for `preload` is the one `wanted`
     /// would open: the same thread's in its profile, or the same bot's new
     /// post in the same pick.
@@ -539,6 +569,7 @@ mod tests {
     use super::super::worker::{Order, Report};
     use crate::desk::AdapterId;
     use crate::runtime::Runtime;
+    use hide_desk::session::{Choice, Choices};
 
     const HOUR: u64 = 60 * 60 * 1000;
 
@@ -598,6 +629,17 @@ mod tests {
 
     /// The process the open `tag` started in `seat` opened its session.
     fn opened(runtime: &mut Runtime, seat: usize, tag: u64, session: &str, grant: u64) {
+        opened_with(runtime, seat, tag, session, grant, Choices::default());
+    }
+
+    fn opened_with(
+        runtime: &mut Runtime,
+        seat: usize,
+        tag: u64,
+        session: &str,
+        grant: u64,
+        choices: Choices,
+    ) {
         report(
             runtime,
             seat,
@@ -606,10 +648,27 @@ mod tests {
                 adapter: AdapterId::CLAUDE,
                 session_id: session.into(),
                 resume_failed: false,
-                choices: hide_desk::session::Choices::default(),
+                choices,
                 grant,
             },
         );
+    }
+
+    /// What claude-agent-acp tells of a session: its current model and
+    /// effort among those it offers.
+    fn told(model: &str, effort: &str) -> Choices {
+        let choice = |config: &str, current: &str, values: &[&str]| Choice {
+            config_id: config.into(),
+            current: Some(current.into()),
+            values: values
+                .iter()
+                .map(|one| ((*one).into(), (*one).into()))
+                .collect(),
+        };
+        Choices {
+            model: Some(choice("model", model, &["default", "opus"])),
+            effort: Some(choice("effort", effort, &["medium", "high"])),
+        }
     }
 
     fn done(runtime: &mut Runtime, seat: usize) {
@@ -708,6 +767,57 @@ mod tests {
                 .as_deref(),
             Some("claude-ahead"),
             "the session told with its first message loads again"
+        );
+    }
+
+    /// Mission-132 (found in the candidate run): the session a bot's box
+    /// opened tells its current model and effort, which the box's pick takes
+    /// where it named none; the process is still the one the box's pick
+    /// runs, so it stays and the post takes it, with no second open.
+    #[test]
+    fn the_model_and_effort_a_box_s_session_tells_keep_its_process_for_the_post() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        typing(&mut runtime, json!({}), true);
+        let (seat, tag) = {
+            let sent = orders(&received);
+            let (seat, open) = opens(&sent)[0];
+            (seat, open.tag)
+        };
+        opened_with(
+            &mut runtime,
+            seat,
+            tag,
+            "claude-ahead",
+            504,
+            told("default", "high"),
+        );
+        assert_eq!(
+            runtime.desk_selection("hide").model.as_deref(),
+            Some("default"),
+            "the box learned it"
+        );
+        runtime.desk_report(Report::Choices {
+            adapter: AdapterId::CLAUDE,
+            choices: told("default", "medium"),
+        });
+        assert_eq!(
+            runtime.desk_selection("hide").effort.as_deref(),
+            Some("medium")
+        );
+        let sent = orders(&received);
+        assert!(
+            ends(&sent).is_empty() && opens(&sent).is_empty(),
+            "kept: {}",
+            sent.len()
+        );
+        assert_eq!(runtime.desk.seats.occupied(), 1);
+
+        let thread = post(&mut runtime, "hi");
+        let sent = orders(&received);
+        assert!(ends(&sent).is_empty() && opens(&sent).is_empty());
+        assert!(
+            matches!(&sent[..], [(at, SeatOrder::Send(send))] if *at == seat && send.thread == thread)
         );
     }
 
