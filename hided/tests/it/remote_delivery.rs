@@ -1529,7 +1529,7 @@ fn a_reply_file_on_the_device_reads_at_a_connection_as_this_machines_copy() -> R
                 .as_str()
                 .with_context(|| format!("a path: {read}"))?,
         );
-        let kept = hide_platform::fs::identity::canonical(&hide_kit::layout::desk_attachments(
+        let kept = hide_platform::fs::identity::canonical(hide_kit::layout::desk_attachments(
             &fixture.state,
         ))?;
         ensure!(
