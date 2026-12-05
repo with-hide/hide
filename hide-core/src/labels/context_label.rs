@@ -29,7 +29,7 @@ use std::time::Duration;
 pub(crate) const FEATURE_ID: &str = "context_label";
 /// Bumped whenever a prompt or a schema changes, so a log line can be read
 /// against the pair that produced it.
-pub(crate) const SCHEMA_VERSION: &str = "context_label.v31";
+pub(crate) const SCHEMA_VERSION: &str = "context_label.v32";
 /// The effort a label asks of Codex, whether it is the first agent or the
 /// fallback (PRD label-judgment-fixes D-12): measured on gpt-5.6-luna over
 /// 104 label answers, `medium` turned no question into done, while the
@@ -135,6 +135,7 @@ fn improvements_rule() -> String {
 const ASKS: &str = concat!(
     "quote: for each new ask, the exact sentence of the last assistant answer that asks it (at most 200 characters); no such sentence there means no ask. Also for an <open-missed> ask the last assistant answer asks again, in any words (listed with its same_as): the sentence that asks it again. \"\" for an open ask only listed again, not asked in the answer, and for every other item. ",
     "ask: a question or request in the last assistant answer that waits on someone else's answer or action: a choice, an OK, information, or a step only a person can do; a closing 'Shall I …?' counts. Not an ask: own notes, TODOs, unverified items, next steps; own decisions; optional offers ('if you want, …'); questions for later; anything settled within the turn. Be strict. ",
+    "An ask's text is the one sentence every screen shows for it, to an operator who has not read the answer, so it stands alone and stays short: a few words for what is wrong or was found, then what they are asked to decide or do, so a row cut short still shows the problem and the question, such as 'Every recorded call gets a needless check. Use the transcript from the start?' for an answer that explains why and ends 'Shall I fix it?'. Use words the operator knows: no name only the agent made up for a step, stage, rule or part (such as 'first read' or 'stage two') unless the operator used it; say what it is instead. ",
     "An <open-missed> ask closes only when this turn's request answers, decides or declines it (an approval, a choice, 'do X' that settles it), or the agent reports it done or moot. A request or letter about something else, a progress report, or the operator asking a new question of their own does not answer it: list it again with its same_as. ",
     "ask_type: human_only if it needs a person's authority, account or hands: OK or approval of a merge, release, send or deletion (also asked plainly: 'Merge #2406?', 'Screen OK?'), login, terms, credentials, a form in an external site, console or store, a permission (install on another machine, delete another session's files), or a check only the operator can reach (their app, phone, mail); else decision. ",
     "Reading or reviewing something the agent could also open (a document, a PRD, a page), or information only the operator knows, is decision, not human_only. ",
@@ -153,7 +154,7 @@ const ASK_EXAMPLES: &str = concat!(
     "- **Duplicate drafts:** I tried several times, so drafts may have piled up in the same thread. The thread showed only one, but please check Drafts once.\n",
     "- **File name:** The attachment is named `proposal.pdf`. For the client a name like \"Client_Training_Proposal.pdf\" reads better. Shall I rename it and upload it again?\n",
     "</latest-exchange>\n",
-    "missed: [{\"kind\": \"ask\", \"text\": \"Check the saved reply draft in Gmail and send it yourself\", \"same_as\": null, \"ask_type\": \"human_only\", \"addressed_to\": \"operator\"}, {\"kind\": \"ask\", \"text\": \"Whether to rename the attachment and upload it again\", \"same_as\": null, \"ask_type\": \"decision\", \"addressed_to\": \"operator\"}]\n\n",
+    "missed: [{\"kind\": \"ask\", \"text\": \"The reply draft is saved in Gmail, not sent. Check it and send it yourself\", \"same_as\": null, \"ask_type\": \"human_only\", \"addressed_to\": \"operator\"}, {\"kind\": \"ask\", \"text\": \"The attachment is named proposal.pdf. Rename it for the client and upload again?\", \"same_as\": null, \"ask_type\": \"decision\", \"addressed_to\": \"operator\"}]\n\n",
     "Example 2 <session-role>delegated</session-role>\n<latest-exchange>\n",
     "user: 🦉 request: day2-ch5-split…\n",
     "assistant: The split is applied, committed and reported to the parent agent. I rendered slides 113–143 to PNG and found nothing cut off.\n",
@@ -161,7 +162,7 @@ const ASK_EXAMPLES: &str = concat!(
     "- Slide 127 has two flow chips lit, Continue and Unattended. Tell me if you want only one.\n",
     "- I haven't checked whether the training laptops can download packages with npx; the speaker notes flag it as needing a check.\n",
     "</latest-exchange>\n",
-    "missed: [{\"kind\": \"ask\", \"text\": \"Whether to keep one flow chip on slide 127\", \"same_as\": null, \"ask_type\": \"decision\", \"addressed_to\": \"parent\"}]",
+    "missed: [{\"kind\": \"ask\", \"text\": \"Slide 127 lights two flow chips, Continue and Unattended. Keep only one?\", \"same_as\": null, \"ask_type\": \"decision\", \"addressed_to\": \"parent\"}]",
 );
 
 /// The line a turn end's context opens with: whether the operator types
@@ -217,11 +218,11 @@ fn end_prompt(limits: LabelLimits) -> String {
         &goal(limits),
         &closed_rule(limits),
         &requests_rule(limits),
-        &format!("line: one line, at most {} characters, not repeating goal. Report the result; for limited, the limit and when it resets if stated; for question, the user's required action as an imperative; blocked, its cause; waiting, the awaited result; unfinished, remaining work. ", limits.line),
+        &format!("line: one line, at most {} characters, not repeating goal. Report the result; for limited, the limit and when it resets if stated; for question, the question in one sentence that stands alone, written as an ask's text is (Hide shows the new ask's text in its place); blocked, its cause; waiting, the awaited result; unfinished, remaining work. ", limits.line),
         LINE,
         "Decide end from the WHOLE last assistant answer, picking the FIRST matching case. A question the answer only asks again (an <open-missed> ask, listed in missed with its same_as) never decides end or line: judge both from the rest of the turn (a result, progress, a finding, work left, a block) and leave the repeated ask to missed. Only an answer that does nothing but ask again ends question, with only_asks_again true. ",
         "0 limited: the turn ended because the agent's own model provider refused it: a usage, rate or weekly limit, exhausted credit, or an API/server error printed in place of an answer. Not a tool, CI, network, disk or login failure the agent reports about its work: those are blocked. ",
-        "1 question: a new specific answer, choice, approval or information is requested from the user, one no <open-missed> ask holds, including an implicit quiz or a separate later decision. State the required action in line; if it cannot be one sentence, not question. This outranks any running work: never hide a new request in missed and call it waiting. Greetings ('How can I help?'), completion reports and optional offers are not question. When the answer could be read either as asking the user something new or as finished, it is question. Asking to inspect an output still being produced is waiting if work proceeds without the answer; question if that answer is necessary to proceed. ",
+        "1 question: a new specific answer, choice, approval or information is requested from the user, one no <open-missed> ask holds, including an implicit quiz or a separate later decision. State the question in line; if it cannot be one sentence, not question. This outranks any running work: never hide a new request in missed and call it waiting. Greetings ('How can I help?'), completion reports and optional offers are not question. When the answer could be read either as asking the user something new or as finished, it is question. Asking to inspect an output still being produced is waiting if work proceeds without the answer; question if that answer is necessary to proceed. ",
         "2 blocked: assigned work is unfinished and the answer states a cause the agent cannot resolve alone (disk, login/permission, network, tool/CI failure). State the cause in one sentence in line; unclear stuckness is not blocked. ",
         "3 waiting: it stopped awaiting a result of work still running (tests, build, CI, another agent), even if this answer only gives progress or answers something. Merely planning more edits is unfinished, not waiting. A PR alone does not qualify. ",
         "4 unfinished: work is not reported finished, nothing runs and no blocking cause is stated; includes giving up and unclear/interim stops. ",
@@ -364,7 +365,8 @@ struct EndAnswer {
     goal_update: GoalUpdate,
     closed_result: String,
     requests: Vec<RequestAnswer>,
-    /// For a question, the one action the operator is asked to take, and for
+    /// For a question, the question in one sentence, which the text of the
+    /// new ask it ended on replaces ([`JudgedWork::question_line`]), and for
     /// a block its cause, written before the verdict. A block without one is
     /// read as an unfinished turn; a question without one stands only on a
     /// new ask quoted from the answer or a repeated one
@@ -539,6 +541,24 @@ impl JudgedWork {
             LabelEnd::Blocked if !stated => LabelEnd::Unfinished,
             end => end,
         }
+    }
+
+    /// The sentence a turn that ended (`end`, already settled) on a new
+    /// question is said in: the text Hide AI recorded for the first new ask
+    /// whose sentence is in the turn's own answer `answer`, the one value the
+    /// row, its notices and the question list all show, so no two screens
+    /// word one question apart (docs/status-model/questions.md, One sentence
+    /// for a question). `None` for any other end, a question only asked
+    /// again, or a text no line can carry; the turn keeps Hide AI's line then.
+    pub(crate) fn question_line(&self, end: LabelEnd, answer: &str) -> Option<String> {
+        if end != LabelEnd::Question {
+            return None;
+        }
+        let answer = quote_form(answer);
+        self.missed
+            .iter()
+            .find(|line| line.same_as.is_none() && line.asked_in(&answer))
+            .and_then(|line| normalize_text_field(&line.text, false))
     }
 
     /// The judgment as the ledger records it, with the turn's own answer

@@ -153,10 +153,12 @@ pub struct SessionLayoutSplitPayload {
 /// tooltip's.
 const MAX_LABEL_TEXT_CHARS: usize = 80;
 
-/// The longest `expected_reply` a label carries (PRD D-05). The projection
-/// cuts at the same length so a reply that outran the rule cannot push the
-/// row past one line.
-pub const MAX_EXPECTED_REPLY_CHARS: usize = 40;
+/// The longest question a row says, its `expected_reply` and every line a
+/// question is said in: a question's one sentence, the text Hide AI keeps for
+/// it (`MISSED_CHARS`, docs/status-model/questions.md, One sentence for a
+/// question). The projection cuts there, so a longer one cannot reach a row;
+/// the row's own width cuts the rest, and its hover says it whole.
+pub const MAX_EXPECTED_REPLY_CHARS: usize = crate::links::ledger::MISSED_CHARS;
 
 /// What the core's label worker says about an agent (PRD labels-in-hided
 /// D-04): set by `labels::worker::LabelWorker::apply` only while the pane's
@@ -2288,11 +2290,11 @@ mod tests {
         );
     }
 
-    /// PRD D-05: the sentences are one line each and `expected_reply` is cut
-    /// at the plugin's own 40-character rule.
+    /// PRD D-05: the sentences are one line each, and `expected_reply` is
+    /// cut at the longest question sentence Hide AI writes.
     #[test]
-    fn sentences_are_collapsed_and_expected_reply_is_cut_at_forty() {
-        let long_reply = "가".repeat(60);
+    fn sentences_are_collapsed_and_expected_reply_is_cut_at_a_questions_length() {
+        let long_reply = "가".repeat(100);
         let projected = projected(json!([
             {"pane_id":"p1","id":"p1","workspace_label":"hide","tokens":{"status_working":"●","activity":"0000000000001","progress":"  hook   보고\n경로 교체 중  ","expected_reply":long_reply}}
         ]));
@@ -2305,7 +2307,7 @@ mod tests {
                 .expected_reply
                 .as_deref()
                 .map(|value| value.chars().count()),
-            Some(MAX_EXPECTED_REPLY_CHARS)
+            Some(80)
         );
     }
 

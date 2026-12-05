@@ -370,7 +370,7 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
       unread: true,
       detail: "프로덕션 배포 전에 변경 내용을 확인해 주세요",
     }),
-    agent({ pane_id: "q1", identity_label: "브라우저 표시 확인", group: "needs_you", mark: "turn", status_code: "question", demand: "question", elapsed: "40m", detail: "주소 경계를 어디에 둘까요?" }),
+    agent({ pane_id: "q1", identity_label: "BeCalm 데이터 수신 점검", group: "needs_you", mark: "turn", status_code: "question", demand: "question", elapsed: "40m", detail: "녹음 붙은 통화마다 쓸데없는 확인이 생겨요. 첫 단계도 전사문 기준으로 고칠까요?" }),
     agent({ pane_id: "q2", identity_label: "검색 팔레트", group: "done", mark: "done", status_code: "done", activity: "stopped", elapsed: "1h" }),
     agent({ pane_id: "e1", identity_label: "단축키 연결", group: "working", mark: "going", status_code: "working", activity: "working", elapsed: "2h", subagents: 6,
       // Codex CLI names each by the path it gave it, without a kind; past the ones listed the rest are counted.
