@@ -121,13 +121,28 @@ test("the Search row and the Overview row under the device, with no Home row, an
     const dialog = page.locator("[data-add-project]");
     await expect(dialog).toBeVisible();
     await expect(dialog.locator("[data-add-project-browse]")).toHaveAttribute("data-add-project-browse", "list");
+    // Each view past the first is one head line, ← its title and the machine, and ends in one foot line, where the
+    // project lands and its one primary action (Doop page 프로젝트 추가 리디자인 12-05): Clone and Create say the folder
+    // the machine's node answered for the name, and every view's action stands in the foot.
+    const head = dialog.locator('[data-add-project-head="view"]');
+    const foot = dialog.locator("[data-add-project-foot]");
+    await dialog.locator('[data-add-project-way="create"]').click();
+    await expect(head.getByRole("heading", { name: "Create a new project" })).toBeVisible();
+    await expect(head.locator("[data-device-chip]")).toBeVisible();
+    await dialog.locator("[data-create-project-name]").fill("e2e-new");
+    await expect(foot.locator("[data-create-project-path]")).toHaveAttribute("data-create-project-path", /\/e2e-new$/);
+    await expect(foot.locator("[data-create-project-submit]")).toBeEnabled();
+    await head.locator("[data-create-project-back]").click();
+    await expect(dialog.locator('[data-add-project-way="create"]')).toBeFocused();
     await dialog.locator("[data-add-project-browse]").click();
     const field = dialog.locator("[data-folder-browser-field]");
     await expect(field).toBeFocused();
+    await expect(head.getByRole("heading", { name: "Browse folder" })).toBeVisible();
     await expect(dialog.locator('[data-folder-row="projects"]')).toBeVisible();
     await screenshot(page, "sidebar-shell-add-project-browser");
     await field.fill("~/projects/typed-project");
-    await expect(dialog.locator("[data-folder-browser-target]")).toHaveAttribute("data-folder-browser-target", path.join(daemon.home, "projects", "typed-project"));
+    await expect(foot).toHaveAttribute("data-folder-browser-target", path.join(daemon.home, "projects", "typed-project"));
+    await expect(foot.locator("[data-folder-browser-submit]")).toBeEnabled();
     await field.press("Enter");
     await expect(page.locator("[data-project]", { hasText: "typed-project" })).toBeVisible({ timeout: 20_000 });
     // Opening again starts where the list last was, and the folder now reads as already a project.
