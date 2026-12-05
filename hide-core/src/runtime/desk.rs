@@ -5189,7 +5189,11 @@ mod tests {
         assert_eq!(lines(&mut runtime).0, [thread]);
 
         // While its bot thinks it is at work, not a line to read.
-        assert!(send(&mut runtime, Some(thread), json!({"text": "질문 하나"})));
+        assert!(send(
+            &mut runtime,
+            Some(thread),
+            json!({"text": "질문 하나"})
+        ));
         let next = sent(&received);
         assert_eq!(lines(&mut runtime).0, Vec::<u64>::new());
         let (_, question) = answered(&mut runtime, next.tag, "A와 B 중 어느 쪽으로 할까요?");

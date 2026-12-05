@@ -1338,7 +1338,10 @@ impl Runtime {
             let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref());
             states.push((line.number, row.state));
             if reads_as_finished(&row, ask.as_ref()) {
-                reads.push((row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms), row.number));
+                reads.push((
+                    row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms),
+                    row.number,
+                ));
             }
             match ask {
                 Some((ask, None)) => asks.push(ask),
