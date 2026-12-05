@@ -362,7 +362,7 @@ function AgentWord({ word, ...data }: { word: DeskAgentWord } & Record<`data-${s
 }
 
 /** One of the bar's three menus: its trigger names the value, and pressing it opens the choices. */
-function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, disabled = false, whole = false, first = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; disabled?: boolean; /** Never cut: the permission menu keeps its words whole while the menus after it give way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wide = false, picker = false, disabled = false, whole = false, first = false, children, ...data }: { name: string; /** The trigger's hint, its name by default. */ hint?: string; value: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; highlight?: boolean; /** A menu whose choices carry a line under their name. */ wide?: boolean; /** The start panel's menu surface rather than the composer's: the agent menu, drawn as the new-agent menu (operator 2026-12-06). */ picker?: boolean; disabled?: boolean; /** Never cut: the permission menu keeps its words whole while the menus after it give way (mission-132). */ whole?: boolean; /** Gives way before the others: the model and effort, so the agent's mark stays. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <Hint label={hint ?? name}>
@@ -374,7 +374,7 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
           </Button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align="end" side="top" sideOffset={DESK_MENU_GAP} className={cn(DESK_MENU_DROPDOWN, wide ? "w-(--size-picker-popover) max-w-(--radix-dropdown-menu-content-available-width)" : "min-w-(--size-tab-preferred)")}>{children}</DropdownMenuContent>
+      <DropdownMenuContent align="end" side="top" sideOffset={DESK_MENU_GAP} className={picker ? "min-w-(--size-tab-preferred)" : cn(DESK_MENU_DROPDOWN, wide ? "w-(--size-picker-popover) max-w-(--radix-dropdown-menu-content-available-width)" : "min-w-(--size-tab-preferred)")}>{children}</DropdownMenuContent>
     </DropdownMenu>
   );
 }
@@ -430,7 +430,7 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
       {fixedOnly ? <BarValue name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${t("desk.panel.agentFixed")}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} data-desk-bar="agent" data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${t("desk.panel.agentFixed")}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent"} picker data-desk-bar="agent" data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
