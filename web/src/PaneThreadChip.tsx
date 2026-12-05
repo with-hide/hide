@@ -34,7 +34,7 @@ export function PaneThreadChipView({ thread, name, face, onOpen }: { thread: num
   const { t } = useInterfaceTranslation();
   return (
     <Hint label={t("panes.thread.back", { name })}>
-      <Button variant="secondary" size="inline" className="h-(--size-sidebar-line-detail) shrink-0 gap-xxs rounded-xs px-xs text-micro text-foreground" aria-label={t("panes.thread.back", { name })} data-pane-thread={thread} onClick={onOpen}>
+      <Button variant="secondary" size="inline" className="h-(--size-sidebar-line) shrink-0 gap-xxs rounded-sm px-xs text-caption text-foreground" aria-label={t("panes.thread.back", { name })} data-pane-thread={thread} onClick={onOpen}>
         {face}
         #{thread}
       </Button>
