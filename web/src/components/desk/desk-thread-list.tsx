@@ -163,8 +163,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null}
-          badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }}
-          ringClassName={selected ? "ring-selected group-hover/bar:ring-accent" : "group-hover/thread:ring-accent"} />
+          badge={{ mark: row.mark, read: row.mark_read, "data-desk-thread-state": row.state }} />
         {row.replies > 0 ? <span className="shrink-0 font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span> : null}
         {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
