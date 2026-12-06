@@ -2,9 +2,9 @@
 // work, a docs agent in a tab of its own, and what happens when the learner
 // runs more agents than one: a second terminal beside, a reviewer the lead is
 // asked for in words (an agent of its own, in a tab of its own), the docs
-// agent finishing into Done while the reviewer asks into Needs You, the
+// agent finishing into Unread while the reviewer asks into Needs You, the
 // reviewer finishing and opening a file for the learner to look at (a View, the
-// row's 볼 것), closing and reopening an agent, the keyboard going back to the
+// row's 볼 것, to read in Unread too), closing and reopening an agent, the keyboard going back to the
 // agent used before, and the files the lead changed in the Explorer.
 // Whatever words the learner sends the lead start the reviewer, since a
 // practice understands no words; the reviewer's own turns end by themselves
@@ -338,9 +338,10 @@ function rowOf(model: AgentsModel, role: Role, paneId: string, nowMs: number): A
     }
     return agent({ ...common, group: "needs_you", mark: "turn", status_code: "question", demand: "question", activity: "idle", unread: true, elapsed: "2s", state: rowState("asking", true, asked, { ask: { verb: "answer", what, more: 0 }, line: { text: what, mode: "request", tone: { kind: "warning", read: false } } }) });
   }
+  // Finished with its notes open, it is something to read, never Needs You (operator decision 2026-12-03).
   if (stage === 5) {
     return agent({
-      ...common, group: "needs_you", mark: "look", status_code: "done", activity: "stopped", unread: true, elapsed: "3s",
+      ...common, group: "done", mark: "look", status_code: "done", activity: "stopped", unread: true, elapsed: "3s",
       state: rowState("look", true, since(model, 5)),
       look: { group: "done", count: 1, view_id: REVIEW_VIEW, label: REVIEW_FILE, workspace_id: PLACE.project, checkout_id: CHECKOUT },
     });
@@ -378,7 +379,7 @@ function tasks(model: AgentsModel, nowMs: number): ProjectTasksScope {
     return pane ? [{ root: pane.id, state, group: state, members: [pane.id], checkouts: [CHECKOUT], recency: at(minutes), stage: 1 as const, ...extra }] : [];
   };
   const stage = model.stage;
-  const rev = stage === 3 ? (model.looked ? card("rev", "resting", 0, { read: true }) : card("rev", "needs_you", 0)) : stage === 5 ? card("rev", "needs_you", 0) : stage === 6 ? card("rev", "resting", 0) : card("rev", "working", 1);
+  const rev = stage === 3 ? (model.looked ? card("rev", "resting", 0, { read: true }) : card("rev", "needs_you", 0)) : stage === 5 ? card("rev", "done", 0) : stage === 6 ? card("rev", "resting", 0) : card("rev", "working", 1);
   const docs = card("docs", stage >= 2 ? "done" : "working", stage >= 2 ? 1 : 8);
   const cards = [...rev.filter((one) => one.state === "needs_you"), ...card("lead", "working", 3), ...rev.filter((one) => one.state !== "needs_you"), ...docs];
   return { cards, needs_you: cards.filter((one) => one.state === "needs_you").length, recency: at(0) };
