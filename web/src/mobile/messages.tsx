@@ -26,6 +26,7 @@ import { MESSAGE_CHARS, messageUpdates, type AgentKey, type Conversation, type C
 import { SentFiles } from "./Attachments";
 import type { NamedFile } from "./sentReplies";
 import type { SentFile } from "./uploads";
+import { MarkedWords } from "../components/desk/desk-chat";
 
 /** The operator's words on the phone, standing right in a rounded bubble (Doop 02): a bot's thread. */
 export const OPERATOR_BUBBLE = "max-w-5/6 whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-sm text-body leading-normal text-foreground wrap-anywhere";
@@ -131,7 +132,7 @@ function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Om
       if (!shown) return null;
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-phone-message="you">
-          {shown.message.text.trim() ? <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground wrap-anywhere">{shown.message.text}</p> : null}
+          {shown.message.text.trim() ? <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground wrap-anywhere"><MarkedWords words={shown.message.text} /></p> : null}
           {shown.files ? <SentFiles files={shown.files} /> : null}
         </div>
       );
