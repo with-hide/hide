@@ -1,9 +1,8 @@
 // How a done node's `문서` splits its Views between pictures and name rows
-// (mission-136, Doop page `미션 노드 결과물 미리보기 (12-06)`): the newest page
-// whose kept picture can be read stands large, the pictured pages before it
-// stand small, newest first, and every other View keeps its name row in the
-// order the node opened them. A page counts as pictured while it names a kept
-// picture that has not failed to read (`useStillDrawable`).
+// (mission-136): the pages whose kept picture can be read stand as a gallery
+// of same-sized pictures, newest first, and every other View keeps its name
+// row in the order the node opened them. A page counts as pictured while it
+// names a kept picture that has not failed to read (`useStillDrawable`).
 
 import type { LinkedView } from "./snapshot";
 
@@ -11,16 +10,14 @@ import type { LinkedView } from "./snapshot";
 export type PicturedView = { view: LinkedView; still: string; attempt: number | null };
 
 export type ViewPictures = {
-  /** The newest pictured View, drawn large; none when no View has a picture to read. */
-  latest: PicturedView | null;
-  /** The pictured Views before it, newest first. */
-  earlier: PicturedView[];
+  /** The pictured Views, newest first; empty when no View has a picture to read. */
+  pictures: PicturedView[];
   /** Every View with no picture to read, oldest first as the node opened them. */
   rows: LinkedView[];
 };
 
-/** How many earlier pictures the strip shows before its `외 N`. */
-export const STRIP_PICTURES = 2;
+/** The most cells the gallery shows before the rest wait behind `외 N`: two rows of two. */
+export const GALLERY_CELLS = 4;
 
 /** Splits a node's Views, oldest first as the core sends them, by whether each one's picture can be drawn. */
 export function viewPictures(views: readonly LinkedView[], drawable: (still: string | undefined) => boolean): ViewPictures {
@@ -34,6 +31,12 @@ export function viewPictures(views: readonly LinkedView[], drawable: (still: str
   const labels = new Set(pictured.map((one) => one.view.label));
   const repeats = labels.size < pictured.length;
   const numbered = pictured.map((one, at) => ({ ...one, attempt: repeats ? at + 1 : null }));
-  const latest = numbered.at(-1) ?? null;
-  return { latest, earlier: numbered.slice(0, -1).reverse(), rows };
+  return { pictures: numbered.reverse(), rows };
+}
+
+/** The pictures the gallery shows: all of them while they fit its cells, else one cell fewer so `외 N` takes the last. */
+export function galleryShown(pictures: readonly PicturedView[], all: boolean): { shown: readonly PicturedView[]; more: number } {
+  if (all || pictures.length <= GALLERY_CELLS) return { shown: pictures, more: 0 };
+  const shown = pictures.slice(0, GALLERY_CELLS - 1);
+  return { shown, more: pictures.length - shown.length };
 }

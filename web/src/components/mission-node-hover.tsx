@@ -187,7 +187,7 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
 function DocumentsRow({ node }: { node: MissionNode }) {
   const { t } = useInterfaceTranslation();
   const views = node.status === "done" ? (node.views ?? []) : [];
-  const { latest } = viewPictures(views, useStillDrawable());
+  const latest = viewPictures(views, useStillDrawable()).pictures[0];
   if (!latest) return null;
   const others = views.length - 1;
   return (

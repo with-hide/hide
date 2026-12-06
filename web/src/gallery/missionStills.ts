@@ -1,5 +1,6 @@
 // The kept page pictures of the gallery's `scene=mission&state=stills`
-// (mission-136, Doop page `미션 노드 결과물 미리보기 (12-06)`, frame ②): the
+// (mission-136, Doop page `미션 노드 결과물 미리보기 (12-06)`, frame ②, its large
+// picture made a gallery by the operator): the
 // finished mission's done nodes, each with the Views of one case, and a reader
 // that hands drawn pictures in by their names. Nothing leaves this scene.
 import type { StillReader } from "../pageStills";
@@ -38,16 +39,16 @@ function view(node: string, at: number, kind: LinkedView["kind"], label: string,
 
 /** Each case on a done node of the finished mission, its Views oldest first as the core sends them. */
 const CASES: Record<string, (key: string) => LinkedView[]> = {
-  // A: one page, its picture large and no strip.
+  // A: one page, one tile.
   screen: (key) => [view(key, 1, "browser", "esc · 3x 비교", { still: still(1) })],
-  // Frame ①: the same name opened three times, then the comparison last.
+  // Frame ①: the same name opened three times, then the comparison last: four tiles, no `외 N`.
   api: (key) => [
     view(key, 1, "browser", "index.html", { still: still(2) }),
     view(key, 2, "browser", "index.html", { still: still(3) }),
     view(key, 3, "browser", "index.html", { still: still(4) }),
     view(key, 4, "browser", "봇 타일과 답장 줄 대조", { still: still(5) }),
   ],
-  // C: six pages and a document, two names repeating, the fifth closed and the fourth not looked at yet.
+  // C: six pages and a document, two names repeating, the fifth closed and the fourth not looked at yet: three tiles and `외 3`.
   "fix-1487": (key) => [
     view(key, 1, "browser", "ring-compare", { still: still(6) }),
     view(key, 2, "browser", "ring-compare", { still: still(7) }),
