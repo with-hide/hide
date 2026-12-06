@@ -51,7 +51,9 @@ public final class NoticeCounts {
 
     /// Keeps `room`'s count. A computer that has none yet adds a record; at `maxRecords` the counts of computers not in
     /// `keeping` (those whose notices this phone opens) go first, and when the records are still at the cap the write is
-    /// refused (`PushKeychainError.tooMany`) and every count stays as it was.
+    /// refused (`PushKeychainError.tooMany`) and every count stays as it was. When the other writer adds the same
+    /// computer's first record between this write's update and its add, the add finds it there and this count is written
+    /// into it, so the later of the two stays.
     public func set(room: String, count: Int, keeping rooms: [String]) throws {
         guard PushKeychain.isRoom(room) else { throw PushKeychainError.invalidRoom }
         let data = Data(String(min(max(0, count), Self.maxCount)).utf8)
@@ -67,6 +69,11 @@ public final class NoticeCounts {
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let added = addItem(add as CFDictionary)
+        if added == errSecDuplicateItem {
+            let rewritten = SecItemUpdate(base(room) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            guard rewritten == errSecSuccess else { throw PushKeychainError.status(rewritten) }
+            return
+        }
         guard added == errSecSuccess else { throw PushKeychainError.status(added) }
     }
 
