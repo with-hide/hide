@@ -332,18 +332,21 @@ it("draws four tabs, and the bots as the 에이전트 tab's first section above 
   }
 });
 
-it("shows a green unread dot alongside an open question and keeps the question's mark after reading", async () => {
+it("draws one dot for a thread, the core's mark leading its reply line, with an unread title bold (operator 2026-12-06)", async () => {
   const { q, serve, click, unmount } = await connect();
   try {
     await serve({ ...BOTS, rows: [row(12, { unread: true })] });
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     const thread = () => q('[data-phone-thread-row="12"]')!;
-    const left = () => thread().querySelector('[data-bot-dot="unread"]');
+    const left = () => thread().querySelector(":scope > [data-bot-dot]");
+    const title = () => thread().querySelector("p");
     const face = () => thread().querySelector('[data-bot-face-with-dot="reply"]')!;
     // The thread's mark leads the reply line as it leads a sidebar row, then the face, then its replies (operator 2026-12-05).
     const status = () => thread().querySelector("[data-phone-thread-line] > [data-phone-thread-state]");
-    expect(left()?.className).toContain("bg-success");
+    // No dot at the row's left edge says what the line's mark says.
+    expect(left()).toBeNull();
+    expect(title()?.className).toContain("font-semibold");
     expect(face().querySelector("[data-bot-face]")).not.toBeNull();
     expect(face().querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
     expect(face().querySelector("[data-bot-dot]")).toBeNull();
@@ -358,8 +361,13 @@ it("shows a green unread dot alongside an open question and keeps the question's
     expect(clock?.className).not.toContain("font-mono");
 
     await serve(BOTS);
-    expect(left()).toBeNull();
+    expect(title()?.className).not.toContain("font-semibold");
     expect(status()?.getAttribute("data-mark")).toBe("turn");
+
+    // A finished reply not read is the core's green mark on that line, as a session's finished turn.
+    await serve({ ...BOTS, rows: [row(12, { state: "done", mark: "done", unread: true, rev: 3 })] });
+    expect(left()).toBeNull();
+    expect(status()?.getAttribute("data-mark")).toBe("done");
 
     await serve({ ...BOTS, rows: [row(12, { state: "thinking", mark: "going", replies: 2, last_at_unix_ms: NOW, rev: 4 })] });
     const duringFollowup = thread().querySelector("[data-phone-thread-line] time");

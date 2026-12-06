@@ -82,7 +82,7 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
 import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
-import { markWords } from "./agentRow";
+import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -558,7 +558,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     >
       <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-      <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} onAgentSettings={() => actions.openSettings("agents")} />
+      <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
     </DeskComposer>
   );
   const head = (
@@ -837,8 +837,8 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
 }
 
 /**
- * The sessions `작업공간 ↗` marks, standing somewhere, each named and its state said as its sidebar row says them, a
- * device's row included; one whose row is not listed says what its card says.
+ * The sessions `작업공간 ↗` marks, standing somewhere, each named by its sidebar row, a device's row included, and its
+ * state said in the task list's words (`taskListWord`); one whose mark says no state says what its card says.
  */
 function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessionLine[] {
   const { t } = useInterfaceTranslation();
@@ -848,7 +848,10 @@ function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessio
     const rows = agentsByPane(allAgents(agents, remote));
     return standingSessions(sessions).map((session) => {
       const row = session.pane ? rows.get(session.pane) : undefined;
-      return { session, name: row?.identity_label ?? session.card?.title ?? session.job, words: row ? markWords(t, row) : session.card ? jobStateWords(t, session.card) : "" };
+      // The words say the state its dot draws (the card's mark), in the task list's words (final.html ⑦).
+      const mark = session.card?.mark ?? row?.mark ?? null;
+      const words = taskListWord(t, mark, session.card?.mark_read ?? false) ?? (session.card ? jobStateWords(t, session.card) : "");
+      return { session, name: row?.identity_label ?? session.card?.title ?? session.job, words };
     });
   }, [sessions, agents, remote, t]);
 }
@@ -1055,7 +1058,8 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const quietLine = !paused && !held;
   const answering = live !== null;
   const lineNotice = blocked ? t(`desk.panel.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(row.agent) ?? "" }) : reply.notice;
-  // The thread's question, read or not, stands over its box until answered or folded (final.html 4), as a session's does.
+  // The thread's question, read or not, stands over its box until answered or folded (final.html 4), as a session's does;
+  // while a session's stands there, the box says the bot passes the answer on (`desk.panel.replyAsk`).
   const question = page?.question ?? null;
   const questionLines = useMemo<readonly AskLine[]>(() => (question ? [{ id: question.id, text: deskAskLine(question, t), at_unix_ms: question.since_unix_ms }] : NO_ASK_LINES), [question, t]);
   // Pressed, a question is gone to by its item, its card or the reply Hide AI read as one, as a session's tray goes to
@@ -1131,14 +1135,14 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
         ) : null}
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} />
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed />
           <div className="relative min-w-0">
             <DeskComposer
               value={draft.text}
               draft={draft}
               inputRef={box}
               label={t("desk.panel.replyLabel", { number: thread })}
-              placeholder={t("desk.panel.reply")}
+              placeholder={question?.ask.kind === "session" ? t("desk.panel.replyAsk") : t("desk.panel.reply")}
               tray={tray}
               kept={reply.kept}
               notice={lineNotice}
@@ -1166,7 +1170,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               {blocked ? (
                 <Button variant="text-link" size="inline" className="mr-auto text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
               ) : agent && desk ? (
-                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} onAgentSettings={() => actions.openSettings("agents")} />
+                <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} />
               ) : null}
             </DeskComposer>
           </div>

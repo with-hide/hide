@@ -39,15 +39,19 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * while this session stays open (`useAwayAsks`). Several fold to `확인할 것 N ·
  * first question ⌄` and unfold under a head of `확인할 것 N` and `접기 ⌃`, one row
  * each in a list three rows tall that scrolls inside, so the input box below
- * never moves for it; Esc folds it again.
+ * never moves for it; Esc folds it again. A Hide Bot thread's (`headed`) always stands
+ * under that head, its question below with its dot (final.html ④, operator 2026-12-06),
+ * the head with no fold while it holds one question.
  */
-export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
+export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, headed = false }: {
   asks: readonly AskLine[];
   onGo: (ask: AskLine) => void;
   onSet: (id: string, status: "open" | "dismissed") => void;
   lit?: string | null;
   /** The questions whose message the conversation no longer holds (`askPlace`). */
   gone?: ReadonlySet<string>;
+  /** Draw the head `확인할 것 N` over the questions even for one (a Hide Bot thread's tray, final.html ④). */
+  headed?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
   const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
@@ -77,16 +81,16 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE }: {
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? (listOpen ? "true" : "false") : undefined}
       >
-        {!several ? (
+        {!several && !headed ? (
           row(first, false)
-        ) : listOpen ? (
+        ) : listOpen || !several ? (
           <>
             <div className="flex min-h-(--size-control-compact) min-w-0 items-center gap-xs pl-md pr-xs">
-              <span className="min-w-0 flex-1 font-semibold text-open-ask" data-desk-thread-ask-lead="true">{t("desk.asks.count", { count: open.length })}</span>
-              <FoldButton open onClick={() => setListOpen(false)} label={t("paneTurn.fold")} data-desk-thread-asks-fold="true" />
+              <span className={cn("min-w-0 flex-1 font-semibold", open.length > 0 ? "text-open-ask" : "text-muted-foreground")} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>
+              {several ? <FoldButton open onClick={() => setListOpen(false)} label={t("paneTurn.fold")} data-desk-thread-asks-fold="true" /> : null}
             </div>
             <ol className={cn("min-w-0 overflow-y-auto", LIST_HEIGHT)} data-desk-thread-asks-list={lines.length}>
-              {lines.map((ask) => <li key={ask.id} className="min-w-0 border-t border-hairline">{row(ask, true)}</li>)}
+              {lines.map((ask) => <li key={ask.id} className="min-w-0 border-t border-hairline first:border-t-0">{row(ask, true)}</li>)}
             </ol>
           </>
         ) : (

@@ -828,14 +828,20 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
 /// row in the same state, read as a session whose parent is its bot: the bot
 /// at work is the working dot, the bot at rest while a session it started
-/// works is the still dot a parent waiting on its child wears, and a stopped
-/// thread says so in words instead.
-pub(super) fn thread_mark(state: DeskThreadState) -> crate::agent_state::RowMark {
+/// works is the still dot a parent waiting on its child wears, and a thread at
+/// rest with a reply no window has read is a session's finished turn to read,
+/// green when it finished and the plain dot to read when it stopped
+/// (`RowMark::awake`); read, it rests on the quiet ring, a stopped one saying
+/// so in words. It is the thread's one mark (operator decision 2026-12-06):
+/// no other dot stands for its unread reply.
+pub(super) fn thread_mark(state: DeskThreadState, unread: bool) -> crate::agent_state::RowMark {
     use crate::agent_state::RowMark;
     match state {
         DeskThreadState::Asking => RowMark::Turn,
         DeskThreadState::Thinking => RowMark::Going,
         DeskThreadState::Waiting | DeskThreadState::Working => RowMark::Waiting,
+        DeskThreadState::Done if unread => RowMark::Done,
+        DeskThreadState::Stopped if unread => RowMark::Unread,
         DeskThreadState::Stopped | DeskThreadState::Done => RowMark::Quiet,
     }
 }
@@ -864,10 +870,11 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
 /// Whether thread `row` is a line to read (mission-132 bot-reads): a session
 /// whose parent is its bot, it stands there as a session's finished turn
 /// does, with a reply no window has read while it asks nothing and nothing
-/// of it is at work, its mark the quiet one; a thread that asks stands in
-/// Needs You instead, and one at work among the working.
+/// of it is at work, its mark the one to read (`thread_mark`); a thread that
+/// asks stands in Needs You instead, and one at work among the working.
 fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u64>)>) -> bool {
-    row.unread && ask.is_none() && row.mark == crate::agent_state::RowMark::Quiet
+    use crate::agent_state::RowMark;
+    ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
 /// The head's counts: asking, and thinking, waiting and working together.
@@ -1300,8 +1307,11 @@ impl Runtime {
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
+            waiting_since_unix_ms: (state == DeskThreadState::Waiting)
+                .then_some(line.line_since_ms)
+                .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state),
+            mark: thread_mark(state, line.unread()),
             mark_read: state == DeskThreadState::Asking
                 && !(facts.spawned_calling
                     || ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
@@ -2391,7 +2401,7 @@ mod tests {
             DeskThreadState::Done,
         ]
         .into_iter()
-        .map(thread_mark)
+        .map(|state| thread_mark(state, false))
         .collect();
         assert_eq!(
             marks,
@@ -2402,6 +2412,36 @@ mod tests {
                 RowMark::Quiet,
                 RowMark::Waiting,
                 RowMark::Quiet
+            ]
+        );
+    }
+
+    /// A thread at rest with a reply not read wears a session's finished
+    /// turn to read, green when it finished, as its one mark (operator
+    /// decision 2026-12-06); an ask or work keeps its own mark over it.
+    #[test]
+    fn an_unread_reply_at_rest_draws_a_session_s_finished_turn() {
+        use crate::agent_state::RowMark;
+        let marks: Vec<RowMark> = [
+            DeskThreadState::Asking,
+            DeskThreadState::Thinking,
+            DeskThreadState::Waiting,
+            DeskThreadState::Stopped,
+            DeskThreadState::Working,
+            DeskThreadState::Done,
+        ]
+        .into_iter()
+        .map(|state| thread_mark(state, true))
+        .collect();
+        assert_eq!(
+            marks,
+            [
+                RowMark::Turn,
+                RowMark::Going,
+                RowMark::Waiting,
+                RowMark::Unread,
+                RowMark::Waiting,
+                RowMark::Done
             ]
         );
     }

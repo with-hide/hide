@@ -53,6 +53,7 @@ use crate::support::{
 
 pub(crate) mod ownership;
 pub(crate) mod pane_path;
+mod relink;
 mod renewal;
 mod rules_recovery;
 mod transport_ownership;

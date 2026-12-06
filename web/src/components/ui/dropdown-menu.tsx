@@ -1,9 +1,9 @@
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useLayerOpen } from "./layer";
-import { menuContent, menuHeight, menuItem, menuLabel, menuSeparator, menuShortcut } from "./menu-styles";
+import { menuCheckRow, menuCheckSlot, menuContent, menuHeight, menuItem, menuLabel, menuSeparator, menuShortcut, menuTrailing } from "./menu-styles";
 import { useFloatingSurface } from "./floating-surface";
 
 /** Radix's menu root, with its open state joined to the shell's Escape layers. */
@@ -54,8 +54,25 @@ function DropdownMenuRadioGroup(props: ComponentProps<typeof DropdownMenuPrimiti
   return <DropdownMenuPrimitive.RadioGroup data-slot="dropdown-menu-radio-group" {...props} />;
 }
 
-/** A choice among a few: a dot marks the chosen row. */
-function DropdownMenuRadioItem({ className, children, ...props }: ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+/**
+ * A choice among a few: a dot marks the chosen row. `indicator="check"` draws it as a `Select`'s item instead, the
+ * chosen row ending in a check and `trailing` the words before it, for a menu that picks what a select picks elsewhere
+ * (a bot box's agent menu, as the start panel's).
+ */
+function DropdownMenuRadioItem({ className, children, indicator = "dot", trailing, ...props }: ComponentProps<typeof DropdownMenuPrimitive.RadioItem> & { indicator?: "dot" | "check"; trailing?: ReactNode }) {
+  if (indicator === "check") {
+    return (
+      <DropdownMenuPrimitive.RadioItem data-slot="dropdown-menu-radio-item" className={cn(menuItem, menuCheckRow, className)} {...props}>
+        <span className={menuCheckSlot}>
+          <DropdownMenuPrimitive.ItemIndicator>
+            <CheckIcon className="size-(--size-icon-sm)" />
+          </DropdownMenuPrimitive.ItemIndicator>
+        </span>
+        {children}
+        {trailing === undefined ? null : <span className={menuTrailing} data-slot="dropdown-menu-item-trailing">{trailing}</span>}
+      </DropdownMenuPrimitive.RadioItem>
+    );
+  }
   return (
     <DropdownMenuPrimitive.RadioItem data-slot="dropdown-menu-radio-item" className={cn(menuItem, "pl-xl", className)} {...props}>
       <span className="pointer-events-none absolute left-sm flex size-(--size-icon) items-center justify-center">
@@ -64,6 +81,7 @@ function DropdownMenuRadioItem({ className, children, ...props }: ComponentProps
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
+      {trailing === undefined ? null : <span className={menuTrailing} data-slot="dropdown-menu-item-trailing">{trailing}</span>}
     </DropdownMenuPrimitive.RadioItem>
   );
 }
