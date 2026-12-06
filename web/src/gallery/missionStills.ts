@@ -3,7 +3,7 @@
 // picture made a gallery by the operator): the
 // finished mission's done nodes, each with the Views of one case, and a reader
 // that hands drawn pictures in by their names. Nothing leaves this scene.
-import type { StillReader } from "../pageStills";
+import type { StillReader, StillSource } from "../pageStills";
 import type { LinkedView, Mission, SnapshotRest } from "../snapshot";
 import compare from "./mission-still-compare.svg?url";
 import crops from "./mission-still-crops.svg?url";
@@ -32,6 +32,9 @@ export const galleryStills: StillReader = async (name) => {
   if (!url) throw new Error("not_found");
   return (await fetch(url)).blob();
 };
+
+/** The scene's source: its drawn pictures, always readable since nothing crosses a link. */
+export const GALLERY_STILLS: StillSource = { read: galleryStills, useLive: () => true };
 
 function view(node: string, at: number, kind: LinkedView["kind"], label: string, extra: Partial<LinkedView> = {}): LinkedView {
   return { device_id: "local", checkout_path: "/repo", display_id: `d-${node}-${at}`, view: `${node}-${at}`, kind, label, by: "worker", ...extra };

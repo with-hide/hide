@@ -16,6 +16,13 @@ pub(super) struct ReportedBrowserPage {
     pub present: bool,
     pub loading: bool,
     pub failure: Option<String>,
+    /// A slot on screen shows it.
+    pub shown: bool,
+    /// How many loads its contents started, as its window counts them.
+    pub loads: Option<u64>,
+    /// A picture of it is owed (`mission_stills.rs`): since it started a
+    /// load, or since a node linked it, no picture of it was kept.
+    pub owed: bool,
 }
 
 pub(super) struct RecordedAction {

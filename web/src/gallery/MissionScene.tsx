@@ -47,7 +47,7 @@ import { useShellStore } from "../store";
 import { MISSION_ENTRY, useUiStore } from "../ui";
 import { withCoreWaits } from "./missionWaits";
 import { StillReaderContext } from "../pageStills";
-import { galleryStills, withStills } from "./missionStills";
+import { GALLERY_STILLS, withStills } from "./missionStills";
 
 /** The Conductor's pane, as its agent row and the mission name it. */
 const CONDUCTOR_PANE = "w1:p1";
@@ -851,7 +851,7 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
             </div>
           </div>
         ) : (
-          <StillReaderContext.Provider value={galleryStills}>
+          <StillReaderContext.Provider value={GALLERY_STILLS}>
             <MissionScreen actions={actions} />
           </StillReaderContext.Provider>
         )}

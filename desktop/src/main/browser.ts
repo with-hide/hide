@@ -77,6 +77,8 @@ type Page = {
   /** The load stamp this page last loaded. */
   applied: number;
   visible: boolean;
+  /** How many loads its contents started, a reload's and a navigation's too, which its state reports so a load faster than a report is still told. */
+  loads: number;
   /** Placed on its slot in the front Workspace, shown or standing behind its still for an overlay. */
   placed: boolean;
   shownAt: number;
@@ -1261,6 +1263,7 @@ export class BrowserViews {
       contentsId: view.webContents.id,
       applied: display.load,
       visible: false,
+      loads: 0,
       placed: false,
       shownAt: 0,
       idleSince: this.idle.now(),
@@ -1705,7 +1708,10 @@ export class BrowserViews {
       if (this.pages.get(page.key) === page) this.closedItself(page);
     });
     const history = () => ({ canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward() });
-    contents.on("did-start-loading", () => this.update(page, { loading: true, failure: null }));
+    contents.on("did-start-loading", () => {
+      page.loads += 1;
+      this.update(page, { loading: true, failure: null });
+    });
     contents.on("did-stop-loading", () => {
       page.grab = null;
       this.update(page, { loading: false, ...history() });
@@ -2094,7 +2100,7 @@ export class BrowserViews {
     page.report = setTimeout(() => {
       page.report = null;
       if (this.pages.get(page.key) !== page) return;
-      this.emit(page.source, { kind: "state", workspace: page.workspace, id: page.id, load: page.applied, state: page.state, ...(page.grant ? { external: true as const } : {}) });
+      this.emit(page.source, { kind: "state", workspace: page.workspace, id: page.id, load: page.applied, state: page.state, shown: page.visible, loads: page.loads, ...(page.grant ? { external: true as const } : {}) });
       this.publishCdp();
     }, REPORT_COALESCE_MS);
   }
@@ -2172,6 +2178,9 @@ export class BrowserViews {
     const keyboard = !visible && page.view.webContents.isFocused();
     page.visible = visible;
     page.view.setVisible(visible);
+    // Its state says whether a slot shows it: a page first shown after its load
+    // has drawn only now, which a mission node's picture waits for.
+    this.update(page, {});
     this.log.event("browser.page_visible", { id: page.id, visible, owed_page: this.returnTo === page, held: this.cycleInput?.page === page });
     if (visible && this.returnTo === page) this.giveBack();
     if (!visible && (keyboard || this.cycleInput?.page === page) && this.window?.isFocused()) this.holder(page.source)?.focus();

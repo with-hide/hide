@@ -238,7 +238,7 @@ async fn take(
             return Err("not_a_page".to_owned());
         }
         let jpeg = control
-            .display_still(&listed, &ask.display_id, STILL_BYTES)
+            .display_still(&listed, &ask.display_id, STILL_BYTES, true)
             .map_err(|(reason, _)| reason.to_owned())??;
         if jpeg.len() as u64 > STILL_BYTES {
             return Err("too_large".to_owned());
