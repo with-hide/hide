@@ -446,10 +446,12 @@ it("shows that an empty reply was stopped, with or without saved progress", asyn
     const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false };
     await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped] } });
     const replies = all('[data-phone-bot-reply="stopped"]');
-    expect(replies.map((reply) => reply.textContent)).toEqual([
-      expect.stringMatching(/ · Stopped$/),
-      expect.stringMatching(/ · Stopped$/),
+    // Each ends in the desktop's turn-end line, with nothing to unfold on the phone (operator 2026-12-06).
+    expect(replies.map((reply) => reply.querySelector("[data-conversation-turn-end]")?.textContent)).toEqual([
+      expect.stringMatching(/^Interrupted( · worked .+)?$/),
+      expect.stringMatching(/^Interrupted( · worked .+)?$/),
     ]);
+    expect(replies.every((reply) => reply.querySelector("[data-conversation-turn-end] button") === null)).toBe(true);
     const progress = q('[data-phone-bot-progress="42"]')!;
     expect(progress.textContent).toContain("Checking the existing key.");
     expect(progress.compareDocumentPosition(replies[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

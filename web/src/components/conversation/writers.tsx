@@ -37,13 +37,12 @@ const AGENT: Sender = { kind: "agent" };
  * Hide's; another session is never a speaker (option A of the letters in a conversation, operator 2026-12-04), so a
  * letter it sent and the end Hide's doorbell wrote for it are nodes of the agent's message, as the agent's words, its
  * calls and their lines, the letters it sent, what Hide did, the Views, a question and the foot are; a letter from a
- * thread this window cannot place, where background work ended, where the agent compacted and the word an interrupted
- * turn leaves stand in the messages' column as no one's.
+ * thread this window cannot place, where background work ended, where the agent compacted and where a turn was cut
+ * short stand in the messages' column as no one's.
  */
 export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWriter | null {
   switch (row.kind) {
     case "user":
-      if (row.line.origin === "interrupted") return null;
       return row.handed && bots.handed ? botWriter(bots.handed, row.line.atMs) : { key: "me", at: row.line.atMs, sender: ME };
     case "text":
     case "progress":
@@ -54,6 +53,7 @@ export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWrite
       return { key: "agent", at: row.end.atMs, sender: AGENT };
     case "background":
     case "compaction":
+    case "turn_end":
       return null;
     case "run":
     case "work":

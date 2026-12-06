@@ -1058,17 +1058,54 @@ it("draws an image the session showed as its tile's picture, made from the file'
   expect(drawPreview).toHaveBeenCalledWith("image", new Uint8Array([1, 2]), "/repo/shots/dark.png", expect.any(AbortSignal));
 });
 
-it("draws a turn an agent recorded as interrupted as one quiet line, never as the operator's message", async () => {
+it("draws a turn the operator stopped as one end line with how long it worked, which unfolds the turn's steps, and never as the operator's message", async () => {
   const { container } = await mount();
-  const interrupted = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "[Request interrupted by user]" }, _meta: { hide: { origin: "interrupted" } } };
-  const tail = { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "다크도 찍어줘" } }, said("라이트는"), interrupted], parts: {}, sessions: {} };
+  const at = new Date(2026, 11, 6, 9, 0).getTime();
+  const call = { sessionUpdate: "tool_call", toolCallId: "c1", kind: "execute", title: "Bash", rawInput: { command: "pnpm test" }, status: "completed", _meta: { hide: { at_ms: at + 500 } } };
+  const cut = { sessionUpdate: "tool_call_update", toolCallId: "turn_end:u2", _meta: { hide: { at_ms: at + 1_400, turn_end: { reason: "interrupted" } } } };
+  const tail = { record: "r1", start: 0, updates: [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "다크도 찍어줘" }, _meta: { hide: { at_ms: at } } }, said("라이트는"), call, cut], parts: {}, sessions: {} };
   await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
-  const line = container.querySelector('[data-desk-thread-line="interrupted"]');
-  expect(line?.textContent).toBe("Interrupted");
-  expect(container.textContent).not.toContain("Request interrupted");
-  // The only message of mine is the operator's own words; the quiet line stands in no one's message.
-  expect(Array.from(container.querySelectorAll('[data-desk-message="me"] [data-desk-thread-words]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
+  const line = container.querySelector('[data-conversation-turn-end="interrupted"]');
+  expect(line?.textContent).toBe("Interrupted · worked 1s");
+  // It stands in no one's message, and the only message of mine is the operator's own words.
   expect(line?.closest("[data-desk-message]")).toBeNull();
+  expect(Array.from(container.querySelectorAll('[data-desk-message="me"] [data-desk-thread-words]')).map((one) => one.textContent)).toEqual(["다크도 찍어줘"]);
+  // Pressed, it unfolds what the turn did under it, and folds it again.
+  const press = line!.querySelector("button")!;
+  expect(press.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => press.click());
+  const steps = container.querySelector('[data-conversation-turn-end="interrupted"] [data-conversation-turn-steps]');
+  expect(steps?.textContent).toContain("pnpm test");
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-conversation-turn-end="interrupted"] button')!.click());
+  expect(container.querySelector("[data-conversation-turn-steps]")).toBeNull();
+});
+
+it("draws a refused turn as 차례 끊김 with why, and no end for a turn the agent went on with after the error", async () => {
+  const { container } = await mount();
+  const at = new Date(2026, 11, 6, 9, 0).getTime();
+  const mine = (text: string, ms: number) => ({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta: { hide: { at_ms: ms } } });
+  const end = (id: string, reason: string, ms: number | null) => ({ sessionUpdate: "tool_call_update", toolCallId: `turn_end:${id}`, _meta: { hide: { ...(ms === null ? {} : { at_ms: ms }), turn_end: { reason } } } });
+  const tail = {
+    record: "r1",
+    start: 0,
+    updates: [
+      mine("PR 정리해 줘", at), said("PR 목록을 읽고 있어요"), end("a", "limit", at + 4 * 60_000 + 5_000),
+      // A retried error is not the turn's end: the agent wrote more after it.
+      mine("다시 해 줘", at + 10 * 60_000), end("b", "error", at + 10 * 60_000 + 2_000), said("다 했어요"),
+      // An end whose record says no time (agy) says no time.
+      mine("또", at + 20 * 60_000), end("c", "error", null),
+    ],
+    parts: {},
+    sessions: {},
+  };
+  await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] } }));
+  const ends = Array.from(container.querySelectorAll("[data-conversation-turn-end]"));
+  expect(ends.map((one) => [one.getAttribute("data-conversation-turn-end"), one.textContent])).toEqual([
+    ["limit", "Turn cut off · usage limit · worked 4m"],
+    ["error", "Turn cut off · error"],
+  ]);
+  // A turn with no steps has nothing to unfold.
+  expect(ends.every((one) => one.querySelector("button") === null)).toBe(true);
 });
 
 it("draws a session's turns as a bot thread's messages: mine as 나 at the left, the agent's under its logo and name, one turn's lines one message however long it took, and 글 복사 alone on hover", async () => {

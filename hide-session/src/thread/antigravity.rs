@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
-    Origin, Outcome, Part, Thread,
+    Origin, Outcome, Part, Thread, TurnCut,
 };
 use super::{Lines, Session};
 
@@ -64,6 +64,7 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
                 let call_id = format!("{}-{index}", id.unwrap_or("step"));
                 thread.call_awaiting_result(tool_call(call_id, call));
             }
+            response_end(record, id, thread);
         }
         Some("GENERIC") => {
             // The step is the result of the call agy moved there, which names
@@ -80,6 +81,22 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
         }
         _ => {}
     }
+}
+
+/// Where agy says a turn ended short (agy 1.5.25): the response the operator
+/// stopped is written with `status` `CANCELED`, and one the provider failed
+/// with `ERROR` and its `error`, after the retries its `ERROR_MESSAGE` steps
+/// note. Its `created_at` is when the step began, and nothing says when it
+/// was cut, so the cut carries no time. agy records no usage limit as its
+/// own kind: a limit reads as the error it is written as.
+fn response_end(record: &Value, id: Option<&str>, thread: &mut Thread) {
+    let cut = match record["status"].as_str() {
+        Some("CANCELED") => TurnCut::Interrupted,
+        Some("ERROR") => TurnCut::Error,
+        _ => return,
+    };
+    thread.at(None);
+    thread.turn_cut(cut, id.unwrap_or("step"));
 }
 
 /// A call agy moved to the background: its result step names the task and

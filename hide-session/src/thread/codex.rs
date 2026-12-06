@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::Lines;
 use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, Call, FileDiff, Origin, Outcome,
-    Part, Question, Step, Thread,
+    Part, Question, Step, Thread, TurnCut,
 };
 
 pub(super) const LINES: Lines = Lines {
@@ -61,14 +61,35 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
         (Some("event_msg"), Some("warning" | "error" | "deprecation_notice")) => {
             thread.skip("program_notice");
         }
-        (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
+        (Some("event_msg"), Some(end @ ("task_complete" | "turn_aborted"))) => {
             if let Some(turn) = payload["turn_id"].as_str() {
                 thread.turn_ended(turn);
             }
+            turn_end(end, payload, thread);
         }
         (Some("response_item"), Some(kind)) if !paginated => legacy(kind, payload, cwd, thread),
         _ => {}
     }
+}
+
+/// Where Codex says a turn ended short (0.174.0): `turn_aborted` with
+/// `reason` `interrupted` for the operator's stop, and a `task_complete`
+/// that carries an `error` for a refused turn, a usage limit when its
+/// `codex_error_info` says `usage_limit_exceeded`.
+fn turn_end(end: &str, payload: &Value, thread: &mut Thread) {
+    let cut = match end {
+        "turn_aborted" if payload["reason"] == "interrupted" => TurnCut::Interrupted,
+        "task_complete" if payload["error"].is_object() => {
+            if payload["error"]["codex_error_info"] == "usage_limit_exceeded" {
+                TurnCut::Limit
+            } else {
+                TurnCut::Error
+            }
+        }
+        _ => return,
+    };
+    let at = thread.at_ms().unwrap_or_default().to_string();
+    thread.turn_cut(cut, payload["turn_id"].as_str().unwrap_or(&at));
 }
 
 fn message(payload: &Value, thread: &mut Thread) {
