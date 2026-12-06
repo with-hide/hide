@@ -31,9 +31,6 @@ import type { AutomationExample } from "./automationDraft";
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
 /** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
-/** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
-export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
-
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -367,8 +364,6 @@ type UiStore = {
   /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
   deskDrafts: Readonly<Record<string, DeskDraft>>;
   setDeskDraft: (bot: string, draft: DeskDraft) => void;
-  /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
-  deskLastBox: DeskBox | null;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
@@ -381,6 +376,9 @@ type UiStore = {
   /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
   deskQuotes: Readonly<Record<number, DeskQuote>>;
   setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
+  /** The thread each bot room's new-post box quotes (`인용해 말하기`), by bot: a post of that thread, sent with the room's next post. */
+  deskPostQuotes: Readonly<Record<string, DeskQuote>>;
+  setDeskPostQuote: (bot: string, quote: DeskQuote | null) => void;
   /** Files a thread's reply box got back, by thread: a send refused after hided took them, which the box sends again as `kept` paths (B24). */
   deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
   setDeskKept: (thread: number, files: readonly DeskAttachment[]) => void;
@@ -685,9 +683,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
     const next = { ...state.deskDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[bot];
     else next[bot] = draft;
-    return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
+    return { deskDrafts: next };
   }),
-  deskLastBox: null,
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   botCreate: false,
@@ -700,11 +697,18 @@ export const useUiStore = create<UiStore>((set, get) => ({
     else delete next[thread];
     return { deskQuotes: capDeskBoxes(next) };
   }),
+  deskPostQuotes: {},
+  setDeskPostQuote: (bot, quote) => set((state) => {
+    const next = { ...state.deskPostQuotes };
+    if (quote) next[bot] = quote;
+    else delete next[bot];
+    return { deskPostQuotes: next };
+  }),
   setDeskThreadDraft: (thread, draft) => set((state) => {
     const next = { ...state.deskThreadDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
     else next[thread] = draft;
-    return { deskThreadDrafts: capDeskBoxes(next), deskLastBox: { kind: "thread", thread } };
+    return { deskThreadDrafts: capDeskBoxes(next) };
   }),
   deskKept: {},
   setDeskKept: (thread, files) => set((state) => {

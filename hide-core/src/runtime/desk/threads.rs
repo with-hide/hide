@@ -761,8 +761,9 @@ pub(super) fn ask_of(id: &str) -> Option<(u64, u64)> {
     Some((thread.parse().ok()?, item.parse().ok()?))
 }
 
-/// A thread's title (D-05, D-14): the first line of its first post with no
-/// control characters, cut at [`TITLE_CHARS`].
+/// A thread's title (D-05, D-14): the first line of its first post's own
+/// words, after a quote it starts with (`인용해 말하기`), with no control
+/// characters, cut at [`TITLE_CHARS`].
 pub(super) fn thread_title(line: &ThreadLine) -> String {
     // An automation's post is titled by its name and day (PRD
     // bot-automation D-16), its body being the task as written.
@@ -772,7 +773,7 @@ pub(super) fn thread_title(line: &ThreadLine) -> String {
             .take(TITLE_CHARS)
             .collect();
     }
-    line.text
+    crate::desk::thread_store::quote_words(&line.text)
         .lines()
         .map(str::trim)
         .find(|text| !text.is_empty())
@@ -2403,6 +2404,18 @@ mod tests {
         let mut long = line(1);
         long.text = "가".repeat(TITLE_CHARS + 5);
         assert_eq!(thread_title(&long).chars().count(), TITLE_CHARS);
+    }
+
+    /// A post that quotes another thread's post (`인용해 말하기`) is titled
+    /// by its own words, never by the quote ahead of them; a post that only
+    /// starts like a quote keeps its first line.
+    #[test]
+    fn a_quoting_post_is_titled_by_its_own_words() {
+        let mut quoting = line(1);
+        quoting.text = "> [Hide · 20:41](#thread-3-item-7)\n> 둘 다 아직 열려 있어요.\n\n그럼 3580부터 고쳐 줘\n둘째 줄".into();
+        assert_eq!(thread_title(&quoting), "그럼 3580부터 고쳐 줘");
+        quoting.text = "> 그냥 인용\n> 둘째\n\n말".into();
+        assert_eq!(thread_title(&quoting), "> 그냥 인용");
     }
 
     /// D-30: a thread's state draws the sidebar's mark for a task row in the

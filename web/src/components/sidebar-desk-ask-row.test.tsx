@@ -81,7 +81,7 @@ it("opens the thread's one menu on a right-click, whose 읽음으로 표시 read
   const sent: { kind: string; payload: unknown }[] = [];
   await renderLine(ask("b2"), threadsWith(threadRowOf(true)), {}, (event) => { sent.push(event); return true; });
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
-  expect(menuItems()).toEqual(["open", "read", "unread (off)", "mention", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
+  expect(menuItems()).toEqual(["open", "read", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='read']")!.click());
   expect(sent.filter((event) => event.kind === "desk_thread_seen").map((event) => event.payload)).toEqual([{ thread: 7 }]);
 });
