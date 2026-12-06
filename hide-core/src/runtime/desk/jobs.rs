@@ -2165,6 +2165,25 @@ impl Runtime {
 }
 
 #[cfg(test)]
+impl Runtime {
+    /// A spawn of Desk's, asked by `thread` (none: Hide Bot's shared
+    /// identity), that met another start at this machine's start line,
+    /// admitted and answered as hided does: it waits first in the queue,
+    /// and every spawn asked after it waits behind it (mission-135: no
+    /// count of sessions holds one back, only a start under way).
+    pub(in crate::runtime) fn test_spawn_met_a_busy_line(
+        &mut self,
+        thread: Option<u64>,
+        spawn: AgentCommand,
+    ) {
+        if let AgentCommand::Spawn { intent, .. } = &spawn {
+            self.desk_thread_admitted(thread, intent);
+        }
+        self.desk_spawn_answered(spawn, thread, &mut Err(SPAWN_BUSY.into()));
+    }
+}
+
+#[cfg(test)]
 pub(super) mod tests {
     /// Adds a job or handed line to the newest thread.
     fn test_line(runtime: &mut Runtime, item: crate::model::DeskItem) -> bool {
@@ -2307,6 +2326,7 @@ pub(super) mod tests {
                 .unwrap()
                 .clone()
         };
+        behind_a_start(&mut runtime, "z");
         admit(&mut runtime, "b").expect("queued");
         runtime.compose_desk_sections();
         let queued = card(&runtime, "b");
@@ -2362,7 +2382,7 @@ pub(super) mod tests {
         // Asking again answers the same place and queues nothing twice.
         assert_eq!(admit(&mut runtime, "c").unwrap()["position"], 1);
         assert_eq!(card(&runtime, "d").queue_position, Some(2));
-        assert_eq!(runtime.desk.stored.queue.len(), 2);
+        assert_eq!(runtime.desk.stored.queue.len(), 3, "z, starting, and the two waiting");
 
         assert!(runtime.desk_job_cancel("intent-c"));
         assert_eq!(card(&runtime, "c").state, DeskJobState::Cancelled);
@@ -2377,13 +2397,14 @@ pub(super) mod tests {
             .iter()
             .filter(|item| matches!(item, DeskItem::Job { .. }))
             .count();
-        assert_eq!(lines, 2, "one job line per queued job");
+        assert_eq!(lines, 2, "one job line per job the thread queued");
     }
 
     #[test]
     fn a_card_s_change_resends_the_cards_and_not_the_conversation() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "z");
         admit(&mut runtime, "b").expect("queued");
         runtime.compose_desk_sections();
         let room = runtime.snapshot.desk.clone().unwrap();
@@ -2404,6 +2425,7 @@ pub(super) mod tests {
     fn a_spawn_the_desk_process_asks_for_reaches_desk_s_queue() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), &["a", "b"]);
+        behind_a_start(&mut runtime, "z");
         let seat = runtime.desk.test_seat_mut();
         seat.host.open = true;
         seat.grant = Some(super::super::TEST_DESK_GRANT);
@@ -2423,12 +2445,12 @@ pub(super) mod tests {
     }
 
     /// PRD Hide Bot 2 D-33, B34: a spawn a thread makes under `here` is that
-    /// thread's child and takes its place in Desk's places like any other,
-    /// so the parent skips no cap.
+    /// thread's child and waits behind a start under way like any other.
     #[test]
-    fn a_spawn_under_its_thread_waits_for_a_place_like_any_other() {
+    fn a_spawn_under_its_thread_waits_behind_a_start_like_any_other() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), &["a", "b"]);
+        behind_a_start(&mut runtime, "z");
         let thread = runtime.test_seated_thread().expect("a seated thread");
         let actor = Actor::desk_thread(thread, runtime.node.as_str());
         let mut spawn = spawn_command("c", None);
@@ -2438,9 +2460,9 @@ pub(super) mod tests {
         let answer = runtime
             .desk_spawn_admission(&actor, Some(thread), &Command::Agents { command: spawn })
             .expect("a spawn under its own thread is admitted")
-            .expect("both places are taken, so it waits");
+            .expect("a start is under way, so it waits");
         assert_eq!(answer["queued"], true);
-        assert_eq!(runtime.desk.stored.queue.len(), 1);
+        assert_eq!(runtime.desk.stored.queue.len(), 2);
         assert_eq!(runtime.desk_intent_thread("intent-c"), Some(thread));
     }
 
@@ -2546,12 +2568,7 @@ pub(super) mod tests {
     /// (mission-135).
     pub(in crate::runtime::desk) fn behind_a_start(runtime: &mut Runtime, branch: &str) {
         runtime.start_test_desk();
-        let mut answer = Err(SPAWN_BUSY.into());
-        runtime.desk_spawn_answered(
-            spawn_command(branch, None),
-            runtime.test_seated_thread(),
-            &mut answer,
-        );
+        runtime.test_spawn_met_a_busy_line(None, spawn_command(branch, None));
         assert_eq!(card(runtime, branch).state, DeskJobState::Starting);
     }
 
@@ -3177,6 +3194,7 @@ pub(super) mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "z");
         let told = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&told);
         runtime.desk.handle = Some(DeskHandle {
@@ -3572,7 +3590,7 @@ pub(super) mod tests {
         assert!(dim > full);
     }
 
-    /// Review round 2, S3 (D-16, D-28): a spawn queued behind Desk's cap
+    /// Review round 2, S3 (D-16, D-28): a spawn queued behind a start
     /// makes its thread work at once, a cancel takes it out of the row's
     /// sessions and a requeue puts it back, each with no refresh between;
     /// another thread asking for the same intent is refused, never handed
@@ -3584,7 +3602,7 @@ pub(super) mod tests {
         use crate::model::DeskThreadState;
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), &["a"]);
-        runtime.start_test_desk();
+        behind_a_start(&mut runtime, "z");
         let thread = runtime.test_thread();
         let read = |runtime: &Runtime, thread: u64| {
             let row = thread_row(runtime, thread);

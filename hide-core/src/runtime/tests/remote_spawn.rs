@@ -754,10 +754,11 @@ fn desk_command(machine: &str, intent: &str) -> crate::delivery::Command {
 /// beforehand: it starts on the device under the thread's record it
 /// registers, the thread its parent (Hide Bot 2 D-32), its
 /// card reads starting while its row is not read (nothing said of what its
-/// agent does), and it takes Desk's one place, so the next waits. With its
-/// device not connected the job is open and still says nothing of its agent.
+/// agent does), and the next starts beside it, since no count of sessions
+/// holds one back (mission-135). With its device not connected the job is
+/// open and still says nothing of its agent.
 #[test]
-fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_place() {
+fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_the_next_beside_it() {
     let spawner = spawner();
     let ask = |intent: &str| desk_ask(&spawner, intent);
     {
@@ -795,25 +796,10 @@ fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_pla
         );
     }
 
-    let waiting = ask("second").unwrap();
-    assert_eq!(
-        (&waiting["queued"], &waiting["position"]),
-        (&json!(true), &json!(1))
-    );
-    // Its card is in the snapshot with that answer, not at the next refresh.
-    let runtime = spawner.runtime.lock().unwrap();
-    let queued = runtime
-        .snapshot
-        .desk_jobs
-        .as_ref()
-        .unwrap()
-        .jobs
-        .iter()
-        .find(|job| job.id == "second")
-        .map(|job| (job.state, job.queue_position));
-    assert_eq!(queued, Some((crate::model::DeskJobState::Queued, Some(1))));
-    drop(runtime);
-    assert_eq!(spawner.count("start_agent"), 1);
+    let beside = ask("second").unwrap();
+    assert_eq!(beside["queued"], Value::Null, "started, not queued");
+    assert_eq!(beside["machine"], DEVICE);
+    assert_eq!(spawner.count("create_worktree"), 2);
 
     let mut runtime = spawner.runtime.lock().unwrap();
     runtime.snapshot.status.remote[0].state = "not_connected".into();
@@ -2606,7 +2592,6 @@ fn a_queued_spawn_waits_while_desk_is_off_and_starts_when_it_is_on_again() {
         );
     }
     desk_ask(&spawner, "first").unwrap();
-    assert_eq!(desk_ask(&spawner, "second").unwrap()["queued"], true);
     let settings = |runtime: &mut Runtime, payload: Value| {
         runtime.desk_event(DeskEvent::decode("desk_settings_set", payload).unwrap())
     };
@@ -2623,9 +2608,15 @@ fn a_queued_spawn_waits_while_desk_is_off_and_starts_when_it_is_on_again() {
     };
     {
         let mut runtime = spawner.runtime.lock().unwrap();
+        // The thread that asks, read before off closes its seat.
+        let thread = runtime.test_seated_thread();
         assert!(settings(&mut runtime, json!({"enabled": false})));
-        // A second place frees for it, and the queue still starts nothing.
-        assert!(settings(&mut runtime, json!({"cap": 2})));
+        // A spawn that met another start waits in the queue, and the queue
+        // starts nothing while Hide Bot is off.
+        let crate::delivery::Command::Agents { command } = desk_command(DEVICE, "second") else {
+            unreachable!()
+        };
+        runtime.test_spawn_met_a_busy_line(thread, command);
         runtime.refresh_desk_jobs();
         assert_eq!(second(&runtime), Some(crate::model::DeskJobState::Queued));
 

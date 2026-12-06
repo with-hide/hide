@@ -4516,7 +4516,7 @@ impl Runtime {
 
     /// The thread sitting in seat 0, the seat a test of one thread uses.
     pub(in crate::runtime) fn test_seated_thread(&self) -> Option<u64> {
-        self.desk.test_seat().thread
+        self.desk.seats.get(0).and_then(|seat| seat.thread)
     }
 
     /// What the runner of seat 0, the seat a test of one thread uses, learned.
