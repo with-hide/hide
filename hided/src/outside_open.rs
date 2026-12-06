@@ -1,11 +1,12 @@
 //! An agent's `hide file open` or `hide browser open` of a file outside every
-//! registered checkout (PRD outside-path-in-hide, extended to agents). The
-//! core never holds such a path (AGENTS.md), so hided, which has it from the
-//! agent's own command, hands it to the desktop window on this machine, which
-//! grants it as it grants a file the operator clicks, and the core receives
-//! the grant alone in an `open_external` action from the same caller. That
-//! action then takes the same prepare and commit as any open, so its tab is
-//! recorded with its opener and waits for the operator as theirs do.
+//! registered checkout (PRD outside-path-in-hide, extended to agents), Hide
+//! Bot's agent's included. The core never holds such a path (AGENTS.md), so
+//! hided, which has it from the agent's own command, hands it to the desktop
+//! window on this machine, which grants it as it grants a file the operator
+//! clicks, and the core receives the grant alone in an `open_external` action
+//! from the same caller. That action then takes the same prepare and commit
+//! as any open, so its tab is recorded with its opener and waits for the
+//! operator as theirs do; Desk's lands on its thread's desk.
 //!
 //! The path passes through and is neither kept nor logged here.
 
@@ -19,12 +20,16 @@ use crate::browser_control::{BrowserControl, Failure};
 /// The file a caller's open names outside every registered checkout of this
 /// machine, in its wire spelling, and whether it asks for a page; None for
 /// any other action, and for a path written under a checkout, which the core
-/// opens or refuses as before. The roots follow the core only while a window
-/// is open, so a path no root holds brings them current (`catch_up`) once
-/// before it is called outside.
+/// opens or refuses as before. A pane agent's path is its own machine's;
+/// Desk's agent (`desk`) works across every connected machine, so a path
+/// written under another machine's checkout is that machine's, and the core
+/// places it there. The roots follow the core only while a window is open,
+/// so a path no root holds brings them current (`catch_up`) once before it
+/// is called outside.
 pub(crate) fn outside_target(
     action: &Action,
     boundary: &Boundary,
+    desk: bool,
     catch_up: impl FnOnce() -> bool,
 ) -> Option<(String, bool)> {
     let (path, page) = match action {
@@ -44,7 +49,10 @@ pub(crate) fn outside_target(
         } => (hide_platform::path::from_file_url(url)?.0, true),
         _ => return None,
     };
-    if boundary.written_under_root(&path) || (catch_up() && boundary.written_under_root(&path)) {
+    let held = || {
+        boundary.written_under_root(&path) || (desk && boundary.written_under_device_root(&path))
+    };
+    if held() || (catch_up() && held()) {
         return None;
     }
     Some((path, page))
@@ -136,7 +144,7 @@ mod tests {
             area_id: area_id.map(str::to_owned),
             new_target: false,
         };
-        let target = |action: &Action| outside_target(action, &boundary, || false);
+        let target = |action: &Action| outside_target(action, &boundary, false, || false);
         assert_eq!(target(&file(&outside)), Some((outside.clone(), false)));
         assert_eq!(target(&page(&outside, None)), Some((outside.clone(), true)));
         // A checkout's own file, even one that is not there, stays the core's.
@@ -159,13 +167,57 @@ mod tests {
         // The roots are brought current before a path is called outside.
         let mut caught_up = false;
         assert!(
-            outside_target(&file(&outside), &boundary, || {
+            outside_target(&file(&outside), &boundary, false, || {
                 caught_up = true;
                 true
             })
             .is_some()
         );
         assert!(caught_up);
+    }
+
+    /// Desk's agent works across every connected machine: a path written
+    /// under another machine's checkout is that machine's, which the core
+    /// places there, while a pane agent's is its own machine's. A path outside
+    /// every machine's checkouts goes to this machine's window for both.
+    #[test]
+    fn desks_path_under_another_machines_checkout_stays_the_cores() {
+        let (_home, boundary, repo) = rooted();
+        let home = repo.trim_end_matches("/repo").to_owned();
+        boundary.set_device_roots(vec![crate::boundary::DeviceRoot {
+            device_id: "laptop".into(),
+            path: format!("{home}/far/proj"),
+        }]);
+        let file = |path: &str| Action::OpenFile {
+            path: path.into(),
+            source: false,
+        };
+        let on_device = format!("{home}/far/proj/out/r.html");
+        assert_eq!(
+            outside_target(&file(&on_device), &boundary, false, || false),
+            Some((on_device.clone(), true)),
+            "a pane agent's path is its own machine's"
+        );
+        assert_eq!(
+            outside_target(&file(&on_device), &boundary, true, || false),
+            None
+        );
+        // A sibling whose name only starts with the device's root is outside it.
+        let sibling = format!("{home}/far/project/r.html");
+        assert_eq!(
+            outside_target(&file(&sibling), &boundary, true, || false),
+            Some((sibling, true))
+        );
+        let outside = format!("{home}/scratch/r.png");
+        assert_eq!(
+            outside_target(&file(&outside), &boundary, true, || false),
+            Some((outside, false))
+        );
+        assert_eq!(
+            outside_target(&file(&format!("{repo}/a.html")), &boundary, true, || false),
+            None,
+            "this machine's checkout stays the core's"
+        );
     }
 
     #[test]
