@@ -20,7 +20,7 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
   const refused = error ? <Note tone="error" data-desk-glance-start-error="true">{error}</Note> : null;
   if (projects.length === 0) {
     return (
-      <div className="flex flex-col items-start gap-xs px-xs pb-xxs" data-desk-glance-start-folder="none">
+      <div className="flex flex-col items-start gap-xs" data-desk-glance-start-folder="none">
         <p className="text-caption text-muted-foreground">{t("desk.glance.startFolder.bodyNone")}</p>
         <Button variant="secondary" size="sm" onClick={onAdd} data-desk-glance-start-add="true">{t("desk.glance.startFolder.add")}</Button>
         {refused}
@@ -28,7 +28,7 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
     );
   }
   return (
-    <div className="flex flex-col items-start gap-xs px-xs pb-xxs" data-desk-glance-start-folder="pick">
+    <div className="flex flex-col items-start gap-xs" data-desk-glance-start-folder="pick">
       <p className="text-caption text-muted-foreground">{t("desk.glance.startFolder.body")}</p>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

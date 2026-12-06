@@ -10,6 +10,7 @@ import { hidePart } from "../threadView";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { CompactionLine } from "../components/conversation/compaction-line";
+import { TurnEndLine } from "../components/conversation/turn-end-line";
 import { NewSessionLine } from "../components/conversation/new-session-line";
 import { QuestionLineView } from "../components/conversation/question-line";
 import { RailEnd, RailItem, RailLetter, RailProgress, RailRun } from "../components/conversation/rail";
@@ -92,7 +93,7 @@ export function phoneDrawsNothing(row: ConversationRow, files: ShownFiles): bool
     case "part":
       return row.line.part.kind !== "spawn";
     case "user":
-      return row.line.origin !== "interrupted" && files(userMessage(row.line)) === null;
+      return files(userMessage(row.line)) === null;
     default:
       return false;
   }
@@ -123,11 +124,9 @@ function SessionPress({ session, onPress }: { session: DeskSessionRef; onPress: 
 
 /** What one row draws inside its message: the desktop's part for it at the phone's size, or the phone's own words and files. */
 function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Omit<PhoneRowProps, "agent">) {
-  const { t } = useInterfaceTranslation();
   const { link } = place;
   switch (row.kind) {
     case "user": {
-      if (row.line.origin === "interrupted") return <p className="text-micro text-muted-foreground" data-phone-message="stopped">{t("desk.thread.interrupted")}</p>;
       const shown = files(userMessage(row.line));
       if (!shown) return null;
       return (
@@ -178,6 +177,9 @@ function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Om
       );
     case "compaction":
       return <CompactionLine />;
+    // The turn's steps do not open on the phone, as a run does not: what ran stays on the computer.
+    case "turn_end":
+      return <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} />;
     case "foot":
       return foot;
     case "views":

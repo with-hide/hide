@@ -167,6 +167,13 @@ pub type PaneEnded = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HolderRecovery {
     pub owner: u64,
+    /// The highest request number `owner` has issued or admitted when the
+    /// recovery is asked for. A node that outlives its links (a guest's)
+    /// keeps one owner across them, and the numbers up to this one are
+    /// taken, so a link numbers its requests after it. An older node sends
+    /// none.
+    #[serde(default)]
+    pub last_request: u64,
     /// Panes that finished while no node ran: their program exited or a node
     /// ended them, so they close, as a pane whose program exits closes.
     pub closed: Vec<String>,

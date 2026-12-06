@@ -2059,14 +2059,21 @@ pub struct DeskThreadRow {
     pub state: DeskThreadState,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
+    /// Since when it waits for a seat, while `waiting` and before a turn
+    /// starts: the time the room's reply bar counts its working line from,
+    /// as the thread's own conversation does (mission-132; a running turn's
+    /// `desk_live` gives its own). None otherwise and from a core before it.
+    #[serde(default)]
+    pub waiting_since_unix_ms: Option<u64>,
     /// Hide Bot replied since the operator last read its replies.
     pub unread: bool,
     /// Its state as the sidebar's status mark draws a task row's (D-30), read
     /// as a session whose parent is its bot: `turn` while it asks, `going`
     /// while its bot thinks, `waiting` while it waits for its bot to take a
-    /// message or a session it started works, `quiet` otherwise (stopped is
-    /// a word on its last line). Unread is never in the mark: the row's left
-    /// dot carries it.
+    /// message or a session it started works, `done` (green) or `unread` at
+    /// rest with a reply not read, as a session's finished turn to read,
+    /// `quiet` otherwise (stopped is a word on its last line); it is the
+    /// thread's one dot (operator decision 2026-12-06).
     pub mark: crate::agent_state::RowMark,
     /// A `turn` drawn hollow: the ask has left Needs You because the operator
     /// read it (its bot's question, or a reply Hide AI read as one), as a

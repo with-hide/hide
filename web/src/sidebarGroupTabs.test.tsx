@@ -97,6 +97,12 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
     expect(line.textContent).toContain("#12");
     expect(line.textContent).toContain("1.3.3 릴리스 점검");
     expect(line.querySelector('[data-sidebar-thread-mark="turn"]')).not.toBeNull();
+    // At rest the head wears no ring: it says a state the thread has, never that it has none (final.html ⑤).
+    await act(async () => useShellStore.setState({ deskThreads: { rows: [{ ...thread, mark: "quiet" }], live_rows: [] } as unknown as DeskThreadsSection }));
+    expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-thread-mark]')).toBeNull();
+    expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-mark]')).toBeNull();
+    await act(async () => useShellStore.setState({ deskThreads: { rows: [{ ...thread, mark: "done" }], live_rows: [] } as unknown as DeskThreadsSection }));
+    expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-thread-mark="done"]')).not.toBeNull();
     // Pushed out of the rows by fifty newer threads, its line keeps the title the core sends with the tab.
     const rest = useShellStore.getState().rest!;
     const titled = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [checkout.agent_groups!.groups[0]!, { ...botGroup, threads: [{ thread: 12, tab_id: "thread-12", title: "1.3.3 릴리스 점검" }] }] } };

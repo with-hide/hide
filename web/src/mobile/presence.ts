@@ -1,5 +1,5 @@
 import type { PairedHost } from "./hosts";
-import { asksOf, botAsksOf, gatheredOf, looksOf, missionAsksOf, type GatheredAsk, type GatheredBotAsk, type GatheredLook } from "./gather";
+import { asksOf, botAsksOf, botTilesOf, gatheredOf, looksOf, missionAsksOf, type BotTileOf, type GatheredAsk, type GatheredBotAsk, type GatheredLook } from "./gather";
 import { LEGACY_OWN_GROUPS, missionsOnWire, refusalOf, withOwnFrame, type AgentGroup, type NoticeStanding, type OwnGroups, type OwnKnown, type PhoneMission, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 
@@ -26,6 +26,8 @@ export type Presence = {
   rowMissions?: PhoneMission[];
   /** Its Hide Bot threads' questions, from its last bots frame: more of 내 차례 in the gathered view (PRD Hide Bot 2 B37). */
   botAsks?: GatheredBotAsk[];
+  /** Its Hide Bot bots, from its last bots frame: their tiles in the 에이전트 tab's bot section of the gathered view (mission-131). */
+  bots?: BotTileOf[];
   /** The group its core puts each kind of these lines in, from its last missions, automations or bots frame. */
   ownGroups?: OwnGroups;
   /** Each own kind's lines as its frames told them, whole or not (`withOwnFrame`), for the app's cleanup and icon number. */
@@ -59,10 +61,11 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let missions: PhoneMission[] | undefined;
     let rowMissions: PhoneMission[] | undefined;
     let botAsks: GatheredBotAsk[] | undefined;
+    let bots: BotTileOf[] | undefined;
     let ownGroups: OwnGroups | undefined;
     let ownKnown: OwnKnown = {};
     let noticeStanding: NoticeStanding | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(rowMissions ? { rowMissions } : {}), ...(botAsks ? { botAsks } : {}), ...(ownGroups ? { ownGroups } : {}), ownKnown, ...(noticeStanding ? { noticeStanding } : {}) });
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(rowMissions ? { rowMissions } : {}), ...(botAsks ? { botAsks } : {}), ...(bots ? { bots } : {}), ...(ownGroups ? { ownGroups } : {}), ownKnown, ...(noticeStanding ? { noticeStanding } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -97,6 +100,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         }
         if (frame.type === "bots") {
           botAsks = botAsksOf(frame.bots, frame.asks ?? []);
+          bots = botTilesOf(frame.bots);
           if (listed.gathered) tell();
         }
         if (frame.type === "notice_state") {

@@ -1,5 +1,5 @@
 // The phone's shared layout parts (docs/DESIGN_GUIDE.md, The phone): a list
-// screen's head, a page's one-line head, the two-line row of a list that is no session's,
+// screen's head, a list section's head, a page's one-line head, the two-line row of a list that is no session's,
 // the state strip under a page's head, the line at the foot of a
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
@@ -32,6 +32,19 @@ export function ScreenHead({ title, line, action, ...data }: { title: ReactNode;
       </div>
       {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
     </header>
+  );
+}
+
+/**
+ * A list section's head (a group of the agent list, the 에이전트 tab's bot section): its title and how many it holds, 내 차례's in
+ * the warning colour. One part draws every head of a list, so none folds or reads apart from the others.
+ */
+export function SectionHead({ title, count, warning = false }: { title: ReactNode; count: number; warning?: boolean }) {
+  return (
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
+      <span>{title}</span>
+      <span className="font-mono" data-phone-group-count={count}>{count}</span>
+    </h2>
   );
 }
 

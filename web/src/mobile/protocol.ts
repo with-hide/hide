@@ -467,7 +467,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -1253,11 +1253,14 @@ function namedBy(updates: readonly PhoneThreadUpdate[], held: Conversation): Pic
 
 /**
  * A computer before the thread sends words alone: its messages as the thread's updates, so the phone draws them with the same
- * rule and parts, an interruption as one, an operator's images and named files as their pieces.
+ * rule and parts, an interruption as the turn's end, an operator's images and named files as their pieces.
  */
 export function messageUpdates(messages: readonly ConversationMessage[]): PhoneThreadUpdate[] {
   return messages.flatMap((message): PhoneThreadUpdate[] => {
-    const meta = { hide: { at_ms: message.at_ms, ...(message.who === "stopped" ? { origin: "interrupted" as const } : {}) } };
+    if (message.who === "stopped") {
+      return [{ id: message.id, update: { sessionUpdate: "tool_call_update", toolCallId: `turn_end:m${message.id}`, _meta: { hide: { at_ms: message.at_ms, turn_end: { reason: "interrupted" } } } } }];
+    }
+    const meta = { hide: { at_ms: message.at_ms } };
     const text = message.truncated ? `${message.text}…` : message.text;
     const kind = message.who === "agent" ? "agent_message_chunk" : "user_message_chunk";
     const messageId = `m${message.id}`;

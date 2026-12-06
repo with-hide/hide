@@ -204,7 +204,7 @@ export function AutomationForm({ section, automation, example = null, bot = null
           ) : null}
           {draft.runner === "bot" && desk ? (
             <Field label="">
-              <BotRunnerFields desk={desk} bot={draft.bot} folders={folders} change={(bot) => change({ bot })} actions={actions} field={field} />
+              <BotRunnerFields desk={desk} bot={draft.bot} folders={folders} change={(bot) => change({ bot })} field={field} />
             </Field>
           ) : null}
           <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">

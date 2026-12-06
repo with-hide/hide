@@ -1223,6 +1223,13 @@ fn call_meta(update: &Value, part: bool) -> Option<Value> {
     if hide["compaction"] == true {
         kept.insert("compaction".to_owned(), json!(true));
     }
+    // Where a turn was cut short, and why in the core's words: the phone
+    // draws the same end line, and one that does not know the mark draws
+    // nothing.
+    if let Some(reason @ ("interrupted" | "error" | "limit")) = hide["turn_end"]["reason"].as_str()
+    {
+        kept.insert("turn_end".to_owned(), json!({"reason": reason}));
+    }
     if let Some(questions) = hide["question"].as_array() {
         let questions = questions
             .iter()
@@ -1665,6 +1672,28 @@ fn is_zero(count: &u32) -> bool {
 pub fn messages(entries: &[Entry]) -> Vec<Message> {
     let mut messages: Vec<(MessageKey, Message)> = Vec::new();
     for entry in entries {
+        // The operator's stop, which the thread marks as the turn's end, is
+        // the `stopped` message such a phone always drew.
+        let hide = &entry.update["_meta"]["hide"];
+        if hide["turn_end"]["reason"] == "interrupted" {
+            let key = MessageKey {
+                kind: "turn_end".to_owned(),
+                message: None,
+                origin: Some("interrupted".to_owned()),
+            };
+            let message = Message {
+                id: entry.id,
+                who: "stopped",
+                // The words such a phone was sent for it, which it draws as its own `중단됨`.
+                text: "[Request interrupted by user]".to_owned(),
+                truncated: false,
+                at_ms: hide["at_ms"].as_u64().unwrap_or(0),
+                images: 0,
+                files: Vec::new(),
+            };
+            messages.push((key, message));
+            continue;
+        }
         let Some(key) = message_key(&entry.update) else {
             continue;
         };
@@ -2627,6 +2656,7 @@ mod tests {
         "notice",
         "stopped",
         "reason",
+        "turn_end",
         "toolCallId",
         "title",
         "status",
@@ -3485,6 +3515,18 @@ mod tests {
             .unwrap()
             .remove("kind");
         assert_eq!(redact(&kindless, &parts, true), None);
+    }
+
+    /// Where a turn was cut short reaches every phone as its id, its time and
+    /// why, nothing more, so the phone draws the desktop's end line.
+    #[test]
+    fn a_turns_cut_reaches_a_phone_as_its_mark_alone() {
+        let cut = json!({"sessionUpdate": "tool_call_update", "toolCallId": "turn_end:t1",
+            "_meta": {"hide": {"at_ms": 7, "turn_end": {"reason": "limit"}}}});
+        let parts = BTreeMap::new();
+        for ends in [true, false] {
+            assert_eq!(redact(&cut, &parts, ends).as_ref(), Some(&cut));
+        }
     }
 
     /// Where the agent compacted reaches every phone that reads the thread as

@@ -57,7 +57,7 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { missionFixture } from "./MissionScene";
 import {
   AGENTS, AGENTS_PREPARING, AGENTS_PROFILED, AGENTS_LONG_MODEL, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
@@ -177,7 +177,7 @@ function ChatComposer({ agents = AGENTS, selection, menuOpen = null, value = "",
     <DeskComposer value={text} draft={{ text, mentions }} label={t("desk.composer.label")} placeholder={t("desk.composer.placeholder")} tray={sceneTray(files)} answering={answering} preparing={preparing} focused={focused || mention !== null} menu={mention} menuOpen={mention !== null} onChange={setText} onSend={noop} onStop={noop}>
       <DeskPermissionMenu permission={permission} agent={agents.find((agent) => agent.id === selection.agent)?.label ?? null} open={menuOpen === "permissions" ? true : undefined} onPermission={noop} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-      <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} onAgentSettings={noop} />
+      <DeskAgentBar agents={agents} selection={selection} open={menuOpen === "agent" ? "agent" : null} onAgent={noop} onModel={noop} onEffort={noop} />
     </DeskComposer>
     </div>
   );
@@ -354,6 +354,21 @@ function Room({ chat, session = null, glance = false, panel = null }: { chat: Re
   return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
+/**
+ * The bot's automations as 개요 draws them (operator 2026-12-06, Doop `tpdLtpGW1w`): one that repeats, a once automation
+ * booked for later, and one whose time was taken, behind `› 끝남 1`.
+ */
+function sceneAutomations(): Automation[] {
+  const now = Date.now();
+  const base = { task: "", agent: { kind: "claude" }, folder: { path: "/w", default: true, worktree: false }, running: false, done: false, unseen: 0, records: [], bot: { id: "hide" } };
+  const once = (date: string) => ({ kind: "once", date, time: "15:00" }) as const;
+  return [
+    { ...base, id: "daily", name: "아침 PR 정리", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: now + 9 * 3_600_000 },
+    { ...base, id: "booked", name: "배포 전 체크리스트 돌리기", schedule: once("2099-12-08"), reads_as: once("2099-12-08"), next_run_at_unix_ms: now + 48 * 3_600_000 },
+    { ...base, id: "ended", name: "릴리스 노트 초안", schedule: once("2026-12-05"), reads_as: once("2026-12-05"), next_run_at_unix_ms: null, done: true, records: [{ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: now - 26 * 3_600_000, ended_at_unix_ms: now - 26 * 3_600_000 + 240_000, state: "succeeded", attempt: 1, opened: false, resumable: false, thread: { number: 57, state: "done" } }] },
+  ] as unknown as Automation[];
+}
+
 /** 개요 over the story's jobs: the mission a thread started and the files the bot opened, past the newest three (drawing ⑬; mission-134). */
 function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; empty?: boolean }) {
   const cards = Object.values(jobs).map((card, at) => ({ ...card, thread: 6 + at }));
@@ -373,7 +388,7 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
       glance={gathered}
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
       projects={sceneProjects(gathered)}
-      automations={<GlanceAutomations automations={[]} desk={null} onOpen={noop} onNew={noop} onAction={noop} />}
+      automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} onNew={noop} onAction={noop} />}
       threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
       settings={noop}
       onMission={noop}
@@ -416,7 +431,7 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       // A new conversation while threads from before still run: the sidebar shows them, and the empty Desk counts nothing.
       const running = pick("mention", "gallery", "release");
       sidebar = <SceneSidebar jobs={running} selected={null} />;
-      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty onExample={noop} /></DeskChatColumn>} />;
+      body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />}><DeskEmpty bot={null} onExample={noop} /></DeskChatColumn>} />;
       break;
     }
     case "s2":

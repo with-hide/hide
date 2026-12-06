@@ -149,8 +149,9 @@ it("names 준비 중 beside send while the agent opens ahead, whether its words 
   expect(container.querySelector("[data-desk-composer-preparing]")).toBeNull();
 });
 
-// mission-132: a bot's box lists each agent with its profiles on this machine, one line each with its account's usage
-// left, as the new-agent picker does; a profile a bot cannot take is dim with its reason and cannot be picked.
+// mission-132, operator 2026-12-06: a bot's box lists each agent with its profiles on this machine in the new-agent
+// menu's rows and shape, one line each with its account's usage left and the chosen one checked at its end, no head,
+// sign-in word or foot; a profile a bot cannot take is dim with its reason on a rest and cannot be picked.
 
 const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [], efforts: [], profiles: [{ id: "p-work", name: "work", refused: null }, { id: "p-out", name: "out", refused: "signed_out" }] },
@@ -173,7 +174,7 @@ async function mountBar(props: Partial<Parameters<typeof DeskAgentBar>[0]>) {
   const onAgent = vi.fn();
   await act(async () => root.render(
     <TooltipProvider>
-      <DeskAgentBar agents={AGENTS} selection={{ agent: "claude", model: null, effort: null, profile: "p-work" }} usage={USAGE as never} open="agent" onAgent={onAgent} onModel={noop} onEffort={noop} onAgentSettings={noop} {...props} />
+      <DeskAgentBar agents={AGENTS} selection={{ agent: "claude", model: null, effort: null, profile: "p-work" }} usage={USAGE as never} open="agent" onAgent={onAgent} onModel={noop} onEffort={noop} {...props} />
     </TooltipProvider>,
   ));
   return onAgent;
@@ -186,10 +187,16 @@ it("lists each agent's built-in line and its profiles with their usage left, and
   const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));
   expect(keys).toEqual(["claude/default", "claude/p-work", "claude/p-out", "codex/default", "codex/p-wrap", "pi/default"]);
   expect(line("claude/p-work")?.textContent).toContain("Claude Code · work");
-  expect(line("claude/default")?.querySelector("[data-desk-agent-line-left]")?.getAttribute("data-desk-agent-line-left")).toBe("60");
-  expect(line("claude/p-work")?.querySelector("[data-desk-agent-line-left]")?.getAttribute("data-desk-agent-line-left")).toBe("10");
+  const left = (key: string) => [line(key)?.getAttribute("data-desk-agent-line-left"), line(key)?.querySelector("[data-slot=dropdown-menu-item-trailing]")?.textContent];
+  expect(left("claude/default")).toEqual(["60", "60% left"]);
+  expect(left("claude/p-work")).toEqual(["10", "10% left"]);
   // Codex's usage was not read: its line says it is not known.
-  expect(line("codex/default")?.querySelector("[data-desk-agent-line-left]")?.textContent).toBe("—");
+  expect(left("codex/default")).toEqual(["", "—"]);
+  // The new-agent menu's shape: the chosen line ends in a check, no head or foot, no sign-in word on a line.
+  expect(line("claude/p-work")?.getAttribute("data-state")).toBe("checked");
+  expect(line("claude/p-work")?.querySelector(".lucide-check")).not.toBeNull();
+  expect(document.body.querySelector("[data-slot=dropdown-menu-label], [data-slot=dropdown-menu-separator], [data-desk-agent-settings]")).toBeNull();
+  expect(line("claude/default")?.textContent).not.toMatch(/Signed in/);
   expect(document.body.querySelector("[data-desk-bar='agent']")?.getAttribute("data-desk-bar-item")).toBe("claude/p-work");
   await act(async () => line("claude/default")!.click());
   expect(onAgent).toHaveBeenCalledWith("claude", "default");
@@ -197,8 +204,8 @@ it("lists each agent's built-in line and its profiles with their usage left, and
 
 it("draws a profile a bot cannot take with its reason, and a press on it picks nothing", async () => {
   const onAgent = await mountBar({});
-  expect(line("claude/p-out")?.querySelector("[data-desk-agent-line-refused]")?.getAttribute("data-desk-agent-line-refused")).toBe("signed_out");
-  expect(line("codex/p-wrap")?.querySelector("[data-desk-agent-line-refused]")?.getAttribute("data-desk-agent-line-refused")).toBe("program");
+  expect(line("claude/p-out")?.getAttribute("data-desk-agent-line-refused")).toBe("signed_out");
+  expect(line("codex/p-wrap")?.getAttribute("data-desk-agent-line-refused")).toBe("program");
   expect(line("codex/p-wrap")?.hasAttribute("data-disabled")).toBe(true);
   await act(async () => line("claude/p-out")!.click());
   expect(onAgent).not.toHaveBeenCalled();

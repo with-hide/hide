@@ -140,6 +140,11 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
     asks: [{ id: "morning-report", name: "아침 리포트", once: false, reason: "login_expired" }],
+    // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).
+    bots: [
+      { id: "hide", name: "Hide", default: true, look: null, unread: false, turn: false },
+      { id: "research", name: "리서치", default: false, look: { animal: "otter", color: "teal" }, unread: false, turn: true },
+    ],
     omitted: 3 });
   }
   if (host.room === box.room) changed({ online: false, lastSeen: Date.now() - 90 * MINUTE });

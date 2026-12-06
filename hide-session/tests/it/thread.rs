@@ -780,7 +780,13 @@ fn hide_and_harness_wrappers_stay_apart_from_the_operators_words() {
         .map(|record| format!("{record}\n"))
         .collect::<String>();
     std::fs::write(&placed.path, contents).unwrap();
-    let updates = json_of(&placed.read(None).unwrap());
+    let mut updates = json_of(&placed.read(None).unwrap());
+    // The interruption is the turn's end, not a message (`turn_end`).
+    let cut = updates.pop().unwrap();
+    assert_eq!(
+        cut["_meta"]["hide"]["turn_end"],
+        json!({"reason": "interrupted"})
+    );
     let marks = updates
         .iter()
         .map(|update| {
@@ -800,7 +806,6 @@ fn hide_and_harness_wrappers_stay_apart_from_the_operators_words() {
             // The envelope's header and its pointer are the letter's marks;
             // its words are the letter.
             ("CI 다시 봐줘", Some("letter"), false),
-            ("[Request interrupted by user]", Some("interrupted"), false),
         ]
     );
 }
@@ -850,8 +855,8 @@ fn claude_s_image_note_shows_no_text_and_the_image_it_describes_stays_an_image()
 /// message, a note for an interrupted turn, and the environment ahead of a
 /// real prompt, as a part of its own or as the front of the prompt's. None
 /// of it is the operator's turn; the operator's own words next to it stay,
-/// and the interruption is drawn as the short line Claude Code's is, not as
-/// the note Codex writes for the model.
+/// and the interruption is the turn's end, one line however many records
+/// say it (the note Codex writes for the model and its `turn_aborted`).
 #[test]
 fn text_codex_injects_is_not_an_operator_turn() {
     let sample = SAMPLES
@@ -881,6 +886,7 @@ fn text_codex_injects_is_not_an_operator_turn() {
         message("a", &[&instructions, &environment]),
         message("b", &["고쳐줘"]),
         message("c", &[aborted]),
+        json!({"type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t1", "reason": "interrupted"}}),
         message("d", &[&environment, "또 해줘"]),
         message("e", &[&joined]),
     ];
@@ -893,28 +899,159 @@ fn text_codex_injects_is_not_an_operator_turn() {
     let marks = json_of(&page)
         .iter()
         .map(|update| {
-            (
-                update["content"]["text"].as_str().unwrap().to_owned(),
-                update["_meta"]["hide"]["origin"]
-                    .as_str()
-                    .map(str::to_owned),
-            )
+            let hide = &update["_meta"]["hide"];
+            match hide["turn_end"]["reason"].as_str() {
+                Some(reason) => (format!("turn_end {reason}"), None),
+                None => (
+                    update["content"]["text"].as_str().unwrap().to_owned(),
+                    hide["origin"].as_str().map(str::to_owned),
+                ),
+            }
         })
         .collect::<Vec<_>>();
     assert_eq!(
         marks,
         [
             ("고쳐줘".to_owned(), None),
-            (
-                "[Request interrupted by user]".to_owned(),
-                Some("interrupted".to_owned()),
-            ),
+            ("turn_end interrupted".to_owned(), None),
             ("또 해줘".to_owned(), None),
             ("왜 그래?".to_owned(), None),
         ]
     );
     // a's two parts and d's environment part; e only lost the front of its.
     assert_eq!(page.skipped.get("injected"), Some(&3));
+    assert_eq!(page.skipped.get("turn_end_repeat"), Some(&1));
+}
+
+/// Each supported agent's record of a turn cut short, in the shape its
+/// installed version wrote it on 2026-12-06 (Claude Code 2.1.337, Codex
+/// 0.174.0, Grok 1.0.104, Pi 1.0.4, omp 18.7.0, agy 1.5.25; a usage limit
+/// as the operator's own earlier sessions recorded it), is one `turn_end`
+/// update with why, in the core's words, and when the record says the turn
+/// ended; a finished turn's end draws nothing. agy writes no time for a cut,
+/// so its line has none.
+#[test]
+fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
+    /// An agent's format, its records, and each end line they draw: why and when.
+    type Case = (SessionFormat, Vec<Value>, Vec<(&'static str, Option<u64>)>);
+    let cases: Vec<Case> = vec![
+        (
+            SessionFormat::Claude,
+            vec![
+                json!({"type":"user","uuid":"c1","timestamp":"2026-12-05T23:40:19.252Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}),
+                json!({"type":"user","uuid":"c1b","timestamp":"2026-12-05T23:43:17.645Z","message":{"role":"user","content":"say hi"}}),
+                json!({"type":"assistant","uuid":"c2","timestamp":"2026-12-05T23:43:19.055Z","isApiErrorMessage":true,"error":"model_not_found","message":{"model":"<synthetic>","role":"assistant","stop_reason":"stop_sequence","content":[{"type":"text","text":"There's an issue with the selected model (claude-no-such-model-9). It may not exist or you may not have access to it. Run /model to pick a different model."}]}}),
+                json!({"type":"user","uuid":"c3","timestamp":"2026-11-25T04:15:30.000Z","message":{"role":"user","content":"이어서 해줘"}}),
+                json!({"type":"assistant","uuid":"c4","timestamp":"2026-11-25T04:15:33.574Z","isApiErrorMessage":true,"error":"rate_limit","apiErrorStatus":429,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 4:20pm (Asia/Seoul)"}]}}),
+            ],
+            vec![
+                ("interrupted", Some(1796514019252)),
+                ("error", Some(1796514199055)),
+                ("limit", Some(1795580133574)),
+            ],
+        ),
+        (
+            SessionFormat::Codex,
+            vec![
+                json!({"timestamp":"2026-12-05T23:45:40.678Z","type":"event_msg","payload":{"type":"turn_aborted","root_turn_id":"t1","turn_id":"t1","reason":"interrupted","started_at":1796514322,"completed_at":1796514340,"duration_ms":18113}}),
+                json!({"timestamp":"2026-12-05T23:46:20.086Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2","last_agent_message":null,"error":{"message":"The 'gpt-no-such-model-9' model is not supported when using Codex with a ChatGPT account.","codex_error_info":"model_not_found"},"started_at":1796514378,"completed_at":1796514380,"duration_ms":2020}}),
+                json!({"timestamp":"2026-11-25T06:06:54.605Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t3","last_agent_message":null,"error":{"message":"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 27th, 2026 9:42 AM.","codex_error_info":"usage_limit_exceeded"},"duration_ms":28140}}),
+                json!({"timestamp":"2026-11-25T06:07:00.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t4","last_agent_message":"끝","duration_ms":100}}),
+            ],
+            vec![
+                ("interrupted", Some(1796514340678)),
+                ("error", Some(1796514380086)),
+                ("limit", Some(1795586814605)),
+            ],
+        ),
+        (
+            SessionFormat::Grok,
+            vec![
+                json!({"timestamp":1796514883,"method":"_x.ai/session/update","params":{"sessionId":"s","update":{"sessionUpdate":"turn_completed","prompt_id":"p1","stop_reason":"cancelled","elapsed_ms":37075},"_meta":{"agentTimestampMs":1796514883051_u64,"cancelTrigger":"ctrl_c","cancellationCategory":"MidTurnAbort"}}}),
+                json!({"timestamp":1795652984,"method":"_x.ai/session/update","params":{"sessionId":"s","update":{"sessionUpdate":"turn_completed","prompt_id":"p2","stop_reason":"rate_limit","error":{"code":-32003,"message":"Rate limited","data":{"message":"API error (status 429 Too Many Requests): resource-exhausted"}},"elapsed_ms":8705}}}),
+                json!({"timestamp":1796514838,"method":"_x.ai/session/update","params":{"sessionId":"s","update":{"sessionUpdate":"turn_completed","prompt_id":"p3","stop_reason":"end_turn","elapsed_ms":8}}}),
+            ],
+            vec![
+                ("interrupted", Some(1796514883000)),
+                ("limit", Some(1795652984000)),
+            ],
+        ),
+        (
+            SessionFormat::Pi,
+            vec![
+                json!({"type":"message","id":"m1","timestamp":"2026-12-05T23:50:13.458Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"The user is asking me to write an essay"}],"stopReason":"aborted","errorMessage":"Operation aborted","timestamp":1796514604453_u64}}),
+                json!({"type":"message","id":"m2","timestamp":"2026-12-05T23:48:27.854Z","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}","timestamp":1796514507372_u64}}),
+            ],
+            vec![
+                ("interrupted", Some(1796514613458)),
+                ("error", Some(1796514507854)),
+            ],
+        ),
+        (
+            SessionFormat::Omp,
+            vec![
+                json!({"type":"message","id":"o1","timestamp":"2026-12-05T23:52:59.630Z","message":{"role":"assistant","content":[],"stopReason":"aborted","errorMessage":"Interrupted by user","timestamp":1796514779629_u64,"completedAt":1796514779630_u64}}),
+                json!({"type":"message","id":"o2","timestamp":"2026-12-05T23:51:02.617Z","message":{"role":"assistant","content":[],"stopReason":"error","errorStatus":400,"errorId":400,"errorMessage":"Google API error (400): API key not valid. Please pass a valid API key.","timestamp":1796514662252_u64,"completedAt":1796514662612_u64}}),
+            ],
+            vec![
+                ("interrupted", Some(1796514779630)),
+                ("error", Some(1796514662617)),
+            ],
+        ),
+        (
+            SessionFormat::Antigravity,
+            vec![
+                json!({"step_index":5,"source":"MODEL","type":"PLANNER_RESPONSE","status":"CANCELED","created_at":"2026-12-06T00:02:15Z","model":"gemini-4-neon-high","content":"The Living Arteries of the Earth"}),
+                json!({"step_index":81,"source":"MODEL","type":"PLANNER_RESPONSE","status":"ERROR","error":"stream reading error: read tcp 172.29.2.151:59490->172.217.112.4:443: read: operation timed out","created_at":"2026-12-02T03:02:23Z","model":"gemini-4-neon-high"}),
+                json!({"step_index":82,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-02T03:03:23Z","content":"다 했어요"}),
+            ],
+            vec![("interrupted", None), ("error", None)],
+        ),
+    ];
+    for (format, records, expected) in cases {
+        let sample = SAMPLES
+            .iter()
+            .find(|sample| sample.format == format)
+            .unwrap();
+        let placed = Placed::new(sample);
+        // The records that say how the others are written stay in front.
+        let fixture = std::fs::read_to_string(&placed.path).unwrap();
+        let header = fixture
+            .lines()
+            .position(|line| {
+                line.contains("\"session_meta\"")
+                    || line.contains("\"type\": \"session\"")
+                    || line.contains("\"type\":\"session\"")
+            })
+            .map_or(0, |at| at + 1);
+        let contents = fixture
+            .lines()
+            .take(header)
+            .map(str::to_owned)
+            .chain(records.iter().map(Value::to_string))
+            .map(|line| format!("{line}\n"))
+            .collect::<String>();
+        std::fs::write(&placed.path, contents).unwrap();
+        let ends = json_of(&placed.read(None).unwrap())
+            .into_iter()
+            .filter_map(|update| {
+                let hide = &update["_meta"]["hide"];
+                let reason = hide["turn_end"]["reason"].as_str()?.to_owned();
+                assert!(
+                    update["toolCallId"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("turn_end:")
+                );
+                Some((reason, hide["at_ms"].as_u64()))
+            })
+            .collect::<Vec<_>>();
+        let expected = expected
+            .into_iter()
+            .map(|(reason, at)| (reason.to_owned(), at))
+            .collect::<Vec<_>>();
+        assert_eq!(ends, expected, "{format:?}");
+    }
 }
 
 /// A Memory delivery is three blocks in one text: the instruction, the

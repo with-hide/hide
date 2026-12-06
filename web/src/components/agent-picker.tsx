@@ -45,6 +45,14 @@ export function AgentItemLabel({ kind, label, profile, className }: { kind: stri
   );
 }
 
+/**
+ * The agent's name on an item of an agent menu: its product's name while the menu shows each account's usage, else the
+ * picker's short label (`Claude` rather than `Claude Code`), the same in the start panel's menu and a bot box's.
+ */
+export function agentItemName(kind: ProviderKind, showLeft: boolean): string {
+  return showLeft ? agentProductName(kind) : providerLabel(kind);
+}
+
 /** What an item's line ends in while its menu shows each account's usage (D-11): the weekly percent left, `—` where it is not known. */
 export function itemLeftWord(t: TFunction<"translation">, left: number | null): string {
   return left === null ? "—" : t("agentProfiles.state.left", { percent: left });
@@ -157,7 +165,7 @@ export function AgentPickerView({
               const key = itemKey(item.kind, item.profile);
               return (
                 <SelectItem key={key} value={key} trailing={items.showLeft ? itemLeftWord(t, item.left) : undefined} data-agent-kind-option={item.kind} data-agent-item-option={key} data-agent-item-left={item.left ?? ""}>
-                  <AgentItemLabel kind={item.kind} label={items.showLeft ? agentProductName(item.kind) : providerLabel(item.kind)} profile={item.name} />
+                  <AgentItemLabel kind={item.kind} label={agentItemName(item.kind, items.showLeft)} profile={item.name} />
                 </SelectItem>
               );
             })}

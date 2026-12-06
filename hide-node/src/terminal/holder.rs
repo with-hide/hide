@@ -1555,6 +1555,8 @@ impl Holders {
         };
         *found.lock().unwrap_or_else(PoisonError::into_inner) = Some(HolderRecovery {
             owner: owner.incarnation(),
+            // Told when asked (`LocalPanes`), since the owner numbers on.
+            last_request: 0,
             closed: panes(closed),
             ended: panes(ended),
             present,

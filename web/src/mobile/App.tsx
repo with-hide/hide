@@ -3,13 +3,12 @@ import { ConnectionLine, OfflineText } from "./OfflineText";
 // B30, B38): pairing, the refused and unpaired guidance, and the list; the
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
-import { ChevronRightIcon, PlusIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
-import { closeDetail, currentHost, openStartSheet, pairNow } from "./connection";
+import { closeDetail, openStartSheet, pairNow } from "./connection";
 import { AutomationDetail } from "./AutomationDetail";
-import { AutomationsScreen } from "./AutomationsScreen";
 import { Detail } from "./Detail";
 import { GroupRows } from "./ListRows";
 import { MissionDetail } from "./MissionDetail";
@@ -19,9 +18,10 @@ import { PrsScreen } from "./PrsScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { StartSheet } from "./StartSheet";
 import { SettingsButton, TabBar } from "./TabBar";
-import { BotsTab } from "./BotsScreen";
+import { BotRoom, BotSection, botTileItems } from "./BotsScreen";
+import { BotThread } from "./BotThread";
 import { OwnRows } from "./OwnRows";
-import { ScreenHead } from "./layout";
+import { ScreenHead, SectionHead } from "./layout";
 import {
   GROUP_TITLE,
   type GroupId,
@@ -38,8 +38,7 @@ import {
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
 import { useAppNotices } from "./useAppNotices";
-import { closeSettings, openAutomations, ownListed, patch, useOwnLines, usePhone } from "./store";
-import { RowButton } from "../components/ui/row-button";
+import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -76,6 +75,8 @@ function Screens() {
   const automationsRead = usePhone((s) => s.automations !== null);
   const prOpen = usePhone((s) => s.prOpen);
   const automationOpen = usePhone((s) => s.automationOpen);
+  const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
+  const thread = usePhone((s) => s.threadOpen);
   const pendingOpen = usePhone((s) => s.pendingOpen);
   const unreachable = usePhone((s) => s.unreachable);
   const relayError = usePhone((s) => s.relayError);
@@ -97,9 +98,10 @@ function Screens() {
   if (settingsOpen) return <SettingsScreen onBack={closeSettings} />;
   // A page asked for before its computer's list came waits on that list's screen, head and tabs drawn.
   if (tab === "missions") return missionOpen && missionsRead ? <MissionDetail /> : <MissionsScreen />;
-  if (tab === "automations") return automationOpen && automationsRead ? <AutomationDetail /> : <AutomationsScreen />;
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
-  if (tab === "bots") return <BotsTab />;
+  // An automation's page and a bot's room open over the 에이전트 tab, whose bot section leads its list (mission-131).
+  if (automationOpen && automationsRead) return <AutomationDetail />;
+  if (bot) return thread !== null ? <BotThread bot={bot} thread={thread} /> : <BotRoom bot={bot} />;
   return <ListScreen tab={tab} />;
 }
 
@@ -171,6 +173,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
   const own = useOwnLines();
   const ownGroupsOf = usePhone((s) => s.ownLineGroups);
   const scope = usePhone((s) => s.listScope);
+  const bots = usePhone((s) => s.bots);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const { hosts, computers, activeRoom, presence, line: deviceLine } = useDeviceLine(hosted, gathered);
   const shown = LIST_TAB_GROUPS[tab];
@@ -208,7 +211,8 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
       {relayError === "storage" || relayError === "loadError" ? <p role="alert" className="px-lg text-warning">{t(`mobile.relay.${relayError}`)}</p> : null}
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
-      {tab === "agents" ? <AutomationsLine /> : null}
+      {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}
+      {tab === "agents" ? <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} /> : null}
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} shown={shown} empty={tab === "attention" ? "mobile.gather.empty" : "mobile.noAgents"} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group of the tab has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
         {groups && groups.every((group) => !shown.includes(group.group) || group.count === 0) && own.every((line) => !shown.includes(line.group) || line.count === 0) ? (
@@ -238,37 +242,9 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
   );
 }
 
-/**
- * The 에이전트 tab's first line, as the desktop sidebar's tool rows stand above its list (mission-131): 자동화 with how many the
- * computer runs, opening the automations screen. It stands whether or not Hide Bot is on, once the computer says or sends
- * automations; a Hide from before them has no line.
- */
-function AutomationsLine() {
-  const { t } = useInterfaceTranslation();
-  const count = usePhone((s) => s.automations?.length ?? null);
-  const offered = usePhone((s) => s.automations !== null || (s.automationsOffered ?? currentHost()?.automations === true));
-  if (!offered) return null;
-  return (
-    <div className="px-xl pt-sm">
-      <RowButton className="min-h-(--size-touch-target) gap-sm border-b border-border px-none text-subhead text-foreground" data-phone-automations-line={count ?? ""} onClick={openAutomations}>
-        <span className="min-w-0 flex-1 truncate">{t("mobile.tab.automations")}</span>
-        {count !== null ? <span className="shrink-0 font-mono text-body text-muted-foreground">{count}</span> : null}
-        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
-      </RowButton>
-    </div>
-  );
-}
-
 function GroupHead({ id, count }: { id: GroupId; count: number }) {
   const { t } = useInterfaceTranslation();
-  return (
-    <h2 className={`flex gap-sm pb-xs text-subhead ${id === "needs_you" ? "font-semibold text-warning" : "text-muted-foreground"}`}>
-      <span>{t(GROUP_TITLE[id])}</span>
-      <span className="font-mono" data-phone-group-count={count}>
-        {count}
-      </span>
-    </h2>
-  );
+  return <SectionHead title={t(GROUP_TITLE[id])} count={count} warning={id === "needs_you"} />;
 }
 
 /** Shown once after pairing, in a browser tab: keep hide on the Home Screen (B11). */

@@ -2407,6 +2407,8 @@ pub(super) mod tests {
             assert_eq!(row(&runtime, c)["state"], "waiting");
             assert_eq!(row(&runtime, c)["wait"], 1);
             assert_eq!(row(&runtime, d)["wait"], 2);
+            // The room's reply bar counts its working line from the wait's start.
+            assert!(row(&runtime, c)["waiting_since_unix_ms"].as_u64().is_some());
 
             let (a, seat, _, tag) = seats[0];
             done(&mut runtime, seat, tag);
@@ -2426,6 +2428,7 @@ pub(super) mod tests {
                 "a gave its seat up, not stopped"
             );
             assert_eq!(row(&runtime, c)["wait"], Value::Null);
+            assert_eq!(row(&runtime, c)["waiting_since_unix_ms"], Value::Null);
             assert_eq!(row(&runtime, d)["wait"], 1);
         }
 

@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::build::{
     BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff, Origin,
-    Outcome, Part, Step, Thread,
+    Outcome, Part, Step, Thread, TurnCut,
 };
 use super::{Lines, Session};
 
@@ -88,6 +88,7 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
                     _ => thread.skip("pi_block_unknown"),
                 }
             }
+            reply_end(message, id, thread);
         }
         (Some("toolResult"), Value::Array(blocks)) => result(message, blocks, session, thread),
         (Some("user" | "assistant" | "toolResult"), _) => thread.unreadable("pi_message_shape"),
@@ -96,6 +97,23 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
         // not the conversation drawn here.
         _ => {}
     }
+}
+
+/// Where a reply says its turn was cut short: Pi and omp end the reply the
+/// operator stopped with `stopReason` `aborted`, and one the provider failed
+/// with `error`, its text in `errorMessage`. Neither records a usage limit
+/// as its own kind, so a limit reads as the error it is written as; Pi 1.0.4
+/// writes a stop during a call as `error` too ("This operation was
+/// aborted"), and is read as it wrote it. A reply Pi retried has more of the
+/// agent's after it, which a screen reads as a turn that went on.
+fn reply_end(message: &Value, id: Option<&str>, thread: &mut Thread) {
+    let cut = match message["stopReason"].as_str() {
+        Some("aborted") => TurnCut::Interrupted,
+        Some("error") => TurnCut::Error,
+        _ => return,
+    };
+    let record = id.map_or_else(|| message["timestamp"].to_string(), str::to_owned);
+    thread.turn_cut(cut, &record);
 }
 
 /// The section mark omp writes before each job's result:
