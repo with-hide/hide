@@ -8,10 +8,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { PRESSED_MS } from "./missionAnswer";
 import { MissionMap } from "./MissionMap";
-import type { AgentRow, Mission, MissionCriterion, MissionEvent, MissionNode, SnapshotRest } from "./snapshot";
+import { useFailedStills } from "./pageStills";
+import type { AgentRow, LinkedView, Mission, MissionCriterion, MissionEvent, MissionNode, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
@@ -829,6 +831,53 @@ it("shows on a card's hover its title row and one row per fact under a grey labe
     expect(hover.querySelector('[data-node-hover-part="result"]')?.textContent).toContain("the cause is the reopen order");
     expect(card(plain, "research").querySelector<HTMLElement>("[data-node-line]")?.dataset.nodeLine).toBe("result");
   } finally { await plain.unmount(); }
+});
+
+it("puts a done node's newest page picture under 문서 at the bottom of its hover, named with `외 N` for its other Views, read by name over the socket; a node with no picture to read has no such row (mission-136)", async () => {
+  const still = (n: number) => n.toString(16).padStart(32, "0");
+  const asked: unknown[] = [];
+  // The daemon keeps the first two pictures and refuses every other name, as one it no longer keeps.
+  configureFileBytes((event) => {
+    const read = event.payload as Record<string, unknown>;
+    asked.push({ path: read.path, still: read.still });
+    queueMicrotask(() => {
+      if (read.path !== still(1) && read.path !== still(2)) return receiveBytesError({ request_id: read.request_id as string, reason: "not_found" });
+      const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: read.path, offset: 0, total: 1, eof: true }));
+      const frame = new Uint8Array(4 + header.length + 1);
+      new DataView(frame.buffer).setUint32(0, header.length, false);
+      frame.set(header, 4);
+      receiveBytes(frame.buffer);
+    });
+  });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:still", revokeObjectURL: () => {} }));
+  useFailedStills.setState({ failed: new Set() });
+  const page = (at: number, label: string, extra: Partial<LinkedView> = {}): LinkedView => ({ device_id: "mac", checkout_path: "/repo", display_id: `d${at}`, view: `v${at}`, kind: "browser", label, by: "worker", ...extra });
+  const nodes = [
+    node("made", { status: "done", views: [page(1, "index.html", { still: still(1) }), { ...page(2, "notes.md"), kind: "file" }, page(3, "Bot tile compare", { still: still(2) })] }),
+    node("gone", { status: "done", views: [page(4, "old.html", { still: still(3) })] }),
+    node("files", { status: "done", views: [{ ...page(5, "report.md"), kind: "file" }] }),
+    node("going", { status: "working", views: [page(6, "draft.html", { still: still(1) })] }),
+  ];
+  const map = await mount({ items: [mission({ nodes })] });
+  await act(async () => useShellStore.setState({ connection: "live" }));
+  const hoverOf = async (key: string) => {
+    await act(async () => card(map, key).focus());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    return document.querySelector<HTMLElement>(`[data-node-hover="${key}"]`)!;
+  };
+  try {
+    const hover = await hoverOf("made");
+    const documents = hover.querySelector<HTMLElement>('[data-node-hover-part="documents"]')!;
+    expect([...hover.querySelectorAll("dt")].at(-1)?.textContent).toBe("Documents");
+    expect(documents.querySelector("[data-linked-view-picture]")?.getAttribute("data-linked-view-picture")).toBe(still(2));
+    expect(documents.querySelector("img")?.getAttribute("src")).toBe("blob:still");
+    expect([documents.querySelector("[data-node-hover-document]")?.textContent, documents.querySelector("[data-node-hover-documents-more]")?.textContent]).toEqual(["Bot tile compare", "+2 more"]);
+    // Nothing on it takes a press.
+    expect(documents.querySelector("button, a")).toBeNull();
+    expect(asked).toContainEqual({ path: still(2), still: true });
+    // A picture the daemon no longer keeps, a node of files only and a node still at work have no 문서 row.
+    for (const key of ["gone", "files", "going"]) expect((await hoverOf(key)).querySelector('[data-node-hover-part="documents"]')).toBeNull();
+  } finally { await map.unmount(); }
 });
 
 it("opens the options line's detail on focus: each value, where it comes from and why when the core kept a reason, and how to change it (PRD mission-destination D-50, B53)", async () => {

@@ -20,6 +20,9 @@ use crate::runtime::missions::AnswerHold;
 use crate::sidebar::SessionSnapshotPayload;
 use serde_json::{Value, json};
 
+#[path = "stills_tests.rs"]
+mod still_owners;
+
 pub(super) const PROJECT: &str = "/checkouts/fixture";
 
 pub(super) struct Fixture {
@@ -13573,6 +13576,381 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
     assert!(press(&mut runtime, None, Some("cause")));
     assert_eq!(pages(&runtime), 1);
     assert_eq!(rows(&mut runtime)[1], (label, false, page.clone()));
+}
+
+/// A page a node's worker opened is pictured each time it draws (mission-136):
+/// a load owes a picture, asked the first moment its window reports it loaded
+/// and shown by a slot (an agent's page loads off screen first), once; a
+/// report that changes nothing asks none, a reload asks again, and a file
+/// asks none. The
+/// row carries the newest picture's name, which replaces the earlier one,
+/// still after the page closed; the kept names are the links' alone.
+#[test]
+fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after_it_closes() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    runtime.workspace_views =
+        Some(WorkspaceViewStore::open(dir.path().join("views.json"), Default::default()).0);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Spike"}),
+    )
+    .unwrap();
+    without_gate(&mut runtime);
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let worker = crate::runtime::delivery::tests::observed(&runtime, "recipient").actor;
+    register(
+        &mut runtime,
+        crate::coordination::AgentRecord {
+            id: "agent-2".into(),
+            name: Some("agent-2".into()),
+            machine: crate::node::TEST_NODE.into(),
+            host_scope: crate::node::TEST_NODE.into(),
+            native_machine: crate::node::TEST_NODE.into(),
+            session: "agent-2-session".into(),
+            instance: worker.pane_id.clone(),
+            pane: worker.pane_id.clone(),
+            parent: Some("agent-1".into()),
+            origin: None,
+            project: None,
+            actor: worker,
+            ended: false,
+            terminal_id: None,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        },
+    );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "cause", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    let key = (crate::node::TEST_NODE.to_owned(), PROJECT.to_owned());
+    let page = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/made", 7);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    runtime.link_mission_view(&key, &page, "recipient", 10);
+    let notes = project_view(&mut runtime, "/checkouts/fixture/notes.md");
+    runtime.link_mission_view(&key, &notes, "recipient", 20);
+    let report = |runtime: &mut Runtime, loading: bool, failure: Option<&str>, shown: bool| {
+        let payload = serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": page, "url": "https://example.test/made", "title": "Made",
+            "load": 7, "loading": loading, "failure": failure, "shown": shown,
+        }))
+        .unwrap();
+        runtime.record_browser_state(payload)
+    };
+    let asks = |runtime: &mut Runtime| runtime.take_still_work(None).asks;
+    // Not drawn yet: a page still loading or failed asks nothing.
+    report(&mut runtime, true, None, true);
+    report(&mut runtime, false, Some("refused"), true);
+    assert!(asks(&mut runtime).is_empty());
+    // An agent's page loads off screen: loaded but shown by no slot, it asks
+    // nothing, and the first moment a slot shows it, one picture is asked,
+    // which the report announces.
+    report(&mut runtime, true, None, false);
+    report(&mut runtime, false, None, false);
+    assert!(asks(&mut runtime).is_empty());
+    assert!(report(&mut runtime, false, None, true));
+    let first = asks(&mut runtime);
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        (first[0].node.as_str(), first[0].display_id.as_str()),
+        ("cause", page.as_str())
+    );
+    // The same shown page reported again asks nothing.
+    report(&mut runtime, false, None, true);
+    assert!(asks(&mut runtime).is_empty());
+    runtime
+        .keep_page_still(&first[0], "a0000000000000000000000000000001", 100)
+        .unwrap();
+    // Hidden and shown again with no new load, it owes no picture.
+    report(&mut runtime, false, None, false);
+    report(&mut runtime, false, None, true);
+    assert!(asks(&mut runtime).is_empty());
+    // A reload while shown draws it again: another picture, which replaces
+    // the first.
+    report(&mut runtime, true, None, true);
+    report(&mut runtime, false, None, true);
+    let second = asks(&mut runtime);
+    assert_eq!(second.len(), 1);
+    runtime
+        .keep_page_still(&second[0], "a0000000000000000000000000000002", 200)
+        .unwrap();
+    // A reload faster than its window's report says only that it started one
+    // more load: it owes a picture too.
+    let state = |runtime: &mut Runtime, loading: bool, shown: bool, loads: u64| {
+        let payload = serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": page, "url": "https://example.test/made", "title": "Made",
+            "load": 7, "loading": loading, "shown": shown, "loads": loads,
+        }))
+        .unwrap();
+        runtime.record_browser_state(payload);
+    };
+    let counted =
+        |runtime: &mut Runtime, loading: bool, loads: u64| state(runtime, loading, true, loads);
+    let fast = |runtime: &mut Runtime, loads: u64| counted(runtime, false, loads);
+    fast(&mut runtime, 3);
+    let third = asks(&mut runtime);
+    assert_eq!(third.len(), 1);
+    runtime
+        .keep_page_still(&third[0], "a0000000000000000000000000000003", 250)
+        .unwrap();
+    fast(&mut runtime, 3);
+    assert!(asks(&mut runtime).is_empty());
+    fast(&mut runtime, 4);
+    let fourth = asks(&mut runtime);
+    assert_eq!(fourth.len(), 1);
+    runtime
+        .keep_page_still(&fourth[0], "a0000000000000000000000000000002", 260)
+        .unwrap();
+    // A picture of an earlier load, kept after the page started another,
+    // pays nothing of the newer one, which is asked once it settles.
+    fast(&mut runtime, 5);
+    let earlier = asks(&mut runtime);
+    assert_eq!(earlier.len(), 1);
+    counted(&mut runtime, true, 6);
+    runtime
+        .keep_page_still(&earlier[0], "a0000000000000000000000000000004", 270)
+        .unwrap();
+    counted(&mut runtime, false, 6);
+    let newer = asks(&mut runtime);
+    assert_eq!(
+        newer.len(),
+        1,
+        "the reload after the picture taken is asked"
+    );
+    runtime
+        .keep_page_still(&newer[0], "a0000000000000000000000000000005", 280)
+        .unwrap();
+    fast(&mut runtime, 6);
+    assert!(asks(&mut runtime).is_empty());
+    // A reload that starts and ends between two reports while a picture is
+    // being taken is asked too, and only its own picture pays it.
+    fast(&mut runtime, 7);
+    let taking = asks(&mut runtime);
+    fast(&mut runtime, 8);
+    let after = asks(&mut runtime);
+    assert_eq!((taking.len(), after.len()), (1, 1));
+    runtime
+        .keep_page_still(&taking[0], "a0000000000000000000000000000006", 290)
+        .unwrap();
+    fast(&mut runtime, 8);
+    assert!(asks(&mut runtime).is_empty(), "its ask is already taken");
+    runtime
+        .keep_page_still(&after[0], "a0000000000000000000000000000002", 300)
+        .unwrap();
+    // The older picture finishing again after the newer was kept (its take
+    // outlived its deadline) is refused, never kept over the newer one.
+    assert_eq!(
+        runtime.keep_page_still(&taking[0], "a0000000000000000000000000000007", 310),
+        Err("still_superseded")
+    );
+    // Hidden and shown again, nothing is owed: the last picture paid it.
+    state(&mut runtime, false, false, 8);
+    fast(&mut runtime, 8);
+    assert!(asks(&mut runtime).is_empty());
+    // The worker opening the same drawn page again pictures it at once.
+    runtime.link_mission_view(&key, &page, "recipient", 30);
+    assert_eq!(asks(&mut runtime).len(), 1);
+    assert_eq!(
+        runtime.keep_page_still(&second[0], "../outside", 300),
+        Err("still_name_invalid")
+    );
+    // Until the book is read no name is known, so a sweep deletes nothing.
+    assert_eq!(runtime.take_still_work(None).names, None);
+    runtime.missions.store = Some(crate::mission_store::MissionStore::new(dir.path()));
+    let kept = runtime.take_still_work(None).names.unwrap();
+    assert_eq!(
+        kept.into_iter().collect::<Vec<_>>(),
+        ["a0000000000000000000000000000002"]
+    );
+
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "cause", "patch": {"status": "done"}}),
+    )
+    .unwrap();
+    let rows = |runtime: &mut Runtime| {
+        runtime.refresh_missions();
+        runtime.snapshot.missions.items[0]
+            .nodes
+            .iter()
+            .find(|node| node.key == "cause")
+            .unwrap()
+            .views
+            .iter()
+            .map(|row| (row.kind, row.closed, row.still.clone()))
+            .collect::<Vec<_>>()
+    };
+    let picture = Some("a0000000000000000000000000000002".to_owned());
+    // Opened again, the page is its node's newest document and keeps its
+    // picture.
+    assert_eq!(
+        rows(&mut runtime),
+        [
+            (crate::view_layout::DisplayKind::File, false, None),
+            (
+                crate::view_layout::DisplayKind::Browser,
+                false,
+                picture.clone()
+            ),
+        ]
+    );
+    // A reload whose picture is still being taken when the page closes.
+    counted(&mut runtime, true, 20);
+    fast(&mut runtime, 20);
+    let closing = asks(&mut runtime);
+    assert_eq!(closing.len(), 1);
+    // Closed, the page's row keeps its picture.
+    runtime
+        .change_front_layout(&key, |layout, _| Ok(((), layout.remove(&page).is_some())))
+        .unwrap();
+    assert_eq!(
+        rows(&mut runtime)[1],
+        (crate::view_layout::DisplayKind::Browser, true, picture)
+    );
+    // Opened again as another View, which draws: the ask names the same
+    // link, later than the closed View's, so its picture is kept and the
+    // closed View's late one is refused rather than kept over it.
+    let reopened = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/made", 8);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    runtime.record_browser_state(
+        serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": reopened, "url": "https://example.test/made", "title": "Made",
+            "load": 8, "loading": false, "shown": true, "loads": 1,
+        }))
+        .unwrap(),
+    );
+    let again = asks(&mut runtime);
+    assert_eq!(again.len(), 1);
+    assert_eq!(
+        (
+            again[0].display_id.as_str(),
+            again[0].link_display_id.as_str()
+        ),
+        (reopened.as_str(), closing[0].link_display_id.as_str())
+    );
+    assert!(again[0].turn > closing[0].turn);
+    runtime
+        .keep_page_still(&again[0], "e0000000000000000000000000000001", 400)
+        .unwrap();
+    assert_eq!(
+        runtime.keep_page_still(&closing[0], "e0000000000000000000000000000002", 410),
+        Err("still_superseded")
+    );
+    assert_eq!(
+        rows(&mut runtime)[1].2.as_deref(),
+        Some("e0000000000000000000000000000001")
+    );
+    // A page of a device this core runs, drawn by this machine's window, is
+    // pictured the same way: its View and its report name the device.
+    let device = ("ubuntu".to_owned(), "/home/me/repo".to_owned());
+    let remote = runtime
+        .change_front_layout(&device, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/there", 3);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let node = runtime.missions.book.missions[0]
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "cause")
+        .unwrap();
+    let attempt = node.attempts;
+    node.views.push(crate::missions::ViewLink {
+        device_id: device.0.clone(),
+        checkout_path: device.1.clone(),
+        display_id: remote.clone(),
+        attempt,
+        at_unix_ms: 40,
+        worker: false,
+        kept: None,
+        still: None,
+    });
+    for loading in [true, false] {
+        runtime.record_browser_state(
+            serde_json::from_value(json!({
+                "workspace": {"device_id": device.0, "path": device.1},
+                "display_id": remote, "url": "https://example.test/there", "title": "There",
+                "load": 3, "loading": loading, "shown": true,
+            }))
+            .unwrap(),
+        );
+    }
+    let there = asks(&mut runtime);
+    assert_eq!(there.len(), 1);
+    assert_eq!(
+        (there[0].device_id.as_str(), there[0].display_id.as_str()),
+        ("ubuntu", remote.as_str())
+    );
+    // A mission gone takes its pictures' names with it, which the worker's
+    // sweep then deletes.
+    runtime.missions.book.missions.clear();
+    runtime.save_missions();
+    assert_eq!(
+        runtime.take_still_work(None).names,
+        Some(Default::default())
+    );
+    // Until its files on disk let go of a picture, the worker keeps it too,
+    // so a restart before the save lands finds the picture its file names.
+    let files = tempfile::tempdir().unwrap();
+    let mut on_disk = crate::missions::MissionBook::default();
+    let mut mission = crate::missions::tests::planned_mission();
+    mission.nodes[0].views = vec![crate::missions::ViewLink {
+        device_id: crate::node::TEST_NODE.into(),
+        checkout_path: PROJECT.into(),
+        display_id: "d1".into(),
+        attempt: 0,
+        at_unix_ms: 0,
+        worker: true,
+        kept: None,
+        still: Some(crate::missions::PageStill {
+            name: "c0000000000000000000000000000003".into(),
+            at_unix_ms: 1,
+        }),
+    }];
+    on_disk.missions.push(mission);
+    runtime.install_mission_events(
+        crate::mission_events::MissionEventStore::with_book(
+            files.path().join("histories"),
+            crate::mission_store::MissionFiles::new(files.path().join("missions"), Some(&on_disk)),
+        ),
+        Default::default(),
+    );
+    assert_eq!(
+        runtime.take_still_work(None).names,
+        Some(["c0000000000000000000000000000003".to_owned()].into())
+    );
+    drop(runtime.missions.event_store.take());
+    drop(runtime.missions.store.take());
 }
 
 /// A decision with nothing linked asks the Conductor for something to look

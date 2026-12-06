@@ -292,8 +292,10 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
     setNotice(null);
     setSending(true);
     const sentKept = kept.map((file) => file.path);
-    // A reply quoting a post sends the quote as Markdown ahead of its words (PRD Hide Bot 2 D-29, B14).
-    const quote = thread === null ? undefined : useUiStore.getState().deskQuotes[thread];
+    // A post quoting one sends the quote as Markdown ahead of its words (PRD Hide Bot 2 D-29, B14): a reply its thread's
+    // post, a new post a thread's (`인용해 말하기`, mission-135), which its new thread then carries.
+    const quoteNow = () => (thread === null ? useUiStore.getState().deskPostQuotes[postBot] : useUiStore.getState().deskQuotes[thread]);
+    const quote = quoteNow();
     const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
     const call = { text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(sentKept.length ? { kept: sentKept } : {}) };
     // A core before many bots takes neither `bot` nor `intent`.
@@ -314,7 +316,10 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
       postKey.taken();
       // Words typed while the post was on its way stay in the box.
       if (outgoing(currentDraft(thread, bot)).text === out.text) setDraft({ text: "", mentions: [] });
-      if (quote && thread !== null && useUiStore.getState().deskQuotes[thread] === quote) useUiStore.getState().setDeskQuote(thread, null);
+      if (quote && quoteNow() === quote) {
+        if (thread === null) useUiStore.getState().setDeskPostQuote(postBot, null);
+        else useUiStore.getState().setDeskQuote(thread, null);
+      }
       files.forEach((file) => tray.remove(file.id));
       setKept(keptNow().filter((one) => !sentKept.includes(one.path)));
       onSent(answer.value.thread);
@@ -430,6 +435,12 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       if (room.thread === null && room.session === null) actions.openDeskThread(thread, botId);
     },
   });
+  // The thread `인용해 말하기` quotes over the box; a new quote gives the box the keyboard, as `인용해 답글` does a thread's.
+  const roomBox = useRef<MentionInputHandle>(null);
+  const roomQuote = useUiStore((s) => s.deskPostQuotes[botId] ?? null);
+  useEffect(() => {
+    if (roomQuote) roomBox.current?.focus();
+  }, [roomQuote]);
 
   const empty = listed.every((row) => rowBot(row) !== botId) && !more;
   const stick = useConversationFoot(scroller, `desk:threads:${botId}`, empty || desk === null);
@@ -502,28 +513,32 @@ export function DeskScreen({ actions }: { actions: Actions }) {
 
   if (!desk) return null;
   const composer = (
-    <DraftComposer
-      thread={null}
-      bot={botId}
-      typing={{ bot: named ? botId : null }}
-      actions={actions}
-      agent={agent ?? null}
-      opening={false}
-      face={bot ?? HIDE_FACE}
-      pickFirst={agent === undefined}
-      label={bot && named ? t("desk.composer.labelOf", { name: bot.name }) : t("desk.composer.label")}
-      placeholder={bot && named ? t("desk.composer.placeholderOf", { name: bot.name }) : t("desk.composer.placeholder")}
-      tray={tray}
-      kept={post.kept}
-      notice={post.notice}
-      preparing={preparing}
-      held={!canSend || post.sending}
-      onSend={send}
-    >
-      <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
-      <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-      <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
-    </DraftComposer>
+    <div className="flex min-w-0 flex-col gap-xs">
+      {roomQuote ? <QuoteBand quote={roomQuote} onRemove={() => useUiStore.getState().setDeskPostQuote(botId, null)} /> : null}
+      <DraftComposer
+        thread={null}
+        bot={botId}
+        inputRef={roomBox}
+        typing={{ bot: named ? botId : null }}
+        actions={actions}
+        agent={agent ?? null}
+        opening={false}
+        face={bot ?? HIDE_FACE}
+        pickFirst={agent === undefined}
+        label={bot && named ? t("desk.composer.labelOf", { name: bot.name }) : t("desk.composer.label")}
+        placeholder={bot && named ? t("desk.composer.placeholderOf", { name: bot.name }) : t("desk.composer.placeholder")}
+        tray={tray}
+        kept={post.kept}
+        notice={post.notice}
+        preparing={preparing}
+        held={!canSend || post.sending}
+        onSend={send}
+      >
+        <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
+        <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
+        <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
+      </DraftComposer>
+    </div>
   );
   const head = (
     <DeskChatHead

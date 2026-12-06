@@ -130,6 +130,16 @@ pub(super) struct BrowserStatePayload {
     failure: Option<String>,
     #[serde(default)]
     present: Option<bool>,
+    /// A slot on screen shows the page now, so it has drawn (absent from an
+    /// older shell, read as not shown): a mission node's picture waits for it
+    /// (`mission_stills.rs`).
+    #[serde(default)]
+    shown: bool,
+    /// How many loads the page's contents started, a reload's and a
+    /// navigation's too, so a load that settled between two reports still
+    /// owes a picture (absent from an older shell).
+    #[serde(default)]
+    loads: Option<u64>,
 }
 
 /// The payload of `external_open` (PRD outside-path-in-hide B1, B13): a file
@@ -2863,6 +2873,8 @@ impl Runtime {
             loading,
             failure,
             present,
+            shown,
+            loads,
         } = payload;
         let key = (workspace.device_id, workspace.path);
         if !browser_address(&url) {
@@ -2901,6 +2913,14 @@ impl Runtime {
         let same_address_and_title =
             display.url.as_deref() == Some(url.as_str()) && display.title == title;
         let current_load = display.load;
+        // A node's page asks its picture the moment it is loaded, shown and
+        // owed one (`mission_stills.rs`), not at every report.
+        let was_owed = self.page_owes_still(&key, &display_id);
+        let page_key = (key.0.clone(), key.1.clone(), display_id.clone());
+        let debt_before = self
+            .browser_pages
+            .get(&page_key)
+            .map(|page| page.still_floor);
         if let Some(load) = load {
             if load != current_load {
                 crate::diagnostic!(serde_json::json!({
@@ -2948,18 +2968,46 @@ impl Runtime {
                     return false;
                 }
             }
+            let page = (key.0.clone(), key.1.clone(), display_id.clone());
+            // A load started, or a new one, owes a picture until one is kept.
+            let known = self.browser_pages.get(&page);
+            // A load started, or one this page had not reported, is a new
+            // debt; the debt carries over until a picture of it is kept.
+            let new_debt =
+                loading || known.is_none_or(|known| known.load != load || known.loads != loads);
+            let owed = new_debt || known.is_some_and(|known| known.owed);
+            let still_floor = if new_debt {
+                self.missions.stills.floor()
+            } else {
+                known.expect("unchanged debt has an owner").still_floor
+            };
             self.browser_pages.insert(
-                (key.0.clone(), key.1.clone(), display_id.clone()),
+                page,
                 super::workspace_control::ReportedBrowserPage {
                     load,
                     present: present != Some(false),
                     loading,
                     failure: failure.map(|reason| reason.chars().take(300).collect()),
+                    shown,
+                    loads,
+                    owed,
+                    still_floor,
                 },
             );
         }
+        // Asked when it comes to owe one it can be pictured for, or owes a
+        // newer one than the picture already asked, as a reload that started
+        // and ended between two reports.
+        let debt_moved = self
+            .browser_pages
+            .get(&page_key)
+            .map(|page| page.still_floor)
+            != debt_before;
+        let asked = (!was_owed || debt_moved)
+            && self.page_owes_still(&key, &display_id)
+            && self.ask_page_stills(&key, &display_id);
         if same_address_and_title {
-            return false;
+            return asked;
         }
         if self.is_desk_key(&key) {
             return self
@@ -2971,16 +3019,17 @@ impl Runtime {
                     display.title = title;
                     Ok(((), true))
                 })
-                .is_ok();
+                .is_ok()
+                || asked;
         }
         let Some(store) = self.workspace_views.as_mut() else {
-            return false;
+            return asked;
         };
         let Some(view) = store.views.get_mut(&key.0, &key.1) else {
-            return false;
+            return asked;
         };
         let Some(display) = view.view_mut(&display_id) else {
-            return false;
+            return asked;
         };
         display.url = Some(url);
         display.title = title;

@@ -14,9 +14,11 @@
 //! open detail's waiting words (`queue`), register or
 //! report its push subscription, ask whether hided still answers (`ping`),
 //! and look at one View an agent of its open detail opened (`look_open`,
-//! `look_ack`, `look_seen`). Anything else is refused and recorded. It never
-//! receives a path, a setting or the core's snapshot, and a file only as the
-//! content of a View that is open now, asked for by its id (`looks.rs`); the
+//! `look_ack`, `look_seen`) or a kept picture of a done mission step its
+//! mission frame lists (`still_open`). Anything else is refused and recorded.
+//! It never receives a path, a setting or the core's snapshot, and a file
+//! only as the content of a View that is open now, asked for by its id, or
+//! as a listed picture, asked for by its name (`looks.rs`); the
 //! one setting is the interface language, which rides each `agents` frame so
 //! the phone speaks the language the operator chose.
 //!
@@ -327,6 +329,17 @@ fn missions_frame(missions: &PhoneMissions) -> Value {
     })
 }
 
+/// The missions frame to send next and the kept pictures it names, from one
+/// read of the projection: the connection lets the phone read those pictures
+/// once the frame is sent (`Open::sent_stills`), so a picture published after
+/// the frame this connection sent is never read before its own frame.
+fn next_missions(
+    missions: &mut tokio::sync::watch::Receiver<Arc<PhoneMissions>>,
+) -> (Value, std::collections::HashSet<String>) {
+    let current = missions.borrow_and_update();
+    (missions_frame(&current), looks::picture_names(&current))
+}
+
 /// The pull requests the phone lists (PRD mobile-companion-ui B37-B45): the
 /// projection's trimmed list with the cards the core holds, republished when
 /// it changes.
@@ -423,6 +436,9 @@ struct Open {
     /// phone confirms it. It ends with the detail or with the next request:
     /// it only reads, so nothing is owed to a request id.
     look: Option<looks::Transfer>,
+    /// The kept pictures the mission frame this connection last sent names:
+    /// a `still_open` reads only one of them (`looks::picture_names`).
+    sent_stills: std::collections::HashSet<String>,
     /// What every transfer of this connection sent and the phone has not
     /// confirmed: it outlives `look`, since a transfer that ended leaves its
     /// frames in the relay's queue ahead of the next one's.
@@ -1270,12 +1286,13 @@ async fn run(
     // list (mission-126): a list that comes with no set before it is then a
     // computer's that sends none, and the app closes by its lists only there.
     let mut last_notice_state = mobile.phone_notice_state(phone_id);
+    let (missions_first, stills_first) = next_missions(&mut missions);
     let first = [
         Some(hello),
         last_notice_state.clone(),
         Some(meta_frame(&meta.borrow_and_update())),
         Some(agents),
-        Some(missions_frame(&missions.borrow_and_update())),
+        Some(missions_first),
         Some(prs_frame(&prs.borrow_and_update())),
         Some(automations_frame(&automations.borrow_and_update())),
         // An addition: an older bundle passes an unknown frame by, and draws
@@ -1287,6 +1304,7 @@ async fn run(
             return;
         }
     }
+    open.sent_stills = stills_first;
     loop {
         tokio::select! {
             _ = close.notified() => {
@@ -1314,8 +1332,9 @@ async fn run(
             }
             changed = missions.changed() => {
                 if changed.is_err() { return; }
-                let frame = missions_frame(&missions.borrow_and_update());
+                let (frame, stills) = next_missions(&mut missions);
                 if !send_frame(socket, &frame, phone_id).await { return; }
+                open.sent_stills = stills;
             }
             changed = prs.changed() => {
                 if changed.is_err() { return; }
@@ -1506,6 +1525,7 @@ async fn handle(
             None
         }
         "look_open" => look_open(mobile, phone_id, message, open, frames).await,
+        "still_open" => still_open(mobile, phone_id, message, open, frames),
         "look_ack" => {
             match (
                 message.get("request_id").and_then(Value::as_str),
@@ -1907,6 +1927,58 @@ async fn look_open(
         &open.pace,
         &request_id,
         view,
+        frames.clone(),
+    ));
+    None
+}
+
+/// `still_open`: starts sending a done step's kept picture, named as the
+/// mission frame this connection sent lists it (mission-136), along a View's
+/// transfer (`looks::open_still`); the next `open`, `close`, `look_open` or
+/// `still_open` replaces it, and the phone asks again what it cut off. A
+/// request of another shape, from a phone no longer let in or for a name the
+/// frame this connection sent does not list is recorded as `scope.refused`
+/// and answered `refused` under the name it gave.
+fn still_open(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    open: &mut Open,
+    frames: &mpsc::Sender<Value>,
+) -> Option<Value> {
+    let refused = || {
+        Some(json!({
+            "type": "look_result", "request_id": message.get("request_id"),
+            "view_id": message.get("still"), "state": "refused",
+        }))
+    };
+    let request = match looks::still_request(message) {
+        Ok(request) => request,
+        Err(looks::Malformed::Beyond(field)) => {
+            refusal_logged(
+                "scope.refused",
+                Some(phone_id),
+                &format!("still_field:{field}"),
+            );
+            return refused();
+        }
+        Err(looks::Malformed::Invalid) => {
+            refusal_logged("scope.refused", Some(phone_id), "still_request");
+            return refused();
+        }
+    };
+    if mobile.still_admitted(phone_id).is_err() {
+        return refused();
+    }
+    if !open.sent_stills.contains(request.still) {
+        refusal_logged("scope.refused", Some(phone_id), "still_not_listed");
+        return refused();
+    }
+    open.look = Some(looks::open_still(
+        mobile,
+        &open.pace,
+        request.request_id,
+        request.still,
         frames.clone(),
     ));
     None
@@ -5124,6 +5196,78 @@ mod tests {
             Some(
                 json!({"type": "refused_request", "request": "later_screen", "reason": "not_allowed"})
             )
+        );
+        mobile.shutdown().await;
+    }
+
+    /// mission-136 c1: a phone reads a kept picture only once the mission
+    /// frame this connection sent names it. A well-formed name it was never
+    /// sent is refused with no byte of it, even while a newer frame naming it
+    /// is published and not yet sent here; once that frame is sent, it is read.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_picture_is_read_only_once_this_connections_frame_named_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let phone_id = paired(&mobile);
+        let name = "0123456789abcdef0123456789abcdef";
+        let folder = hide_kit::layout::page_stills_dir(&directory.path().join("state"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(format!("{name}.jpg")),
+            [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3],
+        )
+        .unwrap();
+        let (frames, mut sent) = mpsc::channel::<Value>(64);
+        let projection = Arc::new(sleeping_projection(None));
+        let mut open = Open::default();
+        let mut watched = mobile.subscribe_missions();
+        let _ = next_missions(&mut watched);
+        let ask = json!({"type": "still_open", "request_id": "s-1", "still": name});
+        let refused = Some(
+            json!({"type": "look_result", "request_id": "s-1", "view_id": name, "state": "refused"}),
+        );
+        let still_open = async |open: &mut Open| {
+            handle(&mobile, 1, &phone_id, &ask, open, &frames, &projection).await
+        };
+        assert_eq!(still_open(&mut open).await, refused, "never sent");
+
+        let rest = json!({
+            "navigator": {"agents": []},
+            "missions": {"items": [{
+                "id": "m1", "title": "mission", "device_id": "local", "status": "running",
+                "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude", "present": true, "takes_answers": true},
+                "created_at_unix_ms": 1,
+                "nodes": [{"key": "a", "title": "step", "kind": "change", "status": "done",
+                           "views": [{"label": "index.html", "still": name}]}],
+            }]},
+        });
+        mobile
+            .missions
+            .send_replace(Arc::new(PhoneMissions::project(
+                &rest,
+                "local",
+                &super::super::projection::project(&rest, "local"),
+            )));
+        // Published, and the loop has read it, but its frame is not sent yet.
+        let (frame, stills) = next_missions(&mut watched);
+        assert_eq!(frame["items"][0]["nodes"][0]["pictures"][0]["still"], name);
+        assert_eq!(
+            still_open(&mut open).await,
+            refused,
+            "published, not sent here"
+        );
+        assert!(sent.try_recv().is_err(), "no byte of a picture not shown");
+
+        open.sent_stills = stills;
+        assert_eq!(still_open(&mut open).await, None);
+        let head = tokio::time::timeout(std::time::Duration::from_secs(10), sent.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (&head["type"], &head["view_id"]),
+            (&json!("look_head"), &json!(name))
         );
         mobile.shutdown().await;
     }

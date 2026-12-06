@@ -560,6 +560,10 @@ pub struct Config {
     /// The store a phone's attached files are uploaded into: the desktop's
     /// uploads' own, with its caps, eviction and release (`uploads.rs`).
     pub attachments: Arc<crate::attachments::Attachments>,
+    /// The kept pictures of mission nodes' pages, which a phone reads by the
+    /// name its mission frame carries (`still_open`, `looks.rs`): the
+    /// desktop's own reader (`PageStills::open`).
+    pub page_stills: Arc<crate::page_stills::PageStills>,
 }
 
 pub struct Mobile {
@@ -2556,6 +2560,10 @@ impl Mobile {
         &self.config.attachments
     }
 
+    pub fn page_stills(&self) -> &crate::page_stills::PageStills {
+        &self.config.page_stills
+    }
+
     /// Where the files a reply attaches go before its words are typed into a
     /// pane of `device_id` (`hide_core::operator_input::Attach`). Blocks on
     /// the core's owner thread.
@@ -3318,6 +3326,9 @@ pub(super) fn test_mobile_from(
         )),
         browser_control: Arc::default(),
         attachments: Arc::new(crate::attachments::Attachments::new(
+            &directory.join("state"),
+        )),
+        page_stills: Arc::new(crate::page_stills::PageStills::new(
             &directory.join("state"),
         )),
     })

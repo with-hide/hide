@@ -1041,6 +1041,9 @@ pub(crate) struct MissionRuntime {
     /// The phone's presses that asked a decision's View to open again, and
     /// what became of each (`mission_views.rs`).
     pub(super) reopens: super::mission_views::Reopens,
+    /// The pictures wanted of node pages, and the names the links keep
+    /// (`mission_stills.rs`).
+    pub(super) stills: super::mission_stills::Stills,
 }
 
 /// The inputs of a launch proof: the ledger (held weakly, so it is never
@@ -2664,6 +2667,9 @@ impl Runtime {
             return;
         }
         let leaving = self.shelve_missions();
+        // Retire capture owners in the same transition that removes a link
+        // or changes its node attempt, before the same key can be linked again.
+        self.prune_still_asks();
         self.trim_shelved_missions(&leaving);
         if let Some(store) = &self.missions.event_store {
             store.save_book(Arc::new(self.missions.book.clone()), leaving);
@@ -2710,6 +2716,8 @@ impl Runtime {
                 line.at_rest() && line.closed_order() <= cut
             });
         book.missions = kept;
+        let mut leaving = leaving;
+        super::mission_stills::strip_stills(&mut leaving);
         for mission in &leaving {
             book.shelved.push(crate::missions::MissionLine::of(mission));
             self.missions.events.remove(&mission.id);
@@ -3258,8 +3266,8 @@ impl Runtime {
                 let moved = target.nodes[index].status != next.status;
                 // Started, given another worker or finished: what only the
                 // node's work answered is no longer the Conductor's (B10).
-                let restarted = next.agent_id != target.nodes[index].agent_id
-                    || (moved && next.status != NodeStatus::Planned);
+                let worker_changed = next.agent_id != target.nodes[index].agent_id;
+                let restarted = worker_changed || (moved && next.status != NodeStatus::Planned);
                 let events = super::mission_events::node_events(&target.nodes[index], &next, now);
                 target.nodes[index] = next;
                 target.blueprint.nodes[index] = plan;
@@ -3273,6 +3281,9 @@ impl Runtime {
                 let follow = target.status == MissionStatus::MergeWait || reads;
                 if changed {
                     target.updated_at_unix_ms = now;
+                    if worker_changed {
+                        self.missions.stills.reopen_node(&id, &node);
+                    }
                     self.record_mission_events(&id, events);
                     if follow {
                         self.follow_mission_outside(&id);
@@ -4016,6 +4027,9 @@ impl Runtime {
             node.branch_ahead = None;
         }
         target.updated_at_unix_ms = now;
+        // Work from the mission's previous incarnation cannot complete into
+        // this reopened one, even when every node and display id is reused.
+        self.missions.stills.reopen_mission(id);
         // A closed mission's roles stayed on the registrations that ran
         // them; now that it runs again, the ones that moved on in their panes
         // while it was closed (its Conductor's, its workers', its checkers'

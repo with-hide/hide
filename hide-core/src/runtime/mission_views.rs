@@ -214,6 +214,12 @@ pub struct LinkedView {
     /// phones pressing it at once each find their own outcome.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reopens: Vec<ViewReopen>,
+    /// The name of the kept picture of a node's page as it last drew
+    /// (`PageStill::name`, mission-136), which hided reads by a `file_bytes`
+    /// read with `still`; none on a decision's row, for a file or diff,
+    /// and for a page that has no picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub still: Option<String>,
 }
 
 impl Runtime {
@@ -248,10 +254,12 @@ impl Runtime {
             at_unix_ms: now,
             worker: false,
             kept: None,
+            still: None,
         };
         let kept = self.view_display(key, view_id).and_then(kept_of);
         let lineage = self.lineage_of(&actor);
         let mut changed = false;
+        let mut linked = false;
         for index in 0..self.missions.book.missions.len() {
             let mission = &self.missions.book.missions[index];
             if !mission.status.open() {
@@ -278,9 +286,16 @@ impl Runtime {
                 ..link.clone()
             };
             changed |= push_view_link(&mut target.views, attempt);
+            linked = true;
         }
         if changed {
             self.save_missions();
+        }
+        // A page linked owes a picture: one already loaded and shown, as one
+        // the worker opens again without a new load, is pictured now, and any
+        // other once it is (`mission_stills.rs`).
+        if linked {
+            self.owe_page_still(key, view_id);
         }
     }
 
@@ -339,6 +354,7 @@ impl Runtime {
                     at_unix_ms: now,
                     worker: false,
                     kept: kept_of(display),
+                    still: None,
                 };
                 if !links.iter().any(|known| known.same_view(&link)) {
                     links.push(link);
@@ -360,6 +376,9 @@ impl Runtime {
                     .map(|link| ViewLink {
                         attempt: 0,
                         worker: true,
+                        // A node's picture stays its node's; a question's
+                        // row keeps none.
+                        still: None,
                         ..link.clone()
                     }),
             );
@@ -470,6 +489,10 @@ impl Runtime {
                         refused: asked.state == ReopenState::Refused,
                     })
                     .collect();
+                let still = match owner {
+                    LinkOwner::Node(_) => link.still.as_ref().map(|still| still.name.clone()),
+                    LinkOwner::Question(_) => None,
+                };
                 let pane_of = |opener: Option<&crate::view_feedback::Opener>| {
                     opener.and_then(|opener| self.view_opener_snapshot(opener).pane_id)
                 };
@@ -487,6 +510,7 @@ impl Runtime {
                         by,
                         pane_id: pane_of(kept.opener.as_ref()),
                         reopens,
+                        still,
                     });
                 };
                 Some(LinkedView {
@@ -501,6 +525,7 @@ impl Runtime {
                     by,
                     pane_id: pane_of(display.opener.as_ref()),
                     reopens,
+                    still,
                 })
             })
             .collect()
@@ -515,7 +540,7 @@ impl Runtime {
 
     /// The open View of the checkout `place` that `display_id` names, else
     /// the one showing what `kept` kept (the most recently looked at).
-    fn kept_display(
+    pub(super) fn kept_display(
         &self,
         place: &WorkspaceKey,
         display_id: Option<&str>,
@@ -935,5 +960,68 @@ mod tests {
         assert!(kept.contains(&"w1") && kept.contains(&"new"));
         assert!(!reopens.has_room("later"));
         assert!(reopens.has_room("w1"));
+    }
+
+    /// A row is the shape the wire contract names (`linkedView` in
+    /// `contracts/hided-ws.schema.json`): every key it writes is one the
+    /// contract lists, the ones it requires are there, and a picture's name
+    /// is one the contract's pattern and the route's check both accept.
+    #[test]
+    fn a_linked_view_row_with_and_without_a_picture_is_the_contracts_linked_view() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../contracts/hided-ws.schema.json")).unwrap();
+        let def = &schema["$defs"]["linkedView"];
+        let named: std::collections::BTreeSet<&str> = def["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let required: Vec<&str> = def["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|key| key.as_str().unwrap())
+            .collect();
+        let pattern =
+            regex::Regex::new(def["properties"]["still"]["pattern"].as_str().unwrap()).unwrap();
+        let name = "0123456789abcdef0123456789abcdef";
+        assert!(pattern.is_match(name) && super::super::mission_stills::valid_name(name));
+        for wrong in ["../index.json", "0123456789ABCDEF0123456789ABCDEF", "abc"] {
+            assert!(!pattern.is_match(wrong) && !super::super::mission_stills::valid_name(wrong));
+        }
+        let row = |still: Option<&str>| LinkedView {
+            device_id: "local".into(),
+            checkout_path: "/repo".into(),
+            display_id: "d1".into(),
+            view: "v1".into(),
+            kind: DisplayKind::Browser,
+            label: "index.html".into(),
+            unseen: true,
+            closed: true,
+            by: LinkedViewBy::Worker,
+            pane_id: Some("w1:p1".into()),
+            reopens: vec![ViewReopen {
+                request_id: "r1".into(),
+                refused: true,
+            }],
+            still: still.map(str::to_owned),
+        };
+        let with = serde_json::to_value(row(Some(name))).unwrap();
+        assert_eq!(with["still"], name);
+        let without = serde_json::to_value(row(None)).unwrap();
+        assert!(without.get("still").is_none(), "{without}");
+        for value in [with, without] {
+            let keys: Vec<&str> = value
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert!(keys.iter().all(|key| named.contains(key)), "{keys:?}");
+            assert!(required.iter().all(|key| keys.contains(key)), "{keys:?}");
+            let kinds = def["properties"]["kind"]["enum"].as_array().unwrap();
+            assert!(kinds.contains(&value["kind"]));
+        }
     }
 }

@@ -164,6 +164,17 @@ export function finishAssembly(assembly: Assembly): LookContent | null {
   return { state: "text", markdown: assembly.mode === "markdown", text: assembly.truncated ? text.replace(/�+$/, "") : text, truncated: assembly.truncated };
 }
 
+/**
+ * A finished read of an image as its bytes, typed by the format its first bytes name, for a part that draws it from a `Blob`
+ * (a kept picture, `stills.ts`); null when the read is short or names no format the phone draws, as `finishAssembly` refuses.
+ */
+export function assemblyImage(assembly: Assembly): Blob | null {
+  if (assembly.mode !== "image" || assembly.parts.length !== assembly.chunks || assembly.bytes !== assembly.size) return null;
+  const bytes = bytesOf(assembly.parts);
+  const mime = IMAGE_SIGNATURES.find((candidate) => candidate.matches(bytes))?.mime;
+  return mime ? new Blob([bytes as BlobPart], { type: mime }) : null;
+}
+
 /** The folder and the file name of a changed file's path: `hide-platform/src/path.rs` is `path.rs` in `hide-platform/src`. */
 export function splitPath(path: string): { name: string; folder: string } {
   const slash = path.lastIndexOf("/");

@@ -6,7 +6,7 @@ import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-autho
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
-import { splitQuote } from "../../deskQuote";
+import { splitQuote, type SentQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -262,8 +262,8 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
-  /** The quote it starts with pressed: the conversation finds the quoted post (B14); absent, the quote is drawn and does nothing. */
-  onFind?: (item: number) => void;
+  /** The quote it starts with pressed: the conversation finds the quoted post (B14), or opens another thread it quotes; absent, the quote is drawn and does nothing. */
+  onFind?: (quote: SentQuote) => void;
   /** A find's term, lit in its words while the find shows this message. */
   found?: string | null;
 }) {
@@ -271,7 +271,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   const { quote, words } = splitQuote(text);
   const body = text ? (
     <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]" data-desk-user-words="true">
-      {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote.item) : undefined} /> : null}
+      {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote) : undefined} /> : null}
       {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} found={found} /> : null}
     </div>
   ) : null;
@@ -981,12 +981,16 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     return reply ? quoteTools(reply.post, reply.actions) : null;
   };
   const head = first ? { item: first.item, who: null, at_ms: first.at_ms, text: first.text, mentions: first.mentions } : null;
+  // A first post that quotes another thread (`인용해 말하기`) opens that thread when its quote is pressed, as its chip does.
+  const openQuoted = first && splitQuote(first.text).quote?.thread != null
+    ? (quote: SentQuote) => actions.onMention({ kind: "thread", id: String(quote.thread), name: quote.head })
+    : undefined;
   const own = (item: DeskItem, index: number, link: RailLink): ReactNode => {
     switch (item.kind) {
       case "user": {
         const quoted = splitQuote(item.text).quote;
         const menu = posts ? { post: { item: item.id, who: null, at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && shownIds.has(quoted.item) ? find : undefined} found={hit?.item === item.id ? hit.term : null} />;
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && quoted.thread === null && shownIds.has(quoted.item) ? (one) => find(one.item) : undefined} found={hit?.item === item.id ? hit.term : null} />;
       }
       case "model":
         // A line between messages that changes no state: the model changed (B8, B9).
@@ -1046,7 +1050,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         <>
           <li className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found === first.item ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
             <ThreadMessage face={<AuthorFace author={first.author} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
-              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} found={hit?.item === first.item ? hit.term : null} />
+              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={openQuoted} found={hit?.item === first.item ? hit.term : null} />
             </ThreadMessage>
           </li>
           {first.replies > 0 ? (

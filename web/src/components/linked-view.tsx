@@ -1,7 +1,10 @@
 import { CheckIcon, FileDiffIcon, GlobeIcon } from "lucide-react";
+import { useState } from "react";
 import { fileIcon } from "../fileIcons";
 import { useInterfaceTranslation } from "../i18n/client";
+import { galleryShown, viewPictures, type PicturedView } from "../linkedViewPictures";
 import { cn } from "../lib/utils";
+import { markStillFailed, useStillDrawable, useStillPicture } from "../pageStills";
 import type { LinkedView, LookAt } from "../snapshot";
 import { FileMark } from "./file-mark";
 import { StatusMark } from "./status-mark";
@@ -33,6 +36,98 @@ export function LinkedViewRow({ view, onOpen, by = true, data }: { view: LinkedV
       <span className="ml-xs shrink-0 text-caption font-semibold text-subtle-foreground">{t(view.closed ? "mission.banner.reopen" : "mission.banner.open")}</span>
     </RowButton>
   );
+}
+
+/**
+ * A done node's `문서` (mission-136): the pages whose kept picture can be
+ * read as small 16:10 thumbnails that wrap, newest first,
+ * `N차` before a name when names repeat and `외 N` in the last cell past
+ * `GALLERY_CELLS`, which shows the rest in place; every other View keeps its
+ * row under them. A picture opens its View as its row does, and a node with
+ * no picture draws its rows alone, as before.
+ */
+export function LinkedViewDocuments({ views, onOpen, data }: { views: readonly LinkedView[]; onOpen: (view: LinkedView) => void; data: (view: LinkedView) => Record<`data-${string}`, string> }) {
+  const { t } = useInterfaceTranslation();
+  const [all, setAll] = useState(false);
+  const { pictures, rows } = viewPictures(views, useStillDrawable());
+  const { shown, more } = galleryShown(pictures, all);
+  return (
+    <div className="flex min-w-0 flex-col" data-linked-view-documents={views.length}>
+      {shown.length > 0 ? (
+        <ul className="flex min-w-0 flex-wrap gap-sm" data-linked-view-gallery={shown.length}>
+          {shown.map((picture) => (
+            <li key={viewKey(picture.view)} className={THUMB}>
+              <GalleryPicture picture={picture} onOpen={onOpen} data={data(picture.view)} />
+            </li>
+          ))}
+          {more > 0 ? (
+            <li className={THUMB}>
+              <RowButton className={cn(TILE, "justify-center rounded-sm border border-dashed border-border p-0 text-caption text-subtle-foreground")} onClick={() => setAll(true)} data-linked-view-more={more}>
+                {t("mission.panel.more", { count: more })}
+              </RowButton>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {rows.length > 0 ? (
+        <ul className={cn("flex min-w-0 flex-col", shown.length > 0 && "mt-xs")} data-linked-view-rows={rows.length}>
+          {rows.map((view) => (
+            <li key={viewKey(view)} className="min-w-0">
+              <LinkedViewRow view={view} by={false} onOpen={onOpen} data={data(view)} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/** A thumbnail's small fixed width and its 16:10 picture, and the `외 N` cell's beside them. */
+const THUMB = "w-(--size-mission-document-thumb) min-w-0";
+const TILE = "aspect-[16/10]";
+
+/** A picture's press: no padding or fill of its own, its frame's edge lighting on hover as the record's pictures do. */
+const PICTURE_PRESS = "group block p-0 hover:bg-transparent";
+
+/** A page in the gallery: its picture, then `N차 · <name>` under it, the turn mark while unlooked at, and `닫힘 다시 열기` on a line of its own once closed. */
+function GalleryPicture({ picture, onOpen, data }: { picture: PicturedView; onOpen: (view: LinkedView) => void; data: Record<`data-${string}`, string> }) {
+  const { t } = useInterfaceTranslation();
+  const { view } = picture;
+  return (
+    <RowButton className={cn(PICTURE_PRESS, "flex flex-col items-stretch gap-xxs")} title={view.label} aria-label={view.label} onClick={() => onOpen(view)} data-linked-view-state={view.closed ? "closed" : view.unseen ? "unseen" : "seen"} {...data}>
+      <LinkedViewPicture picture={picture} shape={TILE} />
+      <span className="flex min-w-0 items-center gap-xxs text-caption text-muted-foreground">
+        {view.unseen && !view.closed ? <StatusMark mark="look" label={t("agents.mark.look")} /> : null}
+        <span className="min-w-0 truncate">
+          {picture.attempt !== null ? <><span className="font-semibold text-subtle-foreground" data-linked-view-attempt={picture.attempt}>{t("mission.panel.attempt", { count: picture.attempt })}</span>{" · "}</> : null}
+          {view.label}
+        </span>
+      </span>
+      {/* A thumbnail is too narrow for its name and its state on one line, so a closed one says it under its name. */}
+      {view.closed ? <span className="truncate text-caption text-muted-foreground">{t("mission.banner.closed")} <span className="font-semibold text-subtle-foreground">{t("mission.banner.reopen")}</span></span> : null}
+    </RowButton>
+  );
+}
+
+/**
+ * A View's kept picture in a frame of `shape` (16:9 unless told) at its column's width, the top of the
+ * page and its start shown when its shape differs, the frame empty while the picture is
+ * read and dimmed once the View closed. A picture that cannot be read or
+ * drawn marks its name failed, which turns its View back into its name row
+ * wherever it is drawn.
+ */
+export function LinkedViewPicture({ picture, shape = "aspect-video" }: { picture: Pick<PicturedView, "view" | "still">; shape?: string }) {
+  const { view, still } = picture;
+  const src = useStillPicture(still);
+  return (
+    <span className={cn("relative flex w-full min-w-0 overflow-hidden rounded-sm border border-border bg-muted group-hover:border-ring", shape)} data-linked-view-picture={still} data-linked-view-picture-read={src ? "true" : "false"}>
+      {src ? <img src={src} alt="" aria-hidden="true" draggable={false} onError={() => markStillFailed(still)} className={cn("size-full select-none object-cover object-left-top", view.closed && "opacity-(--opacity-dimmed)")} /> : null}
+    </span>
+  );
+}
+
+function viewKey(view: LinkedView): string {
+  return `${view.device_id}:${view.checkout_path}:${view.display_id}`;
 }
 
 /** A View's kind as its tab draws it: a page's globe, a diff's mark, a file's type. */

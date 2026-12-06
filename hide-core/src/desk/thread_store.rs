@@ -429,6 +429,23 @@ impl ThreadAsk {
     }
 }
 
+/// A post's own words after the quote a window put ahead of them, the
+/// whole text for a post that starts with none: `인용해 답글` and
+/// `인용해 말하기` send `> [<head>](#item-<id>)` (or
+/// `#thread-<n>-item-<id>`), `> <line>` and an empty line before the words,
+/// as `quotedText` in `web/src/deskQuote.ts` writes them.
+pub(crate) fn quote_words(text: &str) -> &str {
+    let mut lines = text.splitn(3, '\n');
+    let (Some(head), Some(line), Some(rest)) = (lines.next(), lines.next(), lines.next()) else {
+        return text;
+    };
+    let linked = head.starts_with("> [") && head.ends_with(')') && head.contains("](#");
+    match rest.strip_prefix('\n') {
+        Some(words) if linked && line.starts_with("> ") => words,
+        _ => text,
+    }
+}
+
 /// The first line of `text` with words, on one line, at most
 /// [`FIRST_LINE_CHARS`]: a question's for Needs You, a letter's for its
 /// conversation line.

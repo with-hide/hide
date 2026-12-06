@@ -1486,6 +1486,26 @@ pub(super) mod tests {
         assert_eq!(rows(&runtime)[0]["unread"], false);
     }
 
+    /// `인용해 말하기` (mission-135): a new post that quotes another thread's
+    /// reply starts a thread whose agent reads the quoted line with the
+    /// words, whose first post keeps the quote for the window to draw, and
+    /// whose row is titled by the post's own words.
+    #[test]
+    fn a_post_quoting_a_thread_hands_its_agent_the_quote_and_is_titled_by_its_words() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let text = "> [Hide · 20:41](#thread-3-item-7)\n> 둘 다 아직 열려 있어요.\n\n그럼 3580부터 고쳐 줘";
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": text}})),
+            Ok(json!({"thread": 1}))
+        );
+        assert_eq!(sent(&received).text, text);
+        let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        assert_eq!(page["head"]["text"], text);
+        assert_eq!(page["row"]["title"], "그럼 3580부터 고쳐 줘");
+        assert_eq!(rows(&runtime)[0]["text"], text);
+    }
+
     #[test]
     fn a_phone_room_refresh_lists_only_rows_changed_since_its_page() {
         let root = tempfile::tempdir().unwrap();

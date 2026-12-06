@@ -30,6 +30,8 @@ import { AuthorFace, AuthorName } from "./post-author";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { FoundWords, SentFiles } from "./desk-chat";
+import { QuoteBlock } from "./post-menu";
+import { splitQuote } from "../../deskQuote";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { AgoWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
@@ -184,6 +186,9 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
     });
   };
   const unfold = () => (whole ? setWhole(false) : open());
+  // A post that quotes a thread (`인용해 말하기`) shows the quote over its words, as its thread's first post does.
+  const shownCut = cut && !(whole && full !== null);
+  const { quote, words } = splitQuote(whole && full !== null ? full : text);
   // A find's hit on a post longer than its row shows it whole, as 더 보기 does, so the term is lit where it stands.
   useEffect(() => {
     if (found !== null && long) open();
@@ -191,7 +196,8 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
   return (
     <>
       <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead leading-relaxed text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>
-        <FoundWords text={whole && full !== null ? full : text} term={found} cut={cut && !(whole && full !== null)} />
+        {quote ? <QuoteBlock quote={quote} /> : null}
+        <FoundWords text={words} term={found} cut={shownCut} />
       </p>
       {long || whole ? (
         <Button variant="text" size="inline" className="self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>

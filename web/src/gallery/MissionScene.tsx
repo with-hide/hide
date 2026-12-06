@@ -13,7 +13,11 @@
 // the engine confirming it), stack (the merge order), no-conductor, stale, failed
 // (the record unreadable), wide (a row wider than the slot, shrunk to fit),
 // human-turn (running, its screen worker waiting on a step only a person can take, in 내 차례 with Done),
-// done, cancelled, no-pr (a finished mission with no pull request), exempt
+// done, stills (done with the kept page pictures of mission-136's cases on its
+// done nodes: one page on the screen node, the same name three times then a
+// comparison on the API node, six pages and a document on the 1487 fix, a page
+// closed before it drew and one whose picture is gone on the check; `pick=<key>`
+// opens its panel, `hint=node:<key>` its hover), cancelled, no-pr (a finished mission with no pull request), exempt
 // (a finished mission from before finish lines, its old sentence on each
 // card beside the worker), settings.
 // Every map state draws its Conductor row (asleep once the mission closed,
@@ -42,6 +46,8 @@ import { decisionAnswered } from "../missions";
 import { useShellStore } from "../store";
 import { MISSION_ENTRY, useUiStore } from "../ui";
 import { withCoreWaits } from "./missionWaits";
+import { StillReaderContext } from "../pageStills";
+import { GALLERY_STILLS, withStills } from "./missionStills";
 
 /** The Conductor's pane, as its agent row and the mission name it. */
 const CONDUCTOR_PANE = "w1:p1";
@@ -498,6 +504,7 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
   }
   // `close-refused`: the no-Conductor mission with every node's work finished, whose close Hide could not make because three nodes' check lines are empty.
   if (shown === "close-refused") return closeRefused(missionFixture("no-conductor", now), now);
+  if (shown === "stills") return withStills(missionFixture("done", now));
   // `all-stopped`: the stopped state with its last working node stopped too, so no one moves the mission.
   if (shown === "all-stopped") {
     const fixture = missionFixture("stopped", now);
@@ -789,7 +796,7 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     // The human-turn state's screen worker declared a step only a person can take (`hide agent ask-human permission`).
     const declared = { pane_id: SCREEN_PANE, device_id: "local", escalation: { cause: "human_turn", letter_id: null, since_unix_ms: Date.now() - 4 * MINUTE, human_notice: true }, human_turn: { id: "agent-screen.1", kind: "permission", place: "https://console.firebase.google.com/project/hide-app/settings/terms", pane_id: SCREEN_PANE, title: "API 쓰는 화면", since_unix_ms: Date.now() - 4 * MINUTE, own: true } };
     // The Conductor's own row: at work while its mission runs, asleep once it closed, none when no Conductor holds it.
-    const closed = ["done", "cancelled", "no-pr", "exempt"].includes(state);
+    const closed = ["done", "stills", "cancelled", "no-pr", "exempt"].includes(state);
     const conductor = { pane_id: CONDUCTOR_PANE, device_id: "local", mark: closed ? "asleep" : state === "decision" ? "quiet" : "going" };
     const agents = (pane ? [{ pane_id: CONDUCTOR_PANE, device_id: "local" }] : state === "no-conductor" || state === "failed" ? [] : state === "decision" ? [conductor, raised] : state === "human-turn" ? [conductor, declared] : [conductor]) as unknown as AgentRow[];
     // The mission screen shows the mission, so its head wears the kind mark and the `?` as the app's does.
@@ -844,7 +851,9 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
             </div>
           </div>
         ) : (
-          <MissionScreen actions={actions} />
+          <StillReaderContext.Provider value={GALLERY_STILLS}>
+            <MissionScreen actions={actions} />
+          </StillReaderContext.Provider>
         )}
       </div>
     </TooltipProvider>

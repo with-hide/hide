@@ -72,7 +72,6 @@ import {
   type DeskAgentId,
   type DeskBotFilter,
   type DeskLocation,
-  type DeskMention,
   type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -104,7 +103,6 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { appendMention } from "./deskComposer";
 import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
@@ -3012,28 +3010,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
     },
 
-    /**
-     * `대화창에 @로 넣기` on a thread's row or a session's tab (PRD Hide Bot 2 B13): its chip at the end of the Hide
-     * Bot box written in last, or of the room's new-post box when none was; that box's room comes forward.
-     */
-    deskMentionInBox(mention: DeskMention) {
-      const state = ui();
-      const desk = useShellStore.getState().desk;
-      // The box written in last, while its thread and its bot still are (a core before many bots has the one room): a
-      // deleted bot's box, or a thread no list knows any more, gives way to the room in front.
-      const live = (bot: string | null) => bot !== null && (desk?.bots === undefined || desk.bots.some((one) => one.id === bot));
-      const last = state.deskLastBox;
-      const box = last && live(last.kind === "thread" ? knownThreadBot(last.thread) : last.bot) ? last : null;
-      if (box?.kind === "thread") {
-        state.setDeskThreadDraft(box.thread, appendMention(state.deskThreadDrafts[box.thread] ?? { text: "", mentions: [] }, mention));
-        this.openDeskThread(box.thread);
-        return;
-      }
-      const bot = box?.bot ?? state.deskRoom.bot;
-      state.setDeskDraft(bot, appendMention(state.deskDrafts[bot] ?? { text: "", mentions: [] }, mention));
-      this.openDeskBot(bot);
-    },
-
     /** The sidebar's bot section folded to its head, or unfolded (B3): the core keeps it, the same in every window. */
     deskBotsFold(folded: boolean) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
@@ -4961,12 +4937,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
 
-    /** What a page says (its address and title), recorded so the tab and a relaunch show it. */
-    reportBrowserState(workspace: ViewWorkspace, displayId: string, url: string, title: string, load: number, loading: boolean, failure: string | null, present: boolean) {
+    /** What a page says (its address and title), recorded so the tab and a relaunch show it, and whether a slot on screen shows it (`shown`) and how many loads it started (`loads`), which a mission node's picture waits for. */
+    reportBrowserState(workspace: ViewWorkspace, displayId: string, url: string, title: string, load: number, loading: boolean, failure: string | null, present: boolean, shown: boolean, loads: number | null) {
       dispatch({
         schema_version: 2,
         kind: "browser_state",
-        payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, url, title, load, loading, failure, present },
+        payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, url, title, load, loading, failure, present, shown, ...(loads === null ? {} : { loads }) },
       });
     },
 

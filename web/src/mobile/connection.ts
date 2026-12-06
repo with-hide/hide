@@ -47,6 +47,7 @@ import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automation
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
+import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -246,11 +247,17 @@ function wake(): void {
 
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
-  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
+  // The computer sends one transfer at a time: a message that ends it puts the picture it cuts off back in line.
+  const transfer = transferEnded(message);
+  if (transfer) stillsInterrupted();
+  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
   catch { if (socket) lose(socket); return false; }
+  if (transfer === "freed") pumpStills();
+  return true;
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
+bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
   if (stopped || retryTimer !== null) return;
@@ -352,11 +359,19 @@ function connect(): void {
       reopenDetail();
       reopenStartSheet();
       reopenPr();
+      pumpStills();
       return;
+    }
+    if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end" || frame.type === "look_result") {
+      const confirm = (requestId: string, seq: number) => void send({ type: "look_ack", request_id: requestId, seq });
+      // A kept picture's read is a View's read under the picture's name: its frames are the stills' own.
+      if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
       onLookTransfer(frame, (requestId, seq) => void send({ type: "look_ack", request_id: requestId, seq }));
       markLookSeen();
+      // A View's read that ended lets the pictures waiting behind it go.
+      if (frame.type === "look_end") pumpStills();
       return;
     }
     if (frame.type === "input_result") {
@@ -412,7 +427,10 @@ function connect(): void {
       return;
     }
     applyFrame(frame);
-    if (frame.type === "look_result" || frame.type === "look_changes") markLookSeen();
+    if (frame.type === "look_result" || frame.type === "look_changes") {
+      markLookSeen();
+      pumpStills();
+    }
     if (frame.type === "paired") {
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
       catch { storageFailed(); }
@@ -438,6 +456,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   const state = usePhone.getState();
   failPendingSleep();
   failLoadingLook();
+  stillsLost();
   uploadsLost(null);
   refuseWaitingBotCalls();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
@@ -596,6 +615,7 @@ export function closeLook(): void {
   if (!detail?.look) return;
   dropTransfer();
   patch({ detail: { ...detail, look: null } });
+  pumpStills();
 }
 
 /** A read the lost socket cut off is a failed read, with 다시 (B23). */
