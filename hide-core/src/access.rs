@@ -512,7 +512,9 @@ struct StoredV2 {
 
 /// An earlier schema's connections moved: those that keep their reach as a
 /// full connection, and those that ask again, ended as [`Ended::Reapprove`].
-fn moved(connections: impl IntoIterator<Item = (bool, Connection)>) -> (Vec<Connection>, Vec<Gone>) {
+fn moved(
+    connections: impl IntoIterator<Item = (bool, Connection)>,
+) -> (Vec<Connection>, Vec<Gone>) {
     let (full, ended): (Vec<_>, Vec<_>) = connections.into_iter().partition(|(full, _)| *full);
     (
         full.into_iter().map(|(_, connection)| connection).collect(),
@@ -1942,7 +1944,8 @@ mod tests {
     #[test]
     fn a_schema_three_stores_ended_keys_are_read_back_held_to_their_cap() {
         let standing = key(1);
-        let gone = |hash: String, ended: &str| serde_json::json!({"key_sha256": hash, "ended": ended});
+        let gone =
+            |hash: String, ended: &str| serde_json::json!({"key_sha256": hash, "ended": ended});
         let mut ended = vec![
             gone(key(2), "revoked"),
             gone("short".to_owned(), "revoked"),
@@ -1962,7 +1965,10 @@ mod tests {
         let read = decode(&bytes).unwrap().ended;
         assert_eq!(read.len(), MAX_ENDED);
         assert_eq!(read.last().map(|gone| gone.ended), Some(Ended::Reapprove));
-        assert_eq!(read.iter().filter(|gone| gone.key_sha256 == key(2)).count(), 1);
+        assert_eq!(
+            read.iter().filter(|gone| gone.key_sha256 == key(2)).count(),
+            1
+        );
         assert!(
             read.iter()
                 .all(|gone| gone.key_sha256.len() == 64 && gone.key_sha256 != standing)
@@ -1971,7 +1977,10 @@ mod tests {
         assert!(matches!(access.standing(&standing), Standing::Connected(_)));
         assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
         assert_eq!(access.standing(&key(10)), Standing::Unknown);
-        assert_eq!(access.standing(&key(15)), Standing::Ended(Ended::BotDeleted));
+        assert_eq!(
+            access.standing(&key(15)),
+            Standing::Ended(Ended::BotDeleted)
+        );
         // Ends past the cap push the oldest out, and the file keeps the cap.
         for n in 0..MAX_ENDED as u8 {
             access.end(key(150 + n), None, Ended::Revoked);

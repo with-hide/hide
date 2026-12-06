@@ -588,11 +588,9 @@ pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
     match chosen(env, &folder, true) {
         Ok(Some(key)) => Ok(Some(key.key)),
         Ok(None) => approved_request(env, &folder),
-        Err(refusal) if refusal.code == "access_not_connected" => {
-            approved_request(env, &folder)?
-                .map(Some)
-                .ok_or(refusal.code)
-        }
+        Err(refusal) if refusal.code == "access_not_connected" => approved_request(env, &folder)?
+            .map(Some)
+            .ok_or(refusal.code),
         Err(refusal) => Err(refusal.code),
     }
 }

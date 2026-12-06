@@ -990,8 +990,11 @@ async fn an_earlier_builds_whole_hide_tool_runs_as_full_and_its_other_tool_asks_
         }
         std::fs::write(&store, serde_json::to_vec(&saved).unwrap()).unwrap();
         if schema == 2 {
-            std::fs::rename(other.key_file("other", "key"), other.key_file("other", "request"))
-                .unwrap();
+            std::fs::rename(
+                other.key_file("other", "key"),
+                other.key_file("other", "request"),
+            )
+            .unwrap();
         }
 
         let running = hided::start_daemon(env.clone()).await.unwrap();
