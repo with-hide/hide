@@ -16,6 +16,7 @@ import { Hint } from "../ui/tooltip";
 import { DeskComposer, SentAttachments } from "./desk-composer";
 import type { ComposerMenus } from "./composer-menus";
 import { sentWords, type ComposerTray } from "../../deskComposer";
+import { sessionSent } from "./recall";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
 import { SessionChip, sessionTarget, useSessionFacts } from "./session-chip";
@@ -676,6 +677,8 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   const selected = useSelectedRows(box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
+  // What ↑ calls back into the box: the operator's own messages the record holds.
+  const sent = useMemo(() => sessionSent(lines), [lines]);
   const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine, actions.onSession, actions.onThread);
   // Which runs, letters and Hide's notices the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
@@ -876,6 +879,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                 menuIds={composer.menus?.menuIds}
                 onMenuOpenChange={composer.menus?.onMenuOpenChange}
                 onKeyDown={composer.menus?.onKeyDown}
+                sent={sent}
                 onChange={composer.onChange}
                 onCaret={composer.onCaret}
                 onSend={composer.onSend}

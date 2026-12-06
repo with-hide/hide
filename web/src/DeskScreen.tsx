@@ -24,6 +24,7 @@ import { deskOn, deskTakesMessage, holdsFoot, threadTurnLine, laneCards, livePan
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
+import { roomSent, threadSent } from "./components/desk/recall";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
@@ -406,6 +407,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useEffect(() => setOlder(null), [sweep]);
   const listed = useMemo(() => (threads ? listRows(older?.rows ?? NO_ROWS, threads) : NO_ROWS), [threads, older]);
   const rows = useMemo(() => roomRows(listed, botId, filter), [listed, botId, filter]);
+  // What ↑ calls back into the room's box: the operator's posts in this bot's room, whatever it is filtered to.
+  const roomWords = useMemo(() => roomSent(listed, botId), [listed, botId]);
   const workingProject = bot?.project ?? null;
   const own = botThreads(threads, botId);
   // The head's chip names the project the room is filtered to as 개요's part does, from the core's parts, which list the
@@ -529,6 +532,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
         placeholder={bot && named ? t("desk.composer.placeholderOf", { name: bot.name }) : t("desk.composer.placeholder")}
         tray={tray}
         kept={post.kept}
+        sent={roomWords}
         notice={post.notice}
         preparing={preparing}
         held={!canSend || post.sending}
@@ -586,7 +590,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   );
 }
 
-type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onHeld"> & {
+type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onHeld" | "onRecall"> & {
   /** The thread a reply box writes in, or null for a bot room's new-post box. */
   thread: number | null;
   /** The bot whose room the new-post box is (`deskDrafts`); a reply box's words are its thread's. */
@@ -667,6 +671,8 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
       }}
       onCaret={setCaret}
       onKeyDown={menus.onKeyDown}
+      // A message called back comes with its chips, the caret after its words.
+      onRecall={(words) => writeDraft({ draft: { text: words.text, mentions: [...words.mentions] }, caret: words.text.length })}
       onSend={() => onSend(draft)}
       onHeld={() => setUnpicked(pickFirst)}
     >
@@ -1031,6 +1037,8 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   // A card past what the page and the snapshot carry is not drawn; its line goes with it.
   const shown = useMemo(() => items.filter((item) => item.kind !== "job" || cards[item.job_id] !== undefined), [items, cards]);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
+  // What ↑ calls back into the thread's box: the operator's first post and replies the page holds.
+  const sentWords = useMemo(() => threadSent(page, items), [page, items]);
   const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions, automations: live.automations } : null), [live]);
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback
   // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a new post's (mission-132).
@@ -1199,6 +1207,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               placeholder={question?.ask.kind === "session" ? t("desk.panel.replyAsk") : t("desk.panel.reply")}
               tray={tray}
               kept={reply.kept}
+              sent={sentWords}
               notice={lineNotice}
               context={live?.context ?? page?.context ?? null}
               answering={answering}

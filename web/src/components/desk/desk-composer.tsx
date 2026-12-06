@@ -34,7 +34,8 @@ import type { DeskContextUsage } from "../../snapshot";
 import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_HEADING, DESK_MENU_PANEL } from "./desk-menu";
 import { ContextMeter } from "./context-meter";
 import { useFileDropOver } from "./file-drop";
-import { MentionInput, type MentionInputHandle } from "./mention-input";
+import { MentionInput, selectionIn, type MentionInputHandle } from "./mention-input";
+import { recallStep, type RecallPlace, type Recalled } from "./recall";
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
 
@@ -141,11 +142,14 @@ export function SentAttachments({ files, small = false, more = 0, onOpen, menu }
  * border and nothing else), pasted into it, or picked with 📎; a send waits while one is still read
  * in or one is past the cap. With `draft`, the box is Desk's, where picked
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
- * it is a plain text box.
+ * it is a plain text box. With `sent`, ↑ on the box's first line calls back
+ * the operator's messages, newest first, and ↓ goes back down to the words
+ * they had written (`recallStep`); an open `@` or `/` menu keeps the arrows.
  */
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
+const NO_SENT: readonly Recalled[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, onChange, onCaret, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onHeld, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -180,8 +184,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   menuEmpty?: boolean;
   /** How full the session's context is, drawn left of send or stop; nothing while unknown. */
   context?: DeskContextUsage | null;
+  /** The operator's messages in this conversation, oldest first (`recallList`), which ↑ and ↓ call back into the box. */
+  sent?: readonly Recalled[];
   /** The words changed, and where the caret stands in them. */
   onChange: (value: string, caret: number) => void;
+  /** ↑ or ↓ called back `words`, chips and all, with the caret after them; a plain box takes them as `onChange` with the caret at their end. */
+  onRecall?: (words: Recalled) => void;
   /** The caret moved without the words changing. */
   onCaret?: (caret: number) => void;
   /** The box's keys before it takes them, such as the `@` menu's moves; one it prevents is not sent. */
@@ -198,8 +206,23 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const files = tray?.files ?? [];
   const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
+  const recalled = useRef<RecallPlace | null>(null);
+  // ↑ and ↓ call back what the operator sent, from the box's first or last line; the menu over the box keeps its arrows.
+  const recall = (event: KeyboardEvent<HTMLElement>) => {
+    if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || composingKey(event) || menuOpen) return;
+    const target = event.currentTarget;
+    const selection = target instanceof HTMLTextAreaElement ? { start: target.selectionStart, end: target.selectionEnd } : selectionIn(target);
+    if (!selection) return;
+    const step = recallStep(event.key, { text: value, mentions: draft?.mentions ?? [], ...selection }, sent, recalled.current);
+    if (!step) return;
+    event.preventDefault();
+    recalled.current = step.place;
+    if (onRecall) onRecall(step.show);
+    else onChange(step.show.text, step.show.text.length);
+  };
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);
+    if (!event.defaultPrevented) recall(event);
     // Enter sends and Shift+Enter starts a line, while Desk answers too (the message waits for its turn); a key that ends an IME composition only commits it, and the `@` menu takes its own Enter.
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || composingKey(event) || (menuOpen && !menuEmpty)) return;
     event.preventDefault();
