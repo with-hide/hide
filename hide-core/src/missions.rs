@@ -1191,6 +1191,20 @@ pub struct ViewLink {
     /// a View no address can open again (an outside file's grant).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<crate::view_layout::KeptView>,
+    /// The kept picture of a node's page as it last drew (mission-136,
+    /// `runtime/mission_stills.rs`): only on a node's link, never on a
+    /// question's, and gone when its node's or the total cap drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still: Option<PageStill>,
+}
+
+/// A picture of a page, kept in the page stills folder under `name`
+/// (`hide_kit::layout::page_stills_dir`), which says no path.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PageStill {
+    pub name: String,
+    /// When it was taken, which orders the oldest out at a cap.
+    pub at_unix_ms: u64,
 }
 
 impl ViewLink {
@@ -1220,6 +1234,14 @@ pub fn push_view_link(links: &mut Vec<ViewLink>, link: ViewLink) -> bool {
         .is_some_and(|last| last.same_view(&link) && last.attempt == link.attempt)
     {
         return false;
+    }
+    let mut link = link;
+    if let Some(known) = links
+        .iter_mut()
+        .find(|known| known.same_view(&link) && known.attempt == link.attempt)
+    {
+        // The same page opened again keeps its picture until a newer one.
+        link.still = link.still.or_else(|| known.still.take());
     }
     links.retain(|known| !known.same_view(&link));
     links.push(link);
@@ -1525,7 +1547,7 @@ pub const WOKEN_LIMIT: usize = 32;
 
 impl NodeState {
     /// A node a plan adds, planned and with nothing recorded yet.
-    fn planned(key: &str) -> Self {
+    pub(crate) fn planned(key: &str) -> Self {
         Self {
             key: key.to_owned(),
             status: NodeStatus::Planned,

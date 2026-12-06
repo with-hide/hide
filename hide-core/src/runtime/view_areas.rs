@@ -2901,6 +2901,9 @@ impl Runtime {
         let same_address_and_title =
             display.url.as_deref() == Some(url.as_str()) && display.title == title;
         let current_load = display.load;
+        // A node's page that has just drawn asks its picture
+        // (`mission_stills.rs`): once per load settled, not per report.
+        let was_drawn = self.page_drawn(&key, &display_id);
         if let Some(load) = load {
             if load != current_load {
                 crate::diagnostic!(serde_json::json!({
@@ -2958,8 +2961,11 @@ impl Runtime {
                 },
             );
         }
+        let asked = !was_drawn
+            && self.page_drawn(&key, &display_id)
+            && self.ask_page_stills(&key, &display_id);
         if same_address_and_title {
-            return false;
+            return asked;
         }
         if self.is_desk_key(&key) {
             return self
@@ -2971,16 +2977,17 @@ impl Runtime {
                     display.title = title;
                     Ok(((), true))
                 })
-                .is_ok();
+                .is_ok()
+                || asked;
         }
         let Some(store) = self.workspace_views.as_mut() else {
-            return false;
+            return asked;
         };
         let Some(view) = store.views.get_mut(&key.0, &key.1) else {
-            return false;
+            return asked;
         };
         let Some(display) = view.view_mut(&display_id) else {
-            return false;
+            return asked;
         };
         display.url = Some(url);
         display.title = title;

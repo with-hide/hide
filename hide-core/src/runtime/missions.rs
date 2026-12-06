@@ -1041,6 +1041,9 @@ pub(crate) struct MissionRuntime {
     /// The phone's presses that asked a decision's View to open again, and
     /// what became of each (`mission_views.rs`).
     pub(super) reopens: super::mission_views::Reopens,
+    /// The pictures wanted of node pages, and the names the links keep
+    /// (`mission_stills.rs`).
+    pub(super) stills: super::mission_stills::Stills,
 }
 
 /// The inputs of a launch proof: the ledger (held weakly, so it is never
@@ -2710,6 +2713,8 @@ impl Runtime {
                 line.at_rest() && line.closed_order() <= cut
             });
         book.missions = kept;
+        let mut leaving = leaving;
+        super::mission_stills::strip_stills(&mut leaving);
         for mission in &leaving {
             book.shelved.push(crate::missions::MissionLine::of(mission));
             self.missions.events.remove(&mission.id);
