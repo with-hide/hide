@@ -413,24 +413,38 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
       className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
       onClick={open}
     >
-      <AgentRowBody
-        agent={agent}
-        links={links}
-        elapsed={elapsed}
-        detail={
-          /* A person's turn says what it waits on; its Done is on the row's own computer. */
-          turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : agentDetail(t, agent)
-        }
-        foot={
-          <>
-            {computer ? <DeviceTag label={computer} computer /> : null}
-            <PlaceParts agent={agent} project />
-          </>
-        }
-      />
+      <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} turn={turn} computer={computer} />
     </RowButton>
   );
 }
+
+/**
+ * A gathered agent row's face from its values alone: the marks, the title and its time, what it asks or did, and its computer's
+ * letters before its project. The gathered list draws it inside its press; a scene that shows the phone (What's new) draws it
+ * with no links and no press.
+ */
+export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, turn, computer }: { agent: PhoneAgent; links?: AgentLinks; elapsed: string | null; turn: string | null; computer: string | undefined }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <AgentRowBody
+      agent={agent}
+      links={links}
+      elapsed={elapsed}
+      detail={
+        /* A person's turn says what it waits on; its Done is on the row's own computer. */
+        turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : agentDetail(t, agent)
+      }
+      foot={
+        <>
+          {computer ? <DeviceTag label={computer} computer /> : null}
+          <PlaceParts agent={agent} project />
+        </>
+      }
+    />
+  );
+}
+
+const NO_LINKS: AgentLinks = { missions: [], prs: [] };
 
 function GatheredSleepingRow({ session, item, computer }: { session: PhoneSleepingSession; item: GatheredRow; computer: string | undefined }) {
   const { t } = useInterfaceTranslation();

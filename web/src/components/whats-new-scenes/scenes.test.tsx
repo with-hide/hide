@@ -65,18 +65,35 @@ describe("the connect scene", () => {
   });
 });
 
-describe("the Hide Bots scene", () => {
-  it("makes a second bot, opens its room, and gathers its mission and file in 개요 while a post asks back", async () => {
+describe("the Hide Bot scene", () => {
+  it("takes a post, thinks, starts a session and a mission, gathers them in 개요, then asks to merge with the tile's turn dot", async () => {
     const beats = [];
-    for (const at of [0, 1_600, 2_800, 3_400, 5_000, 6_200, SCENES["hide-bots"].stillAt]) {
+    for (const at of [0, 1_200, 3_000, 4_500, 6_000, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
-      const tiles = [...scene.querySelectorAll<HTMLElement>("[data-sidebar-bot]")].map((tile) => tile.dataset.sidebarBot);
-      const glance = scene.querySelector<HTMLElement>("[data-scene-glance]")?.dataset.sceneGlance ?? null;
-      beats.push([scene.dataset.sceneBeat, tiles.length, scene.querySelectorAll("[data-desk-thread-row]").length, glance]);
+      const post = scene.querySelector('[data-desk-thread-row="9"]');
+      const state = post?.querySelector<HTMLElement>("[data-desk-thread-state]")?.dataset.deskThreadState ?? null;
+      const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="bugs"]')?.dataset.sidebarBotDot ?? null;
+      beats.push([scene.dataset.sceneBeat, state, scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, scene.querySelector<HTMLElement>("[data-scene-week]")!.dataset.sceneWeek, dot]);
     }
     expect(beats).toEqual([
-      ["tiles", 2, 0, null], ["made", 3, 0, null], ["opened", 3, 0, "0"], ["posted", 3, 1, "0"],
-      ["working", 3, 1, "1"], ["filed", 3, 1, "2"], ["asks", 3, 2, "2"],
+      ["room", null, "0", "before", null], ["posted", "thinking", "0", "before", "working"], ["started", "working", "0", "before", "working"],
+      ["gathered", "working", "1", "before", "working"], ["counted", "working", "1", "grown", "working"], ["asks", "asking", "1", "grown", "turn"],
+    ]);
+  });
+});
+
+describe("the phone scene", () => {
+  it("opens on every computer's 알림, presses 에이전트, opens an agent and puts its steps on the rail one at a time", async () => {
+    const beats = [];
+    for (const at of [0, 3_500, 5_200, 6_400, SCENES.phone.stillAt]) {
+      const scene = await draw("phone", at);
+      const tab = scene.querySelector<HTMLElement>("[data-phone-tabs]")?.dataset.phoneTabs ?? null;
+      const groups = [...scene.querySelectorAll<HTMLElement>("[data-phone-group]")].map((group) => group.dataset.phoneGroup);
+      beats.push([scene.dataset.sceneBeat, tab, groups, scene.querySelectorAll("[data-phone-writer]").length]);
+    }
+    expect(beats).toEqual([
+      ["attention", "attention", ["needs_you", "done"], 0], ["agents", "agents", ["working"], 0],
+      ["conversation", null, [], 1], ["conversation", null, [], 2], ["conversation", null, [], 3],
     ]);
   });
 });

@@ -12,6 +12,7 @@ import { CONNECT_LOOP_MS, CONNECT_STILL_MS, ConnectScene } from "./connect";
 import { GITLAB_LOOP_MS, GITLAB_STILL_MS, GitlabScene } from "./gitlab";
 import { HIDE_BOTS_LOOP_MS, HIDE_BOTS_STILL_MS, HideBotsScene } from "./hide-bots";
 import { PAIR_LOOP_MS, PairScene } from "./pair";
+import { PHONE_LOOP_MS, PHONE_STILL_MS, PhoneScene } from "./phone";
 import { SKILLS_LOOP_MS, SkillsScene } from "./skills";
 import type { Scene } from "./scene";
 
@@ -26,6 +27,7 @@ export const SCENES = {
   gitlab: { Draw: GitlabScene, loopMs: GITLAB_LOOP_MS, stillAt: GITLAB_STILL_MS },
   "hide-bots": { Draw: HideBotsScene, loopMs: HIDE_BOTS_LOOP_MS, stillAt: HIDE_BOTS_STILL_MS },
   pair: { Draw: PairScene, loopMs: PAIR_LOOP_MS, stillAt: 4_800 },
+  phone: { Draw: PhoneScene, loopMs: PHONE_LOOP_MS, stillAt: PHONE_STILL_MS },
   skills: { Draw: SkillsScene, loopMs: SKILLS_LOOP_MS, stillAt: SKILLS_LOOP_MS - 1 },
 } as const satisfies Record<string, Scene>;
 
