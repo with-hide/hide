@@ -34,6 +34,7 @@ export const DESK_THREAD_SCENES = [
   { state: "leftover", label: "Thread from the store: right after ■, the words Claude Code gave back to its terminal input in the strip over the box (operator decision 2026-12-01, words-back option D)" },
   { state: "leftover-refused", label: "Thread from the store: a send held back for words left in the terminal input, the box keeping its own (operator decision 2026-12-01, words-back option D)" },
   { state: "leftover-pane", label: "A pane's conversation mode: the same strip over its box after a send held back for words left in the terminal input (words-back option D)" },
+  { state: "context-pane", label: "A pane's conversation mode: how full its Codex session's context is, the ring and percent left of send, as a Hide Bot thread's box draws it (operator decision 2026-12-06)" },
   { state: "sleeping", label: "Thread from the store: asleep, dimmed with the sleep card in its middle and no box (operator decision 2026-11-28, A-1)" },
   { state: "waking", label: "Thread from the store: waking, how old the resumed conversation is" },
   { state: "wake-failed", label: "Thread from the store: a wake that failed, the core's reason, Retry and Start new session" },
@@ -301,7 +302,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
-    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
+    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") || state === "context-pane" ? "done" : (job.mark ?? "going"), state === "context-pane" ? "codex" : job.agent_kind);
     const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
@@ -321,6 +322,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       leftover: thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: false } }),
       "leftover-refused": thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: true } }),
       "leftover-pane": thread(job.pane_id!, rowsPage(), { leftover: { text: "로그인 버그 고쳐줘", refused: true } }),
+      "context-pane": thread(job.pane_id!, rowsPage(), { context: { used: 139_911, size: 475_000 } }),
       sleeping: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       waking: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       "wake-failed": thread(job.pane_id!, conductorPage(now, missions.mission.id)),
@@ -403,7 +405,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
           {state === "find" ? <FindBar actions={actions} paneId={job.pane_id!} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" ? ASKS.slice(2) : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane" || state === "context-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" ? ASKS.slice(2) : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

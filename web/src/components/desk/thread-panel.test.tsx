@@ -137,6 +137,20 @@ it("opens its pane's thread while shown, draws what the core read, and closes it
   expect(actions.closeThread).toHaveBeenCalledTimes(1);
 });
 
+// Operator decision 2026-12-06: a pane's conversation shows how full its session's context is, as a Hide Bot thread's
+// box does, from what the core read of the session; a session whose agent writes no window shows nothing.
+it("draws the session's context share in its box as the core sends it, and nothing while it sends none", async () => {
+  const { container } = await mount(job, null, { paneConversation: true });
+  await act(async () => useShellStore.setState({ sessionThread: section() }));
+  expect(container.querySelector("[data-desk-context]")).toBeNull();
+  await act(async () => useShellStore.setState({ sessionThread: section({ context: { used: 139_911, size: 475_000 } }) }));
+  const meter = container.querySelector<HTMLElement>("[data-desk-context]")!;
+  expect(meter.textContent).toBe("29%");
+  expect(meter.getAttribute("aria-label")).toBe("Context 139.9K / 475K tokens");
+  await act(async () => useShellStore.setState({ sessionThread: section({ context: { used: 400_000, size: 475_000 } }) }));
+  expect(container.querySelector<HTMLElement>("[data-desk-context]")!.dataset.deskContext).toBe("warn");
+});
+
 // Operator 2026-12-04: a message is written by whoever its input came from, beside Desk and over the pane alike.
 it("writes the task a bot handed and its thread's letters as that bot's, another session's letter into the agent's message, and only typed words as mine", async () => {
   useShellStore.setState({ desk: { bots: SCENE_BOTS } as DeskSection, deskThreads: null });
