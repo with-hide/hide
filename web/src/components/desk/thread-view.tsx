@@ -34,7 +34,8 @@ import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type 
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
-import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
+import { carryKeys, conversationPhase, conversationRows, conversationTurns, noticesKey, rowEstimate, runKeys, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
+import { HideNotices } from "../conversation/hide-notice";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -215,6 +216,9 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
         : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
       return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
     }
+    case "notices":
+      // Hide's own notices are its log line, no one's message: the line draws its own face column (`HideNotices`).
+      return <HideNotices notices={row.notices} open={row.open} onToggle={(key) => onToggle(key)} onToggleRun={() => onToggle(row.key, row.aliases)} />;
     case "end":
       // The end stands in the agent's message as a letter from that session does, naming the session that ended.
       return <RailEnd end={row.end} link={link} name={<SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
@@ -667,7 +671,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
   const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine, actions.onSession, actions.onThread);
-  // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
+  // Which runs, letters and Hide's notices the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
   // A run is open by any key it was known by (`runKeys`), so a fold takes them all away and an unfold adds its own.
   const toggle = useCallback((key: string, aliases: readonly string[] = [key]) => setOpen((now) => {
@@ -709,7 +713,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   // A fold of a run, a letter or a background end the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
+    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = (ask: AskLine) => {
@@ -787,7 +791,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
               const copy = copiedWords(row);
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>
-                  {empty ? null : writer === null ? <MessageAside>{body}</MessageAside> : (
+                  {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
                       name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
