@@ -569,14 +569,17 @@ impl Runtime {
             .iter()
             .filter(|item| item.id() != body.head.item)
             .collect();
+        // A message keeps the number it was taken with, so one that waited
+        // in the line stands after items numbered past it: a read on from an
+        // item takes the items numbered after it, wherever they stand, which
+        // a message read while it waited is not again.
+        let items: Vec<&DeskItem> = match read.after {
+            Some(after) => items.into_iter().filter(|item| item.id() > after).collect(),
+            None => items,
+        };
         let (start, end) = match read.after {
-            // The oldest items after the one read through, by id, so an
-            // item that left the line for the conversation is read too.
-            Some(after) => {
-                let start = items
-                    .iter()
-                    .position(|item| item.id() > after)
-                    .unwrap_or(items.len());
+            Some(_) => {
+                let start = 0;
                 let mut end = start;
                 let mut bytes = 0;
                 while end < items.len() && end - start < DESK_THREAD_PAGE_ITEMS {

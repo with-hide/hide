@@ -1819,16 +1819,12 @@ impl Runtime {
         else {
             return;
         };
+        // It goes back with its number, as it came.
         body.conversation.remove(message);
-        let id = body.conversation.next_id();
-        // The first post follows its message back into the line.
-        if body.head.item == message {
-            body.head.item = id;
-        }
         body.queued.insert(
             0,
             DeskQueuedMessage {
-                id,
+                id: message,
                 text,
                 at_ms,
                 mentions,
@@ -2082,11 +2078,14 @@ impl Runtime {
             .as_ref()
             .map_or(now, |message| message.at_ms.min(now));
         let message = message.map(|message| {
-            let id = body.conversation.next_id();
-            // The first post follows its message into the conversation.
-            if message.id != 0 && body.head.item == message.id {
-                body.head.item = id;
-            }
+            // A message keeps the number it was taken with, which its
+            // sender was answered and reads on from (PRD
+            // external-connections B10, D-31, letter-58958); words made
+            // here (a refusal's) take the next.
+            let id = match message.id {
+                0 => body.conversation.next_id(),
+                id => id,
+            };
             body.conversation.push(DeskItem::User {
                 id,
                 text: message.text,
