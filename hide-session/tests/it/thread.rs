@@ -932,7 +932,9 @@ fn text_codex_injects_is_not_an_operator_turn() {
 /// so its line has none.
 #[test]
 fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
-    let cases: Vec<(SessionFormat, Vec<Value>, Vec<(&str, Option<u64>)>)> = vec![
+    /// An agent's format, its records, and each end line they draw: why and when.
+    type Case = (SessionFormat, Vec<Value>, Vec<(&'static str, Option<u64>)>);
+    let cases: Vec<Case> = vec![
         (
             SessionFormat::Claude,
             vec![
