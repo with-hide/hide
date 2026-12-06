@@ -250,7 +250,14 @@ async fn run(
 }
 
 /// How long an unfinished cleanup waits before it is tried again, as the
-/// missions' writer retries a failed save.
+/// missions' writer retries a failed save (`mission_events.rs`,
+/// `RETRY_AFTER`). This is a timer on purpose: what makes a sweep fail (a
+/// folder it may not read, a file another program holds open on Windows)
+/// ends with no event Hide can see. A save, a keep or a start moves the kept
+/// names, and the worker sweeps on that announcement at once, as it does for
+/// any change of the names; the timer only covers an owed cleanup with no
+/// such change, and at most once a period, so a folder that keeps failing
+/// never turns announcements into a busy loop.
 const CLEANUP_RETRY: Duration = Duration::from_secs(30);
 
 /// The folder's cleanup the worker owes. A sweep that did not finish, or a
