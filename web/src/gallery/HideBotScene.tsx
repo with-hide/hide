@@ -13,7 +13,8 @@ import { SidebarDeskAskRow, SidebarDeskReadRow } from "../components/sidebar-des
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { openBot, openSettings, openThread, openWeek, DESK_ROOM_CLOSED } from "../deskRoom";
+import { DEFAULT_BOT, openBot, openSettings, openThread, openWeek, DESK_ROOM_CLOSED } from "../deskRoom";
+import { quotedText, type DeskQuote } from "../deskQuote";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { BotsTab } from "../settings/BotsTab";
@@ -37,6 +38,8 @@ export const HIDE_BOT_SCENES = [
   { state: "workspace", label: "③ A thread whose sessions stand in the Workspace: 작업공간 ↗ led by one mark per session, working, the operator's turn, at rest; the marks under the pointer list each session's name and state (final.html ⑥⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
+  { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
+  { state: "room-quoted", label: "인용해 말하기: the new post sent with the quote, its row in the room and its thread's first post each under the quote, which opens thread 43" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
@@ -77,6 +80,11 @@ function row(number: number, now: number, text: string, extra: Partial<DeskThrea
 const READ_THREAD = 4;
 const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
 const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
+
+/** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it (mission-135). */
+const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: now - 17 * MINUTE, line: "다크 모드도 찍을까요, 라이트만 볼까요?", thread: 43 });
+const QUOTED_POST = 49;
+const quotedRow = (now: number) => row(QUOTED_POST, now, quotedText(ROOM_QUOTE(now), "Hide · 20:41", "둘 다 찍어서 나란히 보여 줘"), { replies: 1, preview: { kind: "text", text: "라이트와 다크를 나란히 찍었어요." }, summary: "라이트·다크 캡처를 나란히 정리함" });
 
 /** The room's posts: one of each state the list draws, a question and a reply no window has read (mockup U1), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
 function rows(now: number): DeskThreadRow[] {
@@ -130,7 +138,7 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
     head: { item: 1, text: opened.text, mentions: [], attachments: [], at_unix_ms: opened.at_unix_ms },
-    items: state === "waiting" ? [] : items, more: false,
+    items: state === "waiting" ? [] : state === "room-quoted" ? [{ kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "라이트와 다크를 나란히 찍었어요.", at_ms: at(1), state: "done", thought_ms: null }] : items, more: false,
     queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null,
     spawned: state === "waiting" ? [] : cards.map((card) => ({ job_id: card.id, pane_id: card.pane_id, card })),
     cards: state === "waiting" ? [] : cards, records: [], gone_threads: [],
@@ -284,7 +292,7 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { "room-quoted": QUOTED_POST, thread: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
 
 /** Hermes, a bot connection to bot `bot` (PRD external-connections; final3.html), and a code made for the bot that waits for its AI. */
 const HERMES = { kind: "connection" as const, id: "conn-hermes", name: "Hermes" };
@@ -359,6 +367,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   const jobs = useMemo(() => storyJobs(now), [now]);
   const list = useMemo(() => {
     const drawn = rows(now);
+    if (state === "room-quoted") return [...drawn, quotedRow(now)];
     if (state !== "blocked") return drawn;
     return drawn.map((one) => (one.number === 45 ? { ...one, state: "stopped" as const, mark: "quiet" as const, blocked: "signed_out" as const } : one));
   }, [now, state]);
@@ -416,7 +425,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       pairing: NOTHING_UNDER_WAY,
     } as never);
     const room = thread === null ? DESK_ROOM_CLOSED : openThread(DESK_ROOM_CLOSED, thread);
-    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room } as never);
+    useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room, deskPostQuotes: state === "room-quote" ? { [DEFAULT_BOT]: ROOM_QUOTE(now) } : {} } as never);
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     return () => {
