@@ -52,9 +52,13 @@ const MAX_PAGES: usize = 8;
 /// the core's interval for reading an agent's own files again
 /// (`crate::labels::worker::FOLLOW_UP_READ`).
 const RUNNING_READ: Duration = Duration::from_secs(3);
-/// The work a record lists as still running at most; past it the oldest
-/// start goes, as one whose end the record never wrote.
-const MAX_RUNNING: usize = 64;
+/// The work a record keeps as still running at most. Nothing it holds can
+/// be dropped, since none of it has ended, so past it a start is refused,
+/// kept nowhere and logged once (`desk.record_running_full`); the screen
+/// names fewer still and counts the rest (`seat::MAX_NAMED_RUNNING`).
+const MAX_RUNNING: usize = 1024;
+/// What a start's description keeps, enough for the one line a row shows.
+const MAX_STARTED_WORDS: usize = 512;
 /// The turns a mark may belong to: the running one and the one before it,
 /// whose end a read taken as it closed, or the next turn's read after the
 /// agent rested, may still be bringing in.
@@ -97,6 +101,9 @@ pub(super) struct Record {
     opened_ms: Option<u64>,
     /// The work started and not ended, oldest first ([`Self::running`]).
     running: Vec<Started>,
+    /// A start past [`MAX_RUNNING`] was refused and logged; the next is
+    /// logged only after the list has room again.
+    full: bool,
 }
 
 /// Background work the record says started and has not said ended: its
@@ -135,6 +142,7 @@ impl Record {
             refused: false,
             opened_ms: None,
             running: Vec::new(),
+            full: false,
         })
     }
 
@@ -176,10 +184,24 @@ impl Record {
         if !this_process || self.running.iter().any(|started| started.id == id) {
             return;
         }
-        if self.running.len() == MAX_RUNNING {
-            self.running.remove(0);
+        if self.running.len() >= MAX_RUNNING {
+            if !std::mem::replace(&mut self.full, true) {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.record_running_full",
+                    "agent": self.request.agent.as_str(),
+                    "cap": MAX_RUNNING,
+                }));
+            }
+            return;
         }
-        let word = |key: &str| start.get(key).and_then(Value::as_str).map(str::to_owned);
+        self.full = false;
+        let word = |key: &str| {
+            start
+                .get(key)
+                .and_then(Value::as_str)
+                .map(|text| crate::desk::cut_text(text, MAX_STARTED_WORDS))
+        };
         self.running.push(Started {
             id: id.to_owned(),
             kind: word("kind"),
@@ -490,6 +512,26 @@ mod tests {
         assert_eq!(running(&record), ["bg:b2"]);
         record.marks([start("b3", None), start("b2", Some(370))], true);
         assert_eq!(running(&record), ["bg:b2", "bg:b3"]);
+    }
+
+    /// Nothing it holds has ended, so a full list drops none of it: a start
+    /// past [`MAX_RUNNING`] is refused, and the oldest, whose end has not
+    /// come, still runs once the others end (verify round 1).
+    #[test]
+    fn a_full_list_refuses_a_new_start_and_keeps_the_work_that_has_not_ended() {
+        let mut record = record();
+        record.turn(1, 100);
+        let starts: Vec<Value> = (0..=MAX_RUNNING as u64)
+            .map(|at| start(&format!("b{at}"), Some(200 + at)))
+            .collect();
+        record.marks(starts, true);
+        assert_eq!(record.running().len(), MAX_RUNNING);
+        assert_eq!(record.running()[0].id, "bg:b0");
+        let ends: Vec<Value> = (1..MAX_RUNNING as u64)
+            .map(|at| end(&format!("b{at}"), Some(5_000)))
+            .collect();
+        record.marks(ends, true);
+        assert_eq!(running(&record), ["bg:b0"]);
     }
 
     /// The node a read asks through, telling the test of each read.

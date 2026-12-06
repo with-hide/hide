@@ -4094,10 +4094,13 @@ export type DeskThreadRow = {
   running?: number;
   /**
    * The subagents and the background jobs its agent started and its record has not said ended, while the process that
-   * runs them lives, each named as a pane row names its subagents (`DeskRunningWork`), oldest first: what the `도는 중`
-   * line over its box lists after its sessions. Absent while none, and from an older core.
+   * runs them lives, counted and named as a pane row counts and names its subagents (`DeskRunningWork`): each kind
+   * counted whole and named oldest first, 64 at most, the rest its `외 n개`; what the `도는 중` line over its box lists
+   * after its sessions. Absent while none, and from an older core.
    */
+  subagents?: number;
   subagent_rows?: SubagentRow[];
+  background?: number;
   background_rows?: SubagentRow[];
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */

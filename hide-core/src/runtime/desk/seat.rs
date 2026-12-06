@@ -573,12 +573,17 @@ fn first_line(words: &str) -> Option<String> {
     Some(line.chars().take(MAX_REASON_CHARS).collect())
 }
 
-/// The work still running, named as a pane row names its subagents
-/// (`crate::sidebar::running_subagents`): a subagent by what it was asked to
-/// do and the agent's name for its kind, a command or a watch by its command,
-/// each from the call that started it while the session remembers it, else
-/// from what the record says of it; subagents and the rest apart, as the
-/// tray's line counts them.
+/// The work of each kind a thread's row names at most; the rest it counts
+/// (`DeskRunningWork`), so the row stays small whatever the record holds.
+const MAX_NAMED_RUNNING: usize = 64;
+
+/// The work still running, counted and named as a pane row counts and names
+/// its subagents (`crate::sidebar::running_subagents`): a subagent by what
+/// it was asked to do and the agent's name for its kind, a command or a
+/// watch by its command, each from the call that started it while the
+/// session remembers it, else from what the record says of it; subagents and
+/// the rest apart, as the tray's line counts them, each counted whole and
+/// named oldest first up to [`MAX_NAMED_RUNNING`].
 fn running_work(
     work: &[super::record::Started],
     announced: &HashMap<String, Value>,
@@ -622,10 +627,14 @@ fn running_work(
                 .find_map(|text| subagent_words(text, SUBAGENT_TASK_LIMIT)),
             started_unix_ms: started.at_ms,
         };
-        if subagent {
-            named.subagent_rows.push(row);
+        let (count, rows) = if subagent {
+            (&mut named.subagents, &mut named.subagent_rows)
         } else {
-            named.background_rows.push(row);
+            (&mut named.background, &mut named.background_rows)
+        };
+        *count = count.saturating_add(1);
+        if rows.len() < MAX_NAMED_RUNNING {
+            rows.push(row);
         }
     }
     named
@@ -2921,5 +2930,26 @@ pub(super) mod tests {
             work.subagent_rows,
             [row("bg:b2", Some("Explore"), "Find the cap", 20)]
         );
+        assert_eq!((work.subagents, work.background), (1, 2));
+    }
+
+    /// Past [`MAX_NAMED_RUNNING`] of a kind the row counts the rest and
+    /// names the oldest, so nothing still running reads as ended.
+    #[test]
+    fn running_work_past_its_named_cap_is_counted_whole() {
+        let work: Vec<_> = (0..MAX_NAMED_RUNNING as u64 + 6)
+            .map(|at| super::super::record::Started {
+                id: format!("bg:b{at}"),
+                kind: Some("command".into()),
+                description: Some(format!("job {at}")),
+                call: None,
+                at_ms: Some(at),
+            })
+            .collect();
+        let named = running_work(&work, &HashMap::new());
+        assert_eq!(named.background, MAX_NAMED_RUNNING as u32 + 6);
+        assert_eq!(named.background_rows.len(), MAX_NAMED_RUNNING);
+        assert_eq!(named.background_rows[0].id, "bg:b0");
+        assert_eq!(named.subagents, 0);
     }
 }

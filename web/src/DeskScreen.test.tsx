@@ -856,7 +856,7 @@ describe("Hide Bot's room", () => {
       { kind: "user", id: 2, text: "watch the tests", at_ms: 100, mentions: [] },
       { kind: "reply", id: 3, agent: "claude", text: "Watching them.", at_ms: 300, state: "done", thought_ms: null, mentions: [], missions: [] },
     ];
-    const running = { background_rows: [{ id: "bg:b1", task: "pnpm test --watch", started_unix_ms: 150 }], subagent_rows: [{ id: "bg:b2", kind: "Explore", task: "Find the cap", started_unix_ms: 200 }] };
+    const running = { background: 1, background_rows: [{ id: "bg:b1", task: "pnpm test --watch", started_unix_ms: 150 }], subagents: 1, subagent_rows: [{ id: "bg:b2", kind: "Explore", task: "Find the cap", started_unix_ms: 200 }] };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread(items, { row: running }));
     await act(async () => actions.openDeskThread(1));

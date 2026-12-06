@@ -87,6 +87,8 @@ describe("threadRunningWork", () => {
 
   it("lists its working sessions, then the subagents and background jobs the core lists, each kind oldest first, every one counted named", () => {
     const work = threadRunningWork({
+      subagents: 2,
+      background: 2,
       subagent_rows: [{ id: "bg:s2", kind: "Plan", task: "정리", started_unix_ms: 400 }, { id: "bg:s1", kind: "Explore", task: "찾기", started_unix_ms: 300 }],
       background_rows: [{ id: "bg:b2", task: "tail -f log", started_unix_ms: 500 }, { id: "bg:b1", task: "pnpm test --watch", started_unix_ms: 200 }],
     }, [session("p1", "resting", 1), session("p2", "working", 600), session("p3", "waiting", 100)])!;
@@ -99,6 +101,14 @@ describe("threadRunningWork", () => {
       ["background", null, "pnpm test --watch", 200],
       ["background", null, "tail -f log", 500],
     ]);
+  });
+});
+
+describe("threadRunningWork past the core's named cap", () => {
+  it("counts every one the core counts and names the ones it names, so the rest read as more, not as ended", () => {
+    const work = threadRunningWork({ background: 70, background_rows: [{ id: "bg:b0", task: "pnpm test --watch", started_unix_ms: 100 }] }, [])!;
+    expect(work).toMatchObject({ sessions: 0, subagents: 0, background: 70 });
+    expect(work.items.map(named)).toEqual([["background", null, "pnpm test --watch"]]);
   });
 });
 

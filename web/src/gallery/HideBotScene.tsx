@@ -340,8 +340,10 @@ function pull(number: number, state: SessionPull["state"], title: string): Sessi
  * tab and the replies tab draw them with the pane head's own parts.
  */
 /** What thread 42's agent still runs in the background, the core's list on its row from its record (mission-135 running-tray-bot). */
-function runningWork(now: number): Pick<DeskThreadRow, "subagent_rows" | "background_rows"> {
+function runningWork(now: number): Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> {
   return {
+    subagents: 1,
+    background: 1,
     subagent_rows: [{ id: "bg:a1", kind: "Explore", task: "mention 버튼이 쓰이는 곳 모두 찾기", started_unix_ms: now - 2 * MINUTE }],
     background_rows: [{ id: "bg:b1", task: "pnpm --dir web test --watch", started_unix_ms: now - 5 * MINUTE }],
   };

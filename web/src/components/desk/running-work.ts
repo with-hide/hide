@@ -56,22 +56,23 @@ export function runningWork(row: RunningRow | null | undefined, lines: readonly 
   return gathered({ sessions: sessionCount, subagents: subagentCount, background: backgroundCount }, children, subagents.rows, background);
 }
 
-/** What the tray reads from a Hide Bot thread's row: the work its agent still runs in the background, the core's list from its record. */
-export type RunningThread = Pick<DeskThreadRow, "subagent_rows" | "background_rows">;
+/** What the tray reads from a Hide Bot thread's row: the work its agent still runs in the background, the core's counts and names from its record. */
+export type RunningThread = Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows">;
 
 /**
  * The running work of a Hide Bot thread, or null when nothing runs, in the shape a session's is (`runningWork`): the
  * sessions it started whose turn has not finished (`sessions`, its sessions' rows), then the subagents and the
- * background jobs its agent started and its record has not said ended, the core's list (`subagent_rows`,
- * `background_rows`); every one it counts it names.
+ * background jobs its agent started and its record has not said ended, as the core counts them (`subagents`,
+ * `background`) and names them (`subagent_rows`, `background_rows`), the ones counted and not named being `외 n개`.
  */
 export function threadRunningWork(row: RunningThread | null | undefined, sessions: readonly AgentRow[]): RunningWork | null {
   if (!row) return null;
   const children = sessions.filter(childRuns);
   const subagents = row.subagent_rows ?? [];
   const background = (row.background_rows ?? []).map((one): RunningItem => ({ id: `background:${one.id}`, kind: "background", since: one.started_unix_ms ?? null, subagent: one }));
-  if (children.length === 0 && subagents.length === 0 && background.length === 0) return null;
-  return gathered({ sessions: children.length, subagents: subagents.length, background: background.length }, children, subagents, background);
+  const counts = { sessions: children.length, subagents: Math.max(row.subagents ?? 0, subagents.length), background: Math.max(row.background ?? 0, background.length) };
+  if (counts.sessions === 0 && counts.subagents === 0 && counts.background === 0) return null;
+  return gathered(counts, children, subagents, background);
 }
 
 /**

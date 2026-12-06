@@ -2271,23 +2271,29 @@ pub struct DeskThreadRow {
     pub rev: u64,
 }
 
-/// The work an agent runs in the background, named as a pane row names its
-/// subagents (`SidebarAgentSnapshot::subagent_rows`), with one type for
-/// each: its subagents, then its commands and watches, each oldest first.
-/// A thread's agent's comes from its record, the starts no end named since
+/// The work an agent runs in the background, counted and named as a pane
+/// row counts and names its subagents (`SidebarAgentSnapshot::subagents`
+/// and `subagent_rows`), with one type for each: its subagents, then its
+/// commands and watches, each counted whole and named oldest first, no more
+/// than it counts; the ones counted and not named are a row's `외 n개`. A
+/// thread's agent's comes from its record, the starts no end named since
 /// (`runtime/desk/record.rs`); an agent whose record marks no background
 /// work has none. Absent while empty.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskRunningWork {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub subagents: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagent_rows: Vec<crate::model::SubagentRowSnapshot>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub background: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background_rows: Vec<crate::model::SubagentRowSnapshot>,
 }
 
 impl DeskRunningWork {
     pub fn is_empty(&self) -> bool {
-        self.subagent_rows.is_empty() && self.background_rows.is_empty()
+        self.subagents == 0 && self.background == 0
     }
 }
 

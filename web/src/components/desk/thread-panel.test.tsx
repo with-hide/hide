@@ -2597,7 +2597,7 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     document.body.append(host);
     const root = createRoot(host);
     onTestFinished(() => { act(() => root.unmount()); host.remove(); });
-    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed running={{ work: threadRunningWork({ subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
     await act(async () => host.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
     const drawn = (scope: Element) => scope.querySelector('[data-desk-thread-asks] [data-running-tray="open"]')!.outerHTML;
     expect(drawn(host)).toBe(drawn(container));

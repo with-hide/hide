@@ -6025,8 +6025,9 @@ mod tests {
             started_unix_ms: Some(1_000),
         };
         let work = crate::model::DeskRunningWork {
-            subagent_rows: Vec::new(),
+            background: 1,
             background_rows: vec![job.clone()],
+            ..Default::default()
         };
         assert!(newest_row(&mut runtime).work.is_empty());
         runtime.test_seat_report(SeatReport::Running {
