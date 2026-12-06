@@ -1170,3 +1170,54 @@ fn notice_state_at_the_standing_cap_is_whole_and_a_byte_cut_is_incomplete() {
         "the device must make no absence-based withdrawal"
     );
 }
+
+/// A connection request's line as the core's scope lists it, standing on
+/// `line`, which a newer request of the name keeps.
+fn connection(id: &str, line: &str) -> OwnAsks {
+    let rest = json!({"navigator": {"agent_scope": {"connection_requests": [
+        {"id": id, "line": line, "name": "claude-code", "bot": "강의준비", "since_unix_ms": 1},
+    ]}}});
+    OwnAsks::read(&rest, None)
+}
+
+fn with_connection(agent_rows: &[Value], own: &OwnAsks) -> TurnList {
+    TurnList::of(&agents(agent_rows), &PhoneBots::default(), own)
+}
+
+/// PRD external-connections B22: one notice per request line, alone even
+/// when another line enters with it, nothing more for the newer request that
+/// takes the line over, and withdrawn when the line leaves.
+#[test]
+fn a_connection_request_rings_once_alone_and_not_again_when_it_is_replaced() {
+    let mut notices = notifier();
+    let at = Instant::now();
+    let waiting = [agent("w1:p0", true, 9)];
+    notices.observe(&list(&[]), at, MS);
+    let first = with_connection(&waiting, &connection("r1", "r1"));
+    notices.observe(&first, at, MS);
+    let pass = notices.observe(&first, at + SETTLE, MS);
+    let mut kinds: Vec<_> = pass.rings.iter().map(|ring| ring.notice.kind).collect();
+    kinds.sort();
+    assert_eq!(kinds, [LineKind::Agent, LineKind::Connection], "no batch");
+    let ring = pass
+        .rings
+        .iter()
+        .find(|ring| ring.notice.kind == LineKind::Connection)
+        .unwrap();
+    assert_eq!(
+        (ring.notice.title.as_str(), ring.notice.detail.as_deref()),
+        ("claude-code", Some("강의준비"))
+    );
+    assert_eq!(ring.notice.key.tag(), "hide:connection|r1");
+    assert_eq!(first.len(), 2);
+    assert_eq!(first.phone_len(), 1, "no phone counts it");
+
+    let replaced = with_connection(&waiting, &connection("r2", "r1"));
+    notices.observe(&replaced, at + SETTLE * 2, MS);
+    let pass = notices.observe(&replaced, at + SETTLE * 3, MS);
+    assert!(pass.rings.is_empty() && pass.withdrawn.is_empty());
+
+    let pass = notices.observe(&list(&waiting), at + SETTLE * 4, MS);
+    let gone: Vec<_> = pass.withdrawn.iter().map(|one| one.kind).collect();
+    assert_eq!(gone, [LineKind::Connection]);
+}
