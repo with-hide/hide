@@ -68,6 +68,10 @@ fn every_state() -> Runtime {
     let waits = at("waits");
     stand(&mut local[waits], "working", "none", "stopped", "7");
     local[waits].wait = Some(crate::model::AgentWait::Children);
+    // 작업 중 stands by the latest request, a wait as a working row: works
+    // was asked last, then the remote row, then waits.
+    local[works].last_prompt_at_unix_ms = Some(40);
+    local[waits].last_prompt_at_unix_ms = Some(20);
     let starred = at("starred");
     stand(&mut local[starred], "seen", "none", "stopped", "5");
     local[starred].revisit = Some(Revisit {
@@ -128,6 +132,7 @@ fn every_state() -> Runtime {
     runtime.snapshot.navigator.devices.push(device);
     let mut remote = agents(&[(away, "working")]);
     stand(&mut remote[0], "working", "none", "working", "5");
+    remote[0].last_prompt_at_unix_ms = Some(30);
     let mut remote_project = workspace(
         "docs",
         "docs",
@@ -313,7 +318,7 @@ fn the_phone_list_keeps_the_desktop_order_and_folds() {
             "read",
             "resolved"
         ],
-        "내 차례 newest ask first, then the block; 작업 중 most recent first, a wait last; 쉬는 중 by the time each shows"
+        "내 차례 newest ask first, then the block; 작업 중 by the latest request; 쉬는 중 by the time each shows"
     );
     // As the desktop draws them: every open group whole, 쉬는 중 folded behind its count.
     let folds: Vec<_> = phone

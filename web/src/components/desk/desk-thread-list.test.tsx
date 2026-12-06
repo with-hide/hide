@@ -170,3 +170,14 @@ it("names an outside connection's post by its name and chip, an automation's by 
   expect(await names({ kind: "automation", id: "a1", name: "daily", day: "12-06" })).toMatchObject({ chip: "automation", face: false });
   expect(await names({ kind: "operator" })).toMatchObject({ chip: null, face: false });
 });
+
+// Operator 2026-12-06: `답글 n · 1시간 전` takes the pointer for its time's hover title and opens the thread as the bar
+// does, so it shows the bar's hand rather than the text cursor.
+it("opens the thread from the reply words with the bar's hand", async () => {
+  const opened = await render({ ...post("배포 점검해 줘"), replies: 2, last_reply_at_unix_ms: 1 } as DeskThreadRow);
+  const words = document.querySelector<HTMLElement>("[data-desk-thread-replies]")!.closest<HTMLElement>("[data-slot='row-overlay-press']")!;
+  expect(words.classList).toContain("cursor-pointer");
+  expect(words.classList).toContain("pointer-events-auto");
+  await act(async () => words.click());
+  expect(opened).toEqual(["open"]);
+});

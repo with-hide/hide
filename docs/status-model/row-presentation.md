@@ -162,6 +162,7 @@ A removal dialog whose target has left the catalog keeps its existing result wit
 
 `agent_state/tally/tasks.rs` publishes each project's tasks with the scope: cards in state order, their members on every device root first, the devices and projects they delegated into, the incoming entries of another device's roots, and the Needs You count.
 A pane is placed once, at its first occurrence across the local and last-known remote catalogs, so the same task is never counted on two devices, and a child whose parent's machine cannot be resolved is a root of its own.
+A card stands in its root row's group: a row still in Working, its turn's end having reached the core before the screen stopped, keeps its card working rather than resting for one snapshot on its way to Done (operator decision 2026-12-06), and only a wait keeps a state of its own there; `agent_state::tally::tasks::tests::a_card_stands_in_its_rows_group_while_the_screen_still_works` pins it.
 `runtime::tests::agent_scopes::a_task_is_its_root_and_every_descendant_with_their_projects_and_devices` and `runtime::tests::agent_scopes::tasks_stand_by_state_and_fold_a_merged_worktree_as_cleanup` pin these rules.
 
 `tally.rs` also owns local and remote device counts and project-removal running-agent totals.
