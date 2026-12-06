@@ -98,12 +98,37 @@ async function checkBoxWidth(conversation: Locator, message: Locator, width: num
   expect(box.x + box.width).toBeLessThanOrEqual(width);
 }
 
-async function settledShot(page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }) {
+/** The page once its colours have eased to the scheme just chosen. */
+async function settled(page: Page) {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
+}
+
+/** The phone follows the system's scheme: a picture in each. */
+async function phoneShots(page: Page, name: string) {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
-    await screenshot(page, `${name}-${colorScheme}`, clip);
+    await settled(page);
+    await screenshot(page, `${name}-${colorScheme}`);
+  }
+}
+
+/**
+ * The desktop keeps its own theme setting: each is chosen in Settings › General as the operator does, and the run is
+ * unfolded again if closing Settings drew the conversation anew.
+ */
+async function desktopShots(page: Page, conversation: Locator, name: string) {
+  for (const theme of ["light", "dark"] as const) {
+    await page.locator("[data-open-settings]").click();
+    await page.locator('[data-settings-tab="general"]').click();
+    await page.locator(`[data-theme-option="${theme}"]`).click();
+    await expect(page.locator("[data-theme-choice]")).toHaveAttribute("data-theme-choice", theme);
+    await page.locator("[data-settings-close]").click();
+    const run = conversation.locator('[data-conversation-notices="3"]');
+    if ((await run.getAttribute("data-notices-open")) !== "true") await run.locator("[data-notices-head] button").click();
+    await expect(run).toHaveAttribute("data-notices-open", "true");
+    await settled(page);
+    await screenshot(page, `${name}-${theme}`, (await conversation.boundingBox())!);
   }
 }
 
@@ -127,7 +152,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     const desktop = page.locator(`[data-pane-conversation="${pane}"] [data-desk-thread-conversation]`);
     await checkNotices(desktop, { one: "Hide Progress", run: "3 Hide notices" }, (target) => target.click());
     await checkBoxWidth(desktop, desktop.locator("[data-desk-message]").first(), page.viewportSize()!.width);
-    await settledShot(page, "hide-notice-desktop-unfolded", (await desktop.boundingBox())!);
+    await desktopShots(page, desktop, "hide-notice-desktop-unfolded");
     // A press again folds it.
     await desktop.locator('[data-conversation-notices="3"] [data-notices-head] button').click();
     await expect(desktop.locator('[data-conversation-notices="3"]')).not.toHaveAttribute("data-notices-open", "true");
@@ -145,7 +170,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     }
     // Nothing reaches past the screen's sides.
     expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-    await settledShot(phone, "hide-notice-phone-unfolded");
+    await phoneShots(phone, "hide-notice-phone-unfolded");
   } finally {
     await context?.close();
     daemon?.stop();
