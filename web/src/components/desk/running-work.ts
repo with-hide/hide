@@ -18,8 +18,8 @@ export type RunningItem =
 
 /**
  * The work a session still runs (Doop page `입력칸 위 · 도는 서브에이전트·백그라운드`, candidate A): how many sessions
- * it started, subagents and background jobs the core counts for its row, the ones it can name (the sessions first,
- * then the rest oldest first), and since when the oldest runs.
+ * it started, subagents and background jobs the core counts for its row, the ones it can name (sessions, subagents,
+ * then background jobs, as its line counts them, each oldest first), and since when the oldest runs.
  */
 export type RunningWork = { sessions: number; subagents: number; background: number; items: RunningItem[]; since: number | null };
 
@@ -57,11 +57,12 @@ export function runningWork(row: RunningRow | null | undefined, lines: readonly 
     started.push({ id: line.id, kind: "background", since: line.startedAtMs, subagent: { id: line.id, task: words, started_unix_ms: line.startedAtMs ?? undefined } });
   }
   const background = backgroundCount === 0 ? [] : started.slice(-backgroundCount);
-  const rest = [
-    ...subagents.rows.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })),
-    ...background,
-  ].sort(byStart);
-  const items = [...sessions, ...rest];
+  // The kinds in the order the tray's line counts them, each oldest first.
+  const items = [
+    ...sessions,
+    ...subagents.rows.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })).sort(byStart),
+    ...background.sort(byStart),
+  ];
   const times = items.flatMap((item) => (item.since === null ? [] : [item.since]));
   return { sessions: sessionCount, subagents: subagentCount, background: backgroundCount, items, since: times.length ? Math.min(...times) : null };
 }

@@ -2572,8 +2572,8 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     const rows = Array.from(tray.querySelectorAll<HTMLElement>("[data-running-row]"));
     // Each row is the sidebar's subagent line, a background job's with its command as the task; its hover names what it draws.
     expect(rows.map((row) => [row.dataset.runningKind, row.querySelector("[data-subagent-row]")?.getAttribute("title")])).toEqual([
-      ["background", "pnpm test --watch"],
       ["subagent", "Explore · 로그인 흐름 찾기"],
+      ["background", "pnpm test --watch"],
     ]);
     expect(tray.querySelector('[data-running-tray="open"] [data-running-counts]')?.textContent).toBe("Subagents 1 · Background 1");
     // The core counting a second subagent it does not name closes the list as `n more`.
@@ -2644,7 +2644,7 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     expect(container.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Sessions 1 · Subagents 1 · Background 1");
     await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
     const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-running-row]"));
-    expect(rows.map((one) => one.dataset.runningKind)).toEqual(["session", "background", "subagent"]);
+    expect(rows.map((one) => one.dataset.runningKind)).toEqual(["session", "subagent", "background"]);
     // The session is its sidebar row: its title on the row's body, and the quiet sentence the sidebar leaves to its hover left out.
     expect(rows[0]!.querySelector("[data-session-row-body] [data-agent-title]")?.textContent).toBe("결제 테스트 정리");
     expect(rows[0]!.textContent).not.toContain("명령 실행 중");

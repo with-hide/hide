@@ -229,7 +229,7 @@ const RUNNING_HEIGHT = "max-h-[calc(var(--size-sidebar-line)*7)]";
  * candidate A, frames ② ③ ⑥ ⑦): folded, one line of the breathing working dot, `도는 중`, `세션 n · 서브에이전트 n ·
  * 백그라운드 n` (a kind with none left out), how long the oldest has run and `⌄`; unfolded, that line with `접기 ⌃`
  * over the rows in the sidebar's own shapes (`RunningRow`), the sessions it started first, each over a hairline, then
- * the subagents and background jobs oldest first as one block of lines, every mark in the one mark column, in a list
+ * the subagents and then the background jobs, each kind oldest first, as one block of lines, every mark in the one mark column, in a list
  * about four rows tall that scrolls inside, so the box below never moves; Esc folds it. The ones the core counts but
  * does not name close the list as `외 N개`.
  */

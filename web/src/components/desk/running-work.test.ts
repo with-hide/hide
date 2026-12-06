@@ -35,12 +35,14 @@ describe("runningWork", () => {
     expect(runningWork(null, record)).toBeNull();
   });
 
-  it("names the background jobs the record started and has not ended, never a subagent, oldest first, with the subagents the hooks list", () => {
-    const work = runningWork(row(1, 2, [{ id: "a1", kind: "Explore", task: "로그인 흐름 찾기", started_unix_ms: 2_500 }]), record)!;
-    expect(work).toMatchObject({ subagents: 1, background: 2, since: 1_000 });
+  it("names the background jobs the record started and has not ended, never a subagent, after the subagents the hooks list, each kind oldest first", () => {
+    const work = runningWork(row(2, 2, [{ id: "a2", kind: "Plan", task: "취소 흐름 정리", started_unix_ms: 3_500 }, { id: "a1", kind: "Explore", task: "로그인 흐름 찾기", started_unix_ms: 2_500 }]), record)!;
+    expect(work).toMatchObject({ subagents: 2, background: 2, since: 1_000 });
+    // The kinds in the order the line counts them, sessions, subagents, background, and each oldest first.
     expect(work.items.map((item) => [...named(item), item.since])).toEqual([
-      ["background", null, "pnpm test --watch", 1_000],
       ["subagent", "Explore", "로그인 흐름 찾기", 2_500],
+      ["subagent", "Plan", "취소 흐름 정리", 3_500],
+      ["background", null, "pnpm test --watch", 1_000],
       ["background", null, "tail -f log", 3_000],
     ]);
   });
