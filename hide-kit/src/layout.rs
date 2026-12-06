@@ -212,6 +212,16 @@ pub fn missions_dir(state_dir: &Path) -> PathBuf {
     state_dir.join(MISSIONS_DIR)
 }
 
+/// The pictures of the pages mission nodes' workers opened (mission-136),
+/// one JPEG per kept picture named by its 32 hex digit name; the core's
+/// mission links keep the names and hided's page stills worker owns the
+/// files (`hided/src/page_stills.rs`), deleting any no link keeps.
+pub const PAGE_STILLS_DIR: &str = "page-stills";
+
+pub fn page_stills_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join(PAGE_STILLS_DIR)
+}
+
 /// The mission folder's index: the next mission id and one line per
 /// mission, written last when the folder is first filled, so a folder
 /// without it is a move that did not finish.

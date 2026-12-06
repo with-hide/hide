@@ -1701,6 +1701,8 @@ export type LinkedView = {
   pane_id?: string;
   /** Each kept press that asked it to open again, by request id: refused when nothing will open; open again is `closed` gone. */
   reopens?: ViewReopen[];
+  /** The name of the kept picture of a node's page as it last drew (`linkedView.still` in `contracts/hided-ws.schema.json`): read as a JPEG with `requestStillBytes` (`web/src/fileBytes.ts`) on the token-gated shell socket, open or closed; a newer picture comes under a new name. Absent on a decision's row, for a file or diff, and for a page that has no picture: the row draws its name. */
+  still?: string;
 };
 
 /** What became of a press that asked a linked View to open again (`ViewReopen`). */

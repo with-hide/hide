@@ -153,6 +153,7 @@ pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;
 pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVia};
 pub use runtime::look::LookScreen;
+pub use runtime::mission_stills::{StillAsk, StillWork, valid_name as valid_still_name};
 pub use runtime::serialize_snapshot_delta;
 pub use runtime::thread_page_parts;
 pub use view_layout::{DisplayKind, ExternalFile, page_of_file};

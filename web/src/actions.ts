@@ -4961,12 +4961,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
 
-    /** What a page says (its address and title), recorded so the tab and a relaunch show it. */
-    reportBrowserState(workspace: ViewWorkspace, displayId: string, url: string, title: string, load: number, loading: boolean, failure: string | null, present: boolean) {
+    /** What a page says (its address and title), recorded so the tab and a relaunch show it, and whether a slot on screen shows it (`shown`) and how many loads it started (`loads`), which a mission node's picture waits for. */
+    reportBrowserState(workspace: ViewWorkspace, displayId: string, url: string, title: string, load: number, loading: boolean, failure: string | null, present: boolean, shown: boolean, loads: number | null) {
       dispatch({
         schema_version: 2,
         kind: "browser_state",
-        payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, url, title, load, loading, failure, present },
+        payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, url, title, load, loading, failure, present, shown, ...(loads === null ? {} : { loads }) },
       });
     },
 
