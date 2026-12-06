@@ -1,67 +1,62 @@
 // Flow 9's world: one invented project with the learner's agent at work, and
-// another computer that runs Hide, a Mac mini, which shared a link to open it.
-// The other computer cannot be on a practice screen, so its side is staged:
-// the link it shared is the one the step pastes, and it answers as hided does
-// (`pairing_join`, `pairing_compare`, `pairing_dismiss_join`): the pairing
-// window shows the four words, then that they are connected. The Mac mini is
-// then a computer this one opens, as the core and hided tell it: a device with
-// that machine's key, its tile on the rail, and, a few seconds later, the
-// question its own agent asks, told as that computer's own work. Nothing
-// leaves the page.
+// the Hosts of this computer's ~/.ssh/config, the What's new devices card's:
+// `home-server` and `nas`, each a Linux machine that runs Hide. The machines
+// cannot be on a practice screen, so hided's side is staged: the Hosts are
+// listed (`status.ssh_hosts`), a Host chosen is read as running Hide
+// (`pairing_look_ssh`), and 서버로 연결 pairs with it (`pairing_pair_ssh`),
+// answered as hided answers this window (`pairingResult`). The machine is then
+// a paired Hide, as the core tells it: a device with that machine's key and
+// its row in Settings › Devices, connected. Nothing leaves the page.
 
-import type { MessageKey } from "../../i18n/catalogs";
-import { clientI18n } from "../../i18n/translator";
-import type { PairingResult, PairingView, Peer } from "../../pairing";
-import type { Device, PeerWork } from "../../snapshot";
+import type { PairingResult, Peer } from "../../pairing";
+import type { Device, SshHost } from "../../snapshot";
 import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, deskSnapshot, oneTabDesk, type DeskModel, type PracticePlace } from "./kit";
 
 const PLACE: PracticePlace = { project: "hide-practice", label: "hide-practice", branch: "main" };
 
-/** The link the Mac mini shared; the step pastes it, and hided takes nothing else. */
-export const LINK = "hide://pair#mac-mini.4f7c2a9e1b";
-/** The other computer: its connection id, its product device id and its name. */
-export const MINI = { key: "4f".repeat(32), device: "mac-mini", name: "Mac mini" } as const;
-/** How long after the pairing the Mac mini's own agent asks its question. */
-const ASKS_AFTER_MS = 3_000;
+/** The Host the chapter picks, and the other one listed. */
+export const HOST = "home-server";
+const HOSTS: SshHost[] = [
+  { alias: HOST, address: "me@192.168.0.20:22", added_as: null, problem: null },
+  { alias: "nas", address: "me@192.168.0.30:22", added_as: null, problem: null },
+];
 
 /**
- * What the world can change: the desk, where the pairing stands (`comparing`
- * once the link is pasted, `paired` once the words matched, `closed` once its
- * window is closed), when it was paired, and whether the Mac mini's agent has
- * asked. `request` is the Connect press hided answered, so the add window
- * hands over to the pairing window.
+ * What the world can change: the desk, the Host read last and the request that asked (its answer is this window's
+ * `pairingResult` until 서버로 연결 is pressed), and the Host paired by that press, with its request.
  */
-export type ConnectModel = { desk: DeskModel; pairing: "none" | "comparing" | "paired" | "closed"; request: string | null; pairedAt: number | null; asked: boolean };
+export type ConnectModel = { desk: DeskModel; look: { alias: string; request: string } | null; paired: { alias: string; request: string } | null };
 
-/** Whether the learner pasted the link and pressed Connect. */
-export const joined = (model: ConnectModel) => model.pairing !== "none";
-/** Whether the words matched and the two computers are connected. */
-export const paired = (model: ConnectModel) => model.pairedAt !== null;
-/** Whether the Mac mini's agent is waiting on the learner. */
-export const miniAsks = (model: ConnectModel) => model.asked;
+/** Whether a Host was connected as a server. */
+export const paired = (model: ConnectModel) => model.paired !== null;
 
 const TITLE = "Fix the checkout 500";
 
 function initial(): ConnectModel {
   const lead = agent({ pane_id: "lead", identity_label: TITLE, agent_kind: "claude", group: "working", mark: "going", status_code: "working", activity: "working", elapsed: "4m" });
-  return { desk: oneTabDesk({ id: "lead", agent: lead, title: TITLE }), pairing: "none", request: null, pairedAt: null, asked: false };
+  return { desk: oneTabDesk({ id: "lead", agent: lead, title: TITLE }), look: null, paired: null };
+}
+
+/** A Host the list holds, and the request that asked about it. */
+function asked(payload: CoreEvent["payload"]): { alias: string; request: string } | null {
+  const alias = typeof payload.alias === "string" ? payload.alias : null;
+  const request = typeof payload.request_id === "string" ? payload.request_id : null;
+  return alias && request && HOSTS.some((host) => host.alias === alias) ? { alias, request } : null;
 }
 
 function apply(model: ConnectModel, event: CoreEvent): ConnectModel | null {
-  const p = event.payload;
   switch (event.kind) {
-    // The link the Mac mini shared, pasted and sent: the two computers compare their words.
-    case "pairing_join":
-      return model.pairing === "none" && typeof p.link === "string" && p.link.trim() === LINK ? { ...model, pairing: "comparing", request: typeof p.request_id === "string" ? p.request_id : null } : null;
-    // They match: connected. A mismatch would end the pairing, which leaves the chapter nothing to show, so the words stay.
-    case "pairing_compare":
-      return model.pairing === "comparing" && p.same === true ? { ...model, pairing: "paired", pairedAt: Date.now() } : null;
-    case "pairing_dismiss_join":
-      return model.pairing === "paired" ? { ...model, pairing: "closed" } : null;
-    // The world's own beat: the Mac mini's agent asks.
-    case "practice_mini_asks":
-      return model.asked ? null : { ...model, asked: true };
+    // A Host chosen in the list: hided reads it once, over an ssh that asks nobody.
+    case "pairing_look_ssh": {
+      const look = asked(event.payload);
+      return look && !model.paired ? { ...model, look } : null;
+    }
+    // 서버로 연결: the two connect as Hides, with no words to compare.
+    case "pairing_pair_ssh": {
+      const pair = asked(event.payload);
+      return pair && !model.paired ? { ...model, paired: pair } : null;
+    }
     default: {
       const desk = applyDesk(model.desk, event);
       return desk ? { ...model, desk } : null;
@@ -69,53 +64,35 @@ function apply(model: ConnectModel, event: CoreEvent): ConnectModel | null {
   }
 }
 
-/** This chapter's words in the learner's language (`practice.connect.*`), added to the catalog when the chapters load. */
-const say = (key: string) => clientI18n.t(`practice.connect.${key}` as MessageKey) as string;
-
-/** The four words both screens show, from the list hided reads for the learner's language (`hide-peer` `words`). */
-const words = () => say("words").split(" ");
-
-/** hided's `pairing` frame: the pairing this computer is joining, until its window is closed. */
-function pairingFrame(model: ConnectModel, nowMs: number): PairingView {
-  const join = model.pairing === "comparing" || model.pairing === "paired"
-    ? { id: 1, host: MINI.key, phase: model.pairing, failure: null, name: MINI.name, words: words(), expires_unix_ms: nowMs + 9 * 60_000 }
-    : null;
-  return { offer: null, asks: [], join, requests: [] };
-}
-
-const PEER: Peer = { key: MINI.key, device_id: MINI.device, name: MINI.name, opens: "active", opened_by: null, connected: true, path: "direct", reason: null, update: null };
-
-/** What the Mac mini told of its own work: nothing yet, then its agent's question. */
-function work(model: ConnectModel, nowMs: number): PeerWork {
-  return {
-    device_id: MINI.device, key: MINI.key, needs_you: model.asked ? 1 : 0, done: 0,
-    rows: model.asked
-      ? [{ id: "w1:p1", group: "needs_you", title: say("miniTask"), agent_kind: "codex", place: "nightly-build · main", mark: "turn", status_code: "question", detail: say("miniQuestion"), read: false, changed_at_unix_ms: nowMs }]
-      : [],
-  };
+/** hided's answer to this window's last pairing press: the pairing, else the look, as a Host that runs Hide on Linux. */
+function answer(model: ConnectModel): PairingResult | null {
+  if (model.paired) return { verb: "pair_ssh", ok: true, request_id: model.paired.request };
+  if (model.look) return { verb: "look_ssh", ok: true, request_id: model.look.request, looked: { state: "ready", system: "linux" }, system: "linux", leaves: null };
+  return null;
 }
 
 function snapshot(model: ConnectModel, nowMs: number): WorldSnapshot {
   const drawn = deskSnapshot([{ place: PLACE, model: model.desk }], PLACE.project, nowMs);
   const navigator = drawn.rest.navigator!;
   const local = navigator.devices![0]!;
+  const alias = model.paired?.alias ?? null;
   // The core makes a device of a machine this one opens, under that machine's key (`peer_devices`).
-  const mini: Device = { ...local, id: MINI.device, label: MINI.name, kind: "remote", state: "ready", ssh_alias: null, agent_count: 0, peer_key: MINI.key };
-  const connected = paired(model);
+  const key = "4f".repeat(32);
+  const peer: Peer | null = alias ? { key, device_id: alias, name: alias, system: "linux", opens: "active", opened_by: "active", connected: true, path: "direct", reason: null, update: null } : null;
+  const machine: Device | null = alias ? { ...local, id: alias, label: alias, kind: "remote", state: "ready", ssh_alias: null, agent_count: 0, peer_key: key } : null;
   return {
     ...drawn,
     rest: {
       ...drawn.rest,
-      navigator: {
-        ...navigator,
-        devices: connected ? [local, mini] : [local],
-        peers: connected ? [PEER] : [],
-        peer_work: connected ? [work(model, nowMs)] : [],
+      navigator: { ...navigator, devices: machine ? [local, machine] : [local], peers: peer ? [peer] : [], peer_work: [] },
+      status: {
+        ...drawn.rest.status,
+        remote: alias ? [{ target_id: alias, state: "connected", message: null }] : [],
+        ssh_hosts: { state: "ready", hosts: HOSTS.map((host) => (host.alias === alias ? { ...host, added_as: alias } : host)), truncated: false, wsl: [] },
       },
-      status: { ...drawn.rest.status, remote: connected ? [{ target_id: MINI.device, state: "connected", message: null }] : [] },
       ui_state: { ...drawn.rest.ui_state, device_rail_visible: true },
     },
-    frames: { pairing: pairingFrame(model, nowMs), pairingResult: model.request ? ({ verb: "join", ok: true, request_id: model.request } satisfies PairingResult) : null },
+    frames: { pairingResult: answer(model) },
   };
 }
 
@@ -139,6 +116,4 @@ export const CONNECT_WORLD: PracticeWorld<ConnectModel> = {
   snapshot,
   panes: (model) => model.desk.panes.map((pane) => pane.id),
   screen,
-  // The Mac mini's agent asks a few seconds after the two connect, as work there would.
-  later: (model) => (model.pairedAt !== null && !model.asked ? { at: model.pairedAt + ASKS_AFTER_MS, event: { kind: "practice_mini_asks", payload: {} } } : null),
 };
