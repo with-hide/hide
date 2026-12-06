@@ -141,9 +141,19 @@ export function LitStretch({ text, mark }: { text: string; mark: MarkdownMark | 
   );
 }
 
-/** Plain words with a find's term lit where it first stands (`foundMark`), as `MarkedWords` lights it; `term` null lights nothing. */
-export function FoundWords({ text, term }: { text: string; term: string | null }) {
-  return <LitStretch text={text} mark={term === null ? null : foundMark(text, term)} />;
+/**
+ * Plain words with each web address drawn as an answer's link and a find's term lit where it first stands
+ * (`foundMark`), as `MarkedWords` draws them; `term` null lights nothing. `cut` says the words were cut short, shown
+ * with `…` after them, so an address that runs to their end may be only part of one and is no link.
+ */
+export function FoundWords({ text, term, cut = false }: { text: string; term: string | null; cut?: boolean }) {
+  const links = useMemo(() => wordsLinks(text).filter((link) => !cut || link.to < text.length), [text, cut]);
+  return (
+    <>
+      <LinkedStretch text={text} from={0} links={links} mark={term === null ? null : foundMark(text, term)} />
+      {cut ? "…" : null}
+    </>
+  );
 }
 
 /** Where `term` first stands in `text`, in any case, for a find's hit to light; null when it does not, or when changing the case moved the letters. */

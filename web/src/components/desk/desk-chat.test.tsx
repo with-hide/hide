@@ -6,7 +6,7 @@ import type { DeskItem } from "../../desk";
 import { TooltipProvider } from "../ui/tooltip";
 import { LinkOpenContext, type LinkOpener } from "../../linkOpen";
 import { renderMarkdown } from "../../mobile/markdown";
-import { DeskChat, MarkedText, noticeSettled, type DeskFound } from "./desk-chat";
+import { DeskChat, FoundWords, MarkedText, noticeSettled, type DeskFound } from "./desk-chat";
 
 it("draws the bot's interim words on the rail and only the closing text in the reply body", async () => {
   const interim = "The session id was `agent-56611`; send to it by name.";
@@ -237,4 +237,26 @@ it("draws a web address in the operator's words as an answer's link that opens t
   expect(lit.map((one) => one.textContent)).toEqual(["underrated"]);
   expect(lit[0]!.closest("a")?.getAttribute("href")).toBe(reddit);
   expect(mine.querySelector("a[href*='reddit']")?.textContent).toBe(reddit);
+});
+
+// A room's post row draws its words with the same links; a post the row holds only the start of may end inside an
+// address, which then is no link, since it would open a page the operator never named.
+it("draws a room post's addresses as links, but not one its cut end runs into", async () => {
+  const whole = "https://youtu.be/dQw4w9WgXcQ";
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const text = `영상 ${whole} 그리고 https://www.reddit.com/r/rust/comm`;
+  await act(async () => root.render(<p><FoundWords text={text} term="영상" cut /></p>));
+  expect(Array.from(container.querySelectorAll("a"), (link) => link.getAttribute("href"))).toEqual([whole]);
+  expect(container.textContent).toBe(`${text}…`);
+  expect(container.querySelector("[data-markdown-lit]")?.textContent).toBe("영상");
+  await act(async () => root.render(<p><FoundWords text={text} term={null} /></p>));
+  expect(Array.from(container.querySelectorAll("a"), (link) => link.textContent)).toEqual([whole, "https://www.reddit.com/r/rust/comm"]);
 });

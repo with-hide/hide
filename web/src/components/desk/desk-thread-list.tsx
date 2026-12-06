@@ -191,7 +191,7 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
   return (
     <>
       <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead leading-relaxed text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>
-        <FoundWords text={whole && full !== null ? full : cut ? `${text}…` : text} term={found} />
+        <FoundWords text={whole && full !== null ? full : text} term={found} cut={cut && !(whole && full !== null)} />
       </p>
       {long || whole ? (
         <Button variant="text" size="inline" className="self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>
