@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use super::desk::DeskPosts;
 use crate::access::{Access, Call, Ended, Invite, Mode, Standing, Stored};
+use crate::agent_state::tally::scope::ConnectionRequestLine;
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
     AccessConnectionSnapshot, AccessInviteSnapshot, AccessPendingSnapshot, AccessSnapshot,
@@ -199,7 +200,10 @@ impl Runtime {
 
     /// The list changed: saved off the lock, and the section made again.
     /// Every step that ends a request or a connection saves, so the file
-    /// keeps why it ended through a restart ([`Stored::ended`]).
+    /// keeps why it ended through a restart ([`Stored::ended`]), but a
+    /// waiting request's own `Leave`: it removes the tool's key file, so no
+    /// tool is left to read the record, and the record goes out with the
+    /// next save.
     fn access_changed(&mut self, save: bool) {
         if save && let Some(store) = &self.access.store {
             store.save(self.access.state.stored());
@@ -418,6 +422,7 @@ impl Runtime {
                 Standing::Pending { id, .. } => {
                     self.access.state.refuse(&id).map_err(str::to_owned)?;
                     self.note_access("access.left", Some(&id), None, Some("pending"));
+                    // No save: its tool removed the key file with this call.
                     self.access_changed(false);
                     Ok(json!({"state": "left", "id": id}))
                 }
@@ -447,6 +452,33 @@ impl Runtime {
                     .ok_or(crate::access::BOT_UNKNOWN)
             }
         }
+    }
+
+    /// The connection requests that wait, each its own Needs You line on
+    /// this machine's scope (PRD external-connections B21).
+    pub(super) fn publish_connection_requests(&mut self) -> bool {
+        let lines: Vec<ConnectionRequestLine> = self
+            .access
+            .state
+            .pending()
+            .iter()
+            .map(|pending| ConnectionRequestLine {
+                id: pending.id.clone(),
+                line: pending.line.clone(),
+                name: pending.name.clone(),
+                // A bot's name, or its id while Hide Bot's rooms are unread.
+                bot: pending
+                    .mode
+                    .bot()
+                    .map(|id| self.desk_bot_name(id).unwrap_or_else(|| id.to_owned())),
+                since_unix_ms: pending.requested_ms,
+            })
+            .collect();
+        let mut by_device = std::collections::BTreeMap::new();
+        if !lines.is_empty() {
+            by_device.insert(self.node.as_str().to_owned(), lines);
+        }
+        self.agent_scope_cache.note_connection_requests(by_device) && self.refresh_agent_scopes()
     }
 
     pub(super) fn access_event(&mut self, event: AccessEvent) -> bool {

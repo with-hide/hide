@@ -25,6 +25,7 @@ enum Item {
     Mission(&'static str),
     Automation(&'static str),
     Thread(u64),
+    Request(&'static str),
 }
 
 /// Where the core put the item on each surface it decides.
@@ -184,6 +185,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
         automation_looks: look_group,
         desk_asks: desk_group,
         desk_reads: read_group,
+        connection_requests: request_group,
     } = scope.own_groups;
     let phone = projection(runtime);
     let list = turn_list(runtime);
@@ -283,6 +285,18 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 None
             };
             cells.insert(Surface::Phone, listed);
+            cells.insert(Surface::Push, counted(rung(id)));
+        }
+        Item::Request(id) => {
+            let line = if scope.connection_requests.iter().any(|one| one.id == *id) {
+                place(request_group)
+            } else {
+                None
+            };
+            cells.insert(Surface::Sidebar, line);
+            cells.insert(Surface::Tasks, line);
+            // No phone frame names it (`hided/src/mobile/projection.rs`).
+            cells.insert(Surface::Phone, None);
             cells.insert(Surface::Push, counted(rung(id)));
         }
         Item::Thread(number) => {
@@ -509,6 +523,72 @@ fn put_away_mission_ask() -> Cells {
         },
         the_mission,
     )
+}
+
+// --- Connection requests ------------------------------------------------------
+
+const REQUEST: &str = "00000000000000a1";
+
+fn connection_request() -> Cells {
+    let mut runtime = runtime();
+    let (answer, _) = runtime.access_call(crate::access::Call::Request {
+        name: "claude-code".into(),
+        key_sha256: "a".repeat(64),
+        program: None,
+        id: REQUEST.into(),
+        mode: Some(crate::access::Mode::Full),
+    });
+    answer.expect("the request waits");
+    runtime.snapshot_delta_payload(0);
+    observe(&runtime, &Item::Request(REQUEST))
+}
+
+/// PRD external-connections B21: one line per waiting request, which a newer
+/// request of the name keeps and an approval, a refusal or the tool's own
+/// cancel takes away.
+#[test]
+fn a_connection_request_is_one_line_until_it_is_answered_replaced_or_cancelled() {
+    use crate::access::{Call, Mode};
+    use crate::runtime::access::AccessEvent;
+    let mut runtime = runtime();
+    let ask = |runtime: &mut Runtime, id: &str, key: &str| {
+        let (answer, _) = runtime.access_call(Call::Request {
+            name: "claude-code".into(),
+            key_sha256: key.repeat(64),
+            program: None,
+            id: id.into(),
+            mode: Some(Mode::Full),
+        });
+        answer.expect("the request waits");
+    };
+    let lines = |runtime: &mut Runtime| {
+        runtime.snapshot_delta_payload(0);
+        let scope = &runtime.snapshot.navigator.agent_scope;
+        assert_eq!(scope.needs_you_lines, scope.connection_requests.len());
+        assert_eq!(scope.groups.needs_you, scope.connection_requests.len());
+        scope
+            .connection_requests
+            .iter()
+            .map(|one| (one.id.clone(), one.line.clone()))
+            .collect::<Vec<_>>()
+    };
+    let [first, second, third, fourth] = [1, 2, 3, 4].map(|n| format!("00000000000000a{n}"));
+    ask(&mut runtime, &first, "1");
+    assert_eq!(lines(&mut runtime), [(first.clone(), first.clone())]);
+    ask(&mut runtime, &second, "2");
+    assert_eq!(lines(&mut runtime), [(second.clone(), first.clone())]);
+    let (left, _) = runtime.access_call(Call::Leave {
+        key_sha256: "2".repeat(64),
+    });
+    left.expect("the tool cancels");
+    assert!(lines(&mut runtime).is_empty());
+    ask(&mut runtime, &third, "3");
+    assert_eq!(lines(&mut runtime), [(third.clone(), third.clone())]);
+    assert!(runtime.access_event(AccessEvent::Refuse { id: third }));
+    assert!(lines(&mut runtime).is_empty());
+    ask(&mut runtime, &fourth, "4");
+    assert!(runtime.access_event(AccessEvent::Approve { id: fourth }));
+    assert!(lines(&mut runtime).is_empty());
 }
 
 // --- Automations ------------------------------------------------------------
@@ -823,6 +903,7 @@ fn observed(kind: NoticeKind) -> Cells {
         MissionAsk => mission_ask(),
         FinishedMissionAsk => finished_mission_ask(),
         PutAwayMissionAsk => put_away_mission_ask(),
+        ConnectionRequest => connection_request(),
         AutomationPaused => automation_paused(),
         AutomationPausedByOperator => automation_paused_by_operator(),
         AutomationLook => automation_look(),

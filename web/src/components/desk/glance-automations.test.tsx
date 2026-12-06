@@ -37,19 +37,22 @@ async function render(node: React.ReactNode) {
 const press = (target: Element) => act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
 const items = () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].map((item) => item.textContent);
 
-it("stands with no automation, saying what one does, and `＋ 새 자동화` makes one", async () => {
-  const made = vi.fn();
-  await render(<GlanceAutomations automations={[]} desk={null} onOpen={vi.fn()} onNew={made} onAction={vi.fn()} />);
+it("stands with no automation, saying what one does, and `＋ 새 자동화` opens the new automation's form in a dialog", async () => {
+  const made = vi.fn((close: () => void) => <button type="button" onClick={close} data-test-form="true">form</button>);
+  await render(<GlanceAutomations automations={[]} desk={null} onOpen={vi.fn()} newForm={made} onAction={vi.fn()} />);
   expect(document.querySelector("[data-desk-glance-part='automations'] h3")?.textContent).toBe("AutomationsNew automation");
   expect(document.querySelector("[data-desk-glance-automations-empty]")?.textContent).toBe("Hand this bot work on a schedule");
+  expect(made).not.toHaveBeenCalled();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-automation-new]")!.click());
-  expect(made).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("[data-desk-glance-automation-dialog] [data-test-form]")).not.toBeNull();
+  await act(async () => document.querySelector<HTMLElement>("[data-test-form]")!.click());
+  expect(document.querySelector("[data-desk-glance-automation-dialog]")).toBeNull();
 });
 
 it("holds 편집, 지금 실행, 멈춤 or 다시 켜기 and 삭제 in a row's ⋯, and 삭제 acts only once confirmed", async () => {
   const acted: [string, string][] = [];
   const onAction = (id: string, action: string) => acted.push([id, action]);
-  await render(<GlanceAutomations automations={[automation()]} desk={null} onOpen={vi.fn()} onNew={vi.fn()} onAction={onAction} />);
+  await render(<GlanceAutomations automations={[automation()]} desk={null} onOpen={vi.fn()} newForm={null} onAction={onAction} />);
   await press(document.querySelector("[data-desk-glance-automation-more]")!);
   expect(items()).toEqual(["Edit", "Run now", "Pause", "Delete"]);
   for (const name of ["Edit", "Run now", "Pause"]) {
@@ -63,7 +66,7 @@ it("holds 편집, 지금 실행, 멈춤 or 다시 켜기 and 삭제 in a row's �
   expect(acted.at(-1)).toEqual(["a1", "remove"]);
 
   document.body.innerHTML = "";
-  await render(<GlanceAutomations automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} desk={null} onOpen={vi.fn()} onNew={vi.fn()} onAction={onAction} />);
+  await render(<GlanceAutomations automations={[automation({ paused: { reason: "operator", at_unix_ms: 0 } })]} desk={null} onOpen={vi.fn()} newForm={null} onAction={onAction} />);
   await press(document.querySelector("[data-desk-glance-automation-more]")!);
   expect(items()).toEqual(["Edit", "Run now", "Turn on again", "Delete"]);
 });
@@ -91,7 +94,7 @@ it("names the part once with the automation icon, books a once automation not ye
       ]}
       desk={null}
       onOpen={vi.fn()}
-      onNew={vi.fn()}
+      newForm={null}
       onAction={vi.fn()}
     />,
   );

@@ -44,6 +44,18 @@ vi.mock("./terminals", async (load) => ({
   focusTerminal: () => undefined,
 }));
 
+// How often the room's posts and the open thread's replies are drawn: each post draws its time (`ThreadClock`) and each
+// reply its words (`MarkdownText`), so a count that does not move says the post or reply was not drawn again.
+const drawn = vi.hoisted(() => ({ clocks: 0, words: 0 }));
+vi.mock("./components/desk/thread-clock", async (load) => {
+  const real = await load<typeof import("./components/desk/thread-clock")>();
+  return { ...real, ThreadClock: (props: Parameters<typeof real.ThreadClock>[0]) => { drawn.clocks += 1; return real.ThreadClock(props); } };
+});
+vi.mock("./MarkdownText", async (load) => {
+  const real = await load<typeof import("./MarkdownText")>();
+  return { ...real, MarkdownText: (props: Parameters<typeof real.MarkdownText>[0]) => { drawn.words += 1; return real.MarkdownText(props); } };
+});
+
 const NO_GLANCE = { sessions: [], files: [] };
 
 const browserCanvas = vi.hoisted(() => {
@@ -229,6 +241,59 @@ describe("Hide Bot's room", () => {
     await act(async () => element.click());
   };
 
+  // Mission-132 bot-typing (operator 2026-12-06: typing in a bot's box stuttered where a terminal did not): a key in the
+  // room's box or a thread's reply box draws that box alone, never the room's posts or the open thread's replies, and
+  // the words are the store's draft all the same, so they stay through closing the thread and go with ↵.
+  it("draws neither the room's posts nor the open thread's replies on a key in either box, and keeps the words as the draft", async () => {
+    const replies: DeskItem[] = Array.from({ length: 6 }, (_, n) => ({ kind: "reply", id: n + 2, agent: "claude", text: `**Answer ${n}** with \`code\`\n\n\`\`\`ts\nconst at = ${n};\n\`\`\``, at_ms: n, state: "done", thought_ms: null, mentions: [], missions: [] }));
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread(replies));
+    const others = Array.from({ length: 11 }, (_, n) => ({ ...threadRowOf(thread(), rev), number: n + 2, title: `post ${n + 2}`, text: `post ${n + 2}` }));
+    const listed = [threadRowOf(body!, rev), ...others];
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed } }));
+    await settle();
+    expect(document.body.querySelectorAll("[data-desk-thread-row]")).toHaveLength(12);
+    expect(document.body.querySelectorAll(`${OPEN} [data-markdown-text]`).length).toBeGreaterThanOrEqual(6);
+    const roomBox = () => document.body.querySelector<HTMLElement>("[data-desk-chat-drop] [data-desk-composer-input]")!;
+    const typeIn = async (box: () => HTMLElement, text: string) => {
+      for (let at = 1; at <= text.length; at += 1) {
+        await act(async () => {
+          box().textContent = text.slice(0, at);
+          box().dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      }
+    };
+    const before = { ...drawn };
+    await typeIn(roomBox, "deploy it");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("deploy it");
+    await typeIn(replyBox, "한글 답장");
+    expect(replyDraft().text).toBe("한글 답장");
+    expect(drawn, "no post or reply was drawn again by a key").toEqual(before);
+    // The seat preload heard the room's box and the thread's box start, once each, not each key.
+    expect(sent("desk_typing")).toEqual([{ typing: true }, { thread: 1, typing: true }]);
+
+    // Closed and opened again, the thread's box holds its words; the room's box held its own all along.
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
+    await settle();
+    expect(document.body.querySelector(OPEN)).toBeNull();
+    // With the thread closed, one post's own change draws that post again, and no other: a post draws at most its two times (its head's and the
+    // one its hover shows), where drawing the room again would draw every post's.
+    const once = drawn.clocks;
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed.map((row) => (row.number === 5 ? { ...row, title: "post 5 renamed", text: "post 5 renamed" } : row)) } }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-row='5']")?.textContent).toContain("post 5 renamed");
+    expect(drawn.clocks - once, "only the changed post drew its time again").toBeGreaterThan(0);
+    expect(drawn.clocks - once, "only the changed post drew its time again").toBeLessThanOrEqual(2);
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
+    await settle();
+    expect(replyBox().textContent).toBe("한글 답장");
+    expect(roomBox().textContent).toBe("deploy it");
+    // ↵ sends the words the box holds.
+    await act(async () => { replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    await settle();
+    expect(posts()).toEqual([expect.objectContaining({ thread: 1, text: "한글 답장" })]);
+  });
+
   it("leaves the room when Hide Bot is switched off in front (B41, B44)", async () => {
     const off = (section: DeskSection): DeskSection => ({ ...section, settings: { ...section.settings, enabled: false } });
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
@@ -254,7 +319,7 @@ describe("Hide Bot's room", () => {
     expect(face.querySelector('[data-bot-face-hole="agent"]')?.className).toContain("badge-hole-bottom");
     expect(face.querySelector('[data-bot-face-hole="agent"] [data-bot-face]')).not.toBeNull();
     expect(bar().querySelector("time")?.getAttribute("datetime")).toBe(new Date(answered.at_ms).toISOString());
-    // `답글 n · 09:53` holds together, in the bar's own words rather than mono figures (operator 2026-12-05).
+    // `답글 n · 12분 전` holds together, in the bar's own words rather than mono figures (operator 2026-12-05, 2026-12-06).
     expect(bar().querySelector("time")?.parentElement?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
     expect(bar().querySelector("time")?.parentElement?.firstElementChild?.matches("[data-desk-thread-replies]")).toBe(true);
     expect(bar().querySelector("time")?.className).not.toContain("font-mono");
@@ -1742,6 +1807,8 @@ describe("Hide Bot's room", () => {
     await show(desk(), thread([answered], { state: "thinking", row: { mark: "going" } }));
     expect(said()?.getAttribute("data-working-line")).toBe("other");
     expect(said()?.textContent).toContain("Running a command");
+    // The bot's face beside it says who works: no owl (operator 2026-12-06).
+    expect(said()?.querySelector("[data-working-owl]")).toBeNull();
     expect(bar().querySelector("[data-desk-thread-replies]")).toBeNull();
     // The turn ended: the bar is its replies again.
     await act(async () => useShellStore.setState({ deskLive: null }));
@@ -1944,7 +2011,7 @@ describe("Hide Bot's room", () => {
     await sweepOnce();
     expect(asks, "each number once, in one call").toEqual([[7, 8]]);
     const chips = Array.from(document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-scroll-anchor='4'] [data-desk-thread-chip-gone]`));
-    expect(chips.map((chip) => chip.textContent), "the deleted one dims").toEqual(["7 old"]);
+    expect(chips.map((chip) => chip.textContent), "the deleted one dims").toEqual(["#7 old"]);
     expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='4'] button`)?.textContent, "the kept one still opens").toContain("8 alive");
   });
 

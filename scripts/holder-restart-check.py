@@ -424,6 +424,9 @@ def cell(row, binaries, run):
             killed = time.monotonic()
             node = Node(binaries / exe("holder_node"), runtime.home, runtime.state,
                         run / f"node-{row['id']}.log", owned)
+            # A node finds its holders running and attaches a pane only when
+            # its screen is asked for, as the core asks for the panes it shows.
+            node.ask("attach", pane=pane, rows=ROWS, cols=COLS)
             full = node.ask("wait_full", pane=pane, since=0, timeout_ms=ATTACH * 1000)
             record["reattach_seconds"] = round(time.monotonic() - killed, 2)
             held = node.ask("read", pane=pane, lines=ROWS)["text"]

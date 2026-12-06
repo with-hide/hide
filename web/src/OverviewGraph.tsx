@@ -14,7 +14,10 @@ import { KindIcon } from "./components/kind-mark";
 import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } from "./components/sidebar-mission-row";
 import { AutomationAskChoices, AutomationAskLine, useAutomationAsks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
-import { automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
+import { connectionOwnAsks, pressOwnAsk, type ConnectionAsk, automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
+import { ConnectionFace } from "./components/bot-mark";
+import { useConnectionAsks } from "./components/sidebar-connection-row";
+import { connectionWords } from "./externalTools";
 import { AskFace, useAskBot, useDeskAsks } from "./components/sidebar-desk-ask-row";
 import type { MissionAsk } from "./missions";
 import { missionAskText } from "./missionList";
@@ -507,9 +510,10 @@ function ProjectColumn({ deviceId, projectId, model, query, setQuery, hidden, to
   const missions = useMissionAsks(deviceId, projectId);
   const automations = useOverviewAutomationAsks(deviceId, projectId);
   const desks = useOverviewDeskAsks(deviceId, projectId);
+  const connections = useOverviewConnectionAsks(deviceId, projectId);
   const ownGroups = useShellStore((s) => deviceScope(s.rest, deviceId)?.own_groups);
   // The asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
-  const lines = standOwnAsks(waiting, ownAsksOf(ownGroups, missions, automations, desks), deviceId, () => deviceId, (row) => row.agent.state.request_since);
+  const lines = standOwnAsks(waiting, ownAsksOf(ownGroups, connections, missions, automations, desks), deviceId, () => deviceId, (row) => row.agent.state.request_since);
   const heading = t("overviewGraph.waiting");
   const waitingLine = (row: (typeof waiting)[number]) => <div key={row.id} className="og-ask" data-graph-ask={row.agent.pane_id}>
       <button type="button" className="og-ask-who" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={rowAccessibleName(t, row.agent, row.device)} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>
@@ -538,7 +542,7 @@ function ProjectColumn({ deviceId, projectId, model, query, setQuery, hidden, to
       {found.slice(0, FOUND_LIMIT).map((row) => <button key={row.id} type="button" data-graph-found-session={row.agent.pane_id} title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={[rowAccessibleName(t, row.agent, row.device), row.project.label, row.checkout.branch ?? row.checkout.label].join(", ")} onClick={(event) => show(row.id, event.currentTarget)}><StatusMark mark={row.agent.mark} human={row.agent.human_turn !== undefined} /><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>)}
       {found.length > FOUND_LIMIT ? <p className="og-no-match">{t("overviewGraph.moreFound", { count: found.length - FOUND_LIMIT })}</p> : null}
     </section> : null}
-    {waiting.length + missions.length + automations.length + desks.length > 0 ? <section className="og-waiting" aria-label={heading}>
+    {waiting.length + connections.length + missions.length + automations.length + desks.length > 0 ? <section className="og-waiting" aria-label={heading}>
       <h3>{heading}</h3>
       <div className="og-ask-list">
       {lines.map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : waitingLine(line.row))}
@@ -570,8 +574,8 @@ function OverviewAutomationAsk({ ask, actions }: { ask: AutomationAsk; actions: 
 }
 
 /** What waits on the operator with no row to carry it: the items the core puts in Needs You (`own_groups`). */
-function ownAsksOf(groups: OwnGroups | undefined, missions: readonly MissionAsk[], automations: readonly AutomationAsk[], desks: readonly DeskAsk[]): OwnAsk[] {
-  return [...missionOwnAsks(groups, missions), ...automationOwnAsks(groups, automations), ...deskOwnAsks(groups, desks)].filter((own) => ownAskGroup(own) === "needs_you");
+function ownAsksOf(groups: OwnGroups | undefined, connections: readonly ConnectionAsk[], missions: readonly MissionAsk[], automations: readonly AutomationAsk[], desks: readonly DeskAsk[]): OwnAsk[] {
+  return [...connectionOwnAsks(groups, connections), ...missionOwnAsks(groups, missions), ...automationOwnAsks(groups, automations), ...deskOwnAsks(groups, desks)].filter((own) => ownAskGroup(own) === "needs_you");
 }
 
 /** One own ask's line in the Overview's waiting list. */
@@ -579,8 +583,27 @@ function OverviewOwnAsk({ own, actions }: { own: OwnAsk; actions: Actions }) {
   if (own.kind === "mission") return <OverviewMissionAsk ask={own.ask} actions={actions} />;
   if (own.kind === "automation") return <OverviewAutomationAsk ask={own.ask} actions={actions} />;
   if (own.kind === "desk") return <OverviewDeskAsk ask={own.ask} actions={actions} />;
+  if (own.kind === "connection") return <OverviewConnectionAsk ask={own.ask} actions={actions} />;
   return null;
 }
+
+/** A connection request that waits, as the Overview lists it (PRD external-connections B21); it opens in Settings › 외부 연결. */
+function OverviewConnectionAsk({ ask, actions }: { ask: ConnectionAsk; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const { title, line } = connectionWords(t, ask);
+  return <div className="og-ask" data-graph-connection-ask={ask.id}>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[title, line].join(", ")} onClick={() => pressOwnAsk(actions, { kind: "connection", ask })}><ConnectionFace name={ask.name} size="row" /><span>{title}</span></Button>
+    <p className="text-warning">{line}</p>
+  </div>;
+}
+
+/** The requests on a map of every project of the core's machine; a request is no project's. */
+function useOverviewConnectionAsks(deviceId: string, projectId: string | null): ConnectionAsk[] {
+  const asks = useConnectionAsks(deviceId);
+  return projectId === null ? asks : NO_CONNECTION_ASKS;
+}
+
+const NO_CONNECTION_ASKS: ConnectionAsk[] = [];
 
 /** A Hide Bot thread that asks the operator, as the Overview lists it (PRD hide-bot-threads D-29; Hide Bot 2 B18): its bot's face, its first post and the bot's name with what it asks; it opens the thread's replies. */
 function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
@@ -614,8 +637,9 @@ function OverviewMissionAsks({ deviceId, projectId, actions }: { deviceId: strin
   const missions = useMissionAsks(deviceId, projectId);
   const automations = useOverviewAutomationAsks(deviceId, projectId);
   const desks = useOverviewDeskAsks(deviceId, projectId);
+  const connections = useOverviewConnectionAsks(deviceId, projectId);
   const ownGroups = useShellStore((s) => deviceScope(s.rest, deviceId)?.own_groups);
-  const own = ownAsksOf(ownGroups, missions, automations, desks);
+  const own = ownAsksOf(ownGroups, connections, missions, automations, desks);
   if (own.length === 0) return null;
   const heading = t("overviewGraph.waiting");
   return <section className="og-waiting og-waiting-alone" aria-label={heading} data-graph-mission-asks="true">

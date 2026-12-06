@@ -1535,7 +1535,11 @@ impl Runtime {
         let mut line = ThreadLine {
             bot: named_bot,
             intent,
+            // The head message is the source of its author and its number;
+            // the line holds the index's copy of both, so a listing and a
+            // post sent again read no body (D-29).
             opener: opener.clone(),
+            head_item: Some(id),
             model: selection.model,
             effort: selection.effort,
             profile: selection.profile,
@@ -1555,8 +1559,9 @@ impl Runtime {
                 |_| false,
             );
         }
-        // The first post's author is the thread's opener, which the index
-        // keeps beside its title (D-29).
+        // The first post's author is the head message's, written here from
+        // the one `opener` that the line's `opener` above copies for the
+        // index, so the two never differ (D-29).
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),

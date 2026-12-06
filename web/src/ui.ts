@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import type { RequestPress } from "./externalTools";
 import type { DeskQuote } from "./deskQuote";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
@@ -142,13 +143,11 @@ export type AutomationPlace = {
   arriving: boolean;
   /** The starting point a new automation's form opens on, picked on the empty screen (B2, B4); null opens it blank. */
   example: AutomationExample | null;
-  /** The bot a new automation's form opens on, 실행할 것 = 봇, from that bot's 개요 (PRD bot-automation B6); null opens it on the agent. */
-  bot: string | null;
   /** The done once automations are unfolded under the table (mission-104 S-1); folded each time the screen is entered. */
   doneOpen: boolean;
 };
 
-export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, bot: null, doneOpen: false };
+export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
@@ -634,6 +633,9 @@ type UiStore = {
   setPendingArchiveDelete: (pending: { id: string } | null) => void;
   setCycle: (cycle: Cycle | null) => void;
   showNotice: (notice: Notice) => void;
+  /** The request this window last refused from its 내 차례 row, until the core's `access` section answers it (`pressOutcome`). */
+  refusedRequest: RequestPress | null;
+  setRefusedRequest: (press: RequestPress | null) => void;
   dismissNotice: (id: number) => void;
   /** Dismisses every notice `match` accepts, or every notice. */
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
@@ -862,7 +864,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   missionRenaming: null,
   setMissionRenaming: (missionRenaming) => set({ missionRenaming }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
-  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, bot: null, ...patch } }),
+  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),
   taskTable: { filter: "all", task: null },
   showTaskTable: (filter, task) => set({ taskTable: { filter, task } }),
@@ -910,6 +912,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setPendingArchiveDelete: (pendingArchiveDelete) => set({ pendingArchiveDelete }),
   setCycle: (cycle) => set({ cycle }),
   showNotice: (notice) => set((state) => ({ notices: withNotice(state.notices, notice) })),
+  refusedRequest: null,
+  setRefusedRequest: (refusedRequest) => set({ refusedRequest }),
   dismissNotice: (id) => set((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) })),
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),

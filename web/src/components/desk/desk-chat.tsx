@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
@@ -67,7 +68,7 @@ const NO_MENTIONS: readonly DeskMention[] = [];
 export type MentionPress = (mention: DeskMention) => (() => void) | undefined;
 
 /**
- * Words that may name sessions and projects the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
+ * Words that may name sessions, projects and threads the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
  * drawn as its chip whether or not the line came with its list of mentions (`textMentions`), and one an agent quoted as
  * code too (`unquotedMentions`): a letter's body, the operator's post.
  */
@@ -82,10 +83,11 @@ export function MarkedText({ text, mentions = NO_MENTIONS, pressOf, found = null
  * operator words take, a session's and a Hide Bot thread's alike.
  */
 export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressOf }: { words: string; mentions?: readonly DeskMention[]; mark?: MarkdownMark | null; pressOf?: MentionPress }) {
+  const here = useHere();
   let at = 0;
   return (
     <>
-      {mentionParts(words, textMentions(words, mentions), markedMention).map((part, index) => {
+      {mentionParts(words, textMentions(words, mentions, here), markedMention).map((part, index) => {
         if (typeof part !== "string") {
           at += markedMention(part).length;
           return <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />;
@@ -96,6 +98,11 @@ export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressO
       })}
     </>
   );
+}
+
+/** This window's machine, whose threads a pane's thread reference names as a chip (`textMentions`). */
+function useHere(): string {
+  return useShellStore((s) => localDeviceId(s.rest));
 }
 
 /** Plain words with the stretch `mark` covers lit, as a find lights its term (`MarkedWords`); a stretch outside them lights nothing. */
@@ -132,8 +139,9 @@ export function foundMark(text: string, term: string): MarkdownMark | null {
 export function useMentionChips(text: string, mentions: readonly DeskMention[], pressOf?: MentionPress): { text: string; chips: MarkdownChip[] } {
   const bridge = useSessionChipBridge();
   const shown = useMemo(() => unquotedMentions(text), [text]);
+  const here = useHere();
   // Kept while the words name the same mentions, so a live answer's chunk that names none anew rebuilds no chip.
-  const found = useSameList(textMentions(shown, mentions), markedMention);
+  const found = useSameList(textMentions(shown, mentions, here), markedMention);
   const chips = useMemo(() => found.map((mention) => ({ token: markedMention(mention), node: bridge(<DeskMentionChip mention={mention} onPress={pressOf?.(mention)} />) })), [found, pressOf, bridge]);
   return { text: shown, chips };
 }
@@ -148,9 +156,9 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
   const { t } = useInterfaceTranslation();
   const gone = useContext(GoneThreads);
   if (mention.kind === "thread") {
-    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, its number and title; one the core no longer keeps is dimmed and opens nothing.
+    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, `#n` and its title; one the core no longer keeps is dimmed and opens nothing.
     const lead = <HideBotFace className="size-(--size-icon-sm)" />;
-    const name = `${mention.id} ${mention.name}`;
+    const name = mention.name ? `#${mention.id} ${mention.name}` : `#${mention.id}`;
     return onPress && !gone.has(Number(mention.id))
       ? <MentionChip kind="thread" name={name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
       : <span className={cn(gone.has(Number(mention.id)) && "opacity-(--opacity-secondary)")} title={gone.has(Number(mention.id)) ? t("desk.mention.threadGone") : undefined} data-desk-thread-chip-gone={gone.has(Number(mention.id)) ? "true" : undefined}><MentionChip kind="thread" name={name} lead={lead} /></span>;
@@ -298,8 +306,17 @@ type DeskReplyWordsProps = {
   found?: string | null;
 };
 
-/** Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. */
-function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention, onMission, onAutomation, onFile, copy, found = null, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
+/**
+ * Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. Drawn again
+ * only when its words, chips or find change (`sameData`), not when the conversation around it is drawn again, and its
+ * handlers are read when pressed, so its chips and code blocks keep their roots (mission-132 bot-typing).
+ */
+const DeskReplyWords = memo(function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention: givenMention, onMission: givenMission, onAutomation: givenAutomation, onFile: givenFile, copy: givenCopy, found = null, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
+  const onMention = useSteady(givenMention);
+  const onMission = useSteady(givenMission);
+  const onAutomation = useSteady(givenAutomation);
+  const onFile = useSteady(givenFile);
+  const copy = useSteady(givenCopy);
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
   // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths are read under
@@ -327,7 +344,7 @@ function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, miss
   ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files]);
   const mark = useMemo(() => (found === null ? null : foundMark(named.text, found)), [found, named.text]);
   return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} mark={mark} />;
-}
+}, sameData);
 
 /** A reply's words; a finished command with no words shows that it finished. Where a turn stopped is its own end line (`TurnEndLine`). */
 export function DeskReply(words: DeskReplyWordsProps) {
@@ -777,7 +794,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} owl={false} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       ) : null;

@@ -170,7 +170,7 @@ function makeStart(actions: Pick<Actions, "startAgent" | "createWorktree">, rest
 const kindOf = (work: Start) => ("checkout" in work.place ? "agent_start" : "worktree_create");
 
 export type ComputerWorkDeps = {
-  actions: Pick<Actions, "openListedAgent" | "openGuestPane" | "startAgent" | "createWorktree" | "createWorkspace" | "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread">;
+  actions: Pick<Actions, "openListedAgent" | "openGuestPane" | "startAgent" | "createWorktree" | "createWorkspace" | "showScreen" | "setSidebarProject" | "openMission" | "openAutomation" | "openDeskThread" | "openConnectionRequest">;
   rest: () => SnapshotRest | null;
   /** Calls back on each snapshot; returns the unsubscribe. */
   subscribe: (listener: () => void) => () => void;

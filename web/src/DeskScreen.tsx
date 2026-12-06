@@ -9,7 +9,7 @@
 // widths of.
 
 import { LoaderCircleIcon, PlayIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Actions } from "./actions";
 import { answerPlace, fileCheckout, threadFolders, threadFoldersKey, type AnswerPlace, type ThreadProject } from "./answerPaths";
@@ -25,7 +25,7 @@ import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, 
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
-import { useDeskTyping } from "./deskTyping";
+import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
@@ -48,6 +48,7 @@ import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from
 import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
+import { AutomationForm } from "./AutomationForm";
 import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
 import { StartFolder } from "./components/desk/start-folder";
@@ -254,11 +255,10 @@ function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof us
  * B6, B22, B23): a new post with no `thread`, a reply with one. The words and the files leave the box only once the
  * core took them; a refusal keeps both and says why under the box.
  */
-function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSent }: {
+function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
   thread: number | null;
   /** The bot a new post goes to (PRD Hide Bot 2 D-06); a reply goes to its thread's. Null on a core before many bots. */
   bot?: string | null;
-  draft: DeskDraft;
   setDraft: (draft: DeskDraft) => void;
   tray: ComposerTray;
   agent: string | null;
@@ -278,7 +278,7 @@ function useThreadSend({ thread, bot = null, draft, setDraft, tray, agent, onSen
   const setKept = (files: readonly DeskAttachment[]) => (thread === null ? useUiStore.getState().setDeskPostKept(postBot, files) : useUiStore.getState().setDeskKept(thread, files));
   // A new post's key (B52): the same post sent again, after a lost answer or a staging hided emptied, makes one thread.
   const [postKey] = useState(resendKey);
-  const send = (words: DeskDraft = draft, restaged = false) => {
+  const send = (words: DeskDraft = currentDraft(thread, bot), restaged = false) => {
     if (sending && !restaged) return;
     const out = outgoing(words);
     const files = tray.outgoing();
@@ -363,8 +363,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   }, [off, actions]);
   const threads = useShellStore((s) => s.deskThreads);
   const jobs = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
-  const mentions = useShellStore((s) => s.deskMentions);
-  const commandSection = useShellStore((s) => s.deskCommands);
   // The room in front is one bot's (PRD Hide Bot 2 D-06, B7): its threads, its box and its agent.
   const roomBot = useUiStore((s) => s.deskRoom.bot);
   const bot = botOf(desk, roomBot);
@@ -372,12 +370,10 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // A core before many bots takes no `bot` field; its one room is the default bot's.
   const named = desk?.bots !== undefined;
   const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[botId] ?? null);
-  const draft = useUiStore((s) => s.deskDrafts[botId] ?? EMPTY_DRAFT);
-  const setDraft = (next: DeskDraft) => useUiStore.getState().setDeskDraft(botId, next);
+  // The box's words are read where the box stands (`DraftComposer`), so a key draws the box and not the room's posts.
+  const setDraft = useCallback((next: DeskDraft) => useUiStore.getState().setDeskDraft(botId, next), [botId]);
   const open = useUiStore((s) => s.deskRoom.thread);
   const scroller = useRef<HTMLDivElement>(null);
-  const [caret, setCaret] = useState(draft.text.length);
-  const box = useRef<MentionInputHandle>(null);
   const tray = useComposerTray(deskPostTray(botId));
   const byId = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
   // Older threads of this room's bot this window loaded with `이전 스레드 더 보기` (B46); another window's list is its own.
@@ -424,7 +420,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const post = useThreadSend({
     thread: null,
     bot: named ? botId : null,
-    draft,
     setDraft,
     tray,
     agent: agent?.label ?? null,
@@ -435,12 +430,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       if (room.thread === null && room.session === null) actions.openDeskThread(thread, botId);
     },
   });
-  // A ↵ that found no agent to send to (no default, or one Hide Bot no longer lists): the words stay, and the line
-  // under the box says to pick one until one is picked or the box is emptied; typing alone says nothing.
-  const [unpicked, setUnpicked] = useState(false);
-  const holds = draft.text.trim() !== "" || tray.files.length > 0;
-  if (unpicked && (agent !== undefined || !holds)) setUnpicked(false);
-  const heldLine = unpicked ? t("desk.composer.pickAgent") : null;
 
   const empty = listed.every((row) => rowBot(row) !== botId) && !more;
   const stick = useConversationFoot(scroller, `desk:threads:${botId}`, empty || desk === null);
@@ -461,10 +450,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   useFollowMoved();
   useAnswerEndsWithItsPane();
 
-  // Written in, the box opens the agent its next post goes to (mission-132), `준비 중` until it opened.
-  const typed = useDeskTyping({ bot: named ? botId : null }, draft.text, actions.deskTyping);
   const preparing = useShellStore((s) => s.deskLive?.opening?.bots.includes(botId) ?? false);
-  const send = (words = draft) => {
+  const send = (words: DeskDraft) => {
     if (!canSend) return;
     stick.current = true;
     post.send(words);
@@ -505,25 +492,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     });
   };
 
-  // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
-  const writeDraft = (next: { draft: typeof draft; caret: number }) => {
-    setDraft(next.draft);
-    setCaret(next.caret);
-    box.current?.place(next.caret);
-    box.current?.focus();
-  };
-  const menus = useComposerMenus({
-    text: draft.text,
-    caret,
-    commands: agent ? { agent: agent.label, list: commandSection?.lists[agent.id] ?? null, unread: commandSection?.unread[agent.id] ?? null, opening: false } : null,
-    onCommandsOpen: agent ? () => actions.deskCommandsCheck(agent.id) : undefined,
-    mentions,
-    projects: true,
-    threads: bot ?? HIDE_FACE,
-    onCommand: (at, command) => writeDraft(pickCommand(draft, at, command)),
-    onMention: (at, mention) => writeDraft(pickMention(draft, at, mention)),
-  });
-
   const room = useRoomActions(actions);
   const openSessionPane = useUiStore((s) => s.deskRoom.session);
   const chipSource = useSessionChipSource(room.session, openSessionPane);
@@ -534,37 +502,28 @@ export function DeskScreen({ actions }: { actions: Actions }) {
 
   if (!desk) return null;
   const composer = (
-    <DeskComposer
-      value={draft.text}
-      draft={draft}
-      inputRef={box}
+    <DraftComposer
+      thread={null}
+      bot={botId}
+      typing={{ bot: named ? botId : null }}
+      actions={actions}
+      agent={agent ?? null}
+      opening={false}
+      face={bot ?? HIDE_FACE}
+      pickFirst={agent === undefined}
       label={bot && named ? t("desk.composer.labelOf", { name: bot.name }) : t("desk.composer.label")}
       placeholder={bot && named ? t("desk.composer.placeholderOf", { name: bot.name }) : t("desk.composer.placeholder")}
       tray={tray}
       kept={post.kept}
-      notice={heldLine ?? post.notice}
+      notice={post.notice}
       preparing={preparing}
       held={!canSend || post.sending}
-      focused={menus.menuOpen}
-      menuOpen={menus.menuOpen}
-      menuEmpty={menus.menuEmpty}
-      menuIds={menus.menuIds}
-      menu={menus.menu}
-      onMenuOpenChange={menus.onMenuOpenChange}
-      onChange={(text, next) => {
-        setDraft({ ...draft, text });
-        setCaret(next);
-        typed(text);
-      }}
-      onCaret={setCaret}
-      onKeyDown={menus.onKeyDown}
-      onSend={() => send()}
-      onHeld={() => setUnpicked(agent === undefined)}
+      onSend={send}
     >
       <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
       <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
       <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
-    </DeskComposer>
+    </DraftComposer>
   );
   const head = (
     <DeskChatHead
@@ -609,6 +568,95 @@ export function DeskScreen({ actions }: { actions: Actions }) {
         />
       </div>
     </SessionChipProvider>
+  );
+}
+
+type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onHeld"> & {
+  /** The thread a reply box writes in, or null for a bot room's new-post box. */
+  thread: number | null;
+  /** The bot whose room the new-post box is (`deskDrafts`); a reply box's words are its thread's. */
+  bot: string;
+  /** What the box tells the core while words are written in it (`useDeskTyping`). */
+  typing: DeskTypingBox;
+  actions: Actions;
+  /** The agent the box's words go to, whose `/` commands its menu lists. */
+  agent: DeskAgent | null;
+  /** The agent is opening, so its `/` list may still change. */
+  opening: boolean;
+  /** The bot whose threads the `@` menu lists. */
+  face: Parameters<typeof useComposerMenus>[0]["threads"];
+  inputRef?: RefObject<MentionInputHandle | null>;
+  /** A ↵ with words or files and no agent to send to says to pick one under the box, until one is picked or the box is emptied. */
+  pickFirst?: boolean;
+  onSend: (words: DeskDraft) => void;
+};
+
+/**
+ * A bot box with its words (mission-132 bot-typing): the room's new-post box and a thread's reply box. The words are
+ * the UI store's, written on every key as before, so a mention another screen adds, a switch of thread or bot and a
+ * send all read the one draft; but only this component reads them, with everything that changes per key (the caret,
+ * the `/` and `@` menus, the seat preload), so a key draws the box alone and not the posts or replies around it.
+ */
+function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inputRef, pickFirst = false, notice, tray, onSend, children, ...composer }: DraftComposerProps) {
+  const { t } = useInterfaceTranslation();
+  const draft = useUiStore((s) => (thread === null ? s.deskDrafts[bot] : s.deskThreadDrafts[thread]) ?? EMPTY_DRAFT);
+  const setDraft = (next: DeskDraft) => (thread === null ? useUiStore.getState().setDeskDraft(bot, next) : useUiStore.getState().setDeskThreadDraft(thread, next));
+  const own = useRef<MentionInputHandle>(null);
+  const box = inputRef ?? own;
+  const [caret, setCaret] = useState(draft.text.length);
+  const mentions = useShellStore((s) => s.deskMentions);
+  const commandSection = useShellStore((s) => s.deskCommands);
+  // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
+  const typed = useDeskTyping(typing, draft.text, actions.deskTyping);
+  // A ↵ that found no agent to send to (no default, or one Hide Bot no longer lists): the words stay, and the line
+  // under the box says to pick one until one is picked or the box is emptied; typing alone says nothing.
+  const [unpicked, setUnpicked] = useState(false);
+  const holds = draft.text.trim() !== "" || (tray?.files.length ?? 0) > 0;
+  if (unpicked && (!pickFirst || !holds)) setUnpicked(false);
+  // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
+  const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
+    setDraft(next.draft);
+    setCaret(next.caret);
+    box.current?.place(next.caret);
+    box.current?.focus();
+  };
+  const menus = useComposerMenus({
+    text: draft.text,
+    caret,
+    commands: agent ? { agent: agent.label, list: commandSection?.lists[agent.id] ?? null, unread: commandSection?.unread[agent.id] ?? null, opening } : null,
+    onCommandsOpen: agent ? () => actions.deskCommandsCheck(agent.id) : undefined,
+    mentions,
+    projects: true,
+    threads: face,
+    onCommand: (at, command) => writeDraft(pickCommand(draft, at, command)),
+    onMention: (at, mention) => writeDraft(pickMention(draft, at, mention)),
+  });
+  return (
+    <DeskComposer
+      {...composer}
+      value={draft.text}
+      draft={draft}
+      inputRef={box}
+      tray={tray}
+      notice={unpicked ? t("desk.composer.pickAgent") : notice}
+      focused={menus.menuOpen}
+      menuOpen={menus.menuOpen}
+      menuEmpty={menus.menuEmpty}
+      menuIds={menus.menuIds}
+      menu={menus.menu}
+      onMenuOpenChange={menus.onMenuOpenChange}
+      onChange={(text, next) => {
+        setDraft({ ...draft, text });
+        setCaret(next);
+        typed(text);
+      }}
+      onCaret={setCaret}
+      onKeyDown={menus.onKeyDown}
+      onSend={() => onSend(draft)}
+      onHeld={() => setUnpicked(pickFirst)}
+    >
+      {children}
+    </DeskComposer>
   );
 }
 
@@ -962,8 +1010,6 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const usage = useShellStore((s) => s.usage);
-  const mentions = useShellStore((s) => s.deskMentions);
-  const commandSection = useShellStore((s) => s.deskCommands);
   const live = useShellStore((s) => s.deskLive?.threads?.[String(thread)] ?? null);
   const page = read.page;
   const items = page?.items ?? NO_ITEMS;
@@ -996,31 +1042,12 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
     useUiStore.getState().setDeskRoom((room) => takeReply(room, thread));
   }, [wantsReply, thread, box]);
 
-  const draft = useUiStore((s) => s.deskThreadDrafts[thread] ?? EMPTY_DRAFT);
+  // The box's words are read where the box stands (`DraftComposer`), so a key draws the box and not the replies above it.
   const setDraft = useCallback((next: DeskDraft) => useUiStore.getState().setDeskThreadDraft(thread, next), [thread]);
-  const [caret, setCaret] = useState(draft.text.length);
   const tray = useComposerTray(`thread:${thread}`);
-  const reply = useThreadSend({ thread, draft, setDraft, tray, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
-  const typed = useDeskTyping({ thread }, draft.text, actions.deskTyping);
+  const reply = useThreadSend({ thread, setDraft, tray, agent: agent?.label ?? null, onSent: () => { stick.current = true; } });
   const blocked = row.blocked;
   const quote = useUiStore((s) => s.deskQuotes[thread] ?? null);
-  const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
-    setDraft(next.draft);
-    setCaret(next.caret);
-    box.current?.place(next.caret);
-    box.current?.focus();
-  };
-  const menus = useComposerMenus({
-    text: draft.text,
-    caret,
-    commands: agent ? { agent: agent.label, list: commandSection?.lists[agent.id] ?? null, unread: commandSection?.unread[agent.id] ?? null, opening: row.state === "thinking" } : null,
-    onCommandsOpen: agent ? () => actions.deskCommandsCheck(agent.id) : undefined,
-    mentions,
-    projects: true,
-    threads: rowBotFace(row, desk),
-    onCommand: (at, command) => writeDraft(pickCommand(draft, at, command)),
-    onMention: (at, mention) => writeDraft(pickMention(draft, at, mention)),
-  });
   const onNoticeAction = (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => {
     switch (action) {
       case "restart":
@@ -1144,9 +1171,14 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
         <div className="flex min-w-0 flex-col">
           <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed />
           <div className="relative min-w-0">
-            <DeskComposer
-              value={draft.text}
-              draft={draft}
+            <DraftComposer
+              thread={thread}
+              bot={rowBot(row)}
+              typing={{ thread }}
+              actions={actions}
+              agent={agent}
+              opening={row.state === "thinking"}
+              face={face}
               inputRef={box}
               label={t("desk.panel.replyLabel", { number: thread })}
               placeholder={question?.ask.kind === "session" ? t("desk.panel.replyAsk") : t("desk.panel.reply")}
@@ -1157,20 +1189,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               answering={answering}
               preparing={preparing && !answering}
               held={blocked !== null || reply.sending}
-              focused={menus.menuOpen}
-              menuOpen={menus.menuOpen}
-              menuEmpty={menus.menuEmpty}
-              menuIds={menus.menuIds}
-              menu={menus.menu}
-              onMenuOpenChange={menus.onMenuOpenChange}
-              onChange={(text, next) => {
-                setDraft({ ...draft, text });
-                setCaret(next);
-                typed(text);
-              }}
-              onCaret={setCaret}
-              onKeyDown={menus.onKeyDown}
-              onSend={() => reply.send()}
+              onSend={reply.send}
               onStop={() => actions.deskStop(thread)}
               escapeStops={!asks}
             >
@@ -1179,7 +1198,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               ) : agent && desk ? (
                 <DeskAgentBar fixed agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} />
               ) : null}
-            </DeskComposer>
+            </DraftComposer>
           </div>
         </div>
       </div>
@@ -1240,7 +1259,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
-  const automationItems = useShellStore((s) => s.automations?.items);
+  const automationSection = useShellStore((s) => s.automations);
+  const automationItems = automationSection?.items;
   const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
   const desk = useShellStore((s) => s.desk);
   const named = desk?.bots !== undefined;
@@ -1337,7 +1357,7 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
           automations={automations}
           desk={desk}
           onOpen={(id) => actions.openAutomation(id)}
-          onNew={() => actions.newBotAutomation(bot)}
+          newForm={(close) => (automationSection ? <AutomationForm section={automationSection} automation={null} dialog={{ bot, close }} actions={actions} /> : null)}
           onAction={(id, action) => (action === "edit" ? actions.editAutomation(id) : actions.automation(action, id))}
         />
       )}

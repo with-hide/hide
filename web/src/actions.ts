@@ -15,6 +15,7 @@ import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, Hu
 import type { MessageKey } from "./i18n/catalogs";
 import type { AddProjectOpener } from "./addProject";
 import { translate } from "./i18n/client";
+import { showRequestChanged, waitingRequests } from "./connectionRequests";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { ThemeChoice } from "./theme";
 import { hostBridge, type HostKind } from "./host";
@@ -1767,6 +1768,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     revokeAccess(id: string) {
       dispatch({ schema_version: 2, kind: "access_revoke", payload: { id } });
     },
+    /** A press on a notice of request line `line` (PRD external-connections B23): Settings › 외부 연결, saying so when that request has since been cancelled or replaced. */
+    openConnectionRequest(line: string) {
+      if (!waitingRequests(rest()).some((request) => request.line === line && request.id === line)) showRequestChanged(ui().showNotice);
+      ui().openSettings("externalTools");
+    },
+    /** 거절 in a request row's menu (B21, B23): refuses it, and says so when it was cancelled or replaced first. */
+    refuseRequestLine({ id, name }: { id: string; name: string }) {
+      if (!waitingRequests(rest()).some((request) => request.id === id)) return showRequestChanged(ui().showNotice);
+      ui().setRefusedRequest({ id, name, verb: "refuse" });
+      this.refuseAccess(id);
+    },
     /** Takes back a bot the operator made that no program joined yet; its code joins nothing more. */
     cancelAccessInvite(id: string) {
       dispatch({ schema_version: 2, kind: "access_invite_cancel", payload: { id } });
@@ -2428,18 +2440,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       leaveDirectDevice();
       ui().setAutomations(AUTOMATION_ENTRY);
       ui().setScreen({ kind: "automations" });
-    },
-
-    /**
-     * A new automation that writes to bot `bot` (PRD bot-automation B6): its
-     * 개요's `+` opens the form with 실행할 것 = 봇 and that bot.
-     */
-    newBotAutomation(bot: string) {
-      const state = ui();
-      if (state.overviewOpen) state.setOverviewOpen(false);
-      leaveDirectDevice();
-      state.setAutomations({ selected: null, run: null, form: "new", bot });
-      if (state.screen?.kind !== "automations") state.setScreen({ kind: "automations" });
     },
 
     /**

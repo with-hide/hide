@@ -6,8 +6,8 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { Actions } from "../../actions";
-import { rowBot, rowBotFace } from "../../deskBots";
-import { threadReference } from "../../agentReference";
+import { rowBot } from "../../deskBots";
+import { threadRowReference } from "../../agentReference";
 import { chipTitle } from "../../deskComposer";
 import { callDeskThreads } from "../../deskThreadCall";
 import { localDeviceId, type DeskThreadRow } from "../../snapshot";
@@ -85,7 +85,7 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         const device = localDeviceId(state.rest);
         // With no machine to name, the address could read another machine's thread of the same number.
         if (device === "") return state.noteDiagnostic("thread reference: this machine's id is not known yet");
-        return void actions.copyText(threadReference(rowBotFace(row, state.desk).name, row.number, row.title, device), "thread reference");
+        return void actions.copyText(threadRowReference(row, state.desk, device), "thread reference");
       }
       case "copy":
         return void copyFirstPost(actions, row);
