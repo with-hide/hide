@@ -13733,6 +13733,50 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
         rows(&mut runtime)[1],
         (crate::view_layout::DisplayKind::Browser, true, picture)
     );
+    // A page of a device this core runs, drawn by this machine's window, is
+    // pictured the same way: its View and its report name the device.
+    let device = ("ubuntu".to_owned(), "/home/me/repo".to_owned());
+    let remote = runtime
+        .change_front_layout(&device, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/there", 3);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let node = runtime.missions.book.missions[0]
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "cause")
+        .unwrap();
+    let attempt = node.attempts;
+    node.views.push(crate::missions::ViewLink {
+        device_id: device.0.clone(),
+        checkout_path: device.1.clone(),
+        display_id: remote.clone(),
+        attempt,
+        at_unix_ms: 40,
+        worker: false,
+        kept: None,
+        still: None,
+    });
+    for loading in [true, false] {
+        runtime.record_browser_state(
+            serde_json::from_value(json!({
+                "workspace": {"device_id": device.0, "path": device.1},
+                "display_id": remote, "url": "https://example.test/there", "title": "There",
+                "load": 3, "loading": loading,
+            }))
+            .unwrap(),
+        );
+    }
+    let there = asks(&mut runtime);
+    assert_eq!(there.len(), 1);
+    assert_eq!(
+        (there[0].device_id.as_str(), there[0].display_id.as_str()),
+        ("ubuntu", remote.as_str())
+    );
     // A mission gone takes its pictures' names with it, which the worker's
     // sweep then deletes.
     runtime.missions.book.missions.clear();

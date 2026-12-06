@@ -291,4 +291,43 @@ mod tests {
         assert!(stills.open(&second).is_ok());
         assert!(state.path().join("secret.json").exists());
     }
+
+    /// A `file_bytes` read with `still` answers a kept picture's bytes under
+    /// the name it was asked by, never the folder's path, and a name that is
+    /// not kept with the refusal a screen reads as no picture.
+    #[tokio::test]
+    async fn a_still_read_answers_by_name_and_refuses_a_name_not_kept() {
+        use axum::extract::ws::Message;
+        let state = tempfile::tempdir().unwrap();
+        let stills = PageStills::new(state.path());
+        let name = stills.write(&[0xff, 0xd8, 0xff]).unwrap();
+        let read = |path: &str| {
+            json!({"kind": "file_bytes", "payload": {
+                "request_id": "r1", "path": path, "still": true, "offset": 0, "length": null,
+            }})
+        };
+        let (mut sink, mut frames) = tokio::sync::mpsc::channel::<Message>(4);
+        crate::server::send_opened_file_bytes(&mut sink, &read(&name), stills.open(&name))
+            .await
+            .unwrap();
+        let Some(Message::Binary(frame)) = frames.recv().await else {
+            panic!("no bytes frame");
+        };
+        let (header, bytes) = crate::server::split_bytes_frame(&frame).unwrap();
+        assert_eq!(header["path"], name.as_str());
+        assert_eq!(header["eof"], true);
+        assert_eq!(bytes, [0xff, 0xd8, 0xff]);
+
+        let missing = "ffffffffffffffffffffffffffffffff";
+        crate::server::send_opened_file_bytes(&mut sink, &read(missing), stills.open(missing))
+            .await
+            .unwrap();
+        let Some(Message::Text(refusal)) = frames.recv().await else {
+            panic!("no refusal");
+        };
+        let refusal: serde_json::Value = serde_json::from_str(&refusal).unwrap();
+        assert_eq!(refusal["type"], "path_refused", "{refusal}");
+        assert_eq!(refusal["payload"]["path"], missing);
+        assert!(!refusal.to_string().contains("page-stills"), "{refusal}");
+    }
 }

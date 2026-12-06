@@ -6,9 +6,15 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { create } from "zustand";
-import { requestStillBytes } from "./fileBytes";
+import { BytesUnsent, requestStillBytes } from "./fileBytes";
+import { useShellStore } from "./store";
 
-/** Reads a kept picture by its name; refuses when it is not kept or cannot be read. */
+/**
+ * Reads a kept picture by its name. It rejects with `BytesUnsent` when no
+ * socket carried the read (not connected, the socket closed), which a later
+ * connection reads again; any other rejection is a refusal of the name (not
+ * kept, malformed), which marks it failed.
+ */
 export type StillReader = (still: string) => Promise<Blob>;
 
 /** The shell's own reader: the `file_bytes` read with `still` on the shell's socket (`requestStillBytes`), a JPEG. */
@@ -60,7 +66,14 @@ function hold(still: string, read: StillReader): Held {
       entry.src = src;
       for (const listener of entry.listeners) listener(src);
     },
-    () => markStillFailed(still),
+    (error: unknown) => {
+      // Unsent: the next live connection holds it again and reads it again.
+      if (error instanceof BytesUnsent) {
+        if (held.get(still) === entry) held.delete(still);
+        return;
+      }
+      markStillFailed(still);
+    },
   );
   return entry;
 }
@@ -68,12 +81,19 @@ function hold(still: string, read: StillReader): Held {
 /**
  * A kept picture's address while the part that draws it is shown, read once
  * by its name and shared by every part that draws it at the same time; null
- * while it is read. One that cannot be read is marked failed.
+ * while it is read and while the shell's socket is not live, when nothing can
+ * be read. A read the socket never carried is read again once it is live; one
+ * whose name is refused is marked failed.
  */
 export function useStillPicture(still: string): string | null {
   const read = useContext(StillReaderContext);
+  const live = useShellStore((state) => state.connection === "live");
   const [src, setSrc] = useState<string | null>(() => held.get(still)?.src ?? null);
   useEffect(() => {
+    if (!live) {
+      setSrc(null);
+      return;
+    }
     const entry = hold(still, read);
     entry.users += 1;
     entry.listeners.add(setSrc);
@@ -83,9 +103,9 @@ export function useStillPicture(still: string): string | null {
       entry.users -= 1;
       if (entry.users > 0) return;
       entry.gone = true;
-      held.delete(still);
+      if (held.get(still) === entry) held.delete(still);
       if (entry.src) URL.revokeObjectURL(entry.src);
     };
-  }, [still, read]);
-  return src;
+  }, [still, read, live]);
+  return live ? src : null;
 }
