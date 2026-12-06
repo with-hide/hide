@@ -111,20 +111,31 @@ it("rejects as unsent a read no connection carried or that a lost connection cut
   expect("error" in answer && !(answer.error instanceof BytesUnsent)).toBe(true);
 });
 
-it("joins a picture asked again to its read, reads the newest asked first, and lets the oldest go unsent past the cap", async () => {
+it("keeps one asker per name, the latest, reads the newest asked first, and lets the oldest go unsent past the cap however it came into line", async () => {
   const name = (n: number) => n.toString(16).padStart(32, "0");
+  const unsentRead = (read: { error?: unknown }) => "error" in read && read.error instanceof BytesUnsent;
   const first = settled(readPhoneStill(name(1)));
   const again = settled(readPhoneStill(name(1)));
-  expect(opens().map((open) => open.still), "a picture asked again while it is read joins that read").toEqual([name(1)]);
-  // Pages visited one after another on a slow link: each name waits once, however often it is asked.
+  expect(opens().map((open) => open.still), "a name asked again while it is read stays one read").toEqual([name(1)]);
+  // The part that asked first is gone (pageStills reads a name once while a part draws it): it is let go, the read goes on.
+  expect(unsentRead(await first)).toBe(true);
+  // Pages visited one after another on a slow link: each name waits once with one asker, however often it is asked.
   const asked = Array.from({ length: WAITING_CAP + 1 }, (_, at) => settled(readPhoneStill(name(at + 2))));
-  for (let at = 0; at < 5; at += 1) void readPhoneStill(name(WAITING_CAP + 2)).catch(() => {});
+  const repeats = Array.from({ length: 5 }, () => settled(readPhoneStill(name(WAITING_CAP + 2))));
   serveImage(opens()[0]!.request_id, name(1), JPEG);
-  for (const read of [await first, await again]) expect(read).toHaveProperty("value");
+  expect(await again).toHaveProperty("value");
+  for (const read of await Promise.all(repeats.slice(0, -1))) expect(unsentRead(read)).toBe(true);
   // The newest asked is read next; the oldest went unsent once the line passed its cap.
   expect(opens()[1]!.still).toBe(name(WAITING_CAP + 2));
-  const oldest = await asked[0]!;
-  expect("error" in oldest && oldest.error instanceof BytesUnsent).toBe(true);
+  expect(unsentRead(await asked[0]!)).toBe(true);
+  // A read put back in line counts against the cap too: with the line full again, the oldest waiting goes.
+  const filling = settled(readPhoneStill(name(WAITING_CAP + 3)));
+  stillsInterrupted();
+  expect(unsentRead(await asked[1]!)).toBe(true);
+  pumpStills();
+  expect(opens().at(-1)!.still).toBe(name(WAITING_CAP + 2));
+  stillsLost();
+  for (const read of [await filling, await repeats.at(-1)!]) expect(unsentRead(read)).toBe(true);
 });
 
 it("puts a picture back in line when a message ends the computer's transfer, and asks for it again once the transfer is free", () => {
