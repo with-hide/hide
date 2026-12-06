@@ -3,8 +3,7 @@
 // by (mission-131 phone-rail: the phone draws the desktop's messages and rail, never a copy of them).
 
 import type { ReactNode } from "react";
-import { letterFromHide, letterThread } from "../../desk";
-import { HIDE_FACE } from "../../deskBots";
+import { letterThread } from "../../desk";
 import { AgentMark } from "../../AgentMark";
 import { BotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { JOINED_ROOM, messageGroups, type MessageWriter } from "./thread-message";
@@ -24,7 +23,7 @@ export type SessionBot = DeskBotFaceOf & { id: string };
 
 export const NO_BOTS: SessionBots = { handed: null, ofThread: () => null };
 
-/** Whose message a row is: the operator's, the session's agent's, or a bot's (Hide's own among them). */
+/** Whose message a row is: the operator's, the session's agent's, or a bot's. */
 export type Sender = { kind: "me" } | { kind: "agent" } | { kind: "bot"; bot: SessionBot };
 export type SessionWriter = MessageWriter & { sender: Sender };
 
@@ -36,7 +35,8 @@ const AGENT: Sender = { kind: "agent" };
  * operator typed are mine, the task a bot handed and a letter its thread sent are that bot's, and Hide's own notice is
  * Hide's; another session is never a speaker (option A of the letters in a conversation, operator 2026-12-04), so a
  * letter it sent and the end Hide's doorbell wrote for it are nodes of the agent's message, as the agent's words, its
- * calls and their lines, the letters it sent, what Hide did, the Views, a question and the foot are; a letter from a
+ * calls and their lines, the letters it sent, what Hide did, the Views, a question and the foot are; Hide's own notices
+ * are no one's message either, but Hide's log line (`HideNotices`, operator 2026-12-06); a letter from a
  * thread this window cannot place, where background work ended, where the agent compacted and where a turn was cut
  * short stand in the messages' column as no one's.
  */
@@ -51,6 +51,7 @@ export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWrite
       return row.letter.direction === "received" ? letterWriter(row.letter, row.at, bots) : { key: "agent", at: null, sender: AGENT };
     case "end":
       return { key: "agent", at: row.end.atMs, sender: AGENT };
+    case "notices":
     case "background":
     case "compaction":
     case "turn_end":
@@ -65,9 +66,11 @@ export function rowWriter(row: ConversationRow, bots: SessionBots): SessionWrite
   }
 }
 
-/** A received letter's writer: Hide, the bot whose thread sent it (no one for a thread this window cannot place), else the agent it came to. */
+/**
+ * A received letter's writer: the bot whose thread sent it (no one for a thread this window cannot place), else the agent
+ * it came to. A notice Hide itself sent never reaches here: it is its own log line (`notices`).
+ */
 function letterWriter({ from, peer }: Letter, at: number | null, bots: SessionBots): SessionWriter | null {
-  if (letterFromHide(from)) return botWriter(HIDE_FACE, at);
   const thread = letterThread(from ?? "") ?? (peer ? letterThread(peer.name) : null);
   if (thread === null) return { key: "agent", at, sender: AGENT };
   const bot = bots.ofThread(thread);

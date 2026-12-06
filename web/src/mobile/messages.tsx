@@ -19,6 +19,7 @@ import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, typ
 import { BackgroundEndLine } from "../components/conversation/tool-lines";
 import { SessionChip } from "../components/desk/session-chip";
 import { conversationRows, conversationTurns, type ConversationRow, type UserLine } from "../components/conversation/rows";
+import { HideNotices } from "../components/conversation/hide-notice";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { renderMarkdown } from "./markdown";
@@ -162,6 +163,8 @@ function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Om
       const name = place.writer?.sender.kind === "bot" ? false : press && peer ? <SessionPress session={peer} onPress={press} /> : undefined;
       return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} size="phone" />;
     }
+    case "notices":
+      return <HideNotices notices={row.notices} open={row.open} onToggle={onToggle} onToggleRun={() => onToggle(row.key)} size="phone" />;
     case "end": {
       const press = onSession(row.end.session.name);
       return <RailEnd end={row.end} link={link} size="phone" name={press ? <SessionPress session={row.end.session} onPress={press} /> : undefined} />;
@@ -214,7 +217,7 @@ export function PhoneConversationRow({ agent, className, ...props }: PhoneRowPro
   const { writer } = place;
   return (
     <li className={cn("min-w-0", className)} data-phone-row={row.kind}>
-      {writer === null ? <MessageAside>{body}</MessageAside> : (
+      {row.kind === "notices" ? body : writer === null ? <MessageAside>{body}</MessageAside> : (
         <ThreadMessage
           face={writerFace(writer.sender, agent)}
           name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentProductName(agent) ?? t("desk.thread.agent") })}

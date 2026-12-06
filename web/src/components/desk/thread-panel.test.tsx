@@ -164,23 +164,31 @@ it("writes the task a bot handed and its thread's letters as that bot's, another
     ["agent", "Claude Code"],
     // A thread this window cannot place is no one's band, as a letter with no sender is.
     ["agent", "Claude Code"],
-    // Hide's own notice is Hide's message (operator 2026-12-04), its face Hide's mark.
-    ["bot", "Hide"], ["agent", "Claude Code"],
+    // Hide's own notice is no one's message but Hide's log line (operator 2026-12-06), so the answer after it heads anew.
+    ["agent", "Claude Code"],
     ["me", "Me"], ["agent", "Claude Code"],
   ]);
   // The bot's own face stands beside what it wrote, and the thread's identity is never drawn.
-  expect(Array.from(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]'), (face) => face.getAttribute("data-bot-face"))).toEqual([expect.not.stringMatching(/^hide$/), expect.not.stringMatching(/^hide$/), "hide"]);
+  expect(Array.from(container.querySelectorAll('[data-desk-message="bot"] [data-bot-face]'), (face) => face.getAttribute("data-bot-face"))).toEqual([expect.not.stringMatching(/^hide$/), expect.not.stringMatching(/^hide$/)]);
+  // The notice is one log line: its kind's dot, `Hide` and its kind's word, its line; no face, no head, no envelope.
+  const notice = container.querySelector<HTMLElement>("[data-conversation-notice]")!;
+  expect(notice.dataset.conversationNotice).toBe("request");
+  expect(notice.querySelector("[data-notice-dot]")?.className).toContain("bg-warning");
+  expect(notice.querySelector("[data-notice-from]")?.textContent).toBe("Hide Request");
+  expect(notice.querySelector("[data-notice-text]")?.textContent).toBe("🦉 Hide 진행: Node activity-rail can start");
+  expect(notice.closest("[data-desk-message]")).toBeNull();
+  expect(notice.querySelector("[data-bot-face], [data-rail-mark]")).toBeNull();
   expect(container.textContent).not.toContain("hide:thread:2");
   expect(container.querySelectorAll('[data-desk-message="me"]')).toHaveLength(1);
   // A bot's letter, in the bot's message, says its kind and line without the bot's name again; another session's letter
   // reads ← its sender and the letter the session sent → whom it went to, both nodes of the agent's message.
   const band = (message: string) => Array.from(container.querySelectorAll<HTMLElement>(`[data-desk-message="${message}"] [data-conversation-letter]`))
     .map((one) => `${one.dataset.conversationLetter}:${one.querySelector("[data-letter-peer]")?.textContent ?? ""}`);
-  expect(band("bot")).toEqual(["received:", "received:"]);
+  expect(band("bot")).toEqual(["received:"]);
   expect(container.querySelector('[data-desk-message="agent"] [data-conversation-letter="sent"]')?.textContent).toContain("지금 볼게요");
   expect(band("agent")).toEqual(["received:리뷰어", "sent:리뷰어"]);
   // Every letter here is the shared rail letter (operator 2026-12-05), standing a step apart, as in a pane and a bot's thread.
-  expect(Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-letter]"), (one) => one.dataset.railApart)).toEqual(["true", "true", "true", "true", "true"]);
+  expect(Array.from(container.querySelectorAll<HTMLElement>("[data-conversation-letter]"), (one) => one.dataset.railApart)).toEqual(["true", "true", "true", "true"]);
   expect(container.querySelector('[data-desk-message="session"]')).toBeNull();
 });
 
@@ -226,9 +234,13 @@ it.each(["one page", "two pages"])("distinguishes Hide's notices from a session 
   }));
   const messageFor = (text: string) => Array.from(container.querySelectorAll<HTMLElement>("[data-desk-message]"))
     .find((message) => message.textContent?.includes(text));
-  expect(messageFor("Child worker stopped on an API error")?.dataset.deskMessage).toBe("bot");
-  expect(messageFor("A worker is ready")?.dataset.deskMessage).toBe("bot");
-  expect(container.querySelector('[data-desk-message="bot"] [data-bot-face="hide"]')).not.toBeNull();
+  // Hide's two notices, one after another, fold into one log line, whichever page each came on; neither is a message.
+  expect(messageFor("Child worker stopped on an API error")).toBeUndefined();
+  expect(messageFor("A worker is ready")).toBeUndefined();
+  expect(container.querySelector("[data-bot-face]")).toBeNull();
+  const run = container.querySelector<HTMLElement>("[data-conversation-notices]")!;
+  expect(run.dataset.conversationNotices).toBe("2");
+  expect(run.querySelector("[data-notices-texts]")?.textContent).toBe("Child worker stopped on an API error · A worker is ready");
   expect(messageFor("Please review")?.dataset.deskMessage).toBe("agent");
   const open = messageFor("Please review")?.querySelector<HTMLButtonElement>('[data-conversation-letter] [aria-label="Open Hide"]');
   expect(open).not.toBeNull();
