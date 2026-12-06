@@ -103,9 +103,37 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await page.getByRole("menuitem", { name: "편집" }).click();
     await expect(page.locator('[data-automation-form="edit"]')).toBeVisible();
     await page.locator('[data-sidebar-bot="b1"]').click();
+    // mission-132 three-asks 3: `＋ 새 자동화` opens the same form in a dialog over the bot, 실행할 것 this bot, fixed;
+    // 만들기 closes it and the bot stays in front with the new row; Esc makes nothing.
+    const dialog = page.locator("[data-automation-dialog]");
+    await page.locator("[data-desk-glance-automation-new]").click();
+    await expect(dialog).toHaveAttribute("data-automation-dialog", "b1");
+    await expect(dialog.locator("[data-automation-runner-fixed]")).toHaveText(BOT);
+    await expect(dialog.locator("[data-automation-runner]")).toHaveCount(0);
+    await expect(dialog.locator('[data-automation-field="bot"]')).toHaveCount(0);
+    await expect(dialog.locator('[data-automation-field="name"]')).toBeFocused();
+    await dialog.locator('[data-automation-field="name"]').fill("주간 사례 정리");
+    await dialog.locator('[data-automation-field="task"]').fill(TASK);
+    await screenshot(page, "bot-automation-dialog-light");
+    await dialog.locator("[data-automation-create]").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(2);
+    await expect(page.locator('[data-desk-glance-part="automations"] h3')).toContainText("자동화 2");
+    await expect(page.locator("[data-desk-glance-automation-new]")).toBeFocused();
+    await page.locator("[data-desk-glance-automation-new]").click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(2);
 
     await look(page, "dark");
     await screenshot(page, "bot-automation-glance-dark");
+    await page.locator("[data-desk-glance-automation-new]").click();
+    await expect(dialog).toBeVisible();
+    await screenshot(page, "bot-automation-dialog-dark");
+    await dialog.locator("[data-automation-cancel]").click();
+    await expect(dialog).toHaveCount(0);
     await page.locator("[data-sidebar-automations]").click();
     await screenshot(page, "bot-automation-cards-dark");
     await page.getByRole("button", { name: "새 자동화" }).first().click();

@@ -88,7 +88,7 @@ export function BotAutomationScene({ at }: SceneProps) {
         </ol>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel glance={glance} week={null} projects={sceneProjects(glance)} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} onNew={noop} onAction={noop} />} threadLabel={(thread) => `#${thread}`} onMission={noop} onFile={noop} onFold={noop} />
+        <GlancePanel glance={glance} week={null} projects={sceneProjects(glance)} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />} threadLabel={(thread) => `#${thread}`} onMission={noop} onFile={noop} onFold={noop} />
       </div>
     </div>
   );

@@ -38,7 +38,7 @@ function panel(gathered: BotGlance, projects: GlanceProjects = sceneProjects(gat
       glance={gathered}
       week={<div data-test-week="true" />}
       projects={projects}
-      automations={<GlanceAutomations automations={[]} desk={null} onOpen={noop} onNew={noop} onAction={noop} />}
+      automations={<GlanceAutomations automations={[]} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
       connections={<div data-test-connections="true" />}
       threadLabel={label}
       settings={on.settings ?? null}

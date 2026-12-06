@@ -69,7 +69,7 @@ export function AutomationScreen({ actions }: { actions: Actions }) {
           <Skeleton />
         </>
       ) : place.form === "new" || (place.form === "edit" && editing) ? (
-        <AutomationForm key={editing?.id ?? `new-${place.example ?? ""}-${place.bot ?? ""}`} section={section} automation={editing} example={place.example} bot={place.bot} actions={actions} />
+        <AutomationForm key={editing?.id ?? `new-${place.example ?? ""}`} section={section} automation={editing} example={place.example} actions={actions} />
       ) : selected ? (
         <Detail key={selected.id} automation={selected} run={place.run} actions={actions} />
       ) : (

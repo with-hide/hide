@@ -1,5 +1,5 @@
 import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { deskAgentText } from "../../AutomationBotFields";
 import { ToneMark, useWords } from "../../automationMarks";
 import { onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
@@ -11,13 +11,15 @@ import { AutomationRemoveDialog } from "../automation-remove-dialog";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Dialog, DialogContent } from "../ui/dialog";
 import { RowOverlayButton } from "../ui/row-button";
 import { CountedName, Folded, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
 
 // A bot's 개요 automations (PRD bot-automation B5, B6, Doop ③; mission-134
 // decision 3): drawn whether the bot has any or not, `자동화 N` with
-// `＋ 새 자동화`, which opens a new automation's form on this bot, and one
-// quiet line while there is none. Each row is an automation that writes to
+// `＋ 새 자동화`, which opens the automation screen's own form in a dialog
+// over the bot, 실행할 것 this bot, and one quiet line while there is none
+// (mission-132 three-asks 3). Each row is an automation that writes to
 // this bot, its name and next time over its schedule, the agent its posts
 // take (`봇 설정대로` while it follows the bot), its newest marks and its
 // last thread; its press opens it on the automation screen, and its `⋯`
@@ -46,23 +48,26 @@ function onceEnded(automation: Automation): boolean {
 /** What a row's `⋯` does: the automation screen's own actions. */
 export type AutomationRowAction = "edit" | "run" | "pause" | "resume" | "remove";
 
-export function GlanceAutomations({ automations, desk, onOpen, onNew, onAction }: {
+export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction }: {
   automations: readonly Automation[];
   desk: DeskSection | null;
   onOpen: (id: string) => void;
-  onNew: () => void;
+  /** The new automation's form the `+` opens in a dialog, handed what closes it; null draws the `+` with nothing behind it (a scene). */
+  newForm: ((close: () => void) => ReactNode) | null;
   /** A pick in a row's `⋯`; `remove` only after its confirm. */
   onAction: (id: string, action: AutomationRowAction) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const label = automations.length > 0 ? t("desk.glance.automations", { count: automations.length }) : t("desk.glance.automationsNone");
+  const [creating, setCreating] = useState(false);
+  const add = useRef<HTMLButtonElement>(null);
   return (
     <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part="automations">
       <PartHead
         icon={<RepeatIcon />}
         label={automations.length > 0 ? <CountedName phrase={(options) => t("desk.glance.automations", options)} count={automations.length} /> : label}
         end={(
-          <Button variant="text" size="inline" className="gap-xxs text-caption font-normal text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={onNew} data-desk-glance-automation-new="true">
+          <Button variant="text" size="inline" className="gap-xxs text-caption font-normal text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={() => newForm && setCreating(true)} ref={add} data-desk-glance-automation-new="true">
             <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
             {t("desk.glance.automationAdd")}
           </Button>
@@ -72,6 +77,15 @@ export function GlanceAutomations({ automations, desk, onOpen, onNew, onAction }
       <Folded rows={automations} ended={onceEnded} more={(count) => t("desk.glance.ended", { count })} data="automations">
         {(automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />}
       </Folded>
+      {newForm ? (
+        <Dialog open={creating} onOpenChange={setCreating}>
+          {creating ? (
+            <DialogContent aria-describedby={undefined} className="w-(--size-dialog-wide)" returnFocusTo={() => add.current} data-desk-glance-automation-dialog="true">
+              {newForm(() => setCreating(false))}
+            </DialogContent>
+          ) : null}
+        </Dialog>
+      ) : null}
     </section>
   );
 }

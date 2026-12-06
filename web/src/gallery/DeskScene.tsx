@@ -395,7 +395,7 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
       projects={sceneProjects(gathered)}
       start={empty ? <StartFolder projects={[{ id: "w-hide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }]} error={null} onPick={noop} onAdd={noop} /> : null}
-      automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} onNew={noop} onAction={noop} />}
+      automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
       connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} machine="Mac" own actions={actions} />}
       threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
       settings={noop}

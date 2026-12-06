@@ -1,6 +1,7 @@
 import { remoteTargetOfPane } from "./remote";
 import { DRAG_CHIP_CLASS, holdShellDrag } from "./shellDrag";
-import { localDeviceId, type AgentRow, type SnapshotRest } from "./snapshot";
+import { rowBotFace } from "./deskBots";
+import { localDeviceId, type AgentRow, type DeskSection, type SnapshotRest } from "./snapshot";
 
 // An agent reference is the one line that names another pane for the agent
 // in this one: `@<name> (pane <id> · <task>)`. The menu copies it, a
@@ -40,6 +41,14 @@ export function threadReference(bot: string, thread: number, title: string, devi
   return `@${oneLine(`${bot} #${thread} ${title}`, TASK_LIMIT)} (thread ${thread}, device ${device})`;
 }
 
+/**
+ * A Hide Bot thread of this machine's core as its row's menu copies it and a pane's `@` types it (mission-132): its
+ * bot's name, its number and title, and `device`, this machine's id (`threadReference`).
+ */
+export function threadRowReference(row: { number: number; title: string; bot?: string | null }, desk: Pick<DeskSection, "bots"> | null | undefined, device: string): string {
+  return threadReference(rowBotFace(row, desk).name, row.number, row.title, device);
+}
+
 /** An agent's reference: the name the engine knows it by, else its kind, then its task label. */
 export function agentReference(agent: Pick<AgentRow, "pane_id" | "given_name" | "agent_kind" | "identity_label">): string {
   return referenceText(agent.given_name || agent.agent_kind, agent.pane_id, agent.identity_label);
@@ -61,6 +70,16 @@ export function referenceLands(rest: SnapshotRest | null, reference: string, tar
   if (reference === target) return false;
   const to = paneDevice(rest, target);
   return paneDevice(rest, reference) === to || to === localDeviceId(rest);
+}
+
+/**
+ * Whether this machine's Hide Bot thread references can be typed into `target` (mission-132): a pane of this machine,
+ * whose agent reads the threads of this machine's core; a device's agent would be refused
+ * (`thread_on_another_device`), and with no id of this machine known the address could name another one.
+ */
+export function threadsLand(rest: SnapshotRest | null, target: string): boolean {
+  const here = localDeviceId(rest);
+  return here !== "" && paneDevice(rest, target) === here;
 }
 
 /** One sidebar row's drag: which pane it names and the text a drop types. */

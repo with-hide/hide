@@ -10,8 +10,8 @@ import { Hint } from "./ui/tooltip";
  *    other chip, so a project never pushes the title out, and the title is cut first, the chips and the time never.
  * 2. `detail`: the question while the row asks the operator, the result while it waits to be read, nothing
  *    otherwise (`detailLine` in `agentRow.ts` decides it from the core's line).
- * 3. `foot`: where the session belongs, its project, or a bot thread's bot, or the tool or automation that
- *    owns it, and then its chips (branch, device, the View to look at). Inside the project tree the
+ * 3. `foot`: where the session belongs, its project, or the tool or automation that owns it, and then its
+ *    chips (branch, device, the View to look at); a bot thread's row names no bot there, its face says it. Inside the project tree the
  *    rows above already say the project, so it is left out there and the row is indented instead.
  *
  * Each line under the title is drawn only when it has something, and both start under the title. The row

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentReference, mentionCandidates, referenceLands, referenceText, threadReference } from "./agentReference";
+import { agentReference, mentionCandidates, referenceLands, referenceText, threadReference, threadsLand } from "./agentReference";
 import type { SnapshotRest } from "./snapshot";
 
 const reviewer = { pane_id: "w9J:p52", given_name: "reviewer", agent_kind: "codex", identity_label: "가입 페이지 문구 수정" };
@@ -55,6 +55,13 @@ describe("where a reference can be typed", () => {
     const agents = [{ pane_id: "w9J:p1" }, { pane_id: "w9J:p52" }, { pane_id: "remote:mini:pane:w2:p7" }, { pane_id: "remote:mini:pane:w2:p1" }];
     expect(mentionCandidates(rest, agents, "w9J:p1").map((agent) => agent.pane_id)).toEqual(["w9J:p52", "remote:mini:pane:w2:p7", "remote:mini:pane:w2:p1"]);
     expect(mentionCandidates(rest, agents, "remote:mini:pane:w2:p1").map((agent) => agent.pane_id)).toEqual(["remote:mini:pane:w2:p7"]);
+  });
+
+  // Mission-132 thread-chips: a pane's `@` offers this machine's Hide Bot threads only where their reference is read.
+  it("offers this machine's threads to a pane of this machine, and none to a device's pane or before this machine's id is known", () => {
+    expect(threadsLand(rest, "w9J:p1")).toBe(true);
+    expect(threadsLand(rest, "remote:mini:pane:w2:p1")).toBe(false);
+    expect(threadsLand(null, "w9J:p1")).toBe(false);
   });
 });
 
