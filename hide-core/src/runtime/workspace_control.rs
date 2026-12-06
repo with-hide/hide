@@ -23,9 +23,9 @@ pub(super) struct ReportedBrowserPage {
     /// A picture of it is owed (`mission_stills.rs`): since it started a
     /// load, or since a node linked it, no picture of it was kept.
     pub owed: bool,
-    /// Counts the debts it took, a load's or a link's, so a picture pays
-    /// only the debt it was asked for.
-    pub debt: u64,
+    /// The lowest process-wide ask identity that can pay this load's debt.
+    /// A later load or a relink raises it without restarting a local counter.
+    pub still_floor: u64,
 }
 
 pub(super) struct RecordedAction {

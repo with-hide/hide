@@ -20,6 +20,9 @@ use crate::runtime::missions::AnswerHold;
 use crate::sidebar::SessionSnapshotPayload;
 use serde_json::{Value, json};
 
+#[path = "stills_tests.rs"]
+mod still_owners;
+
 pub(super) const PROJECT: &str = "/checkouts/fixture";
 
 pub(super) struct Fixture {

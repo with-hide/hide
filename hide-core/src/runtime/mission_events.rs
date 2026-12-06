@@ -19,8 +19,8 @@ use super::missions::AnswerHold;
 use crate::delivery::Actor;
 use crate::mission_events::{AnswerSource, EventKind, History, MissionEvent};
 use crate::missions::{
-    Answer, AnswerFailure, Mission, MissionEnd, MissionStatus, Node, NodeState, Question,
-    WakeEvent, answer_text,
+    Answer, AnswerFailure, Mission, MissionEnd, MissionStatus, Node, NodeState, NodeStatus,
+    Question, WakeEvent, answer_text,
 };
 use crate::model::DetailItem;
 
@@ -249,6 +249,17 @@ impl Runtime {
         }
         if fresh.is_empty() {
             return;
+        }
+        // New work retires the capture owner at the shared event boundary,
+        // including gate/defect reopens and CI returning a node to work.
+        // Replayed events and the bounded reopen history are not identities.
+        for event in &fresh {
+            if (event.kind == EventKind::Reopened
+                || (event.kind == EventKind::Node && event.status == Some(NodeStatus::Working)))
+                && let Some(node) = &event.node
+            {
+                self.missions.stills.reopen_node(mission, node);
+            }
         }
         let before = log.dropped;
         for event in &fresh {
