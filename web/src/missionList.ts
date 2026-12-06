@@ -76,6 +76,7 @@ export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group
  * mission-135 phone), passes none and keeps its own older rule: an open mission with anything that awaits the operator.
  */
 export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null, notices?: Notices): MissionEntry<M> {
+  // Transition path: the phone's node (mission-135 phone) moves the phone onto the notice list and deletes this branch.
   if (!notices) return phoneMissionEntry(mission, escalationOf);
   const items = turnItems(mission, escalationOf);
   if (missionListed(notices, mission.id)) {
