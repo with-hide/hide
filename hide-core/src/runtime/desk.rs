@@ -4318,7 +4318,7 @@ impl Runtime {
     /// Seat 0's turn ends done: the files its newest reply carries.
     pub(in crate::runtime) fn test_turn_end(&mut self) -> Vec<crate::model::DeskReplyFile> {
         let thread = self.test_thread();
-        self.finish_turn(0, DeskReplyState::Done);
+        self.finish_turn(0, DeskReplyState::Done, None);
         self.desk
             .threads
             .body(thread)
