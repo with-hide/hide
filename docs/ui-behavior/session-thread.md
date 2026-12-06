@@ -79,7 +79,7 @@ A letter is an envelope on the rail (`RailLetter`) with the other session's name
 A received letter inside its own bot's message leaves out the name.
 The desktop draws the name bright, then `· 답장 · 06:15` dim in the text face, its first line at body size (two lines at most) and `⌄`, 16 px from the rows above and below (operator 2026-12-05).
 Press to expand or fold the selectable body with its session and project chips.
-The operator's words, the agent's words and a letter's body draw the sessions, projects and Hide Bot threads they name in Desk's spelling (`@session(<id> <name>)`, `@thread(<n> <title>)`), and a thread's reference that names this machine, as their chips, with no mentions list and when quoted as code, and the name alone for a session Hide cannot place (operator 2026-12-04); a find lights its term in the words outside a chip.
+The operator's words, the agent's words and a letter's body draw the sessions, projects and Hide Bot threads they name in Desk's spelling (`@session(<id> <name>)`, `@thread(<n> <title>)`), and a thread's reference that names this machine, as their chips, with no mentions list and when quoted as code, and the name alone for a session Hide cannot place (operator 2026-12-04); a find lights its term in the words outside a chip, a web address being an answer's link (`WebLink`).
 A received letter's sender and an ended session are named on their node by the same `SessionChip` that opens that session.
 A sent letter uses the addressee in its call's answer.
 When that answer is cut (`| head -c 20`) or has no addressee, a completed reply takes the name from the one matching letter it sent while the ledger keeps it (ADR 0026).
