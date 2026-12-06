@@ -19,7 +19,7 @@ import { SubagentLine, SubagentMoreLine, subagentsOf } from "../components/subag
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import { agentProductName } from "../agentAdapters";
-import { detailLine, lineText, markWords, rowDimmed } from "../agentRow";
+import { QUIET_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
 import { SessionRowBody } from "../components/session-row";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -195,7 +195,7 @@ function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; 
   );
 }
 
-const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: "text-subtle-foreground" } as const;
+const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
 
 /** The open missions this agent conducts (a step's worker gets none, as on the desktop) and the pull requests that name it. */
 function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2]): AgentLinks {

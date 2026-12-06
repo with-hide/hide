@@ -5,6 +5,7 @@ import { FoldRow } from "./components/fold-row";
 import { StatusMark } from "./components/status-mark";
 import { RowButton } from "./components/ui/row-button";
 import { AgentRowMark } from "./AgentRowMark";
+import { QUIET_LINE_TONE } from "./agentRow";
 import { Elapsed } from "./components/elapsed";
 import { RowPlace, SessionRowBody } from "./components/session-row";
 import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
@@ -220,7 +221,7 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
                   <Elapsed since={row.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
                 </>}
                 // Why it waits is its question or its result; where it runs and the machine's chip stand on line three.
-                detail={reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", group === "needs_you" ? "text-warning" : "text-muted-foreground")} data-peer-reason="true">{reason}</span> : null}
+                detail={reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", group === "needs_you" ? "text-warning" : QUIET_LINE_TONE)} data-peer-reason="true">{reason}</span> : null}
                 foot={<>
                   {row.place ? <RowPlace>{row.place}</RowPlace> : null}
                   <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>

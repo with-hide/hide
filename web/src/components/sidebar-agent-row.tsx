@@ -6,7 +6,7 @@ import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
 import { sleepWaitWords } from "../sleepWait";
-import { branchChip, detailLine, forkLabel, lineParts, lineTone, markTone, markWords, rowAccessibleName, rowDimmed, rowSentence, sidebarLine } from "../agentRow";
+import { QUIET_LINE_TONE, branchChip, detailLine, forkLabel, lineParts, lineTone, markTone, markWords, rowAccessibleName, rowDimmed, rowSentence, sidebarLine } from "../agentRow";
 import { agentWithProfile, recordWords, withoutLook } from "../agentRow";
 import { AgentRecordTitle } from "./agent-record-title";
 import { SessionNameField, useSessionRename } from "./session-name-field";
@@ -223,7 +223,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const staleness = ask ? undefined : pullsStaleness(pulls);
   // Line two: the question or the result (`detailLine`); a person's turn, its own or raised to it, says where (PRD ask-human B14).
   const detail = offline ? (
-    <span aria-hidden="true" data-agent-line="disconnected" className="pointer-events-none truncate text-subtle-foreground">
+    <span aria-hidden="true" data-agent-line="disconnected" className={cn("pointer-events-none truncate", QUIET_LINE_TONE)}>
       {offline}
     </span>
   ) : ask && agent.state.ask ? <AskLine ask={agent.state.ask} copy={copy} textHidden className="pointer-events-none flex-1" /> : agent.human_turn ? (

@@ -261,11 +261,17 @@ export function lineShownAtRest(line: RowLine, selected: boolean): boolean {
   return line.mode !== "quiet" || selected;
 }
 
-/** The colour of a line: a request in its demand's colour, dimmed like its mark once read, news bright, failed checks in warning, a revealed or kept line subdued. */
+/**
+ * A session row's second line when nothing on it asks for the eye: the muted grey of line three, so the title alone
+ * reads bright (operator decision 2026-12-06); every list that draws a session row takes it from here.
+ */
+export const QUIET_LINE_TONE = "text-muted-foreground";
+
+/** The colour of a line: a request in its demand's colour, dimmed like its mark once read, news bright, failed checks in warning, a revealed or kept line quiet. */
 export function lineTone(line: RowLine, agent: Pick<AgentRow, "state">): string {
   if (line.mode === "request") return toneClass(agent.state.chip_tone);
   if (line.mode === "checks_failed") return "text-warning";
-  return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : "text-subtle-foreground";
+  return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : QUIET_LINE_TONE;
 }
 
 /** The status mark's dimming: a read turn draws at the read-turn opacity (`StatusMark`'s `read`). */

@@ -12,6 +12,7 @@
 
 import { useMemo } from "react";
 import type { Actions } from "../actions";
+import { QUIET_LINE_TONE } from "../agentRow";
 import { deviceScope } from "../agentScope";
 import { BotFace, HideBotFace } from "./bot-mark";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -121,7 +122,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           {/* The projects tree ends every row in the fold slot; a 태스크 row ends in its time. */}
           {task ? null : <FoldLane />}
         </>}
-        detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{question}</span>}
+        detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-desk-ask-line="true">{question}</span>}
       />
       {number !== null ? <Keycap number={number} /> : null}
     </li>

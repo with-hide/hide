@@ -226,7 +226,7 @@ A mission's decision is never on an agent row's line: it stands on the mission's
 A raised row outside the tree keeps its request line until answered, dimmed after reading an AI question; an unread result line stays bright until read.
 Quiet detail lives in the tooltip, and no progress value is invented.
 Hover, focus, selection and the open popover change fill and ring without adding lines or moving adjacent rows.
-A row is at least 28 high, or 44 with its second line, and grows with text scale rather than spilling.
+A row is at least 30 high, or 47 with its second line, and grows with text scale rather than spilling.
 While a close names a pane, its row retains closing feedback.
 ⌥1 to ⌥9 select the first nine visible root occurrences top to bottom, counting duplicate raised/tree rows only once; tree children carry no number.
 Web owners: `web/src/PaneView.tsx`, `web/src/PaneHeaderBand.tsx`, `web/src/PaneMention.tsx` (the pane menu's `@` list), `web/src/PaneRelations.tsx`, `web/src/components/sidebar-agent-row.tsx`, `web/src/components/agent-tree.tsx` (the verb, ask line, descendant mark, rails and chevron the three surfaces share), `web/src/components/pr-mark.tsx` and `web/src/prMark.ts` (the PR mark every surface draws), `web/src/components/letter-mark.tsx` (the letters-waiting pill and envelope), `web/src/components/agent-tree-popover.tsx`, and `web/src/sidebarTree.ts`.

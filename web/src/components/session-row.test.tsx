@@ -95,11 +95,12 @@ it("leaves the project out inside the project tree, where the row is indented in
   }
 });
 
-it("pads every row by the smallest spacing step above and below, through the one row part", async () => {
+// Operator decision 2026-12-06: rows stand 8 apart, 4 above and below each, so a three-line row never reads as one block with the next.
+it("pads every row by the xs spacing step above and below, through the one row part", async () => {
   const { container, unmount } = await render(agent("work", {}));
   try {
     const body = container.querySelector("[data-session-row-body]")!;
-    expect(body.className).toContain("py-xxs");
+    expect(body.className).toMatch(/\bpy-xs\b/);
     expect(container.querySelector("li")!.className).not.toMatch(/\bpy-xs\b/);
   } finally {
     await unmount();
