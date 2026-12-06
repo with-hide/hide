@@ -319,7 +319,7 @@ final class NotificationServiceTests: XCTestCase {
         var landed = 0
         let racing = NoticeCounts(accessGroup: group, service: service, add: { item in
             landed += 1
-            XCTAssertNoThrow(try counts.set(room: self.room, count: 2, keeping: [self.room]))
+            do { try counts.set(room: self.room, count: 2, keeping: [self.room]) } catch { XCTFail("the other writer's add: \(error)") }
             return SecItemAdd(item, nil)
         })
         try racing.set(room: room, count: 5, keeping: [room])
