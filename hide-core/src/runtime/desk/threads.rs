@@ -1878,6 +1878,8 @@ impl Runtime {
     /// opens its own session with the recent threads and what it carried
     /// (review round 2, S1); the thread leaves the seat line.
     fn desk_seat_take(&mut self, seat: usize, number: u64) {
+        // A seat named past the others opens here (mission-135).
+        self.desk.seats.opened(seat);
         let Some((before, preload)) = self
             .desk
             .seats

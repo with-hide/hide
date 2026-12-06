@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DESK_CAP_MAX, DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection,
+    DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection,
     DeskSettings, DeskTurnLine,
 };
 
@@ -1154,6 +1154,7 @@ pub(crate) struct KnownChoices {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Stored {
     pub selection: DeskSelection,
+    #[serde(with = "crate::model::settings_file")]
     pub settings: DeskSettings,
     /// Empty since its conversation moved to thread 1 (ADR 0066, D-17), and
     /// written whole so an older Hide still reads the store; what an older
@@ -1868,7 +1869,6 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         )
     });
     stored.conversation.trim();
-    stored.settings.cap = stored.settings.cap.clamp(1, DESK_CAP_MAX);
     stored.sessions.truncate(AdapterId::all().count());
     stored.queue.truncate(MAX_QUEUE);
     // A start is a fact of the thread running it, which no hided before
@@ -3599,6 +3599,43 @@ mod tests {
         assert_eq!(decode(&encode(&stored).unwrap()).unwrap(), stored);
     }
 
+    /// mission-135: an older Hide requires its sessions cap and reads the
+    /// conversation cap as 1..8, so no limit and a number past eight are
+    /// written there as eight, its most; this build reads its own value
+    /// back, and a store an older Hide wrote reads its default eight as no
+    /// limit and a smaller number as that number.
+    #[test]
+    fn the_conversation_cap_reads_back_and_an_older_hide_reads_it_within_one_to_eight() {
+        for (cap, older, own) in [
+            (None, 8, serde_json::json!("none")),
+            (Some(12), 8, serde_json::json!(12)),
+            (Some(8), 8, serde_json::json!(8)),
+            (Some(3), 3, serde_json::json!(3)),
+        ] {
+            let mut stored = Stored::default();
+            stored.settings.threads_cap = cap;
+            let bytes = encode(&stored).unwrap();
+            let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let settings = &written["settings"];
+            assert_eq!(
+                (&settings["cap"], &settings["threads_cap"], &settings["threads_limit"]),
+                (&serde_json::json!(8), &serde_json::json!(older), &own),
+                "{cap:?}"
+            );
+            assert_eq!(decode(&bytes).unwrap().settings.threads_cap, cap);
+        }
+        assert_eq!(Stored::default().settings.threads_cap, None, "no limit by default");
+        for (older, read) in [(8, None), (3, Some(3)), (1, Some(1))] {
+            let mut written: serde_json::Value =
+                serde_json::from_slice(&encode(&Stored::default()).unwrap()).unwrap();
+            let settings = written["settings"].as_object_mut().unwrap();
+            settings.remove("threads_limit");
+            settings.insert("threads_cap".into(), older.into());
+            let bytes = serde_json::to_vec(&written).unwrap();
+            assert_eq!(decode(&bytes).unwrap().settings.threads_cap, read, "{older}");
+        }
+    }
+
     #[test]
     fn the_permission_choice_comes_back_after_a_restart_and_a_store_from_before_reads_as_allow_all()
     {
@@ -3880,7 +3917,7 @@ mod tests {
             .collect();
         let mut stored = Stored::default();
         stored.conversation.push(user(1, "what runs now?"));
-        stored.settings.cap = 3;
+        stored.settings.threads_cap = Some(3);
         stored.queue.push(QueuedJob {
             intent: "desk:1".into(),
             command: crate::coordination::Command::Spawn {

@@ -1142,7 +1142,7 @@ pub(super) mod tests {
         desk.stored.settings.enabled = true;
         // One seat, so a thread waits in the seat line behind another; the
         // seats' tests below run several (`tests::seats`, `desk/seats.rs`).
-        desk.stored.settings.threads_cap = 1;
+        desk.stored.settings.threads_cap = Some(1);
         runtime.install_desk_store(desk);
         // A later start reads the choice the first one kept.
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
@@ -2084,7 +2084,7 @@ pub(super) mod tests {
     fn a_thread_that_takes_the_seat_starts_new_and_a_late_end_of_the_last_stops_nothing() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
-        runtime.desk.stored.settings.threads_cap = 1;
+        runtime.desk.stored.settings.threads_cap = Some(1);
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         let a = sent(&received);
         let first = opened(&mut runtime, AdapterId::CLAUDE);
@@ -2559,7 +2559,7 @@ pub(super) mod tests {
         /// `started` with `cap` seats.
         fn seated(root: &Path, cap: u8) -> (Runtime, Receiver<Order>) {
             let (mut runtime, received) = started(root);
-            runtime.desk.stored.settings.threads_cap = cap;
+            runtime.desk.stored.settings.threads_cap = Some(cap.into());
             (runtime, received)
         }
 
@@ -3066,7 +3066,6 @@ pub(super) mod tests {
         fn each_seat_s_spawn_is_recorded_on_its_own_thread() {
             let root = tempfile::tempdir().unwrap();
             let (mut runtime, received) = seated(root.path(), 2);
-            runtime.desk.stored.settings.cap = 4;
             let node = runtime.node.as_str().to_owned();
             let seats = answering(&mut runtime, &received, &["a", "b"]);
             for (thread, _, grant, _) in &seats {

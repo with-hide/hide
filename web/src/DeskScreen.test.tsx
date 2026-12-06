@@ -84,7 +84,7 @@ const claude = (state: DeskAgent["state"], signedIn: boolean | null): DeskAgent 
 const desk = (state: DeskAgent["state"] = "ready", signedIn: boolean | null = true): DeskSection => ({
   selection: { agent: "claude", model: null, effort: null },
   agents: [claude(state, signedIn)],
-  settings: { enabled: true, default_agent: "claude", location: "worktree", cap: 8, threads_cap: 8, permission: "allow_all" },
+  settings: { enabled: true, location: "worktree", threads_cap: null, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 }) as DeskSection;
 
@@ -1470,7 +1470,7 @@ describe("Hide Bot's room", () => {
   // Mission-109's walk on main efd23d6fff: Desk turned on with no default agent dropped ↵ with nothing said. The line
   // stands only from a ↵ that found no agent (operator's call on pull request 3099), until one is picked or the box empties.
   it("keeps the words on ↵ with no agent chosen and says under the box to pick one, then sends once one is", async () => {
-    const unpicked = (section: DeskSection): DeskSection => ({ ...section, selection: { agent: null, model: null, effort: null }, settings: { ...section.settings, default_agent: null } });
+    const unpicked = (section: DeskSection): DeskSection => ({ ...section, selection: { agent: null, model: null, effort: null } });
     const notice = () => document.body.querySelector("[data-desk-composer-notice]")?.textContent ?? null;
     const write = async (text: string) => act(async () => useUiStore.setState({ deskDrafts: { hide: { text, mentions: [] } } }));
     await render(unpicked(desk()));
@@ -2521,7 +2521,62 @@ describe("Hide Bot's room", () => {
       expect(document.body.querySelector("[data-desk-settings]")).not.toBeNull();
       expect(document.body.textContent).not.toContain("Permissions");
       await press("[data-desk-use]");
-      expect(sent("desk_settings_set")).toEqual([{ enabled: false, location: "worktree", cap: 8, threads_cap: 8 }]);
+      expect(sent("desk_settings_set")).toEqual([{ enabled: false, location: "worktree", threads_cap: null }]);
+    });
+
+    // Mission-135: one cap, the conversations; its menu offers the numbers, `직접 입력` and `제한 없음` last, the default.
+    it("offers no sessions cap, and the conversation cap's numbers, a typed number and No limit last, which it starts on (mission-135)", async () => {
+      const actions = createActions((event) => { events.push(event); return true; });
+      const draw = async (threads_cap: number | null) => act(async () => {
+        useShellStore.setState({ connection: "live", rest, desk: { ...desk(), settings: { ...desk().settings, threads_cap } } });
+        root.render(<TooltipProvider><DeskSettingsPage actions={actions} /></TooltipProvider>);
+      });
+      await draw(null);
+      expect(document.body.textContent).not.toContain("Sessions at once");
+      expect(document.body.querySelector("[data-desk-settings-cap]")).toBeNull();
+      const trigger = () => document.body.querySelector<HTMLElement>("[data-desk-settings-threads-cap]")!;
+      expect(trigger().textContent).toBe("No limit");
+      const open = async () => {
+        trigger().focus();
+        await act(async () => { trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+        return [...document.querySelectorAll<HTMLElement>("[role=option]")];
+      };
+      const pick = async (label: string) => {
+        const option = (await open()).find((item) => item.textContent === label);
+        if (!option) throw new Error(`no option ${label}`);
+        await act(async () => option.click());
+      };
+      expect((await open()).map((option) => option.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "Type a number", "No limit"]);
+      await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      await pick("3");
+      expect(sent("desk_settings_set").at(-1)).toEqual({ enabled: true, location: "worktree", threads_cap: 3 });
+
+      // A typed number is kept on Enter; one out of range keeps the cap as it was.
+      await pick("Type a number");
+      const field = () => document.body.querySelector<HTMLInputElement>("[data-desk-settings-threads-cap-typed]");
+      const type = async (text: string) => {
+        const input = field()!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+      };
+      await type("12");
+      expect(sent("desk_settings_set").at(-1)).toEqual({ enabled: true, location: "worktree", threads_cap: 12 });
+      expect(field()).toBeNull();
+      const before = sent("desk_settings_set").length;
+      await pick("Type a number");
+      await type("1001");
+      expect(sent("desk_settings_set")).toHaveLength(before);
+
+      // A typed number past eight stays listed, after eight; No limit goes back to none.
+      await draw(12);
+      expect(trigger().textContent).toBe("12");
+      expect((await open()).map((option) => option.textContent).slice(7, 9)).toEqual(["8", "12"]);
+      await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+      await pick("No limit");
+      expect(sent("desk_settings_set").at(-1)).toEqual({ enabled: true, location: "worktree", threads_cap: null });
     });
 
     it("draws no first-agent row and no Hide Bot heading in Settings › 봇: the Hide bot's agent is its ⚙'s, and a change here never names one (mission-135)", async () => {
@@ -2536,7 +2591,7 @@ describe("Hide Bot's room", () => {
       expect(document.body.textContent).not.toContain("First agent");
       expect(document.body.querySelector('[aria-label="First agent"]')).toBeNull();
       await press('[data-desk-settings-location="checkout"] button');
-      expect(sent("desk_settings_set")).toEqual([{ enabled: true, location: "checkout", cap: 8, threads_cap: 8 }]);
+      expect(sent("desk_settings_set")).toEqual([{ enabled: true, location: "checkout", threads_cap: null }]);
     });
   });
 

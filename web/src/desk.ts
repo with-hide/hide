@@ -22,6 +22,15 @@ export function deskOn(desk: DeskSection | null | undefined): boolean {
   return desk?.settings.enabled === true;
 }
 export type DeskSettings = DeskSection["settings"];
+
+/** The most a typed conversation cap takes: every thread a store keeps (the core's `DESK_THREADS_CAP_MAX`, mission-135). */
+export const DESK_THREADS_CAP_MAX = 1000;
+
+/** The conversation cap the operator typed after `직접 입력`: a whole number from 1 to the most, else none, which keeps the cap as it was. */
+export function typedThreadsCap(text: string): number | null {
+  const typed = /^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
+  return Number.isInteger(typed) && typed >= 1 && typed <= DESK_THREADS_CAP_MAX ? typed : null;
+}
 export type DeskNoticeKind = DeskNotice;
 /** What an asking job waits on, each said with its own verb (B20): a question, a terminal's permission, a mission's decision, a plan to review, a call that stopped. */
 export type DeskAsk = DeskAskKind;

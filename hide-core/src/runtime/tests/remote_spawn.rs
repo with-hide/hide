@@ -763,7 +763,7 @@ fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_pla
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        runtime.open_test_desk(1);
+        runtime.open_test_desk();
     }
 
     let started = ask("first").unwrap();
@@ -937,7 +937,7 @@ fn a_spawn_naming_a_device_by_its_alias_starts_on_that_device() {
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        runtime.open_test_desk(1);
+        runtime.open_test_desk();
         let registration = runtime
             .snapshot
             .ui_state
@@ -2597,7 +2597,7 @@ fn a_queued_spawn_waits_while_desk_is_off_and_starts_when_it_is_on_again() {
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        runtime.open_test_desk(1);
+        runtime.open_test_desk();
         runtime.hand_test_desk(
             Arc::downgrade(&spawner.runtime),
             ChangeNotifier::announcing(move || {

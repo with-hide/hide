@@ -1775,40 +1775,41 @@ pub enum DeskLocation {
     Checkout,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+/// Settings › 봇: what every Hide bot shares. The snapshot carries it as
+/// it is; the store writes it through [`settings_file`], which keeps the
+/// fields an older Hide reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskSettings {
     /// Settings › Bots' Hide Bot switch: on for an install that never saved
     /// Desk's settings, and as saved otherwise (PRD external-connections
     /// D-41, B43). While off no entry to Desk is drawn, its process does not
     /// run and every `desk_*` event but this setting is refused; its
     /// sessions stay ordinary sessions.
-    #[serde(default)]
     pub enabled: bool,
-    /// The agent a new conversation starts with.
+    /// The default bot's agent, copied here only for an older Hide, which
+    /// reads it as the agent a new conversation starts with (B8); the bot's
+    /// ⚙ is where it is chosen, so no window reads it.
+    #[serde(skip_serializing)]
     pub default_agent: Option<AdapterId>,
     pub location: DeskLocation,
-    /// Sessions Desk runs at once; more wait in its queue.
-    pub cap: u8,
-    /// The choice under Desk's box (D-92): `다 허용` in a store written
-    /// before it existed, whatever its earlier permission table said.
-    #[serde(default, deserialize_with = "stored_permission")]
+    /// The choice under Desk's box (D-92).
     pub permission: DeskPermission,
-    /// Hide Bot's conversations at once, each in a seat of its own (PRD
-    /// hide-bot-threads D-07): 1..8, 8 in a store written before it.
-    #[serde(default = "threads_cap_default")]
-    pub threads_cap: u8,
+    /// Hide Bot's conversations answering at once, each in a seat of its
+    /// own (PRD hide-bot-threads D-07): 1 to [`DESK_THREADS_CAP_MAX`], or
+    /// none for no limit, the default (mission-135). With no limit only the
+    /// seats' memory together (`MAX_SEATS_RSS_BYTES`,
+    /// `runtime/desk/seats.rs`) holds how many run.
+    pub threads_cap: Option<u16>,
 }
 
-fn threads_cap_default() -> u8 {
-    DESK_THREADS_CAP_MAX
-}
-
-/// The most conversations Hide Bot holds at once (D-07).
-pub const DESK_THREADS_CAP_MAX: u8 = 8;
+/// The most a typed conversation cap takes: every thread a store keeps
+/// (`crate::desk::thread_store::MAX_THREADS`), past which a number limits
+/// nothing.
+pub const DESK_THREADS_CAP_MAX: u16 = 1000;
 
 /// The most Hide Bot boxes the core holds as written in, each of which may
-/// open a seat ahead of its message (mission-132): twice the most seats.
-pub const DESK_MAX_WRITING: usize = 2 * DESK_THREADS_CAP_MAX as usize;
+/// open a seat ahead of its message (mission-132).
+pub const DESK_MAX_WRITING: usize = 16;
 
 impl Default for DeskSettings {
     fn default() -> Self {
@@ -1816,15 +1817,100 @@ impl Default for DeskSettings {
             enabled: true,
             default_agent: None,
             location: DeskLocation::Desk,
-            cap: DESK_CAP_DEFAULT,
             permission: DeskPermission::AllowAll,
-            threads_cap: DESK_THREADS_CAP_MAX,
+            threads_cap: None,
         }
     }
 }
 
-pub const DESK_CAP_DEFAULT: u8 = 8;
-pub const DESK_CAP_MAX: u8 = 8;
+/// [`DeskSettings`] as `desk.json` keeps them (mission-135). An older Hide
+/// requires `cap` (its sessions cap, gone since) and reads `threads_cap` as
+/// 1..8, so both are written as it reads them: `cap` 8, its default, and
+/// `threads_cap` the conversation cap, or 8, its most, for no limit and for
+/// any number past it. This Hide's own value is `threads_limit`, `"none"` or
+/// a number; a store without it, which an older Hide wrote, reads
+/// `threads_cap` 8 (its default and most) as no limit and a smaller number
+/// as that number.
+pub(crate) mod settings_file {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{AdapterId, DESK_THREADS_CAP_MAX, DeskLocation, DeskPermission, DeskSettings};
+
+    /// An older Hide's most, and its default, for both of its caps.
+    const OLDER_MOST: u8 = 8;
+
+    #[derive(Serialize, Deserialize)]
+    struct File {
+        #[serde(default)]
+        enabled: bool,
+        default_agent: Option<AdapterId>,
+        location: DeskLocation,
+        /// Read by an older Hide only.
+        #[serde(default = "older_most", skip_deserializing)]
+        cap: u8,
+        #[serde(default, deserialize_with = "super::stored_permission")]
+        permission: DeskPermission,
+        #[serde(default = "older_most")]
+        threads_cap: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        threads_limit: Option<Limit>,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Limit {
+        At(u16),
+        Word(NoLimit),
+    }
+
+    #[derive(Serialize, Deserialize)]
+    enum NoLimit {
+        #[serde(rename = "none")]
+        None,
+    }
+
+    fn older_most() -> u8 {
+        OLDER_MOST
+    }
+
+    pub(crate) fn serialize<S: Serializer>(
+        settings: &DeskSettings,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        File {
+            enabled: settings.enabled,
+            default_agent: settings.default_agent,
+            location: settings.location,
+            cap: OLDER_MOST,
+            permission: settings.permission,
+            threads_cap: settings.threads_cap.map_or(OLDER_MOST, |cap| {
+                u8::try_from(cap).map_or(OLDER_MOST, |cap| cap.min(OLDER_MOST))
+            }),
+            threads_limit: Some(settings.threads_cap.map_or(Limit::Word(NoLimit::None), Limit::At)),
+        }
+        .serialize(serializer)
+    }
+
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<DeskSettings, D::Error> {
+        let file = File::deserialize(deserializer)?;
+        let threads_cap = match file.threads_limit {
+            Some(Limit::Word(NoLimit::None)) => None,
+            // A number out of range, written by hand, is held to the range.
+            Some(Limit::At(cap)) => Some(cap.clamp(1, DESK_THREADS_CAP_MAX)),
+            None if file.threads_cap >= OLDER_MOST => None,
+            None => Some(u16::from(file.threads_cap.max(1))),
+        };
+        Ok(DeskSettings {
+            enabled: file.enabled,
+            default_agent: file.default_agent,
+            location: file.location,
+            permission: file.permission,
+            threads_cap,
+        })
+    }
+}
 
 /// The replies being written: each running turn's text so far.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]

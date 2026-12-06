@@ -2,8 +2,8 @@
 //! agent-wide piece of Desk (engineering practice: resident processes): the
 //! look at each agent, its adapter's install, the reader of the agents'
 //! commands, Hide AI's verdicts. Each seat's process is its runner's
-//! ([`super::seat`]): the worker starts at most
-//! [`crate::model::DESK_THREADS_CAP_MAX`] runners, one per seat, hands each
+//! ([`super::seat`]): the worker starts one runner per seat the runtime
+//! opened (`seats.rs`), hands each
 //! the orders for its seat and never waits on one, so a start, an end or a
 //! measure in one seat holds no other (D-06). What either learns reaches
 //! the runtime as a [`Report`] under a short lock. The worker ends every
@@ -27,7 +27,7 @@ use super::super::Runtime;
 use super::seat::{self, SeatOrder, SeatReport};
 use crate::desk::DeskPlatform;
 use crate::handle::ChangeNotifier;
-use crate::model::{DESK_THREADS_CAP_MAX, DeskAgentState};
+use crate::model::DeskAgentState;
 
 pub(super) enum Order {
     /// Hide AI read the reply: its line and whether it asks, or none.
@@ -253,7 +253,7 @@ struct Worker {
     lists: Option<super::lists::Reader>,
     open: OpenSessions,
     /// Each seat's runner, by seat, started on the seat's first order:
-    /// at most [`DESK_THREADS_CAP_MAX`], ended and joined on `Off` and with
+    /// one per seat the runtime opened, ended and joined on `Off` and with
     /// the worker. A runner whose seat closed holds no process (its `End`
     /// ended it) and waits for the seat's next thread.
     runners: Vec<Option<seat::Runner>>,
@@ -354,14 +354,6 @@ impl Worker {
     /// own, ends the turn a `Send` would have begun, as a process that did
     /// not start does; the seat's next `Send` starts a new runner.
     fn seat(&mut self, seat: usize, order: SeatOrder) {
-        if seat >= usize::from(DESK_THREADS_CAP_MAX) {
-            crate::diagnostic!(json!({
-                "component": "desk",
-                "kind": "desk.seat_unknown",
-                "seat": seat,
-            }));
-            return;
-        }
         if self.runners.len() <= seat {
             self.runners.resize_with(seat + 1, || None);
         }
@@ -752,7 +744,7 @@ mod tests {
         worker.runners = vec![Some(zero), Some(one)];
         let runners = |worker: &Worker| worker.runners.iter().flatten().count();
 
-        worker.seat(usize::from(DESK_THREADS_CAP_MAX), SeatOrder::Measure);
+        worker.seat(8, SeatOrder::Measure);
         worker.seat(2, SeatOrder::End);
         assert_eq!(runners(&worker), 2);
 

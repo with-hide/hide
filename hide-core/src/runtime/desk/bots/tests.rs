@@ -841,7 +841,7 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = started(root.path());
-    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.desk.stored.settings.threads_cap = Some(8);
     let mut app = crate::runtime::tests::workspace(
         "ws-app",
         "app",
@@ -1044,7 +1044,7 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let folder = desk_folder(root.path()).join("bots").join("b1");
     {
         let mut guard = runtime.lock().unwrap();
-        guard.desk.stored.settings.threads_cap = 8;
+        guard.desk.stored.settings.threads_cap = Some(8);
         make(
             &mut guard,
             json!({"name": "Writer", "words": "Keep it short.", "memory": true}),
@@ -1131,7 +1131,7 @@ fn the_default_bot_switches_and_reads_memory_of_its_working_folder() {
     });
     let (runtime, received) = restart(root.path(), runtime);
     let mut guard = runtime.lock().unwrap();
-    guard.desk.stored.settings.threads_cap = 2;
+    guard.desk.stored.settings.threads_cap = Some(2);
     post(&mut guard, None, "first after restart").unwrap();
     let send = sent(&received);
     assert!(send.bot.made.is_none());
@@ -1348,7 +1348,7 @@ fn a_delete_a_stop_cut_short_is_finished_from_the_disk_by_the_next_start() {
     let runtime = shared(runtime);
     {
         let mut guard = runtime.lock().unwrap();
-        guard.desk.stored.settings.threads_cap = 2;
+        guard.desk.stored.settings.threads_cap = Some(2);
         std::fs::create_dir_all(&files).unwrap();
         std::fs::write(&picture, b"png").unwrap();
         let face = json!({"name": "face.png", "bytes": 3, "path": picture});
@@ -1615,7 +1615,7 @@ fn a_bot_s_folder_is_never_a_project() {
 fn a_bot_made_and_a_thread_started_count_once_each_across_a_resend_and_a_restart() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = started(root.path());
-    runtime.desk.stored.settings.threads_cap = 4;
+    runtime.desk.stored.settings.threads_cap = Some(4);
     let statistics = Arc::new(RecordedStatistics::default());
     runtime.install_product_analytics(statistics.clone());
     statistics.take();
@@ -2092,7 +2092,7 @@ fn a_thread_records_its_bot_s_working_project_as_it_starts_and_keeps_it() {
     let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = started(root.path());
-    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.desk.stored.settings.threads_cap = Some(8);
     let creator = crate::runtime::tests::workspace(
         "ws-creator",
         "creator",
@@ -2179,7 +2179,7 @@ fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
     let checkout = |id: &str, path: &str| crate::runtime::tests::checkout(id, id, path, None);
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = started(root.path());
-    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.desk.stored.settings.threads_cap = Some(8);
     runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
         "ws-app",
         "app",
@@ -2222,7 +2222,7 @@ fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
         .to_string_lossy()
         .into_owned();
     let (mut runtime, received) = started(root.path());
-    runtime.desk.stored.settings.threads_cap = 8;
+    runtime.desk.stored.settings.threads_cap = Some(8);
     runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
         "ws-app",
         "app",

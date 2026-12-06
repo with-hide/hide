@@ -34,7 +34,7 @@ fn needs_you(runtime: &Runtime) -> Vec<u64> {
 
 /// A Desk whose thread started session `b0` in pane `p0`, its row `row`.
 fn with_session(root: &std::path::Path, row: crate::model::SidebarAgentSnapshot) -> (Runtime, u64) {
-    let mut runtime = desk(root, 4, &["b0"]);
+    let mut runtime = desk(root, &["b0"]);
     runtime.start_test_desk();
     let thread = runtime.test_thread();
     runtime.desk_thread_spawned(thread, "intent-b0");
@@ -49,7 +49,7 @@ fn with_session(root: &std::path::Path, row: crate::model::SidebarAgentSnapshot)
 fn row_1_a_sent_post_waits_while_its_seat_opens_and_in_the_seat_line() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = started(root.path());
-    runtime.test_desk_stored().settings.threads_cap = 1;
+    runtime.test_desk_stored().settings.threads_cap = Some(1);
     call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
     sent(&received);
     let first = runtime.test_thread();
@@ -129,7 +129,7 @@ fn row_4_a_session_asking_its_bot_wakes_the_bot_and_calls_no_one() {
 #[test]
 fn row_5_a_result_left_rests_unread() {
     let root = tempfile::tempdir().unwrap();
-    let mut runtime = desk(root.path(), 4, &[]);
+    let mut runtime = desk(root.path(), &[]);
     runtime.start_test_desk();
     let thread = runtime.test_thread();
     runtime.test_thread_reply(thread, 1);

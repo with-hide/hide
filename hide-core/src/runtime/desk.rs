@@ -56,7 +56,7 @@ use crate::desk::{
 };
 use crate::handle::ChangeNotifier;
 use crate::model::{
-    DESK_CAP_MAX, DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
+    DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
     DeskApprovalState, DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem,
     DeskLiveSnapshot, DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission,
     DeskQueuedMessage, DeskReplyState, DeskSnapshot, DeskThreadCancelled, SessionEnd,
@@ -112,10 +112,9 @@ pub(in crate::runtime) struct AutomationPost {
 const MAX_MENTION_BYTES: usize = 1024;
 
 /// The ended turns kept for their record's late lines: the turns a record's
-/// mark may belong to (`record::TURNS`) in each seat, since up to
-/// [`DESK_THREADS_CAP_MAX`] seats end turns side by side; past it the
-/// oldest goes.
-const ENDED_TURNS: usize = record::TURNS * DESK_THREADS_CAP_MAX as usize;
+/// mark may belong to (`record::TURNS`) in eight seats ending turns side by
+/// side; past it the oldest goes, whose late lines are then not kept.
+const ENDED_TURNS: usize = record::TURNS * 8;
 /// The line `거절…` sends Desk; a longer one is refused with the answer.
 const MAX_REFUSAL_BYTES: usize = 2048;
 
@@ -574,12 +573,18 @@ pub(super) struct CommandsCheckPayload {
 pub(super) struct SettingsPayload {
     enabled: Option<bool>,
     location: Option<DeskLocation>,
-    cap: Option<u8>,
-    /// How many threads run at once (D-07).
-    #[serde(default)]
-    threads_cap: Option<u8>,
+    /// How many threads answer at once (D-07): `null` is no limit
+    /// (mission-135); absent leaves it.
+    #[serde(default, deserialize_with = "present")]
+    threads_cap: Option<Option<u16>>,
     /// The choice under Desk's box (D-92).
     permission: Option<DeskPermission>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<u16>>, D::Error> {
+    Option::<u16>::deserialize(deserializer).map(Some)
 }
 
 impl DeskEvent {
@@ -2770,7 +2775,6 @@ impl Runtime {
         self.desk_event(DeskEvent::SettingsSet(SettingsPayload {
             enabled: Some(enabled),
             location: None,
-            cap: None,
             threads_cap: None,
             permission: None,
         }))
@@ -2785,14 +2789,8 @@ impl Runtime {
         if let Some(location) = payload.location {
             settings.location = location;
         }
-        if let Some(cap) = payload.cap {
-            if !(1..=DESK_CAP_MAX).contains(&cap) {
-                return refused("cap_range");
-            }
-            settings.cap = cap;
-        }
         if let Some(threads_cap) = payload.threads_cap {
-            if !(1..=DESK_THREADS_CAP_MAX).contains(&threads_cap) {
+            if threads_cap.is_some_and(|cap| !(1..=DESK_THREADS_CAP_MAX).contains(&cap)) {
                 return refused("threads_cap_range");
             }
             settings.threads_cap = threads_cap;
@@ -2805,10 +2803,6 @@ impl Runtime {
             self.desk.stored.selection.agent = self.desk_bot_own(DEFAULT_BOT).agent;
         }
         let enabled = self.desk.stored.settings.enabled;
-        // A raised cap frees places: the queue fills them in order.
-        if enabled && self.desk.stored.settings.cap > before.cap {
-            self.desk_start_queued();
-        }
         if enabled != before.enabled {
             self.compose_agent_commands();
             // A thread's sessions are its work only while Hide Bot runs:
@@ -4297,15 +4291,14 @@ impl Runtime {
 
     /// Runs Desk with a session open in seat 0 under
     /// [`TEST_DESK_GRANT`], so the commands of its process
-    /// (`desk_caller_id(TEST_DESK_GRANT)`) reach the core, and `cap` places.
-    pub(in crate::runtime) fn open_test_desk(&mut self, cap: u8) {
+    /// (`desk_caller_id(TEST_DESK_GRANT)`) reach the core.
+    pub(in crate::runtime) fn open_test_desk(&mut self) {
         self.start_test_desk();
         let thread = self.test_thread();
         let seat = self.desk.test_seat_mut();
         seat.thread = Some(thread);
         seat.host.open = true;
         seat.grant = Some(TEST_DESK_GRANT);
-        self.desk.stored.settings.cap = cap;
     }
 
     /// A turn under way in seat 0, in its thread, that no message started.
@@ -4566,7 +4559,7 @@ impl Desk {
     }
 
     fn test_seat_mut(&mut self) -> &mut seats::Seat {
-        self.seats.get_mut(0).expect("seat 0")
+        self.seats.opened(0)
     }
 
     /// The newest thread's items, none before the first post.
