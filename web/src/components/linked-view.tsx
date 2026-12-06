@@ -40,8 +40,8 @@ export function LinkedViewRow({ view, onOpen, by = true, data }: { view: LinkedV
 
 /**
  * A done node's `문서` (mission-136): the pages whose kept picture can be
- * read as a gallery of same-sized pictures, two to a row, newest first, `N차`
- * before a name when names repeat and `외 N` in the last cell past
+ * read as small 16:10 thumbnails that wrap, newest first,
+ * `N차` before a name when names repeat and `외 N` in the last cell past
  * `GALLERY_CELLS`, which shows the rest in place; every other View keeps its
  * row under them. A picture opens its View as its row does, and a node with
  * no picture draws its rows alone, as before.
@@ -54,14 +54,14 @@ export function LinkedViewDocuments({ views, onOpen, data }: { views: readonly L
   return (
     <div className="flex min-w-0 flex-col" data-linked-view-documents={views.length}>
       {shown.length > 0 ? (
-        <ul className="grid min-w-0 grid-cols-2 gap-xs" data-linked-view-gallery={shown.length}>
+        <ul className="flex min-w-0 flex-wrap gap-sm" data-linked-view-gallery={shown.length}>
           {shown.map((picture) => (
-            <li key={viewKey(picture.view)} className="min-w-0">
+            <li key={viewKey(picture.view)} className={THUMB}>
               <GalleryPicture picture={picture} onOpen={onOpen} data={data(picture.view)} />
             </li>
           ))}
           {more > 0 ? (
-            <li className="min-w-0">
+            <li className={THUMB}>
               <RowButton className={cn(TILE, "justify-center rounded-sm border border-dashed border-border p-0 text-caption text-subtle-foreground")} onClick={() => setAll(true)} data-linked-view-more={more}>
                 {t("mission.panel.more", { count: more })}
               </RowButton>
@@ -82,13 +82,14 @@ export function LinkedViewDocuments({ views, onOpen, data }: { views: readonly L
   );
 }
 
-/** A gallery tile's picture shape, and the `외 N` cell's beside it. */
+/** A thumbnail's small fixed width and its 16:10 picture, and the `외 N` cell's beside them. */
+const THUMB = "w-(--size-mission-document-thumb) min-w-0";
 const TILE = "aspect-[16/10]";
 
 /** A picture's press: no padding or fill of its own, its frame's edge lighting on hover as the record's pictures do. */
 const PICTURE_PRESS = "group block p-0 hover:bg-transparent";
 
-/** A page in the gallery: its picture, then `N차 · <name>` under it, the turn mark while unlooked at and `닫힘 다시 열기` once closed. */
+/** A page in the gallery: its picture, then `N차 · <name>` under it, the turn mark while unlooked at, and `닫힘 다시 열기` on a line of its own once closed. */
 function GalleryPicture({ picture, onOpen, data }: { picture: PicturedView; onOpen: (view: LinkedView) => void; data: Record<`data-${string}`, string> }) {
   const { t } = useInterfaceTranslation();
   const { view } = picture;
@@ -101,8 +102,9 @@ function GalleryPicture({ picture, onOpen, data }: { picture: PicturedView; onOp
           {picture.attempt !== null ? <><span className="font-semibold text-subtle-foreground" data-linked-view-attempt={picture.attempt}>{t("mission.panel.attempt", { count: picture.attempt })}</span>{" · "}</> : null}
           {view.label}
         </span>
-        {view.closed ? <span className="ml-auto shrink-0">{t("mission.banner.closed")} <span className="font-semibold text-subtle-foreground">{t("mission.banner.reopen")}</span></span> : null}
       </span>
+      {/* A thumbnail is too narrow for its name and its state on one line, so a closed one says it under its name. */}
+      {view.closed ? <span className="truncate text-caption text-muted-foreground">{t("mission.banner.closed")} <span className="font-semibold text-subtle-foreground">{t("mission.banner.reopen")}</span></span> : null}
     </RowButton>
   );
 }

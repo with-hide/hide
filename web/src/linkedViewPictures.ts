@@ -1,6 +1,6 @@
 // How a done node's `문서` splits its Views between pictures and name rows
 // (mission-136): the pages whose kept picture can be read stand as a gallery
-// of same-sized pictures, newest first, and every other View keeps its name
+// of same-sized thumbnails, newest first, and every other View keeps its name
 // row in the order the node opened them. A page counts as pictured while it
 // names a kept picture that has not failed to read (`useStillDrawable`).
 
@@ -16,8 +16,8 @@ export type ViewPictures = {
   rows: LinkedView[];
 };
 
-/** The most cells the gallery shows before the rest wait behind `외 N`: two rows of two. */
-export const GALLERY_CELLS = 4;
+/** The most cells the gallery shows before the rest wait behind `외 N`: about two rows of a panel's three or four. */
+export const GALLERY_CELLS = 8;
 
 /** Splits a node's Views, oldest first as the core sends them, by whether each one's picture can be drawn. */
 export function viewPictures(views: readonly LinkedView[], drawable: (still: string | undefined) => boolean): ViewPictures {

@@ -390,7 +390,7 @@ function PlanPart({ plan, planned, folded, actions }: { plan: PlanView; planned:
  * What the node made (B31): a done node's conclusion, the Conductor's line or
  * else the first line of its worker's last report, and the documents its
  * worker left, each opening with one press (issue 2637), the pages with a kept
- * picture as a gallery and the rest as rows (`LinkedViewDocuments`); its earlier
+ * picture as thumbnails and the rest as rows (`LinkedViewDocuments`); its earlier
  * pull requests with their states and the base its current one stacks on, the
  * CI line, its commit on main and a general node's verdict; its current pull
  * request and its branch are the head's. Nothing the record does not hold.

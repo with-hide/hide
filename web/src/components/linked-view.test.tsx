@@ -63,7 +63,7 @@ function keeping(...kept: number[]): StillReader & { asked: string[] } {
   return Object.assign(read, { asked });
 }
 
-it("draws the pictured pages as a gallery newest first, numbered when names repeat, with `외 N` in the last of four cells, and every other View as its row in order", async () => {
+it("draws the pictured pages as thumbnails newest first, numbered when names repeat, with `외 N` in the last of eight cells, and every other View as its row in order", async () => {
   const views = [
     view(1, "browser", "index.html", { still: name(1) }),
     view(2, "file", "notes.md"),
@@ -71,35 +71,40 @@ it("draws the pictured pages as a gallery newest first, numbered when names repe
     view(4, "browser", "index.html", { still: name(4), unseen: true }),
     view(5, "browser", "gone.html", { still: name(5) }),
     view(6, "diff", "screen.diff"),
-    view(7, "browser", "compare", { still: name(7) }),
-    view(8, "browser", "index.html", { still: name(8) }),
+    ...[7, 8, 9, 10, 11, 12].map((at) => view(at, "browser", `page-${at}`, { still: name(at) })),
+    view(13, "browser", "index.html", { still: name(13) }),
   ];
-  const panel = await mount(views, keeping(1, 3, 4, 7, 8));
+  const panel = await mount(views, keeping(1, 3, 4, 7, 8, 9, 10, 11, 12, 13));
   try {
-    // Five pictures past four cells: the three newest, each named with its place since `index.html` repeats, then `외 2`.
+    // Eleven named pictures past eight cells: the seven newest, each with its place since `index.html` repeats, then `외 4`.
     const gallery = () => panel.all("[data-linked-view-gallery] [data-panel-document]").map((one) => [one.dataset.panelDocument, one.textContent]);
-    expect(gallery()).toEqual([["d8", "Attempt 5 · index.html"], ["d7", "Attempt 4 · compare"], ["d4", "Attempt 3 · index.html"]]);
-    expect(panel.q("[data-linked-view-gallery] [data-panel-document='d8'] img")?.getAttribute("src")).toMatch(/^blob:still-/);
-    // The one not looked at yet carries the turn mark on its picture's line.
+    expect(gallery()).toEqual([
+      ["d13", "Attempt 11 · index.html"], ["d12", "Attempt 10 · page-12"], ["d11", "Attempt 9 · page-11"], ["d10", "Attempt 8 · page-10"],
+      ["d9", "Attempt 7 · page-9"], ["d8", "Attempt 6 · page-8"], ["d7", "Attempt 5 · page-7"],
+    ]);
+    expect(panel.q("[data-panel-document='d13'] img")?.getAttribute("src")).toMatch(/^blob:still-/);
+    expect(panel.q("[data-linked-view-more]")?.textContent).toBe("+4 more");
+    // A file and a diff keep their name rows, in the order the node opened them.
+    expect(panel.all("[data-linked-view-rows] [data-panel-document]").map((row) => row.dataset.panelDocument)).toEqual(["d2", "d6"]);
+    // Each picture opens its View as its row does; `외 N` shows the rest in place, the one not looked at with its turn mark.
+    await act(async () => panel.q("[data-panel-document='d13']")!.click());
+    await act(async () => panel.q("[data-panel-document='d8']")!.click());
+    expect(panel.opened).toEqual(["d13", "d8"]);
+    // Shown, the rest are read: the page whose picture is no longer kept drops to its row in the opened order.
+    await act(async () => panel.q("[data-linked-view-more]")!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(gallery().slice(7).map(([id]) => id)).toEqual(["d4", "d3", "d1"]);
+    expect(panel.all("[data-linked-view-rows] [data-panel-document]").map((row) => row.dataset.panelDocument)).toEqual(["d2", "d5", "d6"]);
     expect(panel.q("[data-panel-document='d4']")?.dataset.linkedViewState).toBe("unseen");
     expect(panel.q("[data-panel-document='d4'] [data-mark='look']")).not.toBeNull();
-    expect(panel.q("[data-linked-view-more]")?.textContent).toBe("+2 more");
-    // A file, a diff and a page whose picture is no longer kept keep their name rows, in the order the node opened them.
-    expect(panel.all("[data-linked-view-rows] [data-panel-document]").map((row) => row.dataset.panelDocument)).toEqual(["d2", "d5", "d6"]);
-    // Each picture opens its View as its row does; `외 N` shows the rest in place.
-    await act(async () => panel.q("[data-panel-document='d8']")!.click());
-    await act(async () => panel.q("[data-panel-document='d4']")!.click());
-    expect(panel.opened).toEqual(["d8", "d4"]);
-    await act(async () => panel.q("[data-linked-view-more]")!.click());
-    expect(gallery().map(([id]) => id)).toEqual(["d8", "d7", "d4", "d3", "d1"]);
     expect(panel.q("[data-linked-view-more]")).toBeNull();
   } finally { await panel.unmount(); }
-  // Four pictures fill the four cells with no `외 N`.
-  const four = await mount(views.slice(0, 7), keeping(1, 3, 4, 7));
+  // Eight pictures fill the eight cells with no `외 N`.
+  const eight = await mount(views.filter((one) => one.display_id !== "d5").slice(0, 10), keeping(1, 3, 4, 7, 8, 9, 10, 11));
   try {
-    expect(four.all("[data-linked-view-gallery] [data-panel-document]").map((one) => one.dataset.panelDocument)).toEqual(["d7", "d4", "d3", "d1"]);
-    expect(four.q("[data-linked-view-more]")).toBeNull();
-  } finally { await four.unmount(); }
+    expect(eight.all("[data-linked-view-gallery] [data-panel-document]")).toHaveLength(8);
+    expect(eight.q("[data-linked-view-more]")).toBeNull();
+  } finally { await eight.unmount(); }
 });
 
 it("names the pictures alone when no name repeats, keeps a closed one's state on it, and draws a node with no picture as its rows alone", async () => {

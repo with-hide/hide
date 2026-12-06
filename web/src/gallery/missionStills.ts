@@ -25,6 +25,9 @@ const PICTURES: Record<string, string> = {
   [still(9)]: crops,
   [still(10)]: compare,
   [still(11)]: compare,
+  [still(13)]: list,
+  [still(14)]: crops,
+  [still(15)]: compare,
 };
 
 export const galleryStills: StillReader = async (name) => {
@@ -42,24 +45,27 @@ function view(node: string, at: number, kind: LinkedView["kind"], label: string,
 
 /** Each case on a done node of the finished mission, its Views oldest first as the core sends them. */
 const CASES: Record<string, (key: string) => LinkedView[]> = {
-  // A: one page, one tile.
+  // A: one page, one thumbnail.
   screen: (key) => [view(key, 1, "browser", "esc · 3x 비교", { still: still(1) })],
-  // Frame ①: the same name opened three times, then the comparison last: four tiles, no `외 N`.
+  // Frame ①: the same name opened three times, then the comparison last.
   api: (key) => [
     view(key, 1, "browser", "index.html", { still: still(2) }),
     view(key, 2, "browser", "index.html", { still: still(3) }),
     view(key, 3, "browser", "index.html", { still: still(4) }),
     view(key, 4, "browser", "봇 타일과 답장 줄 대조", { still: still(5) }),
   ],
-  // C: six pages and a document, two names repeating, the fifth closed and the fourth not looked at yet: three tiles and `외 3`.
+  // C: nine pages and a document, two names repeating, the eighth closed and the seventh not looked at yet: seven thumbnails and `외 2`.
   "fix-1487": (key) => [
-    view(key, 1, "browser", "ring-compare", { still: still(6) }),
-    view(key, 2, "browser", "ring-compare", { still: still(7) }),
-    view(key, 3, "browser", "radius-compare", { still: still(8) }),
-    view(key, 4, "browser", "cut-compare", { still: still(9), unseen: true }),
-    view(key, 5, "browser", "gap-compare", { still: still(10), closed: true }),
-    view(key, 6, "file", "notes.md"),
-    view(key, 7, "browser", "봇 얼굴 배지: 진짜 구멍 (3x)", { still: still(11) }),
+    view(key, 1, "browser", "esc-order", { still: still(13) }),
+    view(key, 2, "browser", "badge-crop", { still: still(14) }),
+    view(key, 3, "browser", "tile-gap", { still: still(15) }),
+    view(key, 4, "browser", "ring-compare", { still: still(6) }),
+    view(key, 5, "browser", "ring-compare", { still: still(7) }),
+    view(key, 6, "browser", "radius-compare", { still: still(8) }),
+    view(key, 7, "browser", "cut-compare", { still: still(9), unseen: true }),
+    view(key, 8, "browser", "gap-compare", { still: still(10), closed: true }),
+    view(key, 9, "file", "notes.md"),
+    view(key, 10, "browser", "봇 얼굴 배지: 진짜 구멍 (3x)", { still: still(11) }),
   ],
   // B is the research node's two documents as the done state has them. D: a page closed before it drew, and one whose picture is no longer kept.
   together: (key) => [
