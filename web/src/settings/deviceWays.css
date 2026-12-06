@@ -129,3 +129,60 @@
   78% { opacity: 1; transform: scale(1); }
   90%, 100% { opacity: 0; transform: scale(1.35); }
 }
+
+/*
+ * The connect dialogs' picture (PRD external-connections B2, B24, D-43): the
+ * same drawing as the device cards, with two scenes taking turns on one
+ * six-second beat instead of awake and asleep. A bot connection's work goes
+ * out to the bot, then its answer comes back; a full connection's command
+ * goes in, then Hide's parts light as it runs. The plain rules are the
+ * first scene, which a reduced-motion setting keeps; the loop runs under
+ * `no-preference` while the picture is on screen (`data-playing`).
+ */
+.dw-scenes .dw-wire {
+  opacity: 1;
+  animation: none;
+}
+.dw-scenes .dw-scene-a {
+  opacity: 1;
+}
+.dw-scenes .dw-scene-b {
+  opacity: 0;
+}
+.dw-name {
+  fill: var(--foreground);
+  font-weight: 600;
+}
+.dw-pill {
+  fill: none;
+  stroke: var(--muted-foreground);
+}
+.dw-pill-text {
+  fill: var(--muted-foreground);
+}
+.dw-pill-lit {
+  fill: var(--primary);
+}
+.dw-pill-lit-text {
+  fill: var(--primary-foreground);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dw-scenes .dw-scene-a { animation: dw-scene-a 6s infinite; }
+  .dw-scenes .dw-scene-b { animation: dw-scene-b 6s infinite; }
+  .dw-scenes .dw-flow.dw-scene-a { animation: dw-flow 0.7s linear infinite, dw-scene-a 6s infinite; }
+  .dw-scenes .dw-flow.dw-scene-b { animation: dw-flow 0.7s linear infinite reverse, dw-scene-b 6s infinite; }
+}
+
+@keyframes dw-scene-a {
+  0%, 42% { opacity: 1; }
+  50%, 92% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes dw-scene-b {
+  0%, 42% { opacity: 0; }
+  50%, 92% { opacity: 1; }
+  100% { opacity: 0; }
+}
