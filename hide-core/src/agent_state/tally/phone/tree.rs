@@ -380,7 +380,7 @@ pub(crate) mod fixture {
                     Some("resting") if read => {
                         fact("/revisit/since_unix_ms").or_else(|| fact("/last_prompt_at_unix_ms"))
                     }
-                    Some("resting") => fact("/last_prompt_at_unix_ms"),
+                    Some("resting" | "working" | "waiting") => fact("/last_prompt_at_unix_ms"),
                     _ => None,
                 };
                 json!({
@@ -809,13 +809,19 @@ mod tests {
             asked("ask-new", 50, 100),
             starred("star-new", 70, 900),
             starred("star-old", 20, 100),
+            // 작업 중 stands by the latest request, a wait as a working row.
             agent(
                 "waits",
                 "working",
                 900,
-                json!({"task": ["working", "waiting"]}),
+                json!({"task": ["working", "waiting"], "last_prompt_at_unix_ms": 50}),
             ),
-            agent("works", "working", 100, json!({})),
+            agent(
+                "works",
+                "working",
+                100,
+                json!({"last_prompt_at_unix_ms": 60}),
+            ),
         ]);
         let order = |name: &str| panes(&group(&projection, name).rows);
         assert_eq!(order("needs_you"), ["ask-new", "ask-old"]);

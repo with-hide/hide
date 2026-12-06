@@ -351,8 +351,9 @@ fn resting_tasks_stand_by_the_time_each_shows() {
 
 #[test]
 fn tasks_stand_by_state_and_fold_a_merged_worktree_as_cleanup() {
-    // B7, B9: Needs You, blocked, working, waiting, done, then resting and
-    // the cleanup fold; the stage bar follows the task's PRs and worktrees.
+    // B7, B9: Needs You, blocked, 작업 중 by the latest request (working
+    // and waiting alike, operator decision 2026-12-06), done, then resting
+    // and the cleanup fold; the stage bar follows the task's PRs and worktrees.
     let mut runtime = runtime();
     let mut base = rows().remove(1);
     base.lineage_parent_pane_id = None;
@@ -366,12 +367,15 @@ fn tasks_stand_by_state_and_fold_a_merged_worktree_as_cleanup() {
     };
     let mut waiting = agent("waiting", "working", "none", "stopped");
     waiting.wait = Some(crate::model::AgentWait::Children);
+    waiting.last_prompt_at_unix_ms = Some(100);
+    let mut working = agent("working", "working", "none", "working");
+    working.last_prompt_at_unix_ms = Some(200);
     runtime.snapshot.navigator.agents = vec![
         agent("resting", "seen", "none", "stopped"),
         agent("merged", "seen", "none", "stopped"),
         agent("done", "done", "none", "stopped"),
         waiting,
-        agent("working", "working", "none", "working"),
+        working,
         agent("blocked", "needs_you", "error", "stopped"),
         agent("asks", "needs_you", "question", "stopped"),
     ];

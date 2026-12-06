@@ -75,11 +75,14 @@ impl TaskState {
 }
 
 /// Where a task stands inside its group (B9), the one order every list of
-/// tasks keeps: by state first (a working task above a waiting one), then
-/// 내 차례 newest ask first (operator decision 2026-11-14), 다시 볼 것 longest
-/// waiting first (PRD revisit-group D-06), 쉬는 중 by the time each row shows,
-/// newest first and an unknown time last (operator decision 2026-11-26), and
-/// every other group most recent first. The phone orders the tasks of every
+/// tasks keeps: by state first, then 내 차례 newest ask first (operator
+/// decision 2026-11-14), 다시 볼 것 longest waiting first (PRD revisit-group
+/// D-06), 쉬는 중 by the time each row shows, newest first and an unknown time
+/// last (operator decision 2026-11-26), 작업 중, working and waiting alike, by
+/// the operator's latest request, newest first and one with none after by its
+/// recency, so a turn's end or a wait never moves a row there and only a new
+/// request brings one to the top (operator decision 2026-12-06), and every
+/// other group most recent first. The phone orders the tasks of every
 /// device it mixes by it too.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Standing<'a> {
@@ -106,14 +109,17 @@ impl<'a> Standing<'a> {
     }
 
     pub fn order(&self, other: &Self) -> Ordering {
-        self.state.cmp(&other.state).then_with(|| match self.state {
-            TaskState::NeedsYou => other.since.cmp(&self.since),
-            TaskState::Revisit => self.since.cmp(&other.since),
-            TaskState::Resting => {
-                newest_first(self.since, other.since).then_with(|| other.recency.cmp(&self.recency))
-            }
-            _ => other.recency.cmp(&self.recency),
-        })
+        place(self.state)
+            .cmp(&place(other.state))
+            .then_with(|| match self.state {
+                TaskState::NeedsYou => other.since.cmp(&self.since),
+                TaskState::Revisit => self.since.cmp(&other.since),
+                TaskState::Resting | TaskState::Working | TaskState::Waiting => {
+                    newest_first(self.since, other.since)
+                        .then_with(|| other.recency.cmp(&self.recency))
+                }
+                _ => other.recency.cmp(&self.recency),
+            })
     }
 
     /// The standing as one key that sorts the way `order` does, for a list
@@ -124,7 +130,7 @@ impl<'a> Standing<'a> {
     /// so that it sorts first, and an unknown time placed as `order` places
     /// it. `recency` is digits (`SidebarAgentSnapshot::last_activity`).
     pub fn key(&self) -> String {
-        let place = self.state as u8;
+        let place = place(self.state);
         let part = match self.state {
             TaskState::NeedsYou => match self.since {
                 Some(since) => format!("0{}", later_first(&format!("{since:020}"))),
@@ -134,7 +140,7 @@ impl<'a> Standing<'a> {
                 Some(since) => format!("1{since:020}"),
                 None => "0".to_owned(),
             },
-            TaskState::Resting => {
+            TaskState::Resting | TaskState::Working | TaskState::Waiting => {
                 let since = match self.since {
                     Some(since) => format!("0{}", later_first(&format!("{since:020}"))),
                     None => "1".to_owned(),
@@ -144,6 +150,15 @@ impl<'a> Standing<'a> {
             _ => later_first(&self.recency),
         };
         format!("{place:02}|{part}")
+    }
+}
+
+/// A state's place in the order of states; working and waiting share one, so
+/// a row that starts or ends a wait keeps its place in 작업 중.
+fn place(state: TaskState) -> u8 {
+    match state {
+        TaskState::Waiting => TaskState::Working as u8,
+        state => state as u8,
     }
 }
 
@@ -164,16 +179,19 @@ fn later_first(digits: &str) -> String {
 
 /// The time a task stands by in its group (B9): in 내 차례 when its ask
 /// began (`RowState::request_since`), in 다시 볼 것 since when it waits there
-/// (`Revisit::since_unix_ms`), and in 쉬는 중 the time its row shows, a read
+/// (`Revisit::since_unix_ms`), in 쉬는 중 the time its row shows, a read
 /// ask's since it was asked (operator decision 2026-11-14) and every other
-/// its latest actual prompt; none where the latest activity orders.
+/// its latest actual prompt, and in 작업 중 its latest actual prompt
+/// (operator decision 2026-12-06); none where the latest activity orders.
 fn since(state: TaskState, read: bool, agent: &SidebarAgentSnapshot) -> Option<u64> {
     let revisit = agent.revisit.map(|revisit| revisit.since_unix_ms);
     match state {
         TaskState::NeedsYou => agent.state.request_since,
         TaskState::Revisit => revisit,
         TaskState::Resting if read => revisit.or(agent.last_prompt_at_unix_ms),
-        TaskState::Resting => agent.last_prompt_at_unix_ms,
+        TaskState::Resting | TaskState::Working | TaskState::Waiting => {
+            agent.last_prompt_at_unix_ms
+        }
         _ => None,
     }
 }
@@ -625,6 +643,36 @@ mod tests {
             agent: row,
         };
         state(&place, None, &[&place])
+    }
+
+    /// 작업 중 stands by the operator's latest request: a turn whose end
+    /// bumped its row's latest change, or a row that went to wait, keeps its
+    /// place, and only a new request brings a row to the top.
+    #[test]
+    fn working_tasks_stand_by_their_latest_request_not_their_latest_change() {
+        use std::cmp::Ordering;
+        let standing =
+            |state, prompt, recency| Standing::new(state, Some(prompt), Cow::Borrowed(recency));
+        // a asked first; its turn just ended, so its latest change is newer than b's.
+        let a = standing(TaskState::Working, 100, "0000000000500");
+        let b = standing(TaskState::Working, 200, "0000000000300");
+        assert_eq!(
+            b.order(&a),
+            Ordering::Less,
+            "the later request stands first"
+        );
+        // a goes to wait on its children: still under b, above nothing new.
+        let a_waits = standing(TaskState::Waiting, 100, "0000000000600");
+        assert_eq!(b.order(&a_waits), Ordering::Less);
+        // b goes to wait: it keeps its place above a.
+        let b_waits = standing(TaskState::Waiting, 200, "0000000000700");
+        assert_eq!(b_waits.order(&a), Ordering::Less);
+        // A new request to a brings it to the top.
+        let a_asked = standing(TaskState::Working, 800, "0000000000800");
+        assert_eq!(a_asked.order(&b), Ordering::Less);
+        // A row with no request yet stands after those with one, by its recency.
+        let started = Standing::new(TaskState::Working, None, Cow::Borrowed("0000000000900"));
+        assert_eq!(b.order(&started), Ordering::Less);
     }
 
     /// A turn's end can reach the core from the transcript before the screen
