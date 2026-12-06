@@ -119,6 +119,16 @@ export function requestSentFileBytes(name: string, device: string | null, length
   return askBytes(name, { sent: true, offset: 0, length, ...(device ? { device_id: device } : {}) });
 }
 
+/**
+ * Reads the kept picture of a mission node's page (`LinkedView.still`), a
+ * JPEG, by its name from this machine's page stills folder: rejects with
+ * `not_found` once a newer picture or a cap replaced it, and the row then
+ * draws the page's name.
+ */
+export function requestStillBytes(name: string): Promise<Uint8Array> {
+  return askBytes(name, { still: true, offset: 0, length: null }).then((answer) => answer.bytes);
+}
+
 function askBytes(path: string, read: Record<string, unknown>): Promise<{ bytes: Uint8Array; total: number }> {
   return new Promise((resolve, reject) => {
     if (!dispatchFn) {
