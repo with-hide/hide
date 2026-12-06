@@ -765,6 +765,64 @@ mod tests {
         assert_eq!(talk(&mut bot.runtime, &tool, post).unwrap()["item"], head);
     }
 
+    /// Verify round 5 F4, PRD external-connections B8, D-31: a thread whose
+    /// waiting message stands after a reply numbered past it is read on,
+    /// page by page from the last number each page gave, to its end with
+    /// nothing left out, whatever a page's bytes cut.
+    #[test]
+    fn reading_on_page_by_page_misses_no_message_that_waited() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let tool = bot_connection(&mut runtime, "hide");
+        let thread = runtime.test_new_thread();
+        let item = |value: Value| -> DeskItem { serde_json::from_value(value).unwrap() };
+        let user = |id: u64, text: String| {
+            item(json!({"kind": "user", "id": id, "text": text, "at_ms": id, "mentions": []}))
+        };
+        let reply = |id: u64, text: String| {
+            item(
+                json!({"kind": "reply", "id": id, "agent": "claude", "text": text,
+                "at_ms": id, "state": "done", "thought_ms": null,
+                "steps": {"sessions": 0, "files": 0, "letters": 0, "starts": 0, "other": 0},
+                "mentions": [], "missions": []}),
+            )
+        };
+        let body = runtime.desk.threads.body_mut(thread).unwrap();
+        // Message 2 waited behind the turn whose reply took 3, and went
+        // after it; the reply alone fills a page.
+        for placed in [
+            user(1, "first".into()),
+            reply(3, "r".repeat(60_000)),
+            user(2, "u".repeat(10_007)),
+            reply(4, "last".into()),
+        ] {
+            body.conversation.push(placed);
+        }
+        let mut read: Vec<u64> = Vec::new();
+        let mut after = 1;
+        loop {
+            let page = command(
+                &runtime,
+                &tool,
+                json!({"read": {"thread": thread, "before": null, "after": after, "wait": false}}),
+            )
+            .unwrap();
+            let numbers: Vec<u64> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_u64().unwrap())
+                .collect();
+            assert!(!numbers.is_empty(), "{page}");
+            read.extend(numbers.iter().copied());
+            after = *numbers.last().unwrap();
+            if page["newer"] != true {
+                break;
+            }
+        }
+        assert_eq!(read, [2, 3, 4]);
+    }
+
     /// D-31, B8: a wait ends when its thread stops, whatever it read
     /// through, and when its bot is being deleted.
     #[test]

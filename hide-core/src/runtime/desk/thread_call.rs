@@ -571,10 +571,17 @@ impl Runtime {
             .collect();
         // A message keeps the number it was taken with, so one that waited
         // in the line stands after items numbered past it: a read on from an
-        // item takes the items numbered after it, wherever they stand, which
-        // a message read while it waited is not again.
+        // item takes the items numbered after it in the order of their
+        // numbers, so the next read on from the last of them misses none
+        // (verify round 5, F4), and a message read while it waited is not
+        // read again.
         let items: Vec<&DeskItem> = match read.after {
-            Some(after) => items.into_iter().filter(|item| item.id() > after).collect(),
+            Some(after) => {
+                let mut after: Vec<&DeskItem> =
+                    items.into_iter().filter(|item| item.id() > after).collect();
+                after.sort_by_key(|item| item.id());
+                after
+            }
             None => items,
         };
         let (start, end) = match read.after {
