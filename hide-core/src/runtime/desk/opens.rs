@@ -180,7 +180,10 @@ impl Runtime {
     /// The checkout of a connected machine whose folder holds `path`, the
     /// deepest on each machine. A path two machines' projects hold is
     /// refused rather than read as either: the same folder on two machines
-    /// is two files.
+    /// is two files. A path only a machine that is not connected holds is
+    /// that machine's, refused until it is back: hided leaves a path under
+    /// any machine's project to the core, so it is never this one's outside
+    /// file.
     fn desk_open_target(&self, path: &str) -> Result<Target, Refusal> {
         if !hide_platform::path::is_wire_absolute(path) {
             return Err(Refusal {
@@ -189,13 +192,16 @@ impl Runtime {
             });
         }
         let mut found: Vec<Target> = Vec::new();
+        let mut held_offline = false;
         for workspace in self.catalog_workspaces() {
-            if !self.workspace_connected(&workspace.device_id) {
-                continue;
-            }
+            let connected = self.workspace_connected(&workspace.device_id);
             for checkout in &workspace.checkouts {
                 let root = checkout.path.trim_end_matches('/');
                 if root.is_empty() || !path_within(path, root) {
+                    continue;
+                }
+                if !connected {
+                    held_offline = true;
                     continue;
                 }
                 match found
@@ -218,6 +224,7 @@ impl Runtime {
             }
         }
         match found.len() {
+            0 if held_offline => Err(CHECKOUT_UNAVAILABLE),
             0 => Err(OUTSIDE_PROJECTS),
             1 => Ok(found.remove(0)),
             _ => Err(AMBIGUOUS_DEVICE),

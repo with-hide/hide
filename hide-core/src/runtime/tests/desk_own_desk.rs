@@ -719,8 +719,16 @@ fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_agai
     );
 }
 
+/// What the core refuses of Desk's open: a diff, an action that needs a
+/// checkout, a missing file, a path only a machine that is not connected
+/// holds, and, as the core's backstop, a path outside every project. hided
+/// hands a path outside every machine's projects to the window's grant
+/// before it reaches the core (`outside_target`), so the core sees one only
+/// when no window took it, and a path never reads as a project's by its
+/// first letters.
 #[test]
-fn desk_is_refused_a_diff_another_action_a_path_outside_every_project_and_a_missing_file() {
+fn the_core_refuses_desks_diff_a_checkout_action_a_missing_file_a_disconnected_machines_path_and_one_no_grant_took()
+ {
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-refused");
     let file = other.join("a.rs");
     std::fs::write(&file, "a\n").expect("fixture");
@@ -763,6 +771,16 @@ fn desk_is_refused_a_diff_another_action_a_path_outside_every_project_and_a_miss
     assert_eq!(
         reason(agent_open(&mut runtime, "missing", &other.join("gone.md"))),
         "file_missing"
+    );
+    device_status(&mut runtime, "disconnected");
+    assert_eq!(
+        reason(agent_open(
+            &mut runtime,
+            "device",
+            Path::new(&format!("{DEVICE_ROOT}/notes.md"))
+        )),
+        "host_unavailable",
+        "a device's project path is that device's, not this machine's outside file"
     );
     assert!(desk_views(&mut runtime).is_empty(), "nothing refused opens");
 }
@@ -883,10 +901,10 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
     );
 }
 
-/// A page is checked as Desk's file is: an HTML file outside every project,
-/// a file that is not HTML, a missing one and an address no page may hold
-/// open nothing, and a page's own new target, a window gateway's, is no
-/// open of Desk's.
+/// A page is checked as Desk's file is: an HTML file outside every project
+/// no window's grant took (the core's backstop), a file that is not HTML, a
+/// missing one and an address no page may hold open nothing, and a page's
+/// own new target, a window gateway's, is no open of Desk's.
 #[test]
 fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_and_a_pages_own_target()
  {
