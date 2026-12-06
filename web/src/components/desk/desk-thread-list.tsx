@@ -259,12 +259,13 @@ export type RoomFound = { thread: number; term: string; at: string };
  * A post of the list with its right-click menu, drawn again only when its own data changes (`sameData`): a key in the
  * box, or the room drawn again for another post, leaves it as it is (mission-132 bot-typing).
  */
-const ThreadListRow = memo(function ThreadListRow({ row, onOpen, onCancel, onFilter, onAction, ...view }: {
+const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCancel, onFilter, onAction, ...view }: {
   row: DeskThreadRow;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf | null;
-  places: RowNames;
+  /** The bot's working project, which the row's bar leaves unnamed. */
+  working: string | null;
   grouped: boolean;
   cancelFailed: boolean;
   found: string | null;
@@ -281,7 +282,8 @@ const ThreadListRow = memo(function ThreadListRow({ row, onOpen, onCancel, onFil
   const number = row.number;
   const openThis = useCallback(() => open(number), [open, number]);
   const cancelThis = useCallback(() => cancel(number), [cancel, number]);
-  const drawn = <DeskThreadRowView {...view} row={row} onOpen={openThis} onCancel={cancelThis} onFilter={filter} />;
+  const places = useMemo(() => rowProjectNames(row, working), [row, working]);
+  const drawn = <DeskThreadRowView {...view} row={row} places={places} onOpen={openThis} onCancel={cancelThis} onFilter={filter} />;
   if (!act) return drawn;
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => act(row, action)} data-desk-thread-menu={String(number)}>
@@ -319,8 +321,6 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   const { t } = useInterfaceTranslation();
   const list = useRef<HTMLDivElement>(null);
   const foundAt = found?.at ?? null;
-  // Each row's project names, kept while its row and the bot's project hold, so a row compares as unchanged.
-  const places = useMemo(() => new Map(rows.map((row) => [row.number, rowProjectNames(row, working)])), [rows, working]);
   useEffect(() => {
     if (foundAt === null) return undefined;
     const box = list.current;
@@ -357,7 +357,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
             {fresh ? <RuleLine align="start" tone="new" className="px-xl py-sm" data-desk-thread-new={String(unread)}>{t("desk.list.newPosts", { count: unread })}</RuleLine> : null}
-            <ThreadListRow row={row} selected={open === row.number} jobs={jobs} bot={bot} places={places.get(row.number) ?? NO_NAMES} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
+            <ThreadListRow row={row} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
           </Fragment>
         );
       })}

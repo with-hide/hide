@@ -249,7 +249,8 @@ describe("Hide Bot's room", () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread(replies));
     const others = Array.from({ length: 11 }, (_, n) => ({ ...threadRowOf(thread(), rev), number: n + 2, title: `post ${n + 2}`, text: `post ${n + 2}` }));
-    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: [threadRowOf(body!, rev), ...others] } }));
+    const listed = [threadRowOf(body!, rev), ...others];
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed } }));
     await settle();
     expect(document.body.querySelectorAll("[data-desk-thread-row]")).toHaveLength(12);
     expect(document.body.querySelectorAll(`${OPEN} [data-markdown-text]`).length).toBeGreaterThanOrEqual(6);
@@ -275,6 +276,14 @@ describe("Hide Bot's room", () => {
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
     await settle();
     expect(document.body.querySelector(OPEN)).toBeNull();
+    // With the thread closed, one post's own change draws that post again, and no other: a post draws at most its two times (its head's and the
+    // one its hover shows), where drawing the room again would draw every post's.
+    const once = drawn.clocks;
+    await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(body, rev), rows: listed.map((row) => (row.number === 5 ? { ...row, title: "post 5 renamed", text: "post 5 renamed" } : row)) } }));
+    await settle();
+    expect(document.body.querySelector("[data-desk-thread-row='5']")?.textContent).toContain("post 5 renamed");
+    expect(drawn.clocks - once, "only the changed post drew its time again").toBeGreaterThan(0);
+    expect(drawn.clocks - once, "only the changed post drew its time again").toBeLessThanOrEqual(2);
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
     await settle();
     expect(replyBox().textContent).toBe("한글 답장");
