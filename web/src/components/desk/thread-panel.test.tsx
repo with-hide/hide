@@ -2614,6 +2614,23 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     expect(container.querySelector('[data-running-row="subagent:a2"]')?.tagName).not.toBe("BUTTON");
   });
 
+  it("lists a session it started on top, and opens that session from its row as its chip does", async () => {
+    const onSession = vi.fn();
+    const { container } = await mount(job, null, { onSession });
+    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2",
+      state: { ...claudeRow.state, working: true, line: { text: "명령 실행 중", mode: "quiet" } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+    const parent = { ...runningRow([explore], 1), lineage_child_pane_ids: ["w1:p7"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 } } as AgentRow;
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, child] }));
+    expect(container.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Sessions 1 · Subagents 1 · Background 1");
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-running-row]"));
+    expect(rows.map((one) => one.dataset.runningKind)).toEqual(["session", "background", "subagent"]);
+    expect(rows[0]!.textContent).toContain("결제 테스트 정리");
+    expect(rows[0]!.textContent).toContain("Codex · 명령 실행 중");
+    await act(async () => container.querySelector<HTMLElement>('button[data-running-row="session:w1:p7"]')!.click());
+    expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
+  });
+
   it("brings the operator's message to the middle for work the agent started before it wrote anything", async () => {
     const scrolled: string[] = [];
     vi.stubGlobal("CSS", { escape: (value: string) => value });

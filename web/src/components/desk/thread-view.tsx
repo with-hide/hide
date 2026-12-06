@@ -26,7 +26,7 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { RunningTray } from "./running-tray";
-import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
+import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
@@ -621,7 +621,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -631,6 +631,8 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   workingSince?: number | null;
   /** The session's row, whose counts the `도는 중` tray over the input box reads (`runningWork`); none draws no tray. */
   row?: RunningRow | null;
+  /** The rows the tray names the session's children from, by pane. */
+  childRows?: ReadonlyMap<string, RunningChild>;
   lines: readonly ThreadLine[];
   /** The record is still being read: `lines` is not the thread yet. */
   reading?: boolean;
@@ -694,7 +696,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   const settled = !reading && failure === null;
   // What the session still runs, and where each piece started: the newest message written by the time it started
   // (`workPlace`); one with no start time has no place to go to.
-  const work = useMemo(() => runningWork(row, lines), [row, lines]);
+  const work = useMemo(() => runningWork(row, lines, childRows), [row, lines, childRows]);
   const places = useMemo(() => new Map<string, ReturnType<typeof askPlace> | ReturnType<typeof workPlace>>([
     ...asks.map((ask) => [ask.id, askPlace(turns, ask, { olderLeft, settled })] as const),
     ...(work?.items ?? []).flatMap((item) => (item.since === null ? [] : [[item.id, workPlace(turns, item.since, { olderLeft, settled })] as const])),
@@ -735,6 +737,11 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     const place = places.get(id);
     if (!place || place.state === "gone") return;
     setSeek((now) => ({ id, press: Math.max(now?.press ?? 0, lit?.press ?? 0) + 1 }));
+  };
+  // A child session's row opens that session, as its chip does.
+  const openChild = (item: RunningItem) => {
+    const child = item.pane ? childRows?.get(item.pane) : undefined;
+    if (child) actions.onSession({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id });
   };
   const canGo = (item: RunningItem) => {
     const place = places.get(item.id);
@@ -862,7 +869,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-sm pb-sm">
           {composer.queue}
           <div className="flex min-w-0 flex-col">
-            {onAsk || work ? <ThreadAsks asks={onAsk ? asks : NO_ASKS} onGo={goTo} onSet={onAsk ?? noAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} running={work ? <RunningTray work={work} onGo={goTo} canGo={canGo} lit={seek?.id ?? lit?.ask ?? null} /> : null} /> : null}
+            {onAsk || work ? <ThreadAsks asks={onAsk ? asks : NO_ASKS} onGo={goTo} onSet={onAsk ?? noAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} running={work ? <RunningTray work={work} onGo={goTo} onOpen={openChild} canGo={canGo} lit={seek?.id ?? lit?.ask ?? null} /> : null} /> : null}
             <div className="relative min-w-0">
               <DeskComposer
                 value={composer.value}

@@ -184,6 +184,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   // The `/` and `@` menus Desk's composer has: the session's agent's own commands, and the session's project's
   // files above Desk's sessions. A pick is written as the agent reads it in its terminal.
   const row = rows.find((one) => one.pane_id === paneId);
+  // The rows by pane, which the tray over the box names the session's children from.
+  const childRows = useMemo(() => new Map(rows.map((one) => [one.pane_id, one])), [rows]);
   // Asleep: the conversation stays to read, dimmed, and the card in its middle wakes it; nothing is typed into it.
   const sleep = paneId ? conversationSleep(paneId, { row: row ?? null, job, session: asleep }, actions, onSessionWake) : null;
   // What the agent does is its sidebar row's, beside Desk and over its pane alike, whatever its card says of its place
@@ -398,6 +400,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         agent={kind ?? job?.agent_kind ?? null}
         running={working}
         row={row ?? null}
+        childRows={childRows}
         workingSince={workingSince}
         lines={screen.lines}
         reading={thread === null || screen.reading}
