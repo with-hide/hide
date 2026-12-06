@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { markdownPlainText } from "../../markdownPlain";
@@ -41,9 +41,11 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * each in a list three rows tall that scrolls inside, so the input box below
  * never moves for it; Esc folds it again. A Hide Bot thread's (`headed`) always stands
  * under that head, its question below with its dot (final.html ④, operator 2026-12-06),
- * the head with no fold while it holds one question.
+ * the head with no fold while it holds one question. `running` is what the session still runs (`RunningTray`), which
+ * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
+ * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, headed = false }: {
+export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, headed = false, running = null }: {
   asks: readonly AskLine[];
   onGo: (ask: AskLine) => void;
   onSet: (id: string, status: "open" | "dismissed") => void;
@@ -52,6 +54,8 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
   gone?: ReadonlySet<string>;
   /** Draw the head `확인할 것 N` over the questions even for one (a Hide Bot thread's tray, final.html ④). */
   headed?: boolean;
+  /** What the session still runs, drawn under the questions in the same tray (`RunningTray`); null when nothing runs. */
+  running?: ReactNode;
 }) {
   const { t } = useInterfaceTranslation();
   const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
@@ -59,7 +63,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
   // While the list is unfolded, Esc folds it first, before it reaches what is under it (■'s stop beside Hide Bot).
   useEscapeLayer(listOpen && lines.length > 1, () => setListOpen(false));
   const first = lines[0];
-  if (!first) return null;
+  if (!first && !running) return null;
   const open = lines.filter((ask) => !isAway(ask.id));
   const several = lines.length > 1;
   const row = (ask: AskLine, inList: boolean) => (
@@ -81,7 +85,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? (listOpen ? "true" : "false") : undefined}
       >
-        {!several && !headed ? (
+        {!first ? null : !several && !headed ? (
           row(first, false)
         ) : listOpen || !several ? (
           <>
@@ -100,9 +104,16 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
             <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
           </RowButton>
         )}
+        {first && running ? <TrayRule /> : null}
+        {running}
       </div>
     </div>
   );
+}
+
+/** The hairline between the tray's parts, inset to the words' edges (frames ③ and ⑥). */
+export function TrayRule() {
+  return <div aria-hidden="true" className="mx-md h-(--size-hairline) shrink-0 bg-hairline" />;
 }
 
 /**
@@ -174,7 +185,7 @@ function AskedAgo({ at }: { at: number }) {
 }
 
 /** A word that folds the list, with its chevron. */
-function FoldButton({ open, label, onClick, ...rest }: { open: boolean; label: string; onClick: () => void } & Record<`data-${string}`, string | number | undefined>) {
+export function FoldButton({ open, label, onClick, ...rest }: { open: boolean; label: string; onClick: () => void } & Record<`data-${string}`, string | number | undefined>) {
   return (
     <Button variant="text" size="inline" className="shrink-0 gap-xxs px-xxs text-caption text-subtle-foreground" aria-expanded={open} onClick={onClick} {...rest}>
       {label}

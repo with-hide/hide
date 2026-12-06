@@ -410,6 +410,9 @@ export type BackgroundEnd = {
 
 export type BackgroundKind = "command" | "subagent" | "monitor";
 
+/** The background work a call started, as its start said it, and whether its end was read since (`ThreadLine` `tool`). */
+export type ToolBackground = { kind: BackgroundKind | null; description: string | null; ended: boolean };
+
 /**
  * Where an agent's background work started, as its reader read it (`Thread::background_started`): an update of the
  * `bg:<task>` id the end takes, never drawn, whose values each come only when the record carries them.
@@ -513,8 +516,10 @@ export type ThreadLine =
    * (a search's term, a file's path), whatever the agent's title says;
    * `awaitingInput` is a call whose agent sent its input empty, as an input still streaming starts
    * (claude-agent-acp titles such a command `Terminal`), until the input comes.
+   * `background` is the work the call moved to the background, when the record says it started (`BackgroundStart`), and
+   * whether the record has said it ended in the pages read; the input box's `도는 중` tray lists what is still running.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean; background?: ToolBackground }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
@@ -707,6 +712,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           const callId = recorded.call ?? started?.start.call;
           const end = { ...recorded, kind, call: callId, description: recorded.description ?? started?.start.description };
           const call = callId === undefined ? undefined : calls.get(callId);
+          if (call) call.background = { kind, description: end.description ?? null, ended: true };
           const endedAt = update._meta?.hide?.at_ms;
           const startedAt = call?.startedAtMs ?? started?.atMs;
           const durationMs = end.duration_ms ?? (endedAt != null && startedAt != null && endedAt >= startedAt ? endedAt - startedAt : null);
@@ -752,6 +758,8 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         const start = update._meta?.hide?.background_start;
         if (start) {
           starts.set(update.toolCallId, { start, atMs: update._meta?.hide?.at_ms ?? null });
+          const call = start.call === undefined ? undefined : calls.get(start.call);
+          if (call && !call.background?.ended) call.background = { kind: start.kind ?? null, description: start.description ?? null, ended: false };
           return;
         }
         const asked = questions.get(update.toolCallId);
