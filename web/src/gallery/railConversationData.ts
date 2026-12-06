@@ -72,9 +72,9 @@ export function noticeConversation(now: number): Conversation {
   const updates: PhoneThreadUpdate[] = [
     words("user_message_chunk", "로그인 고친 PR이 main에 들어가면 다음 단계 시작해 줘", 0),
     words("agent_message_chunk", "네, PR이 들어가면 바로 이어서 할게요.", 20),
-    notice("progress", "진행", "PR #4120 is in main (mission login-fix \"로그인 만료 고치기\", node expiry-fix)", 4 * 60),
-    words("agent_message_chunk", "PR #4120이 main에 들어갔어요. 이제 폰 단계만 남았어요.", 4 * 60 + 15),
-    notice("progress", "진행", "PR #4121 is in main (node phone-login)", 8 * 60),
+    notice("progress", "진행", "PR 4120 is in main (mission login-fix \"로그인 만료 고치기\", node expiry-fix)", 4 * 60),
+    words("agent_message_chunk", "PR 4120이 main에 들어갔어요. 이제 폰 단계만 남았어요.", 4 * 60 + 15),
+    notice("progress", "진행", "PR 4121 is in main (node phone-login)", 8 * 60),
     notice("request", "요청", "release-check 기다림 끝 · 다음 단계를 시작할 수 있어요", 9 * 60),
     notice("report", "보고", "CI passed on feat/login-expiry, ready to merge", 10 * 60),
     words("agent_message_chunk", "세 가지 다 확인했어요. 릴리스 점검을 시작할게요.", 10 * 60 + 20),

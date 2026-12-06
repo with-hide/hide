@@ -23,6 +23,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `  ${row.line.id}`;
       case "letter":
         return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "notices":
+        return `notices:${row.notices.map((notice) => `${notice.kind ?? "-"}:${notice.first}${notice.open ? ":open" : ""}`).join("|")}${row.open ? ":open" : ""}`;
       case "end":
         return `end:${row.end.session.name}:${row.end.stopped ? "stopped" : "done"}:${row.end.reason ?? "-"}`;
       case "question":
@@ -356,5 +358,38 @@ describe("where the agent compacted its conversation (operator 2026-12-04)", () 
     // An older window or phone reads the update without the mark's meaning: an update of a call it never saw.
     const unknown: AcpSessionUpdate = { sessionUpdate: "tool_call_update", toolCallId: "compaction:5000", _meta: { hide: { at_ms: 5_000 } } };
     expect(threadLines([...before, unknown])).toEqual(threadLines(before));
+  });
+});
+
+// Operator 2026-12-06 (mission-135 hide-notice): what Hide itself sends a session is its own log line, never a speaker's
+// message; notices one after another with nothing between fold into one line.
+describe("Hide's own notices", () => {
+  const ring = (id: string, kind: "progress" | "request" | "report", summary: string, from = "Hide"): AcpSessionUpdate => ({ sessionUpdate: "user_message_chunk", messageId: id, content: { type: "text", text: `🦉 ${from} ${kind}: ${summary} · hide inbox` }, _meta: { hide: { origin: "letter", from, kind, summary, at_ms: Number(id.slice(1)) * 60_000 } } });
+
+  it("draws one notice as its line, with its line of text and its time, and the agent's answer after it", () => {
+    const rows = rowsOf([ring("n1", "progress", "PR 4120 is in main"), say("agent_message_chunk", "확인했어요.")]);
+    expect(shape(rows)).toEqual(["notices:progress:PR 4120 is in main", "text:확인했어요."]);
+    const notices = rows[0]!.kind === "notices" ? rows[0]!.notices : [];
+    expect(notices[0]).toMatchObject({ text: "PR 4120 is in main", at: 60_000 });
+  });
+
+  it("folds notices with nothing between into one line, and keeps two apart that an answer stands between", () => {
+    const updates = [ring("n1", "progress", "a"), say("agent_message_chunk", "네"), ring("n2", "progress", "b"), ring("n3", "request", "c"), ring("n4", "report", "d"), say("agent_message_chunk", "다 봤어요")];
+    expect(shape(rowsOf(updates))).toEqual(["notices:progress:a", "text:네", "notices:progress:b|request:c|report:d", "text:다 봤어요"]);
+  });
+
+  it("unfolds a run by any of its notices' run keys, and a notice's whole text by its own key", () => {
+    const updates = [ring("n2", "progress", "b"), ring("n3", "request", "c")];
+    const [run] = rowsOf(updates);
+    expect(run!.kind === "notices" && run!.open).toBe(false);
+    const unfolded = rowsOf(updates, {}, { open: new Set([run!.aliases!.at(-1)!]) });
+    expect(shape(unfolded)).toEqual(["notices:progress:b|request:c:open"]);
+    const firstKey = run!.kind === "notices" ? run!.notices[0]!.key : "";
+    expect(shape(rowsOf(updates, {}, { open: new Set([firstKey]) }))).toEqual(["notices:progress:b:open|request:c"]);
+  });
+
+  it("leaves Hide's end of a session its end's line and another session's letter its band", () => {
+    const end = { ...ring("n1", "progress", "✓ fix-login"), _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "✓ fix-login", notice: { name: "fix-login", stopped: false, reason: null } } } } as AcpSessionUpdate;
+    expect(shape(rowsOf([end, ring("n2", "progress", "b", "lead"), ring("n3", "progress", "c")]))).toEqual(["end:fix-login:done:-", "letter:received:progress:b", "notices:progress:c"]);
   });
 });
