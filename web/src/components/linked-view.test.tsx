@@ -8,17 +8,22 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
 import { StillReaderContext, useFailedStills, type StillReader } from "../pageStills";
 import type { LinkedView } from "../snapshot";
+import { useShellStore } from "../store";
 import { LinkedViewDocuments } from "./linked-view";
 import { TooltipProvider } from "./ui/tooltip";
 
+const savedShell = useShellStore.getState();
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let made = 0;
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:still-${(made += 1)}`, revokeObjectURL: () => {} }));
   initializeInterfaceI18n("en");
   useFailedStills.setState({ failed: new Set() });
+  // A picture is read over the shell's socket, so only while it is connected.
+  useShellStore.setState({ connection: "live" });
 });
 afterEach(() => {
+  useShellStore.setState(savedShell, true);
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });

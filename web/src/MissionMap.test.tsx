@@ -859,6 +859,7 @@ it("puts a done node's newest page picture under 문서 at the bottom of its hov
     node("going", { status: "working", views: [page(6, "draft.html", { still: still(1) })] }),
   ];
   const map = await mount({ items: [mission({ nodes })] });
+  await act(async () => useShellStore.setState({ connection: "live" }));
   const hoverOf = async (key: string) => {
     await act(async () => card(map, key).focus());
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
