@@ -628,17 +628,45 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_lane")).toHaveLength(before);
   });
 
-  it("holds drawing ③'s menu on a thread row, whose 대화창에 @로 넣기 puts the thread's chip at the end of the box written last (B12, B13)", async () => {
+  // Mission-135 (Doop frames ④ ⑤): `인용해 말하기` stands where `대화창에 @로 넣기` stood and quotes the thread over its
+  // bot room's box with the thread's band: its last reply with words, its first post while it has none; ✕ takes it out,
+  // a second press replaces it, and the room's next post sends it ahead of its words, naming the thread it came from.
+  it("quotes a thread over its room's box from its row's 인용해 말하기, its last reply or else its first post, and sends it with the next post", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots());
     await act(async () => useShellStore.setState({ deskThreads: { ...threadsOf(null, 1), rows: ROOM_ROWS } }));
-    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    expect(await menuItems("[data-desk-thread-menu='1']")).toEqual(["open", "read (off)", "unread (off)", "quote", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
+    expect(document.body.querySelector("[data-menu-item='quote']")?.textContent).toBe("Quote in a new post");
+    const band = () => document.body.querySelector<HTMLElement>("[data-desk-chat-drop] [data-desk-quote-band]");
+    await press("[data-menu-item='quote']");
     await settle();
-    const items = [...document.body.querySelectorAll<HTMLElement>("[data-menu-item]")].map((item) => `${item.dataset.menuItem}${item.hasAttribute("data-disabled") ? " (off)" : ""}`);
-    expect(items).toEqual(["open", "read (off)", "unread (off)", "mention", "reference", "copy", "stop (off)", "cancel (off)", "delete"]);
-    await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "look at", mentions: [] }));
-    await press("[data-menu-item='mention']");
-    expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: "look at @thread(1 first post) ", mentions: [{ kind: "thread", id: "1", name: "first post" }] });
+    expect(threadCalls.made.at(-1)).toEqual({ read: { thread: 1 } });
+    expect(useUiStore.getState().deskPostQuotes.hide).toEqual({ item: 1, who: null, at_ms: 0, line: "first post", thread: 1 });
+    expect(band()?.dataset.deskQuoteThread).toBe("1");
+    expect(band()?.textContent).toMatch(/^New post quoting Me · \d\d:\d\dfirst post$/u);
+    await press("[data-desk-chat-drop] [data-desk-quote-remove]");
+    expect(band()).toBeNull();
+    expect(useUiStore.getState().deskPostQuotes.hide).toBeUndefined();
+
+    const reply = (id: number, text: string): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] });
+    body = thread([reply(2, "**둘 다** 아직 열려 있어요.\n나머지는 없어요."), { kind: "user", id: 3, text: "그래?", at_ms: 0, mentions: [] }, reply(4, "")]);
+    await menuItems("[data-desk-thread-menu='1']");
+    await press("[data-menu-item='quote']");
+    await settle();
+    expect(useUiStore.getState().deskPostQuotes.hide).toEqual({ item: 2, who: "Hide", at_ms: 0, line: "둘 다 아직 열려 있어요.", thread: 1 });
+    expect(band()?.dataset.deskQuoteBand).toBe("2");
+    expect(document.activeElement?.closest("[data-desk-chat-drop]"), "the room's box takes the keyboard under its quote").not.toBeNull();
+
+    await act(async () => useUiStore.getState().setDeskDraft("hide", { text: "그럼 3580부터 고쳐 줘", mentions: [] }));
+    const roomBox = document.body.querySelector<HTMLElement>("[data-desk-chat-drop] [data-desk-composer-input]")!;
+    await act(async () => roomBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    await settle();
+    const [post] = posts() as { text: string; bot: string; thread?: number }[];
+    expect(post!.text).toMatch(/^> \[Hide · \d\d:\d\d\]\(#thread-1-item-2\)\n> 둘 다 아직 열려 있어요\.\n\n그럼 3580부터 고쳐 줘$/u);
+    expect(post).toMatchObject({ bot: "hide" });
+    expect(post!.thread).toBeUndefined();
+    expect(useUiStore.getState().deskPostQuotes.hide).toBeUndefined();
+    expect(band()).toBeNull();
   });
 
   // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once, saying the sessions that still run keep
