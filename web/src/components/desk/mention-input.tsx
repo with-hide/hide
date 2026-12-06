@@ -56,7 +56,7 @@ function offsetOf(box: HTMLElement, node: Node, offset: number): number {
 }
 
 /** The selection's start and end in the draft's text, when it is in the box. */
-function selectionIn(box: HTMLElement): { start: number; end: number } | null {
+export function selectionIn(box: HTMLElement): { start: number; end: number } | null {
   const selection = document.getSelection();
   if (!selection || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
