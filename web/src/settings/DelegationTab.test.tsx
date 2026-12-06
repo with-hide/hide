@@ -65,7 +65,7 @@ it("says Hide Bot, missions and agents all read the list, titles it, and draws a
     const root = group.container.querySelector("[data-conductor-candidates]")!;
     expect(root.getAttribute("data-conductor-candidates")).toBe("2");
     expect(root.querySelector("h3")?.textContent).toBe("Agents and models to hand work to");
-    expect(group.container.textContent).toContain("Hide Bot, missions and agents refer to this list when they hand work to another agent.");
+    expect(group.container.textContent).toContain("Bots, missions and agents refer to this list when they hand work to another agent.");
     expect(root.querySelectorAll("[data-conductor-candidate]")).toHaveLength(2);
   } finally { await group.unmount(); }
 });

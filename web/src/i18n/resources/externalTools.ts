@@ -9,7 +9,7 @@ import type { Catalog, Catalogs } from "../schema";
 export const externalToolsEnglish = {
   "externalTools.connecting": "Connecting to hide…",
   "externalTools.lead": "Every way a program outside Hide reaches this Hide. Anyone who can talk to a connected AI can move Hide through that connection.",
-  "externalTools.botOff": "Bot connections work while Hide Bot is on",
+  "externalTools.botOff": "Bot connections work while bots are on",
   "externalTools.botOff.open": "Open bot settings",
   "externalTools.pending.title": "Connection requests",
   "externalTools.pending.caption": "The program says what it wants; you only approve or refuse",
@@ -99,7 +99,7 @@ export const externalToolsEnglish = {
 const ko = {
   "externalTools.connecting": "hide에 연결 중…",
   "externalTools.lead": "Hide 밖의 프로그램이 이 Hide에 닿는 길을 모두 보여 줘요. 연결된 AI에 말을 걸 수 있는 사람은 그 연결로 Hide를 움직일 수 있어요.",
-  "externalTools.botOff": "봇 연결은 Hide Bot을 켜야 써요",
+  "externalTools.botOff": "봇을 켜야 봇 연결을 쓸 수 있어요",
   "externalTools.botOff.open": "봇 설정 열기",
   "externalTools.pending.title": "연결 요청",
   "externalTools.pending.caption": "도구가 원하는 것을 말하고, 나는 승인이나 거절만 해요",
@@ -189,7 +189,7 @@ const ko = {
 const zhCN = {
   "externalTools.connecting": "正在连接 hide…",
   "externalTools.lead": "这里列出 Hide 之外的程序接入这个 Hide 的所有途径。能和已连接 AI 对话的人，都能通过该连接操作 Hide。",
-  "externalTools.botOff": "机器人连接需要打开 Hide Bot",
+  "externalTools.botOff": "机器人连接需要打开机器人",
   "externalTools.botOff.open": "打开机器人设置",
   "externalTools.pending.title": "连接请求",
   "externalTools.pending.caption": "程序说明它想要什么，你只需批准或拒绝",
@@ -279,7 +279,7 @@ const zhCN = {
 const ja = {
   "externalTools.connecting": "hide に接続中…",
   "externalTools.lead": "Hide の外のプログラムがこの Hide に届く経路をすべて表示します。接続された AI に話しかけられる人は、その接続で Hide を動かせます。",
-  "externalTools.botOff": "ボット接続は Hide Bot をオンにすると使えます",
+  "externalTools.botOff": "ボット接続はボットをオンにすると使えます",
   "externalTools.botOff.open": "ボット設定を開く",
   "externalTools.pending.title": "接続リクエスト",
   "externalTools.pending.caption": "プログラムが望むことを伝え、あなたは承認か拒否だけをします",

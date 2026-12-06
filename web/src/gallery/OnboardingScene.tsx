@@ -165,7 +165,7 @@ const HOME = "/Users/me";
 const SCENE_DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
-  settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" },
+  settings: { enabled: true, location: "desk", threads_cap: null, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 };
 

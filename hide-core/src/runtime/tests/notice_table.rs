@@ -734,7 +734,7 @@ fn bot_automation_paused() -> Cells {
 /// Hide Bot running with a thread in its seat, `then` done to it.
 fn thread(then: impl FnOnce(&mut Runtime, u64)) -> Cells {
     let mut runtime = runtime();
-    runtime.open_test_desk(4);
+    runtime.open_test_desk();
     let thread = runtime.test_thread();
     then(&mut runtime, thread);
     // The sections as Desk publishes them after each change it makes.

@@ -56,7 +56,7 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
     let mut stored = Stored::default();
     stored.selection.agent = Some(AdapterId::CLAUDE);
     stored.settings.enabled = true;
-    stored.settings.cap = 3;
+    stored.settings.threads_cap = Some(3);
     for item in [
         user(1, "로그인 폴더 정리해줘", 10),
         reply(
@@ -148,7 +148,7 @@ fn an_earlier_conversation_becomes_thread_1_with_one_owner_only_copy_and_its_mar
 
     // desk.json keeps its settings and loses only what moved.
     assert!(stored.conversation.items.is_empty() && stored.queued.is_empty());
-    assert_eq!(stored.settings.cap, 3);
+    assert_eq!(stored.settings.threads_cap, Some(3));
     let written = super::super::DeskStore::new(file.clone()).restore();
     assert_eq!(written.settings, stored.settings);
     assert!(written.conversation.items.is_empty() && written.sessions.is_empty());
@@ -266,12 +266,23 @@ fn an_older_hide_reads_the_desk_json_this_build_writes() {
         dropped: u64,
         next_id: u64,
     }
+    // Its settings: both caps required, 1..8 (mission-135).
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct OlderSettings {
+        #[serde(default)]
+        enabled: bool,
+        default_agent: Option<AdapterId>,
+        location: crate::model::DeskLocation,
+        cap: u8,
+        threads_cap: u8,
+    }
     #[derive(Deserialize)]
     #[allow(dead_code)]
     struct OlderStored {
         schema_version: u32,
         selection: crate::model::DeskSelection,
-        settings: crate::model::DeskSettings,
+        settings: OlderSettings,
         conversation: OlderConversation,
         sessions: Vec<(AdapterId, String)>,
         choices: Vec<serde_json::Value>,
@@ -281,7 +292,7 @@ fn an_older_hide_reads_the_desk_json_this_build_writes() {
     start(&threads, &file);
     let older: OlderStored = serde_json::from_slice(&std::fs::read(&file).unwrap())
         .expect("an older Hide reads the store and its settings");
-    assert_eq!(older.settings.cap, 3);
+    assert_eq!((older.settings.cap, older.settings.threads_cap), (8, 3));
     assert!(older.settings.enabled);
 }
 

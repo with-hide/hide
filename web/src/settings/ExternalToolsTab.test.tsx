@@ -145,7 +145,7 @@ it("opens a bot connection's bot overview from its row, and says bot connections
   expect(useUiStore.getState().overlay).not.toBe("settings");
   expect(useUiStore.getState().deskRoom.bot).toBe("b1");
   await act(async () => useShellStore.setState({ desk: desk(false) } as never));
-  expect(q("[data-access-bot-off]")?.textContent).toContain("봇 연결은 Hide Bot을 켜야 써요");
+  expect(q("[data-access-bot-off]")?.textContent).toContain("봇을 켜야 봇 연결을 쓸 수 있어요");
   // The overview waits for Hide Bot; Disconnect stays.
   expect(q('[data-access-bot-overview="c3"]')).toBeNull();
   expect(q('[data-access-revoke="c3"]')).not.toBeNull();

@@ -43,7 +43,7 @@ export const HIDE_BOT_SCENES = [
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
-  { state: "settings", label: "⑥ Settings › 봇: the line naming the bots, the Hide Bot switch, the session cap and the conversation cap (B27; PRD external-connections B43)" },
+  { state: "settings", label: "⑥ Settings › 봇: the line naming the bots, the Hide Bot switch, where tasks run and the conversation cap, no limit by default (B27; PRD external-connections B43; mission-135)" },
   { state: "bots", label: "Settings › 외부 연결 with no connection yet (PRD external-connections B20)" },
   { state: "projects-1", label: "⑫ 1 / 개요 A: start folder creator; only the thread that also touched hide-app names it with +; 개요 stands creator first with 시작 폴더, its sessions, files and newest threads, then hide-app with its session and mission" },
   { state: "projects-2", label: "⑫ 2: Hide with no start folder; each row names every project it worked in, 개요 ends with 프로젝트 없음" },
@@ -114,7 +114,7 @@ function section(list: DeskThreadRow[], asks: DeskThreadAsk[] = []): DeskThreads
 const DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
-  settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" },
+  settings: { enabled: true, location: "desk", threads_cap: null, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 };
 

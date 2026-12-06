@@ -2141,7 +2141,7 @@ pub(super) mod tests {
     fn a_letter_while_the_thread_waits_for_a_seat_is_read_when_it_starts() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        bot.runtime.desk.stored.settings.threads_cap = 1;
+        bot.runtime.desk.stored.settings.threads_cap = Some(1);
         // Another thread takes the one seat and works.
         assert!(send(&mut bot.runtime, None, json!({"text": "other work"})));
         let (other, _) = bot.sends().pop().expect("thread 2 went");

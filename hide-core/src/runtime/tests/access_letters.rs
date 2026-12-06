@@ -463,7 +463,7 @@ fn a_tool_is_refused_what_needs_an_agent_a_parent_or_a_pane_hint() {
 #[test]
 fn a_desk_command_under_another_context_is_refused_as_changed() {
     let fixture = Fixture::start();
-    fixture.runtime.lock().unwrap().open_test_desk(1);
+    fixture.runtime.lock().unwrap().open_test_desk();
     let worker = fixture.ids["worker"].clone();
     let elsewhere = authority(&Actor {
         pane_id: "worker".into(),
@@ -490,7 +490,7 @@ fn a_desk_command_under_another_context_is_refused_as_changed() {
 #[test]
 fn desk_reads_panes_and_missions_and_leads_nothing() {
     let fixture = Fixture::start();
-    fixture.runtime.lock().unwrap().open_test_desk(1);
+    fixture.runtime.lock().unwrap().open_test_desk();
     let desk_context = crate::desk::desk_context(crate::node::TEST_NODE);
     let mut runtime = fixture.runtime.lock().unwrap();
     let node = crate::node::TEST_NODE;
@@ -586,7 +586,7 @@ fn desk_removes_a_worktree_through_the_removal_gate_but_never_forces_it() {
         remove(&mut runtime, false).err().as_deref(),
         Some("desk_not_running")
     );
-    runtime.open_test_desk(1);
+    runtime.open_test_desk();
     assert_eq!(
         remove(&mut runtime, true).err().as_deref(),
         Some("worktree_remove_desk_no_force")

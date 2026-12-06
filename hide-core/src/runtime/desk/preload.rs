@@ -432,9 +432,7 @@ impl Runtime {
         self.desk.next_tag += 1;
         let tag = self.desk.next_tag;
         let node = self.own_node();
-        let Some(held) = self.desk.seats.get_mut(seat) else {
-            return;
-        };
+        let held = self.desk.seats.opened(seat);
         held.thread = thread;
         held.profile = pick.profile.clone();
         held.preload = Some(Preload {
@@ -597,7 +595,7 @@ mod tests {
     /// A Desk with `cap` seats, on Claude.
     fn seated(root: &std::path::Path, cap: u8) -> (Runtime, Receiver<Order>) {
         let (mut runtime, received) = started(root);
-        runtime.desk.stored.settings.threads_cap = cap;
+        runtime.desk.stored.settings.threads_cap = Some(cap.into());
         (runtime, received)
     }
 

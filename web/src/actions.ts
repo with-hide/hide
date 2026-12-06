@@ -3274,8 +3274,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /** Settings › 봇 (B4, B19, B21): its own fields, never the permission under Desk's box. */
-    deskSettings({ enabled, default_agent, location, cap, threads_cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; threads_cap: number }) {
-      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap, threads_cap } });
+    deskSettings({ enabled, location, threads_cap }: { enabled: boolean; location: DeskLocation; threads_cap: number | null }) {
+      dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, location, threads_cap } });
     },
 
     /** `다 허용` or `에이전트대로` under Desk's box (D-92), the other settings untouched. */

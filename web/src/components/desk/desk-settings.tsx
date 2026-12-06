@@ -1,26 +1,30 @@
-import type { DeskAgent, DeskAgentId, DeskLocation, DeskSettings } from "../../desk";
-import { agentPickable } from "../../desk";
-import { AgentMark } from "../../AgentMark";
+import { useRef, useState } from "react";
+import type { DeskLocation, DeskSettings } from "../../desk";
+import { typedThreadsCap } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { composingKey } from "../../keys";
 import { useShellStore } from "../../store";
 import { Group, Row } from "../settings-rows";
+import { Input } from "../ui/input";
 import { RadioGroup, RadioGroupItem } from "../ui/radio-group";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 
 const LOCATIONS = ["desk", "worktree", "checkout"] as const;
-/** Each cap's choices, 1..8 and 8 by default (desk-2-ui D-23; hide-bot-threads D-07): the sessions Hide Bot runs, and the threads it answers. */
+/** The conversation cap's numbers in its menu, then `직접 입력` and `제한 없음` last (hide-bot-threads D-07, mission-135). */
 const CAP_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8];
+const TYPED = "typed";
+const NO_LIMIT = "none";
 
 /**
- * Settings › 봇 (D-20, D-23, D-76, B4, B19, B21, B41): the switch that
- * shows Desk, off by default, then the agent Desk starts with, where its
- * tasks run (Desk decides, by default), how many sessions run at once and,
- * beside it, how many threads it answers at once (hide-bot-threads B27). An agent
- * switched off in Settings › Agents is not offered. How Desk answers its
- * agent's requests is chosen under Desk's box, not here (D-92).
+ * Settings › 봇 (D-20, D-23, D-76, B4, B19, B21, B41; mission-135): what
+ * every Hide bot shares, with no heading of its own, since the line above
+ * says so: the switch that shows Hide Bot, where its tasks run (Hide Bot
+ * decides, by default) and how many threads it answers at once, no limit by
+ * default (hide-bot-threads B27). A bot's agent is its ⚙'s, and how Desk
+ * answers its agent's requests is chosen under Desk's box (D-92).
  */
-export function DeskSettingsTab({ settings, agents, onChange }: { settings: DeskSettings; agents: readonly DeskAgent[]; onChange: (settings: DeskSettings) => void }) {
+export function DeskSettingsTab({ settings, onChange }: { settings: DeskSettings; onChange: (settings: DeskSettings) => void }) {
   const { t } = useInterfaceTranslation();
   // While Hide Bot is off its automations rest, said once under the switch (PRD bot-automation D-17).
   const resting = useShellStore((s) => (s.automations?.items ?? []).filter((automation) => automation.bot !== undefined).length);
@@ -41,17 +45,7 @@ export function DeskSettingsTab({ settings, agents, onChange }: { settings: Desk
       </Group>
       {/* Off dims the rest and takes it out of reach; the values stay stored, as Hide AI's do. */}
       <div inert={!settings.enabled} className={settings.enabled ? undefined : "opacity-(--opacity-dimmed)"} data-desk-settings-body="true">
-        <Group title={t("desk.settings.title")} note={t("desk.settings.accounts")}>
-          <Row label={t("desk.settings.defaultAgent")} detail={<span className="text-caption text-muted-foreground">{t("desk.settings.defaultAgentDetail")}</span>}>
-            <Select value={settings.default_agent ?? undefined} onValueChange={(value) => onChange({ ...settings, default_agent: value as DeskAgentId })}>
-              <SelectTrigger size="sm" aria-label={t("desk.settings.defaultAgent")}><SelectValue placeholder={t("desk.settings.defaultAgentNone")} /></SelectTrigger>
-              <SelectContent>
-                {agents.filter(agentPickable).map((agent) => (
-                  <SelectItem key={agent.id} value={agent.id}><AgentMark kind={agent.id} />{agent.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
+        <Group note={t("desk.settings.accounts")}>
           <Row label={t("desk.settings.location")} detail={(
             <RadioGroup value={settings.location} onValueChange={(value) => onChange({ ...settings, location: value as DeskLocation })} aria-label={t("desk.settings.location")} className="gap-xs">
               {LOCATIONS.map((location) => (
@@ -65,24 +59,82 @@ export function DeskSettingsTab({ settings, agents, onChange }: { settings: Desk
               ))}
             </RadioGroup>
           )} />
-          <Row label={t("desk.settings.cap")} detail={<span className="text-caption text-muted-foreground">{t("desk.settings.capDetail")}</span>}>
-            <Select value={String(settings.cap)} onValueChange={(value) => onChange({ ...settings, cap: Number(value) })}>
-              <SelectTrigger size="sm" aria-label={t("desk.settings.cap")} className="w-auto" data-desk-settings-cap={settings.cap}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {CAP_CHOICES.map((cap) => <SelectItem key={cap} value={String(cap)}>{cap}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </Row>
           <Row label={t("desk.settings.threadsCap")} detail={<span className="text-caption text-muted-foreground">{t("desk.settings.threadsCapDetail")}</span>}>
-            <Select value={String(settings.threads_cap)} onValueChange={(value) => onChange({ ...settings, threads_cap: Number(value) })}>
-              <SelectTrigger size="sm" aria-label={t("desk.settings.threadsCap")} className="w-auto" data-desk-settings-threads-cap={settings.threads_cap}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {CAP_CHOICES.map((cap) => <SelectItem key={cap} value={String(cap)}>{cap}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <ThreadsCap cap={settings.threads_cap} onChange={(threads_cap) => onChange({ ...settings, threads_cap })} />
           </Row>
         </Group>
       </div>
     </div>
+  );
+}
+
+/**
+ * The conversation cap (mission-135): a number from the menu, one the
+ * operator types after `직접 입력` (1 to 1000, kept on Enter or on leaving
+ * the field, Escape puts the cap back), or `제한 없음`, the last choice and
+ * the default. A typed number past eight is listed after eight, so the menu
+ * shows it.
+ */
+function ThreadsCap({ cap, onChange }: { cap: number | null; onChange: (cap: number | null) => void }) {
+  const { t } = useInterfaceTranslation();
+  const [typing, setTyping] = useState<string | null>(null);
+  // The menu hands focus back to its button as it closes; after `직접 입력` it goes to the field instead.
+  const toField = useRef(false);
+  const field = useRef<HTMLInputElement>(null);
+  const shown = typing !== null ? TYPED : cap === null ? NO_LIMIT : String(cap);
+  const numbers = cap !== null && !CAP_CHOICES.includes(cap) ? [...CAP_CHOICES, cap] : CAP_CHOICES;
+  const keep = () => {
+    const typed = typing === null ? null : typedThreadsCap(typing);
+    setTyping(null);
+    if (typed !== null && typed !== cap) onChange(typed);
+  };
+  return (
+    <span className="flex items-center gap-xs">
+      {typing !== null ? (
+        <Input
+          ref={field}
+          inputMode="numeric"
+          value={typing}
+          aria-label={t("desk.settings.threadsCapTyped")}
+          className="w-(--size-number-field-w)"
+          data-desk-settings-threads-cap-typed="true"
+          onChange={(event) => setTyping(event.target.value.replace(/\D/g, "").slice(0, 4))}
+          onBlur={keep}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !composingKey(event)) keep();
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setTyping(null);
+            }
+          }}
+        />
+      ) : null}
+      <Select
+        value={shown}
+        onValueChange={(value) => {
+          if (value === TYPED) {
+            toField.current = true;
+            return setTyping(cap === null ? "" : String(cap));
+          }
+          setTyping(null);
+          onChange(value === NO_LIMIT ? null : Number(value));
+        }}
+      >
+        <SelectTrigger size="sm" aria-label={t("desk.settings.threadsCap")} className="w-auto" data-desk-settings-threads-cap={cap ?? NO_LIMIT}><SelectValue /></SelectTrigger>
+        <SelectContent
+          onCloseAutoFocus={(event) => {
+            if (!toField.current) return;
+            toField.current = false;
+            event.preventDefault();
+            field.current?.focus();
+          }}
+        >
+          {numbers.map((number) => <SelectItem key={number} value={String(number)}>{number}</SelectItem>)}
+          <SelectSeparator />
+          <SelectItem value={TYPED} data-desk-settings-threads-cap-choice="typed">{t("desk.settings.threadsCapType")}</SelectItem>
+          <SelectItem value={NO_LIMIT} data-desk-settings-threads-cap-choice="none">{t("desk.settings.threadsCapNone")}</SelectItem>
+        </SelectContent>
+      </Select>
+    </span>
   );
 }

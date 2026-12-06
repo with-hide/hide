@@ -281,7 +281,7 @@ fn desk_archive(runtime: &mut Runtime) -> Result<serde_json::Value, String> {
 fn desk_archives_a_working_session_without_the_archive_s_confirmation() {
     let mut runtime = archive_runtime(&[("w1:p3", "working")]);
     register_root(&mut runtime);
-    runtime.open_test_desk(8);
+    runtime.open_test_desk();
     assert_eq!(
         desk_archive(&mut runtime),
         Ok(serde_json::json!({"archived": "agent-1", "pane_id": "w1:p1"}))

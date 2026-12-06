@@ -13,7 +13,7 @@ The phone lists no connections yet; it names a connection only as the writer of 
 
 The page lists every way a program outside Hide reaches it (B20, B26, B27, B30; final3.html ⑤).
 One line on top says that anyone who can talk to a connected AI can move Hide with it.
-While Hide Bot is off, a second line says bot connections wait for it, `봇 연결은 Hide Bot을 켜야 써요`, with `봇 설정 열기`, which opens Settings › 봇 (B30).
+While Hide Bot is off, a second line says bot connections wait for it, `봇을 켜야 봇 연결을 쓸 수 있어요`, with `봇 설정 열기`, which opens Settings › 봇 (B30).
 
 `연결 요청` stands first, and only while a request waits.
 Each request a program put up itself (`hide bot request`) is one row on the warning tint: the letter face it will get, its name, `→` and the bot's face and name for a bot connection or the `전체 연결` pill for a full one, and one line in the warning colour that says what it asks for, `강의준비 봇과 대화하려고 해요. 봇은 Hide에서 모든 일을 할 수 있어요` or `나처럼 모든 명령을 쓰려고 해요`, then when it asked (D-28).
@@ -72,7 +72,7 @@ The connection reads the card's question and waits; only the operator answers it
 
 ## Settings › 봇
 
-Settings › 봇 holds what every Hide bot shares (B43): one line, `Hide의 봇이 함께 쓰는 설정이에요. 봇마다의 설정은 그 봇 개요의 ⚙에 있어요.`, then the Hide Bot switch, on from the start, and the session and conversation caps.
+Settings › 봇 holds what every Hide bot shares (B43): one line, `Hide의 봇이 함께 쓰는 설정이에요. 봇마다의 설정은 그 봇 개요의 ⚙에 있어요.`, then `봇 사용`, on from the start, `일 위치` and `동시 대화 상한`, with no heading (mission-135); each bot's agent is its ⚙'s.
 Off, the sidebar's bot section goes and bot connections rest, which the switch's line says.
 Labs is gone: every way in that opened it opens 봇.
 

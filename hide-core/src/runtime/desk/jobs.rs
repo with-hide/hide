@@ -1,8 +1,10 @@
 //! The sessions Desk starts (PRD Desk 1차 B16-B24, B36-B39): each is a
 //! handoff spawn whose origin is `hide:desk`, so the delivery ledger is
 //! their record; the core keeps beside it only Desk's queue and what the
-//! ledger does not hold (`crate::desk::JobMark`). A spawn past Desk's
-//! places waits in the queue and starts, as `hide:desk`, when one frees.
+//! ledger does not hold (`crate::desk::JobMark`). This machine starts one
+//! session at a time: a spawn that meets another start waits in the queue
+//! and starts, as `hide:desk`, once that start ends. No count of sessions
+//! holds one back (mission-135).
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,8 +17,8 @@ use crate::desk::{MAX_QUEUE, QueuedJob, QueuedState};
 use crate::model::{DeskJobActivity, DeskJobState, SidebarAgentSnapshot};
 
 impl Runtime {
-    /// Takes a spawn of Desk's into its queue when every place is taken or
-    /// others wait before it, and answers with its place; any other command
+    /// Takes a spawn of Desk's into its queue when the queue is starting
+    /// one or others wait before it, and answers with its place; any other command
     /// runs as it is. A spawn under a parent runs through the same places:
     /// the parent is the thread that asks, which is the seat the ledger,
     /// the letters and the asks of its sessions read (D-33), and another
@@ -57,10 +59,7 @@ impl Runtime {
         let waiting = self.desk_waiting();
         // While the queue starts one, a spawn of Desk's lines up behind it
         // rather than meet it at this machine's start line.
-        if waiting == 0
-            && !self.desk_queue_starting()
-            && self.desk_places_taken() < usize::from(self.desk.stored.settings.cap)
-        {
+        if waiting == 0 && !self.desk_queue_starting() {
             self.desk_thread_admitted(thread, intent);
             return Ok(None);
         }
@@ -170,12 +169,6 @@ impl Runtime {
             .queue
             .iter()
             .any(|job| job.state == QueuedState::Starting)
-    }
-
-    /// Jobs that hold one of Desk's places: starting from the queue, or in
-    /// the ledger and starting, working or asking.
-    pub(super) fn desk_places_taken(&self) -> usize {
-        places_in(&self.desk_cards(&self.desk_card_index()))
     }
 
     /// Whether the ledger holds a spawn of Desk's with this intent.
@@ -496,28 +489,14 @@ impl Runtime {
         true
     }
 
-    /// Starts the first waiting spawn when a place is free, on a thread of
-    /// its own, as `hide:desk`; its answer comes back to the queue and
-    /// starts the next, so a cap raised or a place freed fills every place
-    /// it can, one start after another.
+    /// Starts the first waiting spawn, on a thread of its own, as
+    /// `hide:desk`, while the queue is starting none: its answer comes back
+    /// to the queue and starts the next, one start after another, so its
+    /// starts never meet each other at this machine's start line.
     pub(super) fn desk_start_queued(&mut self) -> bool {
-        if self.desk_waiting() == 0 {
-            return false;
-        }
-        let places = self.desk_places_taken();
-        self.desk_start_next(places)
-    }
-
-    /// Starts the first waiting job when fewer than the cap's places are
-    /// taken and the queue is starting none: the queue starts one at a time,
-    /// so its starts never meet each other at this machine's start line.
-    fn desk_start_next(&mut self, places: usize) -> bool {
         // Switched off, the queue keeps its spawns and starts none (D-76);
         // turning Desk on again starts them in order.
-        if !self.desk.stored.settings.enabled
-            || places >= usize::from(self.desk.stored.settings.cap)
-            || self.desk_queue_starting()
-        {
+        if !self.desk.stored.settings.enabled || self.desk_queue_starting() {
             return false;
         }
         let Some(index) = self
@@ -788,10 +767,6 @@ pub(super) fn item_panes(item: &crate::model::DeskItem) -> Vec<&str> {
             .collect(),
         _ => Vec::new(),
     }
-}
-
-fn places_in(cards: &[crate::model::DeskJobSnapshot]) -> usize {
-    cards.iter().filter(|card| card.holds_place()).count()
 }
 
 /// What every card reads, gathered once per build of the cards rather than
@@ -1846,12 +1821,7 @@ impl Runtime {
         });
         marked |= self.desk.stored.queue.len() != before;
         marked |= self.desk_keep_named();
-        // The cards and the workers' cards share one index a publish; a
-        // queue that waits counts its places from cards of their own first.
-        let started = self.desk_waiting() > 0 && {
-            let places = places_in(&self.desk_cards(&self.desk_card_index()));
-            self.desk_start_next(places)
-        };
+        let started = self.desk_start_queued();
         if marked || started {
             self.save_desk();
         }
@@ -2195,6 +2165,25 @@ impl Runtime {
 }
 
 #[cfg(test)]
+impl Runtime {
+    /// A spawn of Desk's, asked by `thread` (none: Hide Bot's shared
+    /// identity), that met another start at this machine's start line,
+    /// admitted and answered as hided does: it waits first in the queue,
+    /// and every spawn asked after it waits behind it (mission-135: no
+    /// count of sessions holds one back, only a start under way).
+    pub(in crate::runtime) fn test_spawn_met_a_busy_line(
+        &mut self,
+        thread: Option<u64>,
+        spawn: AgentCommand,
+    ) {
+        if let AgentCommand::Spawn { intent, .. } = &spawn {
+            self.desk_thread_admitted(thread, intent);
+        }
+        self.desk_spawn_answered(spawn, thread, &mut Err(SPAWN_BUSY.into()));
+    }
+}
+
+#[cfg(test)]
 pub(super) mod tests {
     /// Adds a job or handed line to the newest thread.
     fn test_line(runtime: &mut Runtime, item: crate::model::DeskItem) -> bool {
@@ -2211,15 +2200,10 @@ pub(super) mod tests {
 
     const NODE: &str = "test-node";
 
-    /// A runtime whose Desk runs with `cap` places and has started a
-    /// session for each branch, each still working.
-    pub(in crate::runtime::desk) fn desk(
-        root: &std::path::Path,
-        cap: u8,
-        branches: &[&str],
-    ) -> Runtime {
+    /// A runtime whose Desk has started a session for each branch, each
+    /// still working.
+    pub(in crate::runtime::desk) fn desk(root: &std::path::Path, branches: &[&str]) -> Runtime {
         let (mut runtime, _orders) = super::super::tests::runtime(root);
-        runtime.desk.stored.settings.cap = cap;
         let mut ledger = Ledger::default();
         let desk = Actor::hide(HIDE_DESK_ROLE, NODE);
         let origin = register(&mut ledger, &desk);
@@ -2318,7 +2302,7 @@ pub(super) mod tests {
     #[test]
     fn a_thread_records_the_project_its_started_session_went_to_once_and_keeps_it() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 1, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         let app = crate::runtime::tests::checkout("ws-app", "ws-app", "/repo", None);
         runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
             "ws-app",
@@ -2339,6 +2323,7 @@ pub(super) mod tests {
                 .unwrap()
                 .clone()
         };
+        behind_a_start(&mut runtime, "z");
         admit(&mut runtime, "b").expect("queued");
         runtime.compose_desk_sections();
         let queued = card(&runtime, "b");
@@ -2380,12 +2365,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_spawn_past_the_cap_waits_in_order_and_cancel_moves_the_rest_up() {
+    fn a_spawn_behind_a_start_waits_in_order_and_cancel_moves_the_rest_up() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a", "b"]);
-        // Registered with no row read yet: starting, and holding its place.
+        let mut runtime = desk(root.path(), &["a", "b"]);
+        // Registered with no row read yet: starting.
         assert_eq!(card(&runtime, "a").state, DeskJobState::Starting);
-        assert_eq!(runtime.desk_places_taken(), 2);
+        behind_a_start(&mut runtime, "z");
 
         let answer = admit(&mut runtime, "c").expect("queued");
         assert_eq!(answer["queued"], true);
@@ -2394,7 +2379,11 @@ pub(super) mod tests {
         // Asking again answers the same place and queues nothing twice.
         assert_eq!(admit(&mut runtime, "c").unwrap()["position"], 1);
         assert_eq!(card(&runtime, "d").queue_position, Some(2));
-        assert_eq!(runtime.desk.stored.queue.len(), 2);
+        assert_eq!(
+            runtime.desk.stored.queue.len(),
+            3,
+            "z, starting, and the two waiting"
+        );
 
         assert!(runtime.desk_job_cancel("intent-c"));
         assert_eq!(card(&runtime, "c").state, DeskJobState::Cancelled);
@@ -2409,13 +2398,14 @@ pub(super) mod tests {
             .iter()
             .filter(|item| matches!(item, DeskItem::Job { .. }))
             .count();
-        assert_eq!(lines, 2, "one job line per queued job");
+        assert_eq!(lines, 2, "one job line per job the thread queued");
     }
 
     #[test]
     fn a_card_s_change_resends_the_cards_and_not_the_conversation() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 1, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "z");
         admit(&mut runtime, "b").expect("queued");
         runtime.compose_desk_sections();
         let room = runtime.snapshot.desk.clone().unwrap();
@@ -2435,7 +2425,8 @@ pub(super) mod tests {
     #[test]
     fn a_spawn_the_desk_process_asks_for_reaches_desk_s_queue() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a", "b"]);
+        let mut runtime = desk(root.path(), &["a", "b"]);
+        behind_a_start(&mut runtime, "z");
         let seat = runtime.desk.test_seat_mut();
         seat.host.open = true;
         seat.grant = Some(super::super::TEST_DESK_GRANT);
@@ -2455,12 +2446,12 @@ pub(super) mod tests {
     }
 
     /// PRD Hide Bot 2 D-33, B34: a spawn a thread makes under `here` is that
-    /// thread's child and takes its place in Desk's places like any other,
-    /// so the parent skips no cap.
+    /// thread's child and waits behind a start under way like any other.
     #[test]
-    fn a_spawn_under_its_thread_waits_for_a_place_like_any_other() {
+    fn a_spawn_under_its_thread_waits_behind_a_start_like_any_other() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a", "b"]);
+        let mut runtime = desk(root.path(), &["a", "b"]);
+        behind_a_start(&mut runtime, "z");
         let thread = runtime.test_seated_thread().expect("a seated thread");
         let actor = Actor::desk_thread(thread, runtime.node.as_str());
         let mut spawn = spawn_command("c", None);
@@ -2470,9 +2461,9 @@ pub(super) mod tests {
         let answer = runtime
             .desk_spawn_admission(&actor, Some(thread), &Command::Agents { command: spawn })
             .expect("a spawn under its own thread is admitted")
-            .expect("both places are taken, so it waits");
+            .expect("a start is under way, so it waits");
         assert_eq!(answer["queued"], true);
-        assert_eq!(runtime.desk.stored.queue.len(), 1);
+        assert_eq!(runtime.desk.stored.queue.len(), 2);
         assert_eq!(runtime.desk_intent_thread("intent-c"), Some(thread));
     }
 
@@ -2481,7 +2472,7 @@ pub(super) mod tests {
     #[test]
     fn a_queued_start_runs_as_the_thread_that_asked() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a", "b"]);
+        let mut runtime = desk(root.path(), &["a", "b"]);
         let thread = runtime.test_seated_thread().expect("a seated thread");
         let actor = Actor::desk_thread(thread, runtime.node.as_str());
         let mut spawn = spawn_command("c", None);
@@ -2504,7 +2495,7 @@ pub(super) mod tests {
     #[test]
     fn a_spawn_of_desk_s_with_words_for_the_agent_s_cli_is_refused_and_queues_nothing() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a", "b"]);
+        let mut runtime = desk(root.path(), &["a", "b"]);
         let actor = runtime.desk_actor();
         let mut spawn = spawn_command("c", None);
         if let AgentCommand::Spawn { args, .. } = &mut spawn {
@@ -2522,7 +2513,7 @@ pub(super) mod tests {
     #[test]
     fn a_job_is_watched_only_once_its_watch_answered_and_a_refusal_asks_again() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         let ask = |runtime: &mut Runtime| {
             runtime.desk.watch_asks.insert(
                 "intent-a".into(),
@@ -2552,7 +2543,7 @@ pub(super) mod tests {
     #[test]
     fn a_conductors_workers_are_cards_of_their_own_found_by_their_panes() {
         let root = tempfile::tempdir().unwrap();
-        let runtime = desk(root.path(), 2, &["conductor", "worker", "other"]);
+        let runtime = desk(root.path(), &["conductor", "worker", "other"]);
         let mut conductor = card(&runtime, "conductor");
         conductor.workers = vec!["p1".into()];
         // PRD session-docs-and-assistant B28, B34: the Threads list opens a
@@ -2572,28 +2563,42 @@ pub(super) mod tests {
         );
     }
 
-    fn raise_cap(runtime: &mut Runtime, cap: u8) {
-        let event =
-            super::super::DeskEvent::decode("desk_settings_set", json!({"cap": cap})).unwrap();
-        assert!(runtime.desk_event(event));
+    /// A spawn that met another start at this machine's start line, which
+    /// the queue now starts: a spawn asked for after it waits behind it,
+    /// since no count of sessions holds one back, only a start under way
+    /// (mission-135).
+    pub(in crate::runtime::desk) fn behind_a_start(runtime: &mut Runtime, branch: &str) {
+        runtime.start_test_desk();
+        runtime.test_spawn_met_a_busy_line(None, spawn_command(branch, None));
+        assert_eq!(card(runtime, branch).state, DeskJobState::Starting);
     }
 
-    /// letter-47172: three spawns waiting behind a full cap, then the cap
-    /// raised. Every place it freed is filled in order, one start after the
-    /// other, and none of them fails for meeting another start.
+    /// Mission-135: with sessions under way and no count to wait for, a
+    /// spawn starts at once.
     #[test]
-    fn a_raised_cap_starts_the_queue_in_order_one_start_at_a_time() {
+    fn a_spawn_beside_working_sessions_starts_at_once() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 1, &["a"]);
-        runtime.start_test_desk();
-        for (branch, position) in [("b", 1), ("c", 2), ("d", 3)] {
+        let mut runtime = desk(root.path(), &["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        assert_eq!(
+            admit(&mut runtime, "j"),
+            None,
+            "admitted to start, not queued"
+        );
+        assert!(runtime.desk.stored.queue.is_empty());
+    }
+
+    /// letter-47172: three spawns waiting behind a start under way start in
+    /// order, one start after the other, and none of them fails for
+    /// meeting another start.
+    #[test]
+    fn the_queue_starts_in_order_one_start_at_a_time() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "b");
+        for (branch, position) in [("c", 1), ("d", 2)] {
             assert_eq!(admit(&mut runtime, branch).unwrap()["position"], position);
         }
-        assert!(runtime.desk.launched.is_empty());
-
-        raise_cap(&mut runtime, 8);
         assert_eq!(runtime.desk.launched, ["intent-b"]);
-        assert_eq!(card(&runtime, "b").state, DeskJobState::Starting);
         // A refresh while one starts starts no second one beside it.
         runtime.refresh_desk_jobs();
         assert_eq!(runtime.desk.launched, ["intent-b"]);
@@ -2623,7 +2628,7 @@ pub(super) mod tests {
     #[test]
     fn a_spawn_refused_for_a_busy_start_line_waits_first_and_starts_from_the_queue() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 3, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         runtime.start_test_desk();
         assert_eq!(admit(&mut runtime, "b"), None);
         let mut answer = Err(SPAWN_BUSY.into());
@@ -2648,11 +2653,9 @@ pub(super) mod tests {
     #[test]
     fn a_queued_start_that_met_a_busy_line_is_asked_again_before_the_rest() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 1, &["a"]);
-        runtime.start_test_desk();
-        admit(&mut runtime, "b").expect("queued");
+        let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "b");
         admit(&mut runtime, "c").expect("queued");
-        raise_cap(&mut runtime, 2);
         assert_eq!(runtime.desk.launched, ["intent-b"]);
         let busy = after_start(Err(SPAWN_BUSY.into()), || true);
         assert!(runtime.desk_queued_answered("intent-b", busy));
@@ -2691,7 +2694,7 @@ pub(super) mod tests {
     #[test]
     fn a_spawn_under_the_cap_runs_at_once() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         assert_eq!(admit(&mut runtime, "b"), None);
         assert!(runtime.desk.stored.queue.is_empty());
     }
@@ -2699,7 +2702,7 @@ pub(super) mod tests {
     #[test]
     fn a_failed_spawn_shows_failed_with_its_reason_and_holds_no_place() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         runtime.desk_spawn_answered(
             spawn_command("b", Some("mini")),
             runtime.test_seated_thread(),
@@ -2723,7 +2726,7 @@ pub(super) mod tests {
             (c.state, c.reason),
             (DeskJobState::Failed, Some(DeskJobReason::SpawnFailed))
         );
-        assert_eq!(runtime.desk_places_taken(), 1);
+        assert!(!b.holds_place() && !c.holds_place());
 
         assert!(runtime.desk_job_requeue("intent-c"));
         assert_eq!(card(&runtime, "c").state, DeskJobState::Queued);
@@ -2732,13 +2735,13 @@ pub(super) mod tests {
     #[test]
     fn a_tab_the_operator_closed_reads_closed_and_frees_its_place() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a", "b"]);
+        let mut runtime = desk(root.path(), &["a", "b"]);
         runtime.compose_desk_sections();
         let room = runtime.snapshot.desk.clone().unwrap();
         runtime.panes_closing.insert("p0".into());
         runtime.refresh_desk_jobs();
         assert_eq!(card(&runtime, "a").state, DeskJobState::Closed);
-        assert_eq!(runtime.desk_places_taken(), 1);
+        assert!(!card(&runtime, "a").holds_place());
         // The cards' section was sent again with the card that moved, and
         // the room's section with its conversation was not.
         let sent = runtime.snapshot.desk_jobs.as_ref().unwrap();
@@ -2753,7 +2756,7 @@ pub(super) mod tests {
     #[test]
     fn a_letter_line_reads_read_once_its_recipient_took_the_letter_in() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         let mut ledger = (*runtime.delivery_state().unwrap()).clone();
         let desk = Actor::hide(HIDE_DESK_ROLE, NODE);
         let recipient = crate::coordination::started::tests::pane_on(NODE, "p9", "s9");
@@ -2817,7 +2820,7 @@ pub(super) mod tests {
     #[test]
     fn a_session_chip_shows_the_mark_its_row_shows_now() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         runtime.start_test_desk();
         runtime.snapshot.navigator.agents = vec![row("p3", "working")];
         test_line(
@@ -2896,7 +2899,7 @@ pub(super) mod tests {
     #[test]
     fn every_session_a_reply_names_has_a_card_of_its_own_while_the_sidebar_lists_it() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         runtime.start_test_desk();
         // Each row named as the sidebar names it, not as the reply did.
         runtime.snapshot.navigator.agents = (1..=20)
@@ -2975,7 +2978,7 @@ pub(super) mod tests {
     #[test]
     fn every_session_desk_started_is_one_of_glances_newest_first() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 4, &["one", "two"]);
+        let mut runtime = desk(root.path(), &["one", "two"]);
         runtime.start_test_desk();
         runtime.snapshot.navigator.agents = vec![row("p0", "working"), row("p1", "done")];
         runtime.refresh_desk_jobs();
@@ -2993,7 +2996,7 @@ pub(super) mod tests {
     #[test]
     fn a_glance_session_has_a_card_while_its_row_stands() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         runtime.start_test_desk();
         runtime.snapshot.navigator.agents = vec![row("p9", "working")];
         let named = |runtime: &Runtime| {
@@ -3052,7 +3055,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let names: Vec<String> = (0..34).map(|at| format!("b{at}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut runtime = desk(root.path(), 4, &names);
+        let mut runtime = desk(root.path(), &names);
         runtime.start_test_desk();
         runtime.snapshot.navigator.agents =
             (0..34).map(|at| row(&format!("p{at}"), "done")).collect();
@@ -3074,7 +3077,7 @@ pub(super) mod tests {
     #[test]
     fn a_desk_session_first_seen_after_a_newer_open_joins_a_full_glance() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["b0"]);
+        let mut runtime = desk(root.path(), &["b0"]);
         runtime.start_test_desk();
         let reserved = runtime.desk_spawns()[0].reserved_at_unix_ms;
         assert!(reserved > 0, "the fixture's clock starts past zero");
@@ -3110,7 +3113,7 @@ pub(super) mod tests {
     #[test]
     fn a_device_session_opened_beside_desk_is_kept_in_glance() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         runtime.start_test_desk();
         let pane = "remote:device-1:pane:p5";
         runtime
@@ -3151,7 +3154,7 @@ pub(super) mod tests {
     #[test]
     fn a_full_glance_makes_room_with_its_oldest_ended_session() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         runtime.start_test_desk();
         let max = crate::desk::MAX_GLANCE_SESSIONS;
         runtime.snapshot.navigator.agents = (0..=max)
@@ -3195,7 +3198,8 @@ pub(super) mod tests {
     fn a_queued_spawn_s_card_is_drawn_with_its_answer_and_the_screen_is_told() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 1, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "z");
         let told = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&told);
         runtime.desk.handle = Some(DeskHandle {
@@ -3339,7 +3343,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let names: Vec<String> = (0..MAX_CARDS + 6).map(|at| format!("b{at}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut runtime = desk(root.path(), 4, &names);
+        let mut runtime = desk(root.path(), &names);
         runtime.start_test_desk();
         let thread = runtime.test_thread();
         runtime.desk_thread_spawned(thread, "intent-b0");
@@ -3386,7 +3390,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let names: Vec<String> = (0..MAX_CARDS + 6).map(|at| format!("b{at}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut runtime = desk(root.path(), 4, &names);
+        let mut runtime = desk(root.path(), &names);
         runtime.start_test_desk();
         let thread = runtime.test_thread();
         runtime.desk_thread_spawned(thread, "intent-b0");
@@ -3433,7 +3437,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let names: Vec<String> = (0..=MAX_CARDS).map(|at| format!("b{at}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut runtime = desk(root.path(), 4, &names);
+        let mut runtime = desk(root.path(), &names);
         runtime.start_test_desk();
         let origin = runtime.test_thread();
         runtime.desk_thread_spawned(origin, "intent-b0");
@@ -3513,7 +3517,7 @@ pub(super) mod tests {
     fn a_thread_and_its_session_s_card_stay_working_while_its_turn_children_or_subagents_work() {
         use crate::model::DeskThreadState;
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 4, &["b0"]);
+        let mut runtime = desk(root.path(), &["b0"]);
         runtime.start_test_desk();
         let thread = runtime.test_thread();
         runtime.desk_thread_spawned(thread, "intent-b0");
@@ -3551,7 +3555,7 @@ pub(super) mod tests {
     fn a_thread_s_question_is_full_while_its_session_asks_from_needs_you() {
         use crate::model::DeskThreadState;
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 4, &["b0"]);
+        let mut runtime = desk(root.path(), &["b0"]);
         runtime.start_test_desk();
         let thread = runtime.test_thread();
         runtime.desk_thread_spawned(thread, "intent-b0");
@@ -3591,7 +3595,7 @@ pub(super) mod tests {
         assert!(dim > full);
     }
 
-    /// Review round 2, S3 (D-16, D-28): a spawn queued behind Desk's cap
+    /// Review round 2, S3 (D-16, D-28): a spawn queued behind a start
     /// makes its thread work at once, a cancel takes it out of the row's
     /// sessions and a requeue puts it back, each with no refresh between;
     /// another thread asking for the same intent is refused, never handed
@@ -3602,8 +3606,8 @@ pub(super) mod tests {
         use super::super::{DeskEvent, JobPayload};
         use crate::model::DeskThreadState;
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 1, &["a"]);
-        runtime.start_test_desk();
+        let mut runtime = desk(root.path(), &["a"]);
+        behind_a_start(&mut runtime, "z");
         let thread = runtime.test_thread();
         let read = |runtime: &Runtime, thread: u64| {
             let row = thread_row(runtime, thread);
@@ -3646,7 +3650,7 @@ pub(super) mod tests {
     #[test]
     fn with_a_place_free_another_threads_intent_is_refused_and_a_new_one_is_its_own() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 4, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         runtime.start_test_desk();
         let first = runtime.test_seated_thread().expect("seated");
         assert_eq!(
@@ -3693,7 +3697,7 @@ pub(super) mod tests {
     fn a_thread_finds_its_session_by_identity_after_the_ledger_let_its_spawn_go() {
         use crate::model::{DESK_THREAD_PAGE_BYTES, DeskThreadState};
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &["a"]);
+        let mut runtime = desk(root.path(), &["a"]);
         runtime.start_test_desk();
         let thread = runtime.test_thread();
         runtime.desk_thread_spawned(thread, "intent-a");
@@ -3746,7 +3750,7 @@ pub(super) mod tests {
     fn a_session_the_first_post_names_has_its_card_on_the_page() {
         use crate::model::{DESK_THREAD_PAGE_BYTES, DeskMention, DeskMentionKind};
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         runtime.start_test_desk();
         let thread = runtime.test_thread();
         runtime.desk.threads.body_mut(thread).unwrap().head.mentions = vec![DeskMention {
@@ -3771,7 +3775,7 @@ pub(super) mod tests {
     fn a_project_in_the_at_menu_is_named_by_its_primary_checkout_s_path() {
         use crate::runtime::tests::{checkout, workspace};
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         let mut linked = checkout("w-repo", "c-linked", "/work/repo-fix", None);
         linked.is_worktree = true;
         let mut primary = checkout("w-repo", "c-primary", "/work/repo-home", None);
@@ -3807,7 +3811,7 @@ pub(super) mod tests {
     fn the_at_menu_folds_a_session_under_its_parent_with_its_project_and_branch() {
         use crate::runtime::tests::{checkout, pane, workspace};
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         let mut fix = checkout(
             "w-repo",
             "c-fix",
@@ -3855,7 +3859,7 @@ pub(super) mod tests {
     #[test]
     fn the_at_menu_lists_the_first_fifty_parents_with_their_children() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         let mut rows: Vec<_> = (0..=MENTION_PARENTS)
             .map(|index| lineage_row(&format!("r{index}"), None, &[]))
             .collect();
@@ -3881,7 +3885,7 @@ pub(super) mod tests {
     #[test]
     fn a_job_line_is_added_once_and_a_handoff_line_each_time() {
         let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), 2, &[]);
+        let mut runtime = desk(root.path(), &[]);
         let job = || DeskItem::Job {
             id: 0,
             job_id: "intent-a".into(),

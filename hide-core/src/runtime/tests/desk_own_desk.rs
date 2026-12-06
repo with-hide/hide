@@ -25,7 +25,7 @@ pub(super) fn desk_runtime_with_other(name: &str) -> (Runtime, PathBuf, String) 
     let mut runtime = with_new_views(runtime, name);
     // This machine's engine is connected, as an agent's file open requires.
     runtime.snapshot.status.engine.state = "connected".into();
-    runtime.open_test_desk(4);
+    runtime.open_test_desk();
     let seat = runtime.test_thread();
     show_desk(&mut runtime, Some(seat));
     (runtime, other, other_checkout)

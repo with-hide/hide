@@ -1,5 +1,6 @@
 //! Memory: this process's own heap, giving the system back what it freed,
-//! and the machine's memory pressure as its operating system judges it.
+//! the machine's memory pressure as its operating system judges it, and how
+//! much memory the machine has.
 //!
 //! An allocator keeps the pages of freed blocks for the next allocation, so
 //! a burst of work leaves a resident process holding memory it no longer
@@ -44,6 +45,22 @@ pub enum Pressure {
 /// `Normal`.
 pub fn pressure() -> io::Result<Pressure> {
     pressure::read()
+}
+
+/// The machine's physical memory in bytes, read once with no child process:
+/// `hw.memsize` on macOS, `sysinfo`'s total RAM on Linux,
+/// `GlobalMemoryStatusEx`'s total physical memory on Windows. Another
+/// system answers `ErrorKind::Unsupported`, and a zero is an error, never a
+/// size.
+pub fn total() -> io::Result<u64> {
+    let total = size::total()?;
+    if total == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the system says the machine has no memory",
+        ));
+    }
+    Ok(total)
 }
 
 /// Asks the allocator to return the pages its free blocks hold to the
@@ -126,6 +143,91 @@ mod imp {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "this C library has no call that returns freed heap pages",
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod size {
+    use std::ffi::c_void;
+    use std::io;
+
+    pub(super) fn total() -> io::Result<u64> {
+        let mut total: u64 = 0;
+        let mut size = std::mem::size_of::<u64>();
+        // SAFETY: the name is a NUL-terminated literal, `total` and `size`
+        // outlive the call and `size` says how many bytes `total` holds; no
+        // new value is written.
+        let status = unsafe {
+            libc::sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&raw mut total).cast::<c_void>(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if size != std::mem::size_of::<u64>() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the kernel answered {size} bytes for the machine's memory"),
+            ));
+        }
+        Ok(total)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod size {
+    use std::io;
+
+    pub(super) fn total() -> io::Result<u64> {
+        let mut info = std::mem::MaybeUninit::<libc::sysinfo>::zeroed();
+        // SAFETY: `info` is a `sysinfo` the call fills whole.
+        if unsafe { libc::sysinfo(info.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the call succeeded, so every field is written.
+        let info = unsafe { info.assume_init() };
+        // `totalram` is a `c_ulong`: u64 on 64-bit Linux, where the
+        // conversion does nothing, but u32 on 32-bit Linux, where it widens.
+        #[allow(clippy::useless_conversion)]
+        let total = u64::from(info.totalram);
+        total.checked_mul(u64::from(info.mem_unit)).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "the machine's memory overflows")
+        })
+    }
+}
+
+#[cfg(windows)]
+mod size {
+    use std::io;
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    pub(super) fn total() -> io::Result<u64> {
+        // SAFETY: a zeroed `MEMORYSTATUSEX` with its length set, as the
+        // call requires; it fills the rest.
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        // SAFETY: `status` outlives the call and says its own length.
+        if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(status.ullTotalPhys)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+mod size {
+    use std::io;
+
+    pub(super) fn total() -> io::Result<u64> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this system has no reader of the machine's memory",
         ))
     }
 }

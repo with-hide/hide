@@ -5,7 +5,7 @@ import type { Catalogs } from "../../schema";
 const words = {
   "en": {
     "practice.hide-bots.title": "Hand work to a bot",
-    "practice.hide-bots.summary": "Ask the Investing bot for something in its room, and see it start a session and gather the result in its overview. Hide Bot is on from the start.",
+    "practice.hide-bots.summary": "Ask the Investing bot for something in its room, and see it start a session and gather the result in its overview. Bots are on from the start.",
     "practice.hide-bots.write.kick": "Ask it",
     "practice.hide-bots.write.title": "Write a request",
     "practice.hide-bots.write.text": "Ask Investing for this week's watchlist news in its box.",
@@ -32,7 +32,7 @@ const words = {
   },
   "ko": {
     "practice.hide-bots.title": "봇에게 일 맡기기",
-    "practice.hide-bots.summary": "투자 봇의 방에서 일을 하나 부탁하고, 봇이 세션을 띄워 개요에 모으는 것을 봐요. Hide Bot은 처음부터 켜져 있어요.",
+    "practice.hide-bots.summary": "투자 봇의 방에서 일을 하나 부탁하고, 봇이 세션을 띄워 개요에 모으는 것을 봐요. 봇은 처음부터 켜져 있어요.",
     "practice.hide-bots.write.kick": "부탁하기",
     "practice.hide-bots.write.title": "부탁 쓰기",
     "practice.hide-bots.write.text": "입력창에 이번 주 관심 종목 뉴스를 부탁해요.",
@@ -59,7 +59,7 @@ const words = {
   },
   "zh-CN": {
     "practice.hide-bots.title": "把工作交给机器人",
-    "practice.hide-bots.summary": "在投资机器人的房间里拜托一件事，看它启动会话并把结果汇集到概要里。Hide Bot 默认开启。",
+    "practice.hide-bots.summary": "在投资机器人的房间里拜托一件事，看它启动会话并把结果汇集到概要里。机器人默认开启。",
     "practice.hide-bots.write.kick": "拜托它",
     "practice.hide-bots.write.title": "写下请求",
     "practice.hide-bots.write.text": "在输入框里请投资机器人整理本周自选股新闻。",
@@ -86,7 +86,7 @@ const words = {
   },
   "ja": {
     "practice.hide-bots.title": "ボットに仕事を任せる",
-    "practice.hide-bots.summary": "投資ボットの部屋で仕事をひとつ頼み、ボットがセッションを立ち上げて概要に集めるところを見ます。Hide Bot は最初からオンです。",
+    "practice.hide-bots.summary": "投資ボットの部屋で仕事をひとつ頼み、ボットがセッションを立ち上げて概要に集めるところを見ます。ボットは最初からオンです。",
     "practice.hide-bots.write.kick": "頼む",
     "practice.hide-bots.write.title": "頼みごとを書く",
     "practice.hide-bots.write.text": "入力欄で、今週の注目銘柄のニュースを頼みます。",
