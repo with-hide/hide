@@ -3,7 +3,8 @@
 // joined from a View's image read under its name, and never asked while a View's own read is in flight.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { PhoneMessage, ServerFrame } from "./protocol";
-import { bindStills, onStillFrame, pumpStills, readPhoneStill, stillsInterrupted } from "./stills";
+import { BytesUnsent } from "../fileBytes";
+import { bindStills, onStillFrame, pumpStills, readPhoneStill, stillsInterrupted, stillsLost } from "./stills";
 import { patch, usePhone, type Detail } from "./store";
 
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7]);
@@ -73,7 +74,7 @@ it("rejects a read that is not an image of a format the phone draws", async () =
   expect(await read).toHaveProperty("error");
 });
 
-it("waits while a View's own read is in flight, and asks again a picture whose read was cut off", async () => {
+it("waits while a View's own read is in flight, and asks again a picture a View's read replaced under a new request", async () => {
   const loading = { row: { id: "v1", kind: "doc", name: "notes.md", unseen: false, at: 1 }, requestId: "look-1", content: { state: "loading" }, shown: false, refreshing: false } as Detail["look"];
   patch({ detail: { key: { device_id: "local", pane_id: "w1:p1" }, look: loading } as Detail });
   const read = settled(readPhoneStill("d".repeat(32)));
@@ -81,12 +82,8 @@ it("waits while a View's own read is in flight, and asks again a picture whose r
   patch({ detail: { ...usePhone.getState().detail!, look: null } });
   pumpStills();
   const cut = opens()[0]!;
-  // The connection is lost mid-read: the picture goes back first in line and is asked again, under a new request.
+  // A View's read replaced it on the computer: it goes back first in line and is asked again, under a new request.
   stillsInterrupted();
-  online = false;
-  pumpStills();
-  expect(opens()).toHaveLength(1);
-  online = true;
   pumpStills();
   const again = opens()[1]!;
   expect(again.still).toBe("d".repeat(32));
@@ -94,4 +91,21 @@ it("waits while a View's own read is in flight, and asks again a picture whose r
   expect(onStillFrame({ type: "look_end", request_id: cut.request_id, view_id: cut.still }, confirm), "a late frame of the cut read is not the stills'").toBe(false);
   serveImage(again.request_id, again.still, JPEG);
   expect(await read).toHaveProperty("value");
+});
+
+it("rejects as unsent a read no connection carried or that a lost connection cut off, which pageStills reads again", async () => {
+  const cut = settled(readPhoneStill("e".repeat(32)));
+  const behind = settled(readPhoneStill("f".repeat(32)));
+  stillsLost();
+  for (const read of [await cut, await behind]) expect("error" in read && read.error instanceof BytesUnsent).toBe(true);
+  online = false;
+  const offline = await settled(readPhoneStill("e".repeat(32)));
+  expect("error" in offline && offline.error instanceof BytesUnsent).toBe(true);
+  // A name the computer refuses is a plain failure, which marks the picture failed.
+  online = true;
+  const refused = settled(readPhoneStill("e".repeat(32)));
+  const asked = opens().at(-1)!;
+  onStillFrame({ type: "look_result", request_id: asked.request_id, view_id: asked.still, state: "refused" }, confirm);
+  const answer = await refused;
+  expect("error" in answer && !(answer.error instanceof BytesUnsent)).toBe(true);
 });

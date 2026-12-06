@@ -47,7 +47,7 @@ import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automation
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
-import { bindStills, onStillFrame, pumpStills, stillsInterrupted } from "./stills";
+import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost } from "./stills";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -451,7 +451,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   const state = usePhone.getState();
   failPendingSleep();
   failLoadingLook();
-  stillsInterrupted();
+  stillsLost();
   uploadsLost(null);
   refuseWaitingBotCalls();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });

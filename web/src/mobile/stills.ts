@@ -4,9 +4,11 @@
 // that draw a picture read it through the desktop's `StillReader` (`pageStills.ts`); this is the phone's reader.
 //
 // The computer sends one transfer at a time, so pictures are read one after another, and never while a View's own read is in
-// flight, which a picture's request would replace. A lost connection puts the picture being read back first in line, read
-// again once the computer answers; an answer that is not a picture rejects, and its step then draws no small frame.
+// flight, which a picture's request would replace; one a View's read replaced goes back first in line. A read no connection
+// carried, or that a lost connection cut off, rejects with `BytesUnsent`, which `pageStills.ts` reads again once the phone is
+// connected; an answer that is not a picture rejects with a plain error, and its step then draws no small frame.
 
+import { BytesUnsent } from "../fileBytes";
 import { addChunk, assemblyImage, beginAssembly, type Assembly } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { usePhone } from "./store";
@@ -50,22 +52,27 @@ export function pumpStills(): void {
   if (!next) return;
   const id = requestId();
   if (!sendMessage({ type: "still_open", request_id: id, still: next.still })) {
-    // No connection now: it waits first in line for the computer's next hello.
-    waiting.unshift(next);
+    // No connection now: every picture waiting is unsent, read again once the phone is connected.
+    stillsLost();
+    next.reject(new BytesUnsent("not_connected"));
     return;
   }
   reading = { ...next, requestId: id, assembly: null };
 }
 
-/**
- * The picture being read will not arrive: the connection was lost, or a View's read replaced it on the computer. It goes back
- * first in line, read again by the next `pumpStills`.
- */
+/** A View's read replaced the picture being read on the computer: it goes back first in line, read again by the next `pumpStills`. */
 export function stillsInterrupted(): void {
   if (!reading) return;
   const { still, resolve, reject } = reading;
   reading = null;
   waiting.unshift({ still, resolve, reject });
+}
+
+/** The connection is gone: the picture being read and every one waiting reject as unsent, and are read again once it is back. */
+export function stillsLost(): void {
+  const unsent = [...(reading ? [reading] : []), ...waiting.splice(0)];
+  reading = null;
+  for (const asked of unsent) asked.reject(new BytesUnsent("socket_closed"));
 }
 
 function settle(picture: Blob | null): void {
