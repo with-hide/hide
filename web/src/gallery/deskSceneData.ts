@@ -351,7 +351,7 @@ export function stateItems(now: number): DeskItem[] {
     { kind: "notice", id: 72, notice: "resume_failed", agent: "claude", detail: null },
     { kind: "notice", id: 74, notice: "turn_failed", agent: "claude", detail: null },
     { kind: "notice", id: 94, notice: "turn_failed", agent: "pi", detail: "Rate limit reached for anthropic/claude-sonnet-5-5" },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 75, text: "정리하고 테스트를 다시 돌렸어요. 실패 하나는", at_ms: at(now, 1), state: "stopped", thought_ms: null },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 75, text: "정리하고 테스트를 다시 돌렸어요. 실패 하나는", at_ms: at(now, 1), state: "stopped", thought_ms: null, end: { reason: "interrupted", worked_ms: 25_000 } },
     { kind: "user", id: 76, text: "지금 돌고 있는 일들 어디까지 왔어요?", at_ms: at(now, 0), mentions: [] },
   ];
 }

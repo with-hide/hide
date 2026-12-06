@@ -3139,6 +3139,7 @@ mod tests {
 
     fn reply(id: u64, lines: Vec<DeskTurnLine>) -> DeskItem {
         DeskItem::Reply {
+            end: None,
             id,
             agent: AdapterId::CLAUDE,
             text: "done".into(),
@@ -3367,6 +3368,7 @@ mod tests {
     fn a_reply_still_carries_zero_step_counts_for_a_screen_from_before_its_lines() {
         let mut conversation = Conversation::default();
         conversation.push(DeskItem::Reply {
+            end: None,
             id: 1,
             agent: AdapterId::CLAUDE,
             text: "done".into(),
@@ -3398,6 +3400,7 @@ mod tests {
     fn a_saved_line_past_the_one_line_cap_is_dropped_and_counted() {
         let mut conversation = Conversation::default();
         conversation.items.push(DeskItem::Reply {
+            end: None,
             id: 1,
             agent: AdapterId::CLAUDE,
             text: "done".into(),
@@ -3444,6 +3447,7 @@ mod tests {
         conversation.push(user(1, &"old ".repeat(MAX_CARRIED_BYTES / 4)));
         conversation.push(user(2, "what runs now?"));
         conversation.push(DeskItem::Reply {
+            end: None,
             id: 3,
             agent: AdapterId::CODEX,
             text: "two sessions".into(),

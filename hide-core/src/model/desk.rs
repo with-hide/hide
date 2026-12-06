@@ -1154,6 +1154,12 @@ pub enum DeskItem {
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
+        /// Why a reply that is `stopped` ended short and how long its turn
+        /// worked, which its thread draws as the turn's end line
+        /// (mission-132); none for a reply that finished, one a size cap
+        /// cut, one whose failure its notice says, and one kept before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end: Option<DeskReplyEnd>,
         /// What the agent did in the turn besides its words, in the order it
         /// came: its tool calls, its thoughts and the conversation's own items
         /// that came while it ran (mockup v3 section 8). A reply kept before
@@ -1593,6 +1599,15 @@ pub enum DeskMentionKind {
     Project,
     /// A Hide Bot thread, `@thread(<number> <title>)` (D-14).
     Thread,
+}
+
+/// How a stopped reply's turn ended: the operator's stop (`interrupted`) or
+/// its program ending under it (`exited`), and how long it worked, from the
+/// message that began it, else its start, to the end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskReplyEnd {
+    pub reason: crate::model::SessionEnd,
+    pub worked_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

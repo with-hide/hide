@@ -437,20 +437,19 @@ it("shows a question's explanation on the rail even when there is no closing rep
   }
 });
 
-it("shows that an empty reply was stopped, with or without saved progress", async () => {
+it("ends a stopped reply in the end the computer wrote, with how long it worked, and none on a reply kept before it", async () => {
   const { all, q, serve, click, answer, unmount } = await connect();
   try {
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
-    const saved = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "stopped" as const, sessions: [], missions: [] };
-    const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false };
-    await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped] } });
+    const saved = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "stopped" as const, sessions: [], missions: [], end: { reason: "interrupted" as const, worked_ms: 25_000 } };
+    const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false, end: { reason: "exited" as const, worked_ms: 3_000 } };
+    const older = { ...saved, id: 43, text: "kept before the end", end: undefined };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped, older] } });
     const replies = all('[data-phone-bot-reply="stopped"]');
-    // Each ends in the desktop's turn-end line, with nothing to unfold on the phone (operator 2026-12-06).
-    expect(replies.map((reply) => reply.querySelector("[data-conversation-turn-end]")?.textContent)).toEqual([
-      expect.stringMatching(/^Interrupted( · worked .+)?$/),
-      expect.stringMatching(/^Interrupted( · worked .+)?$/),
-    ]);
+    // Each ends in the desktop's turn-end line, with nothing to unfold on the phone (operator 2026-12-06); a process
+    // that ended reads as one, and a reply from before the computer wrote the end draws none.
+    expect(replies.map((reply) => reply.querySelector("[data-conversation-turn-end]")?.textContent ?? null)).toEqual(["Interrupted · worked 25s", "Exited · worked 3s", null]);
     expect(replies.every((reply) => reply.querySelector("[data-conversation-turn-end] button") === null)).toBe(true);
     const progress = q('[data-phone-bot-progress="42"]')!;
     expect(progress.textContent).toContain("Checking the existing key.");

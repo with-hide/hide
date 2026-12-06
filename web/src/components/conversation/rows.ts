@@ -237,17 +237,21 @@ function turnItems(body: readonly ThreadLine[], placeProgress: boolean): TurnIte
 }
 
 /**
- * A turn ends once: an end the agent wrote more after was retried, as Pi and agy write an error and then try again, so
- * only the newest end with nothing of the agent's after it stands. Where background work ended and where the agent
- * compacted are not the agent going on.
+ * Each end of a turn stands once. The operator's stop always stands: no agent tries a stopped turn again. An error or
+ * a limit the agent went on after with its own output, with nothing between, was retried (Pi and agy write an error and
+ * then try again), and so was one a newer end follows directly; where background work ended woke the agent to new
+ * work, so the end before it stands, and where the agent compacted is passed over. A wake that draws nothing (Claude
+ * Code's quota resume, a watched command's event) cannot be told from a retry here and drops the end before it
+ * (`docs/ui-behavior/turn-end.md`). Calls before an end that stands ran no more.
  */
 function endOnce(items: TurnItem[]): TurnItem[] {
-  const goesOn = (item: TurnItem) => item.kind !== "turn_end" && item.kind !== "background" && item.kind !== "compaction";
-  const last = items.findLastIndex((item) => item.kind === "turn_end");
-  if (last === -1) return items;
-  const stands = !items.slice(last).some(goesOn);
-  const kept = items.filter((item, at) => item.kind !== "turn_end" || (stands && at === last));
-  return stands ? kept.map((item) => (item.kind === "run" ? { ...item, run: { ...runOf(cutShort(item.run.lines)), key: item.run.key } } : item)) : kept;
+  const retried = (at: number) => {
+    const next = items.slice(at + 1).find((item) => item.kind !== "compaction");
+    return next !== undefined && next.kind !== "background";
+  };
+  const kept = items.filter((item, at) => item.kind !== "turn_end" || item.line.reason === "interrupted" || !retried(at));
+  const lastEnd = kept.findLastIndex((item) => item.kind === "turn_end");
+  return kept.map((item, at) => (item.kind === "run" && at < lastEnd ? { ...item, run: { ...runOf(cutShort(item.run.lines)), key: item.run.key } } : item));
 }
 
 /**
@@ -444,6 +448,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           push({ key: placeOf(item.line), kind: "compaction", line: item.line });
           return;
         case "turn_end": {
+          // An error or a limit while the session still works is being retried; it stands once the turn rests.
+          if (working && index === turns.length - 1 && item.line.reason !== "interrupted") return;
           const key = placeOf(item.line);
           const sent = turn.user?.atMs ?? null;
           const ended = item.line.atMs;

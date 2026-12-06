@@ -2840,6 +2840,7 @@ pub(super) mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: "@session(p3 fixer) works".into(),
@@ -2922,6 +2923,7 @@ pub(super) mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text,
@@ -3439,6 +3441,7 @@ pub(super) mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: "@session(p0 old-job)".into(),
