@@ -786,7 +786,7 @@ impl DeskJobSnapshot {
         self.state == DeskJobState::Queued || self.holds_place()
     }
 
-    /// Whether the job holds one of Desk's places (B21, B22, B37, B38): it
+    /// Whether the job is under way (B21, B22, B37, B38): it
     /// starts, or it is open and its agent has not come to rest (done or
     /// asleep), a device's session whose row is not there while the device
     /// is not connected included. The place is the job's, not a reading of

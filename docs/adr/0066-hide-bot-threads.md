@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hided/src/demand.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hided/src/demand.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-platform/src/memory.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -41,7 +41,8 @@ Before it writes, it keeps `desk.json` as it was once, owner-only, in `desk.json
 ### Seats
 
 A seat is one agent process a thread sits in (D-06), and the seat line is the threads waiting for one (D-09).
-The cap is a setting from 1 to 8, 8 by default (`threads_cap`, D-07), and `seats.rs` holds the rules that grant, take, close and count seats, for any cap.
+The cap is a setting from 1 to 1,000, or none for no limit, the default (`threads_cap`, D-07, mission-135), and `seats.rs` holds the rules that grant, take, close and count seats, for any cap or none: a seat opens when a thread or a box needs one and none is empty (`Seats::opened`), so with no limit every thread that has a message may run its own agent at once, and only the memory total below holds them back.
+`desk.json` keeps it as `threads_limit` (`"none"` or the number) and writes `threads_cap` 1..8 and `cap` 8 beside it for an older Hide, which requires both: no limit and a number past eight are written as 8, its most; a store without `threads_limit` reads `threads_cap` 8 as no limit and a smaller one as that number (`settings_file` in `hide-core/src/model/desk.rs`).
 A thread waiting in line takes an empty seat while fewer seats than the cap hold a thread and the seats hold no more than the memory total, else a seat a box opened ahead of a post, then the one whose thread rested longest, never one that is busy (a turn runs, a card waits, a refusal is still to be told) or whose thread still has runnable messages (D-08).
 A seat that takes another thread ends its process first (`idle_taken`), and the thread that gave it up loads its stored session on its next message (`session/load`); no session is deleted.
 The thread that takes it starts on a closed host, so its session is told of the other threads and carries its conversation as a new one does.
@@ -74,8 +75,8 @@ A seat acts on the ledger as the thread sitting in it, `hide:thread:<n>` (PRD Hi
 
 Each runner measures its process tree's resident memory after the open and at each turn's end, and the core asks every other open seat to measure at each open and each turn's end, so the total is read again on each (D-07); each measure is logged as `desk.memory_total` with the seat, the total and the number of seats measured.
 One process past its own cap (`hide_desk::host::MAX_RSS_BYTES`) ends there (`cap_crossed`).
-The seats together may hold 8 GiB (`MAX_SEATS_RSS_BYTES`): past it no empty seat is granted, so a thread that wants one waits in line.
-The fit step at the head of `desk_dispatch` is the one place a seat closes for the cap or the memory: while more seats hold a thread than the cap (`cap_lowered`, B27), or the seats hold more than 8 GiB (`memory_total`, B28), the seat a box opened ahead of a post closes first, then the quietest seat that is not busy, then the next while still past.
+The seats together may hold half the machine's memory (`max_seats_rss_bytes`, read once through `hide_platform::memory::total`, mission-135), 8 GiB where the system does not say how much it has: past it no empty seat is granted, so a thread that wants one waits in line.
+The fit step at the head of `desk_dispatch` is the one place a seat closes for the cap or the memory: while more seats hold a thread than the cap (`cap_lowered`, B27), or the seats hold more than that total (`memory_total`, B28), the seat a box opened ahead of a post closes first, then the quietest seat that is not busy, then the next while still past.
 A busy seat never closes there, and since the fit runs after every report, it closes once its work ends.
 A closed seat's thread gives the seat up without a stop and loads its session on its next message.
 A seat that rests past the session sleep setting (`agent_sleep_after_hours`: 12 h by default, 1 to 24 h, or off) closes at the minute decision that puts sessions to sleep (`slept`, `desk_sleep_seats`), unless it is busy, its thread can go or its box is written in; with the setting off no seat closes for rest.
