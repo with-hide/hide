@@ -4,7 +4,9 @@ import { THREAD_STATE, threadStateWord } from "../../deskThreads";
 import { fileIcon } from "../../fileIcons";
 import { FileMark } from "../file-mark";
 import { AgentMark } from "../../AgentMark";
-import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
+import { BotFace, type DeskBotFaceOf } from "../bot-mark";
+import { rowBotFace } from "../../deskBots";
+import { useShellStore } from "../../store";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Elapsed } from "../elapsed";
@@ -45,7 +47,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
   /** Each group's last row: the rows it holds past the ones shown, which `더 보기 n` opens in place, or `접기` once open (`MENTION_GROUP_CAP`). */
   more?: Readonly<Record<MentionGroup, MentionMore>>;
   onMore?: (group: MentionGroup) => void;
-  /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); Hide's when null. */
+  /** The bot whose threads the menu lists, whose face each wears (PRD Hide Bot 2 B6, B15); each thread's own bot's when null. */
   threadFace?: DeskBotFaceOf | null;
   files?: readonly MentionFile[];
   /** Words follow `@`: the session group is the search's. */
@@ -162,14 +164,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
             {tree.found.length ? <CommandGroup heading={t("desk.mention.childSessions")} data-desk-mention-group="children">{tree.found.map(session)}</CommandGroup> : null}
             {tree.threads.length ? (
               <CommandGroup heading={t("desk.mention.threads")} data-desk-mention-group="threads">
-                {tree.threads.map((thread) => (
-                  <CommandItem key={thread.number} value={`thread:${thread.number}`} onSelect={() => onThread?.(thread)} data-desk-mention-thread={thread.number}>
-                    {threadFace ? <BotFace bot={threadFace} size="line" /> : <HideBotFace className="size-(--size-icon-sm)" />}
-                    <span className="shrink-0 font-mono text-micro text-muted-foreground">{thread.number}</span>
-                    <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                    <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{threadStateWord(thread.state, null, t)}</span>
-                  </CommandItem>
-                ))}
+                {tree.threads.map((thread) => <MentionThreadItem key={thread.number} thread={thread} face={threadFace} value={`thread:${thread.number}`} onSelect={() => onThread?.(thread)} />)}
                 {moreRow("threads")}
               </CommandGroup>
             ) : null}
@@ -192,5 +187,23 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
         )}
       </DeskMenuList>
     </Command>
+  );
+}
+
+/**
+ * One Hide Bot thread in an `@` list (PRD hide-bot-threads B19): its bot's face, its number, its title and its state's
+ * word, in a bot box's `@` and in a pane's alike (mission-132). `face` is the bot every row wears, else each thread's
+ * own bot's; `value` is the row's value in its `Command`.
+ */
+export function MentionThreadItem({ thread, face = null, value, onSelect }: { thread: MentionThread; face?: DeskBotFaceOf | null; value: string; onSelect: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const own = useShellStore((s) => (face ? null : rowBotFace(thread, s.desk)));
+  return (
+    <CommandItem value={value} onSelect={onSelect} data-desk-mention-thread={thread.number}>
+      <BotFace bot={face ?? own!} size="line" />
+      <span className="shrink-0 font-mono text-micro text-muted-foreground">{thread.number}</span>
+      <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+      <span className={cn("shrink-0 text-micro", THREAD_STATE[thread.state].tone)}>{threadStateWord(thread.state, null, t)}</span>
+    </CommandItem>
   );
 }

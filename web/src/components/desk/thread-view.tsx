@@ -66,6 +66,8 @@ export type ThreadPartActions = {
   onOutput: (output: DeskOutput) => void;
   /** A session a chip or a letter's band names: its pane when Hide knows it, else its name alone. */
   onSession: (session: DeskSessionRef) => void;
+  /** A Hide Bot thread its words name, `@thread(<n> <title>)` or a pane's reference to it (mission-132); without it the chip opens nothing. */
+  onThread?: (thread: number) => void;
   /** Puts a message's or a code block's words on the clipboard (Doop E2). */
   onCopy: CopyText;
   /** A file path the session's words name, pressed (feedback 2 frame M [2]); without it paths stay words. */
@@ -77,7 +79,7 @@ export type ThreadPartActions = {
 /** How the thread draws the agent's words: the clipboard its `복사` writes to, and its file paths as chips; kept stable between renders. */
 /** `place` is where the session's relative paths are read (null when its file paths stay words), `file` what a file chip's press does. */
 /** `machine` is where the session runs, from which a picture the operator sent it is read back (this one when null). */
-/** `mention` is what a press on a session or project its words name does (`@session(<id> <name>)`): a session goes to it, a project's chip opens nothing here. */
+/** `mention` is what a press on a session, thread or project its words name does (`@session(<id> <name>)`): a session or a thread goes to it, a project's chip opens nothing here. */
 type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnswerPath, external: boolean) => void; machine: string | null; mention: MentionPress };
 
 /**
@@ -586,12 +588,17 @@ function litMessage(box: RefObject<HTMLDivElement | null>, id: string): HTMLElem
 const NO_ASKS: readonly AskLine[] = [];
 
 /** The thread's clipboard and file chips, kept stable, so a message's Markdown is drawn again only when its words change. */
-function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null, onSession: ThreadPartActions["onSession"]): Words {
-  const latest = useRef({ onCopy, onFile, onSession });
-  latest.current = { onCopy, onFile, onSession };
+function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null, onSession: ThreadPartActions["onSession"], onThread: ThreadPartActions["onThread"]): Words {
+  const latest = useRef({ onCopy, onFile, onSession, onThread });
+  latest.current = { onCopy, onFile, onSession, onThread };
   const copy = useCallback<CopyText>((text, what) => latest.current.onCopy(text, what), []);
   const file = useCallback((found: FoundAnswerPath, external: boolean) => latest.current.onFile?.(found, external), []);
-  const mention = useCallback<MentionPress>((named) => (named.kind === "session" ? () => latest.current.onSession({ name: named.name, mark: named.mark ?? null, agent_kind: named.agent_kind ?? null, pane_id: named.id }) : undefined), []);
+  // Whether a thread's chip opens is known when it is drawn, so one with nothing to open it reads as words that open nothing.
+  const threads = onThread !== undefined;
+  const mention = useCallback<MentionPress>((named) => {
+    if (named.kind === "session") return () => latest.current.onSession({ name: named.name, mark: named.mark ?? null, agent_kind: named.agent_kind ?? null, pane_id: named.id });
+    return named.kind === "thread" && threads ? () => latest.current.onThread?.(Number(named.id)) : undefined;
+  }, [threads]);
   return useMemo(() => ({ copy, place: onFile ? place : null, file, machine, mention }), [copy, place, onFile, file, machine, mention]);
 }
 
@@ -659,7 +666,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   const selected = useSelectedRows(box);
   useBrowserSelection(box);
   const turns = useMemo(() => conversationTurns(lines), [lines]);
-  const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine, actions.onSession);
+  const words = useWords(actions.onCopy, actions.place ?? null, actions.onFile, machine, actions.onSession, actions.onThread);
   // Which runs and letters the operator unfolded, by key: the conversation's, so a fold outlives its rows leaving the viewport.
   const [open, setOpen] = useState<ReadonlySet<string>>(NO_OPEN);
   // A run is open by any key it was known by (`runKeys`), so a fold takes them all away and an unfold adds its own.

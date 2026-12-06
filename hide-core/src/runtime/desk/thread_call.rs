@@ -28,6 +28,22 @@ pub(super) struct Kept {
     files: Vec<DeskAttachment>,
 }
 
+/// The threads `text` names as `@thread(<n> <title>)`, as a reply's words
+/// write them for the screen to draw as chips (`textMentions` in
+/// `web/src/desk.ts`): the number that opens the brackets, ended by a space
+/// or the closing bracket.
+fn named_threads(text: &str) -> Vec<u64> {
+    text.split("@thread(")
+        .skip(1)
+        .filter_map(|after| {
+            let digits = after.find(|c: char| !c.is_ascii_digit())?;
+            if digits == 0 || !matches!(after.as_bytes()[digits], b' ' | b')') {
+                return None;
+            }
+            after[..digits].parse().ok()
+        })
+        .collect()
+}
 impl Runtime {
     /// The thread a call names, when it names one, so its body is read off
     /// the lock before the call runs.
@@ -698,7 +714,8 @@ impl Runtime {
             })
             .unwrap_or_default();
         // Every chip the page draws: the first post's, its items' and its
-        // waiting replies', each gone thread once.
+        // waiting replies', and the threads a reply's words name
+        // (`@thread(<n> <title>)`, mission-132), each gone thread once.
         let gone_threads: BTreeSet<u64> = body
             .head
             .mentions
@@ -715,6 +732,10 @@ impl Runtime {
             .chain(body.queued.iter().flat_map(|message| &message.mentions))
             .filter(|mention| mention.kind == DeskMentionKind::Thread)
             .filter_map(|mention| mention.id.parse::<u64>().ok())
+            .chain(page_items.iter().flat_map(|item| match item {
+                DeskItem::Reply { text, .. } => named_threads(text),
+                _ => Vec::new(),
+            }))
             .filter(|number| self.desk.threads.line(*number).is_none())
             .collect();
         let cleared = self.desk.cleared.get(&thread);
@@ -2345,6 +2366,41 @@ pub(super) mod tests {
             json!([2]),
             "waiting replies"
         );
+    }
+
+    /// Mission-132 thread-chips: a reply's words that name a thread
+    /// (`@thread(<n> <title>)`) draw its chip, so a thread gone since is
+    /// reported for them too, and words that only look like one are not.
+    #[test]
+    fn a_gone_thread_a_reply_names_in_its_words_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        sent(&received);
+        call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
+        let conversation = &mut runtime.desk.threads.body_mut(1).unwrap().conversation;
+        let id = conversation.next_id();
+        conversation.push(crate::model::DeskItem::Reply {
+            end: None,
+            id,
+            agent: hide_desk::AdapterId::CLAUDE,
+            text: "@thread(2 B) 이어서, @thread(1 A), @thread(x 7), @thread(27".into(),
+            at_ms: 0,
+            state: crate::model::DeskReplyState::Done,
+            thought_ms: None,
+            lines: Vec::new(),
+            lines_cut: 0,
+            compactions: Vec::new(),
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            automations: Vec::new(),
+            files: Vec::new(),
+        });
+        assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([]));
+        call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();
+
+        assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([2]));
     }
 
     /// PRD hide-bot-threads D-06..D-09, D-19: each thread that answers sits
