@@ -23,6 +23,7 @@ import { deskOn } from "./desk";
 import { botsOf } from "./deskBots";
 import { useInterfaceTranslation } from "./i18n/client";
 import { requireInterfaceLanguage } from "./i18n/locale";
+import { cn } from "./lib/utils";
 import { listedWorkspaces, localDeviceId, type Automation, type AutomationSchedule, type AutomationsSection, type AutomationWeekday, type Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -190,7 +191,8 @@ export function AutomationForm({ section, automation, example = null, dialog = n
   };
   const fields = (
     <>
-      <div className="grid max-w-(--size-mission-panel-words) grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-lg gap-y-md">
+      {/* The screen keeps the fields to a reading width; a dialog is that width already, its fields reaching its buttons' edge. */}
+      <div className={cn("grid grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-lg gap-y-md", dialog === null && "max-w-(--size-mission-panel-words)")}>
         <Field label={t("automationScreen.form.name")} htmlFor="automation-name">
           <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={leave("name")} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
           {field("name")}
