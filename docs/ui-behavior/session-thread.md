@@ -9,7 +9,7 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [The session thread, its trays and its lines](session-thread/thread.md) | `web/src/sessionThread.ts`, `web/src/threadView.ts`, `web/src/components/conversation/`, `web/src/components/desk/thread-panel.tsx`, `web/src/components/desk/thread-view.tsx`, `web/src/components/desk/thread-asks.tsx`, `web/src/components/desk/running-work.ts`, `web/src/sentPictures.ts`, `hide-core/src/runtime/session_thread.rs`, `hide-session/src/thread/` |
+| [The session thread, its trays and its lines](session-thread/thread.md) | `web/src/sessionThread.ts`, `web/src/threadView.ts`, `web/src/components/conversation/`, `web/src/components/desk/thread-panel.tsx`, `web/src/components/desk/thread-view.tsx`, `web/src/components/desk/thread-asks.tsx`, `web/src/components/desk/running-work.ts`, `web/src/sentPictures.ts`, `hide-core/src/runtime/session_thread.rs`, `hide-core/src/runtime/desk/record.rs`, `hide-session/src/thread/` |
 | [Words left in the terminal's input and the waiting line](session-thread/waiting-line.md) | `web/src/sessionInput.ts`, `web/src/components/desk/leftover-strip.tsx`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs` |
 
 ## Session thread

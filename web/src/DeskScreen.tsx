@@ -65,7 +65,8 @@ import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposer
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
-import { ThreadAsks } from "./components/desk/thread-asks";
+import { ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
+import { threadRunningWork, threadWorkItem } from "./components/desk/running-work";
 import type { AskLine } from "./components/open-asks";
 import { deskAskItem, deskAskLine } from "./ownAsks";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
@@ -1142,6 +1143,35 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
     reach(hit.item);
   }, [hit?.at, hitHeld, reach]);
   const earlier = read.earlier;
+  // What the thread still runs (`ThreadAsks`' `running`, as a session's conversation has it): its sessions whose turn
+  // has not finished, by their rows, then what its agent started in the background, the core's list on its row.
+  const agents = useShellStore((s) => s.agents);
+  const remote = useShellStore((s) => s.rest?.status?.remote);
+  const sessionRows = useMemo(() => {
+    const rows = agentsByPane(allAgents(agents, remote));
+    return open.sessions.flatMap((one) => (one.pane && rows.get(one.pane) ? [rows.get(one.pane)!] : []));
+  }, [agents, remote, open.sessions]);
+  const work = useMemo(() => threadRunningWork(row, sessionRows), [row, sessionRows]);
+  // A piece of work pressed is gone to where it started, the newest message written by then (`threadWorkItem`); while
+  // none held was, the page before is read in, and past the first page there is nowhere to go.
+  const [workSeek, setWorkSeek] = useState<number | null>(null);
+  useEffect(() => {
+    if (workSeek === null || page === null) return;
+    const messages = [{ id: page.head.item, at_ms: page.head.at_unix_ms }, ...items.flatMap((item) => (item.kind === "user" || item.kind === "reply" ? [item] : []))];
+    const at = threadWorkItem(messages, workSeek);
+    if (at !== null || !page.more) {
+      setWorkSeek(null);
+      if (at !== null) setSeek(at);
+      return;
+    }
+    earlier();
+  }, [workSeek, page, items, earlier]);
+  const running = useMemo<TrayRunning | null>(() => (work ? {
+    work,
+    onGo: (item) => { if (item.since !== null) setWorkSeek(item.since); },
+    onOpen: (item) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); },
+    canGo: (item) => item.since !== null,
+  } : null), [work, actions, thread, open]);
   useEffect(() => {
     if (seek === null) return;
     const row = scroller.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${seek}"]`);
@@ -1192,8 +1222,8 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
         ) : null}
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
-          {/* The one tray a session's conversation has too (`ThreadView`); the core lists no running work for a bot thread yet. */}
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed running={null} />
+          {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed running={running} />
           <div className="relative min-w-0">
             <DraftComposer
               thread={thread}

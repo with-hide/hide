@@ -37,6 +37,7 @@ export const HIDE_BOT_SCENES = [
   { state: "tabs", label: "③ A thread with many sessions: its head's second row gathers their 뷰, missions and PRs after 작업공간 ↗, 답글 n · time at its right (PRD Hide Bot 2 B47; final.html ⑦)" },
   { state: "workspace", label: "③ A thread whose sessions stand in the Workspace: 작업공간 ↗ led by one mark per session, working, the operator's turn, at rest; the marks under the pointer list each session's name and state (final.html ⑥⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
+  { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
   { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
   { state: "room-quoted", label: "인용해 말하기: the new post sent with the quote, its row in the room and its thread's first post each under the quote, which opens thread 43" },
@@ -292,7 +293,7 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { "room-quoted": QUOTED_POST, thread: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { "room-quoted": QUOTED_POST, thread: 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
 
 /** Hermes, a bot connection to bot `bot` (PRD external-connections; final3.html), and a code made for the bot that waits for its AI. */
 const HERMES = { kind: "connection" as const, id: "conn-hermes", name: "Hermes" };
@@ -338,6 +339,31 @@ function pull(number: number, state: SessionPull["state"], title: string): Sessi
  * its two workers under it, the mention session's row with its own, and the mission the Conductor leads, so the session
  * tab and the replies tab draw them with the pane head's own parts.
  */
+/** What thread 42's agent still runs in the background, the core's list on its row from its record (mission-135 running-tray-bot). */
+function runningWork(now: number): Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> {
+  return {
+    subagents: 1,
+    background: 1,
+    subagent_rows: [{ id: "bg:a1", kind: "Explore", task: "mention 버튼이 쓰이는 곳 모두 찾기", started_unix_ms: now - 2 * MINUTE }],
+    background_rows: [{ id: "bg:b1", task: "pnpm --dir web test --watch", started_unix_ms: now - 5 * MINUTE }],
+  };
+}
+
+/**
+ * The session thread 42 started, still working, as the sidebar holds its row (the one the tray draws, as a session's
+ * conversation draws its children): its agent, when its turn began and its line, as running-tray's gallery child has.
+ */
+function runningSession(now: number, cards: DeskJob[]): AgentRow {
+  const mention = cards.find((card) => card.id === "mention")!;
+  const row = agent({ pane_id: mention.pane_id!, group: "working", mark: "going", status_code: "working", elapsed: "6m", state: galleryAgentState("a1", null, now - 6 * MINUTE), identity_label: mention.title, agent_kind: mention.agent_kind ?? "claude" });
+  return {
+    ...row,
+    state: { ...row.state, line: { text: "명령 실행 중", mode: "quiet" }, mark_tone: { kind: "working", read: false }, chip_tone: { kind: "working", read: false } },
+    last_prompt_at_unix_ms: now - 6 * MINUTE,
+    turn: { phase: "working", started_at_unix_ms: now - 6 * MINUTE, left: { background: 0, children: 0, subagents: 0 } },
+  } as AgentRow;
+}
+
 function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; mission: Mission } {
   // A working row's state, borrowed from the gallery's fixed wire values (`agentStates.json`), which name no Desk pane.
   const state = galleryAgentState("a1", null, now - 3 * MINUTE);
@@ -406,7 +432,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(tabbed && card.id in WORKSPACE_MARKS ? { mark: WORKSPACE_MARKS[card.id]! } : {}), ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
     const sessions = many ? sessionRows(now, cards) : null;
     const connected = state === "connection";
-    const shownList = connected ? list.map((one) => (one.number === thread ? { ...one, opener: HERMES } : one)) : list;
+    const shownList = connected ? list.map((one) => (one.number === thread ? { ...one, opener: HERMES } : one))
+      : state === "running" ? list.map((one) => (one.number === thread ? { ...one, ...runningWork(now) } : one)) : list;
     const opened = shownList.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
       const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
@@ -419,8 +446,9 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: state === "needs-you" ? [READ_FILE] : [] } }, deskLive: null,
-      agents: sessions?.agents ?? [],
-      rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
+      agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
+      // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
+      rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
       pairing: NOTHING_UNDER_WAY,
     } as never);

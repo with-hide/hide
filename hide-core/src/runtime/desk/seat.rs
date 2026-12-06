@@ -82,6 +82,14 @@ pub(super) enum SeatOrder {
         tag: u64,
         line: Value,
     },
+    /// The work the record of the process `grant` says its agent started
+    /// and has not ended, oldest first, each time it changes
+    /// ([`super::record::Record::running`]).
+    Running {
+        grant: u64,
+        work: Vec<super::record::Started>,
+        unlisted: super::record::Unlisted,
+    },
     /// The runner ends, and its process with it.
     Shutdown,
 }
@@ -151,6 +159,12 @@ pub(super) enum SeatReport {
     Background {
         tag: u64,
         line: Value,
+    },
+    /// The work the agent of the process `grant` still runs in the
+    /// background, named by the call that started it.
+    Running {
+        grant: u64,
+        work: crate::model::DeskRunningWork,
     },
     TurnEnded {
         tag: u64,
@@ -516,6 +530,7 @@ impl SeatReport {
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
             | SeatReport::Usage { grant, .. }
+            | SeatReport::Running { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -557,6 +572,81 @@ fn reason(error: &CallError) -> Option<String> {
 fn first_line(words: &str) -> Option<String> {
     let line = words.lines().map(str::trim).find(|line| !line.is_empty())?;
     Some(line.chars().take(MAX_REASON_CHARS).collect())
+}
+
+/// The work of each kind a thread's row names at most; the rest it counts
+/// (`DeskRunningWork`), so the row stays small whatever the record holds.
+const MAX_NAMED_RUNNING: usize = 64;
+
+/// The work still running, counted and named as a pane row counts and names
+/// its subagents (`crate::sidebar::running_subagents`): a subagent by what
+/// it was asked to do and the agent's name for its kind, a command or a
+/// watch by its command, each from the call that started it while the
+/// session remembers it, else from what the record says of it; subagents and
+/// the rest apart, as the tray's line counts them, each counted whole and
+/// named oldest first up to [`MAX_NAMED_RUNNING`], and the work the record
+/// counts unlisted counted with its kind.
+fn running_work(
+    work: &[super::record::Started],
+    unlisted: super::record::Unlisted,
+    announced: &HashMap<String, Value>,
+) -> crate::model::DeskRunningWork {
+    use hide_agent_hooks::report::{SUBAGENT_KIND_LIMIT, SUBAGENT_TASK_LIMIT, subagent_words};
+    // What the record counts and lists nowhere is counted here too, named
+    // by no row.
+    let mut named = crate::model::DeskRunningWork {
+        subagents: unlisted.subagents,
+        background: unlisted.other,
+        ..Default::default()
+    };
+    for started in work {
+        let call = started.call.as_deref().and_then(|id| announced.get(id));
+        let input = |key: &str| {
+            call.and_then(|call| call.pointer(&format!("/rawInput/{key}")))
+                .and_then(Value::as_str)
+        };
+        let title = call
+            .and_then(|call| call.get("title"))
+            .and_then(Value::as_str);
+        let subagent = started.kind.as_deref() == Some("subagent");
+        let words = if subagent {
+            [
+                input("description"),
+                started.description.as_deref(),
+                input("prompt"),
+                title,
+            ]
+        } else {
+            [
+                input("command"),
+                started.description.as_deref(),
+                input("description"),
+                title,
+            ]
+        };
+        let row = crate::model::SubagentRowSnapshot {
+            id: started.id.clone(),
+            kind: subagent
+                .then(|| input("subagent_type"))
+                .flatten()
+                .and_then(|kind| subagent_words(kind, SUBAGENT_KIND_LIMIT)),
+            task: words
+                .into_iter()
+                .flatten()
+                .find_map(|text| subagent_words(text, SUBAGENT_TASK_LIMIT)),
+            started_unix_ms: started.at_ms,
+        };
+        let (count, rows) = if subagent {
+            (&mut named.subagents, &mut named.subagent_rows)
+        } else {
+            (&mut named.background, &mut named.background_rows)
+        };
+        *count = count.saturating_add(1);
+        if rows.len() < MAX_NAMED_RUNNING {
+            rows.push(row);
+        }
+    }
+    named
 }
 
 /// An open the agent refused, as Desk reads it: one from an agent that
@@ -683,6 +773,22 @@ impl SeatWorker {
             }
             SeatOrder::Background { tag, line } => {
                 self.tell(SeatReport::Background { tag, line });
+            }
+            SeatOrder::Running {
+                grant,
+                work,
+                unlisted,
+            } => {
+                // A list of a process the seat already ended is no one's.
+                let Some(running) = self
+                    .running
+                    .as_ref()
+                    .filter(|running| running.grant == grant)
+                else {
+                    return true;
+                };
+                let work = running_work(&work, unlisted, &running.announced);
+                self.tell(SeatReport::Running { grant, work });
             }
         }
         true
@@ -938,7 +1044,7 @@ impl SeatWorker {
             &hide_platform::path::to_wire_lossy(&work),
         )
         .and_then(|record| {
-            super::record::Follow::start(record, self.orders.clone())
+            super::record::Follow::start(record, self.orders.clone(), grant)
                 .inspect_err(|error| {
                     crate::diagnostic!(json!({
                         "component": "desk",
@@ -2564,6 +2670,7 @@ pub(super) mod tests {
             super::super::record::Follow::start(
                 super::super::record::Record::of(AdapterId::CLAUDE, "s1", "/desk").unwrap(),
                 worker.orders.clone(),
+                running.grant,
             )
             .unwrap(),
         );
@@ -2782,5 +2889,87 @@ pub(super) mod tests {
             open_refusal(OpenError::Failed("x".into()), false),
             OpenError::Failed("x".into())
         );
+    }
+
+    /// The work still running is named as a pane row names its subagents:
+    /// a command by its command's first line, a subagent by what it was
+    /// asked and the agent's name for its kind, from the call that started
+    /// it; one whose call the session no longer remembers by what the
+    /// record says of it; subagents apart from the rest, each oldest first.
+    #[test]
+    fn running_work_is_named_by_the_call_that_started_it() {
+        use crate::model::SubagentRowSnapshot;
+        let announced = HashMap::from([
+            (
+                "toolu_1".to_owned(),
+                json!({"title": "Bash", "rawInput": {"command": "npm test\n--watch", "description": "Run the tests"}}),
+            ),
+            (
+                "toolu_2".to_owned(),
+                json!({"title": "Task", "rawInput": {"description": "Find the cap", "prompt": "Read every file", "subagent_type": "Explore"}}),
+            ),
+        ]);
+        let started = |id: &str, kind: &str, call: &str, description: Option<&str>, at: u64| {
+            super::super::record::Started {
+                id: id.into(),
+                kind: Some(kind.into()),
+                description: description.map(str::to_owned),
+                call: Some(call.into()),
+                at_ms: Some(at),
+            }
+        };
+        let work = running_work(
+            &[
+                started("bg:b1", "command", "toolu_1", None, 10),
+                started("bg:b2", "subagent", "toolu_2", None, 20),
+                started("bg:b3", "monitor", "toolu_gone", Some("Watch the log"), 30),
+            ],
+            super::super::record::Unlisted::default(),
+            &announced,
+        );
+        let row = |id: &str, kind: Option<&str>, task: &str, at: u64| SubagentRowSnapshot {
+            id: id.into(),
+            kind: kind.map(str::to_owned),
+            task: Some(task.into()),
+            started_unix_ms: Some(at),
+        };
+        assert_eq!(
+            work.background_rows,
+            [
+                row("bg:b1", None, "npm test", 10),
+                row("bg:b3", None, "Watch the log", 30)
+            ]
+        );
+        assert_eq!(
+            work.subagent_rows,
+            [row("bg:b2", Some("Explore"), "Find the cap", 20)]
+        );
+        assert_eq!((work.subagents, work.background), (1, 2));
+    }
+
+    /// Past [`MAX_NAMED_RUNNING`] of a kind the row counts the rest and
+    /// names the oldest, and counts what the record counts unlisted with its
+    /// kind, so nothing still running reads as ended.
+    #[test]
+    fn running_work_past_its_named_cap_is_counted_whole() {
+        let work: Vec<_> = (0..MAX_NAMED_RUNNING as u64 + 6)
+            .map(|at| super::super::record::Started {
+                id: format!("bg:b{at}"),
+                kind: Some("command".into()),
+                description: Some(format!("job {at}")),
+                call: None,
+                at_ms: Some(at),
+            })
+            .collect();
+        let unlisted = super::super::record::Unlisted {
+            subagents: 2,
+            other: 3,
+        };
+        let named = running_work(&work, unlisted, &HashMap::new());
+        assert_eq!(named.background, MAX_NAMED_RUNNING as u32 + 6 + 3);
+        assert_eq!(named.background_rows.len(), MAX_NAMED_RUNNING);
+        assert_eq!(named.background_rows[0].id, "bg:b0");
+        assert_eq!(named.subagents, 2);
+        assert!(named.subagent_rows.is_empty());
     }
 }

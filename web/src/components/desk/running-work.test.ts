@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import type { AgentRow } from "../../snapshot";
-import { runningWork, type RunningItem, type RunningRow } from "./running-work";
+import { runningWork, threadRunningWork, threadWorkItem, type RunningItem, type RunningRow } from "./running-work";
 
 // What a row names: a session by its row's title and pane, the rest by the kind and task its subagent line draws.
 const named = (item: RunningItem) => item.kind === "session" ? [item.kind, item.child.identity_label, item.child.pane_id] : [item.kind, item.subagent.kind ?? null, item.subagent.task ?? null];
@@ -71,5 +71,56 @@ describe("runningWork", () => {
   it("counts what the core counts even when it names none of it", () => {
     const work = runningWork(row(3, 0), [])!;
     expect(work).toMatchObject({ subagents: 3, background: 0, items: [], since: null });
+  });
+});
+
+describe("threadRunningWork", () => {
+  const session = (pane: string, phase: "working" | "waiting" | "resting", started: number) => ({
+    pane_id: pane, identity_label: `결제 ${pane}`, agent_kind: "codex", mark: "going", last_prompt_at_unix_ms: null,
+    turn: { phase, started_at_unix_ms: started, left: { background: 0, children: 0, subagents: 0 } }, state: { line: null },
+  }) as unknown as AgentRow;
+
+  it("is nothing while the thread's sessions rest and the core lists nothing its agent runs", () => {
+    expect(threadRunningWork({}, [session("p1", "resting", 1)])).toBeNull();
+    expect(threadRunningWork(null, [])).toBeNull();
+  });
+
+  it("lists its working sessions, then the subagents and background jobs the core lists, each kind oldest first, every one counted named", () => {
+    const work = threadRunningWork({
+      subagents: 2,
+      background: 2,
+      subagent_rows: [{ id: "bg:s2", kind: "Plan", task: "정리", started_unix_ms: 400 }, { id: "bg:s1", kind: "Explore", task: "찾기", started_unix_ms: 300 }],
+      background_rows: [{ id: "bg:b2", task: "tail -f log", started_unix_ms: 500 }, { id: "bg:b1", task: "pnpm test --watch", started_unix_ms: 200 }],
+    }, [session("p1", "resting", 1), session("p2", "working", 600), session("p3", "waiting", 100)])!;
+    expect(work).toMatchObject({ sessions: 2, subagents: 2, background: 2, since: 100 });
+    expect(work.items.map((item) => [...named(item), item.since])).toEqual([
+      ["session", "결제 p3", "p3", 100],
+      ["session", "결제 p2", "p2", 600],
+      ["subagent", "Explore", "찾기", 300],
+      ["subagent", "Plan", "정리", 400],
+      ["background", null, "pnpm test --watch", 200],
+      ["background", null, "tail -f log", 500],
+    ]);
+  });
+});
+
+describe("threadRunningWork past the core's named cap", () => {
+  it("counts every one the core counts and names the ones it names, so the rest read as more, not as ended", () => {
+    const work = threadRunningWork({ background: 70, background_rows: [{ id: "bg:b0", task: "pnpm test --watch", started_unix_ms: 100 }] }, [])!;
+    expect(work).toMatchObject({ sessions: 0, subagents: 0, background: 70 });
+    expect(work.items.map(named)).toEqual([["background", null, "pnpm test --watch"]]);
+  });
+});
+
+describe("threadWorkItem", () => {
+  const messages = [{ id: 1, at_ms: 0 }, { id: 2, at_ms: 100 }, { id: 3, at_ms: 300 }, { id: 4, at_ms: 300 }];
+
+  it("is the newest message written by the time the work started, the later of one time", () => {
+    expect(threadWorkItem(messages, 150)).toBe(2);
+    expect(threadWorkItem(messages, 300)).toBe(4);
+  });
+
+  it("is none when no message held was written by then", () => {
+    expect(threadWorkItem(messages.slice(1), 50)).toBeNull();
   });
 });

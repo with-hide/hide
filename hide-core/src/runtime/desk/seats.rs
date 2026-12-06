@@ -170,6 +170,10 @@ pub(super) struct Seat {
     /// The tag of the open a preload ordered, whose reports are still to
     /// come; a turn's own open is answered by its turn's tag.
     pub(super) opening: Option<u64>,
+    /// The work its process's agent still runs in the background, as its
+    /// record last said (`SeatReport::Running`); it goes with the process,
+    /// which ends that work with it.
+    pub(super) running: crate::model::DeskRunningWork,
 }
 
 impl Seat {
@@ -193,6 +197,7 @@ impl Seat {
         self.profile = None;
         self.preload = None;
         self.opening = None;
+        self.running = crate::model::DeskRunningWork::default();
     }
 
     /// Whether it holds a thread or a box written in.

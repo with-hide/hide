@@ -15,6 +15,7 @@
         "web/src/components/desk/running-work.ts",
         "web/src/sentPictures.ts",
         "hide-core/src/runtime/session_thread.rs",
+        "hide-core/src/runtime/desk/record.rs",
         "hide-session/src/thread/"
       ],
       "sections": [
