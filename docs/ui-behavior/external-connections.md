@@ -46,11 +46,11 @@ Made, the dialog gives way to the sentence for the AI or program that will use t
 
 ## A bot's 외부 연결 part
 
-A bot's overview has `외부 연결 N` right under its automations, drawn as they are (B1, B5; final3.html ①, Doop final ⑧).
-`＋ 연결하기` is always at its head and opens the bot connection's dialog with that bot.
-With no connection the part says one quiet line, `밖의 AI가 이 봇에게 말을 걸어요`.
-Each connection is a row: its letter face, its name in bold with its last use at the right, and `글 N개` under it.
-A press on the row opens Settings › 외부 연결; on hover or focus its `⋯` takes the place of the time and holds `설정에서 보기` and, in red, `끊기`, which says when the connection's work stays the operator's.
+A bot's overview has `외부 연결 N` right under its automations, drawn by the parts every overview part uses (B1, B5; final3.html ①, Doop final ⑧; operator 2026-12-06): the plug in the icon's column, the name in the body's ink with its count dim, `외부 연결` alone with none.
+`＋ 연결하기` is always at its head, where the automations part has `＋ 새 자동화`, and opens the bot connection's dialog with that bot.
+With no connection the part says one quiet line, `밖의 AI가 이 봇에게 말을 걸어요`, its words on the name's.
+Each connection is a row: its letter face in the icon's column, its name in bold with its last use at the right, and `글 N개` under it.
+A press on the row opens Settings › 외부 연결; on hover or focus its `⋯` takes the place of the time, and a right-click on the row opens the same menu at the pointer: `설정에서 보기` and, in red, `끊기`, which says when the connection's work stays the operator's.
 A code made for the bot that waits for its AI is the settings row in the part's size.
 A connection is listed in both places at once: the bot's part and Settings › 외부 연결 read the same section.
 Deleting the bot says in its confirm that its connections are disconnected too, `외부 연결 N개도 끊겨요` (B29).
