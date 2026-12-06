@@ -235,7 +235,7 @@ export function rowWords(item: SettingsCopyItem, from: CopiedSettings, t: Transl
     case "issue_link":
       return `${t("issueSettings.closesInstruction")} · ${on(from.issue_link?.closes_instruction ?? false)}`;
     case "labs":
-      return `${t("desk.name")} · ${on(from.labs?.desk ?? false)}`;
+      return `${t("desk.settings.use")} · ${on(from.labs?.desk ?? false)}`;
     case "skills":
       return storeCounts(from.skills ?? [], t) ?? t("settingsCopy.none");
     case "agents": {

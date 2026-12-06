@@ -1595,7 +1595,7 @@ describe("Hide Bot's room", () => {
       ["agent_off", "Switched off in Settings › Agents"],
       ["no_list", "sends no command list"],
       ["failed", "could not be read"],
-      ["desk_off", "Turn on Hide Bot"],
+      ["desk_off", "Turn on bots"],
     ] as const) {
       await withCommands("/", { lists: {}, unread: { claude: why } });
       const line = document.body.querySelector<HTMLElement>("[data-desk-command-menu]");
@@ -1634,7 +1634,7 @@ describe("Hide Bot's room", () => {
     ]));
     const lines = Array.from(document.body.querySelectorAll("[data-desk-reply-command-done]")).map((line) => line.textContent);
     expect(lines).toEqual(["Command finished"]);
-    expect(document.body.querySelector("[data-desk-notice='command_left_out']")?.textContent).toBe("Hide Bot doesn't send this command to Codex");
+    expect(document.body.querySelector("[data-desk-notice='command_left_out']")?.textContent).toBe("The bot doesn't send this command to Codex");
   });
 
   it("lists parents only in the @ menu, opens one with → or its fold and closes it with ← (B48)", async () => {
@@ -2385,7 +2385,7 @@ describe("Hide Bot's room", () => {
       // Frame A2 가: the card stands on the ask surface with its kind first, the refusal is words, and only allow-once is the primary.
       const surface = document.body.querySelector("[data-desk-item='approval']")!;
       expect(surface.className).toContain("border-warning");
-      expect(surface.querySelector("p")!.textContent).toBe("Shell commandHide Bot wants to do this");
+      expect(surface.querySelector("p")!.textContent).toBe("Shell commandThe bot wants to do this");
       const fill = (id: string) => document.body.querySelector<HTMLElement>(`[data-desk-approval-option='${id}']`)!.className;
       expect([fill("reject").includes("border"), fill("allow-with-updates").includes("bg-secondary"), fill("allow-once").includes("bg-warning")]).toEqual([false, true, true]);
       await press("[data-desk-approval-option='allow-with-updates']");
@@ -2433,7 +2433,7 @@ describe("Hide Bot's room", () => {
       await render(desk());
       expect(document.body.querySelector("[data-desk-bar='permissions']")?.textContent).toBe("Allow all");
       await open();
-      expect(document.body.textContent).toContain("How Hide Bot asks while it works");
+      expect(document.body.textContent).toContain("How the bot asks while it works");
       expect(choices()).toEqual([
         ["allow_all", "checked", "Allow allDefaultDoes it right away without asking."],
         ["agent", "unchecked", "As the agentAsks each time Claude Code asks, with its own answers."],
@@ -2504,7 +2504,7 @@ describe("Hide Bot's room", () => {
         "Always allowed·npm run build",
         "Allowed once·npm run build",
         "Allowed·npm run build",
-        "Rejected · your line went to Hide Bot·npm run build",
+        "Rejected · your line went to the bot·npm run build",
         "Rejected·npm run build",
         "Not run · closed by a new conversation or restart·npm run build",
         "Keep planning·npm run build",
