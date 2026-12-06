@@ -4998,6 +4998,7 @@ mod tests {
         );
         holders.hand(HolderRecovery {
             owner: 1,
+            last_request: 0,
             closed: vec![exited.clone()],
             ended: vec![ended.clone()],
             present: vec![running.clone(), shown, unplaced.clone()],
@@ -5082,6 +5083,7 @@ mod tests {
 
         let holders = Holders::found(HolderRecovery {
             owner: 1,
+            last_request: 0,
             closed: Vec::new(),
             ended: Vec::new(),
             present: vec!["w2:p1".to_owned(), "w2:p3".to_owned()],
