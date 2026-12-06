@@ -2,10 +2,12 @@
 //! mission-132): for every kind of item a runtime that holds one of it, and
 //! where the core's own lists put it, the sidebar's 내 차례 and 읽을 것, the
 //! task list's groups, the row's mark, the bot tile, the automation line's
-//! number, the phone's lists, the one notice list (`TurnList`), the app's
+//! number, the phone's lists, the notifier's list (`TurnList`), the app's
 //! number and the device tile, each as the table says, or as its known gap
-//! says while the core decides that gap. The screens' own derivations from
-//! the same lists are `web/src/noticeSurfaces.test.ts`'s.
+//! says while the core decides that gap; the screens' surfaces are read from
+//! the one notice list the snapshot carries (`agent_state::notices`,
+//! mission-135). What the screens draw of it is
+//! `web/src/noticeSurfaces.test.ts`'s.
 
 use std::collections::BTreeMap;
 
@@ -1098,7 +1100,11 @@ fn each_tile_counts_its_device_as_the_rail_says() {
             .expect("one tile per device")
     };
     assert_eq!(tile(&runtime, "mini"), (4, 2));
-    assert_eq!(tile(&runtime, &here), (0, 0), "not connected, it adds nothing");
+    assert_eq!(
+        tile(&runtime, &here),
+        (0, 0),
+        "not connected, it adds nothing"
+    );
     runtime.snapshot.status.remote = vec![RemoteStatusSnapshot {
         target_id: "mini".into(),
         state: "connected".into(),
@@ -1154,17 +1160,32 @@ fn the_list_rests_each_automations_newest_run_looked_at_after_it_came_to_needs_y
             false,
             json!({"records": runs(&[(1, 500, true, results.clone()), (2, 3_000, true, results.clone()), (3, 5_000, true, json!({}))]), "next_run_number": 4}),
         ),
-        automation("migrate", true, json!({"records": runs(&[(1, 1_000, true, json!({}))]), "next_run_number": 2})),
+        automation(
+            "migrate",
+            true,
+            json!({"records": runs(&[(1, 1_000, true, json!({}))]), "next_run_number": 2}),
+        ),
         // Not looked at yet.
-        automation("triage", false, json!({"records": runs(&[(4, 4_000, false, results.clone())]), "next_run_number": 5})),
+        automation(
+            "triage",
+            false,
+            json!({"records": runs(&[(4, 4_000, false, results.clone())]), "next_run_number": 5}),
+        ),
         // A run told in a bot, with an older one by hand that wrote no post.
         bot_automation(
             "posted",
             json!({"records": runs(&[(1, 1_000, true, failed.clone()), (2, 3_000, true, posted.clone())]), "next_run_number": 3}),
         ),
-        automation("moved", true, json!({"records": runs(&[(2, 3_000, true, posted)]), "next_run_number": 3})),
+        automation(
+            "moved",
+            true,
+            json!({"records": runs(&[(2, 3_000, true, posted)]), "next_run_number": 3}),
+        ),
         converted,
-        bot_automation("unposted", json!({"records": runs(&[(1, 2_000, true, failed)]), "next_run_number": 2})),
+        bot_automation(
+            "unposted",
+            json!({"records": runs(&[(1, 2_000, true, failed)]), "next_run_number": 2}),
+        ),
     ]);
     let mut rests: Vec<(String, Option<u64>)> = notices(&runtime)
         .items
@@ -1187,4 +1208,27 @@ fn the_list_rests_each_automations_newest_run_looked_at_after_it_came_to_needs_y
             ("unposted".to_owned(), Some(1)),
         ]
     );
+}
+
+/// PRD Hide Bot 2 B2: a thread that only waits for a seat is not at work, so
+/// its bot's tile breathes for none of it; one that thinks is.
+#[test]
+fn a_thread_waiting_for_its_seat_is_not_at_work_and_one_that_thinks_is() {
+    let mut runtime = runtime();
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    let working = |runtime: &mut Runtime| {
+        runtime.compose_desk_sections();
+        runtime.snapshot_delta_payload(0);
+        listed(
+            &notices(runtime),
+            NoticeKind::BotThreadWorking,
+            AgentGroup::Working,
+            |place| matches!(place, NoticePlace::Bot { thread: at, .. } if *at == thread),
+        )
+    };
+    runtime.test_thread_waits(thread);
+    assert!(!working(&mut runtime), "a wait for a seat is not work");
+    runtime.test_turn_start();
+    assert!(working(&mut runtime), "a turn under way is");
 }
