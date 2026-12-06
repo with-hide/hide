@@ -14,7 +14,9 @@ use super::preload::DeskBox;
 use super::{Approval, Refusal, Turn};
 
 /// The memory every seat's process tree may hold together (D-07), over the
-/// cap each holds alone (`hide_desk::host::MAX_RSS_BYTES`).
+/// cap each holds alone (`hide_desk::host::MAX_RSS_BYTES`): half the
+/// machine's memory (mission-135), [`FALLBACK_SEATS_RSS_BYTES`] where the
+/// system does not say how much it has.
 ///
 /// - Counts: the resident memory of each seat's process tree as its runner
 ///   last measured it, at the seat's open, at each turn's end in any seat
@@ -24,7 +26,35 @@ use super::{Approval, Refusal, Turn};
 ///   its session and loads it on its next message, and is not stopped.
 /// - None to close: no empty seat is granted, so the threads that want one
 ///   wait in the seat line until a seat frees.
-pub(super) const MAX_SEATS_RSS_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+fn max_seats_rss_bytes() -> u64 {
+    // A test's figures do not hang on the machine that runs it.
+    if cfg!(test) {
+        return FALLBACK_SEATS_RSS_BYTES;
+    }
+    static MAX: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        let total = hide_platform::memory::total();
+        let max = half_of(total.as_ref().ok().copied());
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.seats_memory_cap",
+            "bytes": max,
+            "machine_bytes": total.as_ref().ok(),
+            "error": total.as_ref().err().map(ToString::to_string),
+        }));
+        max
+    })
+}
+
+/// The seats' memory together where the machine's memory cannot be read:
+/// the fixed total before it was half the machine's.
+pub(super) const FALLBACK_SEATS_RSS_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// Half of `machine` bytes, or the fallback when the machine's memory is
+/// unknown.
+fn half_of(machine: Option<u64>) -> u64 {
+    machine.map_or(FALLBACK_SEATS_RSS_BYTES, |machine| machine / 2)
+}
 
 /// Why a seat closed, as `desk.seat_closed` names it (D-23); a process that
 /// ended on its own is named by its end (`seat::EndCause`).
@@ -32,7 +62,7 @@ pub(super) const MAX_SEATS_RSS_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 pub(super) enum Close {
     /// A thread waiting in line took the seat that rested longest (D-08).
     IdleTaken,
-    /// The seats held more memory together than [`MAX_SEATS_RSS_BYTES`].
+    /// The seats held more memory together than the seats' memory total ([`max_seats_rss_bytes`]).
     MemoryTotal,
     /// The cap was lowered below the seats in use (B27).
     CapLowered,
@@ -265,14 +295,14 @@ impl Seats {
     /// The seat a thread waiting in line takes, when one is free or quiet:
     /// an empty one, opened if none is, while fewer than `cap` seats hold a
     /// thread (always, with no cap) and the seats hold no more memory than
-    /// [`MAX_SEATS_RSS_BYTES`], else the one [`Seats::quietest`] names,
+    /// the seats' memory total ([`max_seats_rss_bytes`]), else the one [`Seats::quietest`] names,
     /// which keeps the count (D-07, D-08).
     pub(super) fn free(
         &self,
         cap: Option<u16>,
         keeps: impl Fn(u64) -> bool,
     ) -> Option<usize> {
-        if under(self.occupied(), cap) && self.rss_total() <= MAX_SEATS_RSS_BYTES {
+        if under(self.occupied(), cap) && self.rss_total() <= max_seats_rss_bytes() {
             return Some(self.empty());
         }
         self.quietest(&keeps)
@@ -282,14 +312,14 @@ impl Seats {
     /// of its post (mission-132, engineering principle 15): only while that
     /// leaves another empty seat under `cap` for a post sent meanwhile, no
     /// thread waits in the seat line (`line_waits`) and the seats hold no
-    /// more memory than [`MAX_SEATS_RSS_BYTES`]. Counts the seats held, a
+    /// more memory than the seats' memory total ([`max_seats_rss_bytes`]). Counts the seats held, a
     /// preload's among them; at the cap the box opens nothing, takes no
     /// quiet seat and closes none, and its post takes a seat as any post
     /// does once it is sent.
     pub(super) fn preload_room(&self, cap: Option<u16>, line_waits: bool) -> Option<usize> {
         if line_waits
             || !under(self.occupied() + 1, cap)
-            || self.rss_total() > MAX_SEATS_RSS_BYTES
+            || self.rss_total() > max_seats_rss_bytes()
         {
             return None;
         }
@@ -322,7 +352,7 @@ impl Seats {
 
     /// The seat to close next, and why: while more seats hold a thread
     /// than `cap`, or while they hold more memory than
-    /// [`MAX_SEATS_RSS_BYTES`], the one [`Seats::quietest`] names; none when
+    /// the seats' memory total ([`max_seats_rss_bytes`]), the one [`Seats::quietest`] names; none when
     /// every seat is busy, which then closes after its work, since the
     /// fit is read again after every report (B27, B28).
     pub(super) fn to_close(
@@ -332,7 +362,7 @@ impl Seats {
     ) -> Option<(usize, Close)> {
         let why = if cap.is_some_and(|cap| self.occupied() > usize::from(cap)) {
             Close::CapLowered
-        } else if self.rss_total() > MAX_SEATS_RSS_BYTES {
+        } else if self.rss_total() > max_seats_rss_bytes() {
             Close::MemoryTotal
         } else {
             return None;
@@ -475,6 +505,17 @@ mod tests {
             "past the memory total the line waits"
         );
         assert_eq!(seats.to_close(None, |_| false), Some((0, Close::MemoryTotal)));
+    }
+
+    /// Mission-135: the seats may hold half the machine's memory together,
+    /// and eight gigabytes where the system does not say how much it has.
+    #[test]
+    fn the_seats_memory_total_is_half_the_machine_s_and_eight_gib_when_unknown() {
+        assert_eq!(half_of(Some(64 * GIB)), 32 * GIB);
+        assert_eq!(half_of(Some(16 * GIB)), 8 * GIB);
+        assert_eq!(half_of(Some(5 * GIB)), 5 * GIB / 2);
+        assert_eq!(half_of(None), 8 * GIB);
+        assert_eq!(FALLBACK_SEATS_RSS_BYTES, 8 * GIB);
     }
 
     fn preloaded(seats: &mut Seats, seat: usize, for_box: DeskBox, quiet: u64) {

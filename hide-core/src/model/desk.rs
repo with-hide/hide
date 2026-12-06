@@ -1797,8 +1797,8 @@ pub struct DeskSettings {
     /// Hide Bot's conversations answering at once, each in a seat of its
     /// own (PRD hide-bot-threads D-07): 1 to [`DESK_THREADS_CAP_MAX`], or
     /// none for no limit, the default (mission-135). With no limit only the
-    /// seats' memory together (`MAX_SEATS_RSS_BYTES`,
-    /// `runtime/desk/seats.rs`) holds how many run.
+    /// seats' memory together, half the machine's (`max_seats_rss_bytes`,
+    /// `runtime/desk/seats.rs`), holds how many run.
     pub threads_cap: Option<u16>,
 }
 

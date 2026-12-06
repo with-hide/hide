@@ -3,6 +3,7 @@
 //! (`hide-holder/tests/it/memory.rs`). `memory::pressure` reads the live
 //! level on every CI lane; a system without the signal is an error, which
 //! the module's own tests drive with the text and levels it rejects.
+//! `memory::total` reads the machine's memory on every CI lane.
 
 #[test]
 fn freed_memory_can_be_given_back() {
@@ -24,4 +25,14 @@ fn the_machines_memory_pressure_reads_as_a_level() {
             hide_platform::memory::pressure().expect("this system reports its memory pressure");
         println!("memory pressure: {level:?}");
     }
+}
+
+/// The machine's memory reads on macOS, Linux and Windows as a size no
+/// machine that runs Hide is without (at least 1 GiB), the same each read.
+#[test]
+fn the_machines_memory_reads_as_its_size() {
+    let total = hide_platform::memory::total().expect("this system reports its memory");
+    println!("memory: {total} bytes");
+    assert!(total >= 1024 * 1024 * 1024, "{total} bytes");
+    assert_eq!(hide_platform::memory::total().unwrap(), total);
 }
