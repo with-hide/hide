@@ -39,8 +39,7 @@ use hide_kit::panes::{
 };
 use hide_node_link::holders::{HolderIntent, HolderRecovery, HolderReservation, RecoverablePane};
 use hide_node_link::terminal::{
-    GridSize, MAX_ATTACHED_PANES, PaneTerminalState, ReportSink, TerminalControl, TerminalNode,
-    TerminalReport,
+    GridSize, PaneTerminalState, ReportSink, TerminalControl, TerminalNode, TerminalReport,
 };
 use hide_platform::ipc::LocalStream;
 use serde_json::json;
@@ -795,7 +794,7 @@ impl Holders {
     /// size the core named for it, else the size it was started at until a
     /// view draws it. The pane id is the start's key: asked again
     /// for a pane that lives, it answers that pane and starts no second
-    /// holder. A pane past [`MAX_ATTACHED_PANES`] runs and is reported
+    /// holder. A pane past [`hide_node_link::terminal::MAX_ATTACHED_PANES`] runs and is reported
     /// `attach_limit` by the service, as any pane over the cap is. The
     /// service and the reports name the pane by `request.pane`, the holder's
     /// files by [`holder_pane`] of it.
