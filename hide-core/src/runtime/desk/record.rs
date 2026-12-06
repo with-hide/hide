@@ -52,10 +52,11 @@ const MAX_PAGES: usize = 8;
 /// the core's interval for reading an agent's own files again
 /// (`crate::labels::worker::FOLLOW_UP_READ`).
 const RUNNING_READ: Duration = Duration::from_secs(3);
-/// The work a record keeps as still running at most. Nothing it holds can
-/// be dropped, since none of it has ended, so past it a start is refused,
-/// kept nowhere and logged once (`desk.record_running_full`); the screen
-/// names fewer still and counts the rest (`seat::MAX_NAMED_RUNNING`).
+/// The work a record lists as still running at most. Nothing it holds can
+/// be dropped, since none of it has ended, so past it a start is counted
+/// unlisted by its kind ([`Unlisted`]) and logged once
+/// (`desk.record_running_full`); the screen names fewer still and counts the
+/// rest (`seat::MAX_NAMED_RUNNING`).
 const MAX_RUNNING: usize = 1024;
 /// What a start's description keeps, enough for the one line a row shows.
 const MAX_STARTED_WORDS: usize = 512;
@@ -101,9 +102,48 @@ pub(super) struct Record {
     opened_ms: Option<u64>,
     /// The work started and not ended, oldest first ([`Self::running`]).
     running: Vec<Started>,
-    /// A start past [`MAX_RUNNING`] was refused and logged; the next is
-    /// logged only after the list has room again.
+    /// The work started past [`MAX_RUNNING`], counted by kind and listed
+    /// nowhere ([`Self::unlisted`]).
+    unlisted: Unlisted,
+    /// A start past [`MAX_RUNNING`] was logged; the next is logged only
+    /// after the list has room again.
     full: bool,
+}
+
+/// Work still running that the list holds no room for, by kind: counted, so
+/// the row still counts it and the record is still read until its end,
+/// which an end naming no listed start takes off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Unlisted {
+    pub subagents: u32,
+    pub other: u32,
+}
+
+impl Unlisted {
+    fn is_empty(self) -> bool {
+        self.subagents == 0 && self.other == 0
+    }
+
+    /// The count of `kind`'s work.
+    fn of(&mut self, kind: Option<&str>) -> &mut u32 {
+        if kind == Some("subagent") {
+            &mut self.subagents
+        } else {
+            &mut self.other
+        }
+    }
+
+    /// Takes one of `kind`'s off, or of the other kind when `kind`'s has none
+    /// (an end that does not say its kind).
+    fn ended(&mut self, kind: Option<&str>) {
+        if *self.of(kind) > 0 {
+            *self.of(kind) -= 1;
+        } else if self.subagents > 0 {
+            self.subagents -= 1;
+        } else {
+            self.other = self.other.saturating_sub(1);
+        }
+    }
 }
 
 /// Background work the record says started and has not said ended: its
@@ -142,6 +182,7 @@ impl Record {
             refused: false,
             opened_ms: None,
             running: Vec::new(),
+            unlisted: Unlisted::default(),
             full: false,
         })
     }
@@ -158,6 +199,17 @@ impl Record {
         &self.running
     }
 
+    /// The work still running that the list holds no room for, by kind.
+    pub(super) fn unlisted(&self) -> Unlisted {
+        self.unlisted
+    }
+
+    /// Whether anything this process's agent started still runs, listed or
+    /// not.
+    fn runs(&self) -> bool {
+        !self.running.is_empty() || !self.unlisted.is_empty()
+    }
+
     /// Keeps what mark `line` says of the work still running: a start this
     /// process wrote joins the list, an end takes its start off. A start
     /// with no time counts only when read forward, after the last read.
@@ -166,13 +218,6 @@ impl Record {
             return;
         };
         let hide = line.pointer("/_meta/hide");
-        if hide.and_then(|hide| hide.get("background_end")).is_some() {
-            self.running.retain(|started| started.id != id);
-            return;
-        }
-        let Some(start) = hide.and_then(|hide| hide.get("background_start")) else {
-            return;
-        };
         let at_ms = hide
             .and_then(|hide| hide.get("at_ms"))
             .and_then(Value::as_u64);
@@ -181,10 +226,26 @@ impl Record {
             (Some(_), None) => false,
             (None, _) => forward,
         };
+        if let Some(end) = hide.and_then(|hide| hide.get("background_end")) {
+            let listed = self.running.len();
+            self.running.retain(|started| started.id != id);
+            // An end this process wrote that names no listed start is one of
+            // the work counted unlisted, an earlier process's work having
+            // ended with it.
+            if self.running.len() == listed && this_process {
+                self.unlisted.ended(end.get("kind").and_then(Value::as_str));
+            }
+            return;
+        }
+        let Some(start) = hide.and_then(|hide| hide.get("background_start")) else {
+            return;
+        };
         if !this_process || self.running.iter().any(|started| started.id == id) {
             return;
         }
         if self.running.len() >= MAX_RUNNING {
+            let count = self.unlisted.of(start.get("kind").and_then(Value::as_str));
+            *count = count.saturating_add(1);
             if !std::mem::replace(&mut self.full, true) {
                 crate::diagnostic!(json!({
                     "component": "desk",
@@ -370,6 +431,7 @@ impl Drop for Follow {
 /// Reads the record each time something is pending, taking every ask that
 /// waited behind a slow read as one read, since one read takes everything
 /// written until then; and, while work the record started has not ended,
+/// listed or counted unlisted,
 /// again every `every` through the node the last ask named, forward from
 /// where the last read ended, until nothing runs or the seat lets it go.
 fn follow(
@@ -390,7 +452,7 @@ fn follow(
                 if waiting.closed {
                     return;
                 }
-                if node.is_some() && !record.running().is_empty() {
+                if node.is_some() && record.runs() {
                     let (next, wait) = shared
                         .1
                         .wait_timeout(waiting, every)
@@ -417,7 +479,7 @@ fn follow(
         for (tag, since_ms) in turns {
             record.turn(tag, since_ms);
         }
-        let before = record.running().to_vec();
+        let before = (record.running().to_vec(), record.unlisted());
         for mark in record.read(link.as_ref()) {
             let sent = orders.send(SeatOrder::Background {
                 tag: mark.tag,
@@ -427,10 +489,11 @@ fn follow(
                 return;
             }
         }
-        if record.running() != before.as_slice() {
+        if record.running() != before.0.as_slice() || record.unlisted() != before.1 {
             let sent = orders.send(SeatOrder::Running {
                 grant,
                 work: record.running().to_vec(),
+                unlisted: record.unlisted(),
             });
             if sent.is_err() {
                 return;
@@ -514,11 +577,13 @@ mod tests {
         assert_eq!(running(&record), ["bg:b2", "bg:b3"]);
     }
 
-    /// Nothing it holds has ended, so a full list drops none of it: a start
-    /// past [`MAX_RUNNING`] is refused, and the oldest, whose end has not
-    /// come, still runs once the others end (verify round 1).
+    /// Nothing it holds has ended, so a full list drops none of it: the
+    /// oldest, whose end has not come, still runs once the others end
+    /// (verify round 1), and a start past [`MAX_RUNNING`] is counted
+    /// unlisted, so it still runs, and the record is still read, until an
+    /// end names it (verify round 2).
     #[test]
-    fn a_full_list_refuses_a_new_start_and_keeps_the_work_that_has_not_ended() {
+    fn a_full_list_keeps_every_start_that_has_not_ended_listed_or_counted() {
         let mut record = record();
         record.turn(1, 100);
         let starts: Vec<Value> = (0..=MAX_RUNNING as u64)
@@ -527,11 +592,32 @@ mod tests {
         record.marks(starts, true);
         assert_eq!(record.running().len(), MAX_RUNNING);
         assert_eq!(record.running()[0].id, "bg:b0");
+        assert_eq!(
+            record.unlisted(),
+            Unlisted {
+                subagents: 0,
+                other: 1
+            }
+        );
         let ends: Vec<Value> = (1..MAX_RUNNING as u64)
             .map(|at| end(&format!("b{at}"), Some(5_000)))
             .collect();
         record.marks(ends, true);
         assert_eq!(running(&record), ["bg:b0"]);
+        record.marks([end("b0", Some(5_000))], true);
+        assert!(record.running().is_empty());
+        assert!(record.runs(), "the unlisted start has not ended");
+        // An earlier process's end changes nothing of this one's.
+        record.marks([end("old", Some(50))], true);
+        assert_eq!(
+            record.unlisted(),
+            Unlisted {
+                subagents: 0,
+                other: 1
+            }
+        );
+        record.marks([end(&format!("b{MAX_RUNNING}"), Some(6_000))], true);
+        assert!(!record.runs());
     }
 
     /// The node a read asks through, telling the test of each read.
@@ -561,7 +647,7 @@ mod tests {
     fn next_running(received: &std::sync::mpsc::Receiver<SeatOrder>) -> (u64, Vec<String>) {
         loop {
             match received.recv_timeout(READ_TIMEOUT).expect("an order") {
-                SeatOrder::Running { grant, work } => {
+                SeatOrder::Running { grant, work, .. } => {
                     return (grant, work.into_iter().map(|started| started.id).collect());
                 }
                 SeatOrder::Background { .. } => {}

@@ -88,6 +88,7 @@ pub(super) enum SeatOrder {
     Running {
         grant: u64,
         work: Vec<super::record::Started>,
+        unlisted: super::record::Unlisted,
     },
     /// The runner ends, and its process with it.
     Shutdown,
@@ -583,13 +584,21 @@ const MAX_NAMED_RUNNING: usize = 64;
 /// watch by its command, each from the call that started it while the
 /// session remembers it, else from what the record says of it; subagents and
 /// the rest apart, as the tray's line counts them, each counted whole and
-/// named oldest first up to [`MAX_NAMED_RUNNING`].
+/// named oldest first up to [`MAX_NAMED_RUNNING`], and the work the record
+/// counts unlisted counted with its kind.
 fn running_work(
     work: &[super::record::Started],
+    unlisted: super::record::Unlisted,
     announced: &HashMap<String, Value>,
 ) -> crate::model::DeskRunningWork {
     use hide_agent_hooks::report::{SUBAGENT_KIND_LIMIT, SUBAGENT_TASK_LIMIT, subagent_words};
-    let mut named = crate::model::DeskRunningWork::default();
+    // What the record counts and lists nowhere is counted here too, named
+    // by no row.
+    let mut named = crate::model::DeskRunningWork {
+        subagents: unlisted.subagents,
+        background: unlisted.other,
+        ..Default::default()
+    };
     for started in work {
         let call = started.call.as_deref().and_then(|id| announced.get(id));
         let input = |key: &str| {
@@ -765,7 +774,11 @@ impl SeatWorker {
             SeatOrder::Background { tag, line } => {
                 self.tell(SeatReport::Background { tag, line });
             }
-            SeatOrder::Running { grant, work } => {
+            SeatOrder::Running {
+                grant,
+                work,
+                unlisted,
+            } => {
                 // A list of a process the seat already ended is no one's.
                 let Some(running) = self
                     .running
@@ -774,7 +787,7 @@ impl SeatWorker {
                 else {
                     return true;
                 };
-                let work = running_work(&work, &running.announced);
+                let work = running_work(&work, unlisted, &running.announced);
                 self.tell(SeatReport::Running { grant, work });
             }
         }
@@ -2911,6 +2924,7 @@ pub(super) mod tests {
                 started("bg:b2", "subagent", "toolu_2", None, 20),
                 started("bg:b3", "monitor", "toolu_gone", Some("Watch the log"), 30),
             ],
+            super::super::record::Unlisted::default(),
             &announced,
         );
         let row = |id: &str, kind: Option<&str>, task: &str, at: u64| SubagentRowSnapshot {
@@ -2934,7 +2948,8 @@ pub(super) mod tests {
     }
 
     /// Past [`MAX_NAMED_RUNNING`] of a kind the row counts the rest and
-    /// names the oldest, so nothing still running reads as ended.
+    /// names the oldest, and counts what the record counts unlisted with its
+    /// kind, so nothing still running reads as ended.
     #[test]
     fn running_work_past_its_named_cap_is_counted_whole() {
         let work: Vec<_> = (0..MAX_NAMED_RUNNING as u64 + 6)
@@ -2946,10 +2961,15 @@ pub(super) mod tests {
                 at_ms: Some(at),
             })
             .collect();
-        let named = running_work(&work, &HashMap::new());
-        assert_eq!(named.background, MAX_NAMED_RUNNING as u32 + 6);
+        let unlisted = super::super::record::Unlisted {
+            subagents: 2,
+            other: 3,
+        };
+        let named = running_work(&work, unlisted, &HashMap::new());
+        assert_eq!(named.background, MAX_NAMED_RUNNING as u32 + 6 + 3);
         assert_eq!(named.background_rows.len(), MAX_NAMED_RUNNING);
         assert_eq!(named.background_rows[0].id, "bg:b0");
-        assert_eq!(named.subagents, 0);
+        assert_eq!(named.subagents, 2);
+        assert!(named.subagent_rows.is_empty());
     }
 }
