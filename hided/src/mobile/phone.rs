@@ -5227,7 +5227,7 @@ mod tests {
         let refused = Some(
             json!({"type": "look_result", "request_id": "s-1", "view_id": name, "state": "refused"}),
         );
-        let mut still_open = async |open: &mut Open| {
+        let still_open = async |open: &mut Open| {
             handle(&mobile, 1, &phone_id, &ask, open, &frames, &projection).await
         };
         assert_eq!(still_open(&mut open).await, refused, "never sent");
@@ -5242,15 +5242,21 @@ mod tests {
                            "views": [{"label": "index.html", "still": name}]}],
             }]},
         });
-        mobile.missions.send_replace(Arc::new(PhoneMissions::project(
-            &rest,
-            "local",
-            &super::super::projection::project(&rest, "local"),
-        )));
+        mobile
+            .missions
+            .send_replace(Arc::new(PhoneMissions::project(
+                &rest,
+                "local",
+                &super::super::projection::project(&rest, "local"),
+            )));
         // Published, and the loop has read it, but its frame is not sent yet.
         let (frame, stills) = next_missions(&mut watched);
         assert_eq!(frame["items"][0]["nodes"][0]["pictures"][0]["still"], name);
-        assert_eq!(still_open(&mut open).await, refused, "published, not sent here");
+        assert_eq!(
+            still_open(&mut open).await,
+            refused,
+            "published, not sent here"
+        );
         assert!(sent.try_recv().is_err(), "no byte of a picture not shown");
 
         open.sent_stills = stills;
@@ -5259,7 +5265,10 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!((&head["type"], &head["view_id"]), (&json!("look_head"), &json!(name)));
+        assert_eq!(
+            (&head["type"], &head["view_id"]),
+            (&json!("look_head"), &json!(name))
+        );
         mobile.shutdown().await;
     }
 
