@@ -192,7 +192,11 @@ mod size {
         }
         // SAFETY: the call succeeded, so every field is written.
         let info = unsafe { info.assume_init() };
-        u64::from(info.totalram)
+        // `totalram` is a `c_ulong`: u64 on 64-bit Linux, where the
+        // conversion does nothing, but u32 on 32-bit Linux, where it widens.
+        #[allow(clippy::useless_conversion)]
+        let total = u64::from(info.totalram);
+        total
             .checked_mul(u64::from(info.mem_unit))
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "the machine's memory overflows")
