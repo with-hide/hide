@@ -81,10 +81,10 @@ const READ_THREAD = 4;
 const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리해줘", { unread: true, replies: 1, preview: { kind: "text", text: "3장을 12장으로 줄였어요" } });
 const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
 
-/** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it (mission-135). */
+/** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it, titled by its words as the core titles it (mission-135). */
 const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: now - 17 * MINUTE, line: "다크 모드도 찍을까요, 라이트만 볼까요?", thread: 43 });
 const QUOTED_POST = 49;
-const quotedRow = (now: number) => row(QUOTED_POST, now, quotedText(ROOM_QUOTE(now), "Hide · 20:41", "둘 다 찍어서 나란히 보여 줘"), { replies: 1, preview: { kind: "text", text: "라이트와 다크를 나란히 찍었어요." }, summary: "라이트·다크 캡처를 나란히 정리함" });
+const quotedRow = (now: number) => row(QUOTED_POST, now, quotedText(ROOM_QUOTE(now), "Hide · 20:41", "둘 다 찍어서 나란히 보여 줘"), { title: "둘 다 찍어서 나란히 보여 줘", replies: 1, preview: { kind: "text", text: "라이트와 다크를 나란히 찍었어요." }, summary: "라이트·다크 캡처를 나란히 정리함" });
 
 /** The room's posts: one of each state the list draws, a question and a reply no window has read (mockup U1), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
 function rows(now: number): DeskThreadRow[] {
