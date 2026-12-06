@@ -34,8 +34,8 @@ afterEach(async () => {
 
 function tool(over: Partial<AccessConnection>): AccessConnection {
   return {
-    id: "conn-1", name: "nightly-cron", mode: { kind: "all" }, program: "/usr/local/bin/nightly", created_ms: NOW - 86_400_000,
-    last_used_ms: NOW - 3 * 60_000, agent_count: 0, mission_count: 0, ...over,
+    id: "conn-1", name: "nightly-cron", mode: { kind: "full" }, program: "/usr/local/bin/nightly", created_ms: NOW - 86_400_000,
+    last_used_ms: NOW - 3 * 60_000, post_count: 0, agent_count: 0, mission_count: 0, ...over,
   };
 }
 
@@ -66,73 +66,64 @@ async function mount(access: AccessSection | null, language: "en" | "ko" = "en",
 
 const sent = (events: Parameters<DispatchFn>[0][]) => events.map((event) => [event.kind, event.payload]);
 
-it("puts a request up with the owl it will get, its own space chosen, and approves in the mode picked (B2, B3, B7)", async () => {
+it("puts a request up with the owl it will get and what it asks for, and approves or refuses it as it is (B2, B3, B7; PRD external-connections D-13)", async () => {
   const { events, q, press, unmount } = await mount(section({
     pending: [
-      { id: "req-1", name: "hermes-zutongg", program: "/opt/hermes/bin/hermes", requested_ms: NOW },
-      { id: "req-2", name: "orca", program: "/bin/orca", requested_ms: NOW },
-      { id: "req-3", name: "two", program: "/bin/two", requested_ms: NOW },
+      { id: "req-1", name: "hermes-zutongg", mode: { kind: "bot", bot: "b1" }, program: "/opt/hermes/bin/hermes", requested_ms: NOW },
+      { id: "req-2", name: "orca", mode: { kind: "full" }, program: "/bin/orca", requested_ms: NOW },
+      { id: "req-3", name: "two", mode: { kind: "full" }, program: "/bin/two", requested_ms: NOW },
     ],
   }));
   const row = q('[data-access-pending="req-1"]')!;
   expect(row.textContent).toContain("hermes-zutongg");
   expect(row.querySelector("[data-access-program]")?.textContent).toBe("/opt/hermes/bin/hermes");
   expect(row.querySelector("[data-bot-face]")).not.toBeNull();
-  // The narrower mode is chosen until the operator picks the other, and the button names the choice.
-  expect(row.querySelector("[data-access-choice]")?.getAttribute("data-access-choice")).toBe("own");
-  expect(row.querySelector("[data-access-approve]")?.textContent).toBe("Approve in its own space");
+  // What it asks for is said, and nothing is chosen on its behalf.
+  expect(row.querySelector("[data-access-mode-pill]")?.textContent).toBe("Bot connection");
+  expect(q('[data-access-pending="req-2"] [data-access-mode-pill]')?.textContent).toBe("Full connection");
+  expect(row.querySelector("[data-access-approve]")?.textContent).toBe("Approve");
   await press('[data-access-pending="req-1"] [data-access-approve]');
-  await press('[data-access-pending="req-2"] [data-access-option="all"]');
-  expect(q('[data-access-pending="req-2"] [data-access-approve]')?.textContent).toBe("Approve as Full");
   await press('[data-access-pending="req-2"] [data-access-approve]');
   await press('[data-access-refuse="req-3"]');
   expect(sent(events)).toEqual([
-    ["access_approve", { id: "req-1", mode: { kind: "own" } }],
-    ["access_approve", { id: "req-2", mode: { kind: "all" } }],
+    ["access_approve", { id: "req-1" }],
+    ["access_approve", { id: "req-2" }],
     ["access_refuse", { id: "req-3" }],
   ]);
   await unmount();
 });
 
 it("names a request whose program the system did not say as an unknown program", async () => {
-  const { q, unmount } = await mount(section({ pending: [{ id: "req-1", name: "one", program: null, requested_ms: NOW }] }));
+  const { q, unmount } = await mount(section({ pending: [{ id: "req-1", name: "one", mode: { kind: "full" }, program: null, requested_ms: NOW }] }));
   expect(q("[data-access-program]")?.textContent).toBe("Unknown program");
   await unmount();
 });
 
-it("lists connected bots under n / 16 with their mode, each line naming machine, last use and how much work it started, and opening nothing (B11)", async () => {
+it("lists connections under n / 16 with their kind, each line naming machine, last use and how much work it started, and opening nothing (B11)", async () => {
   const { q, container, unmount } = await mount(section({
-    connections: [tool({ id: "a", name: "hermes-ctong", agent_count: 2, mission_count: 1 }), tool({ id: "b", mode: { kind: "own" } })],
+    connections: [tool({ id: "a", name: "hermes-ctong", agent_count: 2, mission_count: 1 }), tool({ id: "b", mode: { kind: "bot", bot: "b1" } })],
   }), "ko");
   expect(q("[data-access-count]")?.textContent).toBe("2 / 16");
-  expect(q('[data-access-connection="a"] [data-access-mode-pill]')?.textContent).toBe("전체");
-  expect(q('[data-access-connection="b"] [data-access-mode-pill]')?.textContent).toBe("봇 공간");
-  // A 전체 bot's owl wears a person in its corner; one in its own space none, and neither a ring.
+  expect(q('[data-access-connection="a"] [data-access-mode-pill]')?.textContent).toBe("전체 연결");
+  expect(q('[data-access-connection="b"] [data-access-mode-pill]')?.textContent).toBe("봇 연결");
+  // A full connection's owl wears a person in its corner; a bot connection's none, and neither a ring.
   expect(q('[data-access-connection="a"] [data-bot-full]')).not.toBeNull();
   expect(q('[data-access-connection="b"] [data-bot-full]')).toBeNull();
   expect(q("[data-external-tools] .ring-primary")).toBeNull();
   expect(q('[data-access-line="a"]')?.textContent).toMatch(/ · 3분 전 사용 · 에이전트 2 · 미션 1$/);
   expect(container.querySelectorAll("[data-access-connection]")).toHaveLength(2);
   // A row is a summary only: it opens no list of the tool's agents or missions.
-  expect(q('[data-access-connection="a"] [aria-expanded]:not([data-access-change-mode])')).toBeNull();
+  expect(q('[data-access-connection="a"] [aria-expanded]')).toBeNull();
   expect(q("[data-external-tools]")?.textContent).not.toContain("승인 대기");
   await unmount();
 });
 
-it("disconnects at once with no confirmation, and warns only on an own-mode bot that holds work (B13)", async () => {
-  const { events, q, press, unmount } = await mount(section({
-    connections: [
-      tool({ id: "busy", mode: { kind: "own" }, agent_count: 1 }),
-      tool({ id: "idle", mode: { kind: "own" } }),
-      tool({ id: "whole", agent_count: 1, mission_count: 1 }),
-    ],
+it("disconnects at once with no confirmation (B13)", async () => {
+  const { events, press, unmount } = await mount(section({
+    connections: [tool({ id: "whole", agent_count: 1, mission_count: 1 })],
   }), "ko");
-  expect(q('[data-access-warning="busy"]')?.textContent).toBe("끊으면 이 봇이 하던 일은 내 것이 돼요");
-  expect(q('[data-access-warning="idle"]')).toBeNull();
-  // An all-mode bot's work is the operator's already, so nothing moves on a disconnect (mission-87).
-  expect(q('[data-access-warning="whole"]')).toBeNull();
-  await press('[data-access-revoke="busy"]');
-  expect(sent(events)).toEqual([["access_revoke", { id: "busy" }]]);
+  await press('[data-access-revoke="whole"]');
+  expect(sent(events)).toEqual([["access_revoke", { id: "whole" }]]);
   expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   await unmount();
 });
@@ -142,20 +133,6 @@ it("shows the empty list's line alone, with 봇 만들기 at the head of the lis
   expect(q('[data-access-empty="true"]')?.textContent).toBe("연결된 봇이 없어요");
   expect(q("[data-access-create]")?.textContent).toBe("봇 만들기");
   expect(q("[data-access-count]")?.textContent).toBe("0 / 16");
-  await unmount();
-});
-
-it("changes a bot's mode from its menu and sends nothing for the mode it already has (B12)", async () => {
-  const { events, q, unmount } = await mount(section({ connections: [tool({ id: "a", mode: { kind: "own" } })] }));
-  const open = async () => {
-    const trigger = q('[data-access-change-mode="a"]')!;
-    await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-  };
-  await open();
-  await act(async () => { (document.querySelector('[data-access-mode-option="own"]') as HTMLElement).click(); });
-  await open();
-  await act(async () => { (document.querySelector('[data-access-mode-option="all"]') as HTMLElement).click(); });
-  expect(sent(events)).toEqual([["access_mode", { id: "a", mode: { kind: "all" } }]]);
   await unmount();
 });
 
@@ -171,10 +148,10 @@ function answering(answer: (call: AccessCall) => { ok: true; value: unknown } | 
   return calls;
 }
 
-const MADE = { id: "inv-1", name: "hermes", mode: { kind: "all" }, code: "K7Q4-MZ2P-X3RD", expires_ms: NOW + 10 * 60_000 };
+const MADE = { id: "inv-1", name: "hermes", mode: { kind: "full" }, code: "K7Q4-MZ2P-X3RD", expires_ms: NOW + 10 * 60_000 };
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-it("makes a bot from its name and mode and shows the sentence for its AI, which closes once the bot no longer waits", async () => {
+it("makes a full connection from its name and shows the sentence for its AI, which closes once it no longer waits", async () => {
   const calls = answering((call) => (call.call === "invite" && call.name === "taken" ? { ok: false, code: "access_name_taken" } : { ok: true, value: MADE }));
   const { q, press, unmount } = await mount(section({}), "ko");
   await press("[data-access-create]");
@@ -193,19 +170,18 @@ it("makes a bot from its name and mode and shows the sentence for its AI, which 
   await settle();
   expect(document.querySelector("[data-access-create-refusal]")?.textContent).toBe("같은 이름의 봇이 이미 있어요");
   await type("hermes");
-  await act(async () => (dialog()!.querySelector('[data-access-option="all"]') as HTMLElement).click());
   await act(async () => submit().click());
   await settle();
   expect(calls).toEqual([
-    { call: "invite", name: "taken", mode: { kind: "own" } },
-    { call: "invite", name: "hermes", mode: { kind: "all" } },
+    { call: "invite", name: "taken", mode: { kind: "full" } },
+    { call: "invite", name: "hermes", mode: { kind: "full" } },
   ]);
   expect(dialog()).toBeNull();
   const sentence = () => document.querySelector("[data-access-sentence-text]")?.textContent ?? null;
   expect(sentence()).toContain("Hide의 hermes 봇으로 일해 주세요.");
   expect(sentence()).toContain("`hide bot join K7Q4-MZ2P-X3RD` 명령을 실행하고");
   // The answer came before the snapshot listing the bot: the sentence stays, and goes once the bot stops waiting.
-  await act(async () => useShellStore.setState({ access: section({ invites: [{ id: "inv-1", name: "hermes", mode: { kind: "all" }, created_ms: NOW, expires_ms: MADE.expires_ms }] }) }));
+  await act(async () => useShellStore.setState({ access: section({ invites: [{ id: "inv-1", name: "hermes", mode: { kind: "full" }, created_ms: NOW, expires_ms: MADE.expires_ms }] }) }));
   expect(sentence()).not.toBeNull();
   await act(async () => useShellStore.setState({ access: section({ connections: [tool({ id: "inv-1", name: "hermes" })] }) }));
   expect(sentence()).toBeNull();
@@ -217,8 +193,8 @@ it("lists the bots that wait for their AI with the time left, copies the live co
   const calls = answering((call) => ({ ok: true, value: { ...MADE, id: "id" in call ? call.id : MADE.id } }));
   const { events, q, press, unmount } = await mount(section({
     invites: [
-      { id: "live", name: "hermes", mode: { kind: "own" }, created_ms: NOW - 60_000, expires_ms: NOW + 9 * 60_000 },
-      { id: "ended", name: "nightly", mode: { kind: "own" }, created_ms: NOW - 11 * 60_000, expires_ms: NOW - 60_000 },
+      { id: "live", name: "hermes", mode: { kind: "full" }, created_ms: NOW - 60_000, expires_ms: NOW + 9 * 60_000 },
+      { id: "ended", name: "nightly", mode: { kind: "full" }, created_ms: NOW - 11 * 60_000, expires_ms: NOW - 60_000 },
     ],
   }), "ko");
   expect(q("[data-access-invite-count]")?.getAttribute("data-access-invite-count")).toBe("2");
@@ -238,7 +214,7 @@ it("lists the bots that wait for their AI with the time left, copies the live co
 
 it("lets only this machine's own window make a bot or see the bots waiting for their code", async () => {
   const { q, unmount } = await mount(section({
-    invites: [{ id: "live", name: "hermes", mode: { kind: "own" }, created_ms: NOW, expires_ms: NOW + 600_000 }],
+    invites: [{ id: "live", name: "hermes", mode: { kind: "full" }, created_ms: NOW, expires_ms: NOW + 600_000 }],
     connections: [tool({ id: "a" })],
   }), "ko", { pairing: null });
   expect(q("[data-access-create]")).toBeNull();

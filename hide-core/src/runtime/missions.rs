@@ -2864,9 +2864,8 @@ impl Runtime {
         if self.missions.unreadable.is_some() {
             return Err("mission_unavailable".into());
         }
-        // A bot reads every mission, an own-mode bot those its own agents
-        // conduct (mission-87), and leads none: a Conductor it starts does
-        // (PRD hide-external-control D-12).
+        // A full connection reads every mission and leads none: a Conductor
+        // it starts does (PRD hide-external-control D-12).
         let tool = match Caller::parse(caller) {
             broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
                 Some(self.broad_authority(device, broad, crate::access::mission_need(&command))?)
@@ -2874,7 +2873,6 @@ impl Runtime {
             _ => None,
         };
         let every_project = tool.is_some();
-        let own = self.own_work(caller);
         // A bot reaches only Show and List, which name no pane.
         let (context, actor, pane) = match tool {
             Some((actor, _)) => (expected.clone(), actor.clone(), actor.pane_id),
@@ -3504,14 +3502,7 @@ impl Runtime {
                             .get(&id)
                             .map(|mission| mission.id.clone())
                             .or_else(|| self.missions.book.shelf(&id).map(|line| line.id.clone()))
-                            // An own-mode bot hears the same refusal for a
-                            // mission that is not there as for one that is
-                            // not its own, as its agent reads do.
-                            .ok_or(if own.is_some() {
-                                crate::access::NOT_OWN_WORK
-                            } else {
-                                "mission_unknown"
-                            })?,
+                            .ok_or("mission_unknown")?,
                         node,
                         None,
                     ),
@@ -3525,17 +3516,6 @@ impl Runtime {
                         (id, node, Some(caller))
                     }
                 };
-                if let Some(own) = &own {
-                    let conductor = self
-                        .missions
-                        .book
-                        .get(&id)
-                        .map(|mission| &mission.conductor)
-                        .or_else(|| self.missions.book.shelf(&id).map(|line| &line.conductor));
-                    super::access::hold(
-                        conductor.is_some_and(|conductor| self.conducts_own(own, conductor)),
-                    )?;
-                }
                 // Resolve node-key precedence before using an off-lock shelf read.
                 let shelved = if self.missions.book.shelf(&id).is_some() {
                     Some(
@@ -3637,13 +3617,9 @@ impl Runtime {
                             .cloned()
                             .map(|line| (line, true)),
                     )
-                    .filter(|(line, _)| match &own {
-                        Some(own) => self.conducts_own(own, &line.conductor),
-                        None => {
-                            every_project
-                                || (line.device_id == device
-                                    && Some(&line.project) == project.as_ref())
-                        }
+                    .filter(|(line, _)| {
+                        every_project
+                            || (line.device_id == device && Some(&line.project) == project.as_ref())
                     })
                     .collect();
                 lines.sort_by_key(|(line, _)| crate::missions::mission_number(&line.id));
@@ -6354,11 +6330,9 @@ impl Runtime {
     /// it asks: the mission's one 내 차례 row, never the Conductor's row as
     /// well. Run after the mission views, which decide the asks.
     ///
-    /// A mission an external tool keeps asks the tool, never the operator:
-    /// it is laid on the tool's cell instead, whose grey number counts it
-    /// (PRD hide-external-control B30, D-46), until the tool lets go of it.
-    /// Every tool connected at Act is named to the cells here too, after
-    /// the access section, so a tool with no work yet has its cell (D-47).
+    /// A mission an external tool keeps would ask the tool on its cell (PRD
+    /// hide-external-control B30, D-46); none does since every connection's
+    /// work is the operator's (PRD external-connections D-12).
     pub(super) fn publish_mission_asks(&mut self) -> bool {
         let mut waiting: std::collections::BTreeMap<String, Vec<(u64, String)>> =
             std::collections::BTreeMap::new();
@@ -6397,19 +6371,10 @@ impl Runtime {
                 })
                 .collect()
         };
-        let tools = self
-            .snapshot
-            .access
-            .as_deref()
-            .map(|access| {
-                access
-                    .connections
-                    .iter()
-                    .filter(|connection| connection.mode == crate::access::Mode::Own)
-                    .map(|connection| (connection.id.clone(), connection.name.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        // No connection keeps work since the own-work mode went (PRD
+        // external-connections D-12), so no tool has a cell; the cells go
+        // with the same release's screens change.
+        let tools = Vec::new();
         let devices = self
             .agent_scope_cache
             .note_mission_asks(oldest_first(waiting));

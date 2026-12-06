@@ -140,8 +140,6 @@ export type SnapshotSections =
   | AccessCall
   | AccessResult
   | AccessSnapshot
-  | AccessApprovePayload
-  | AccessModePayload
   | AccessIdPayload
   | BotStarter
   | GuestPaneClosePayload
@@ -171,14 +169,15 @@ export type LinkOpen = "hide" | "browser";
  */
 export type HtmlForm = "page" | "source";
 /**
- * What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.
+ * A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.
  */
 export type AccessMode =
   | {
-      kind: "all";
+      kind: "bot";
+      bot: string;
     }
   | {
-      kind: "own";
+      kind: "full";
     };
 
 export interface HideWireTypes {
@@ -1116,7 +1115,7 @@ export interface AutomationResult {
   code?: string;
 }
 /**
- * A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.
+ * A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a connection of kind `mode` (a bot connection names its bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.
  */
 export interface AccessCall {
   request_id: string;
@@ -1130,7 +1129,7 @@ export interface AccessCall {
   [k: string]: unknown;
 }
 /**
- * Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_call_invalid`, `access_unavailable`), which the window words.
+ * Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_bot_unknown`, `access_bot_off`, `access_call_invalid`, `access_unavailable`), which the window words.
  */
 export interface AccessResult {
   request_id: string;
@@ -1145,7 +1144,7 @@ export interface AccessResult {
   code?: string;
 }
 /**
- * The core's `access` section (PRD hide-external-control B2, B11, B17; mission-87): the requests waiting for the operator, the bots the operator made that wait for a program to join, and the approved bots. Absent until the connection list is restored at start.
+ * The core's `access` section (PRD hide-external-control B2, B11, B17; PRD external-connections B1, B26): the requests waiting for the operator, the connections the operator made that wait for a program to join, and the approved connections. Absent until the connection list is restored at start.
  */
 export interface AccessSnapshot {
   /**
@@ -1161,17 +1160,28 @@ export interface AccessSnapshot {
    */
   pending: AccessPending[];
   /**
-   * Bots the operator made in Settings that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.
+   * Connections the operator made that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.
    */
   invites: AccessInvite[];
   /**
-   * Approved bots, in the order they were approved.
+   * Approved connections, in the order they were approved.
    */
   connections: AccessConnection[];
 }
 export interface AccessPending {
   id: string;
   name: string;
+  /**
+   * A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.
+   */
+  mode:
+    | {
+        kind: "bot";
+        bot: string;
+      }
+    | {
+        kind: "full";
+      };
   /**
    * The program that asked, as the kernel named it; null when the system did not say.
    */
@@ -1190,7 +1200,7 @@ export interface AccessInvite {
    */
   created_ms: number;
   /**
-   * When its code stops joining, ten minutes after it was made or renewed. Before it the bot holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.
+   * When its code stops joining, ten minutes after it was made or renewed. Before it the connection holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.
    */
   expires_ms: number;
 }
@@ -1205,7 +1215,11 @@ export interface AccessConnection {
    */
   last_used_ms: number;
   /**
-   * Live agents this bot started; they stay the bot's work in either mode while it is connected.
+   * The posts and replies its bot's threads took from it (`글 n개`).
+   */
+  post_count: number;
+  /**
+   * Live agents this connection started, which are the operator's work.
    */
   agent_count: number;
   /**
@@ -1214,27 +1228,13 @@ export interface AccessConnection {
   mission_count: number;
 }
 /**
- * Payload of access_approve, taken only from a window's connection: the waiting request `id` becomes a bot in `mode`. A request gone, a full list or a taken name changes nothing.
- */
-export interface AccessApprovePayload {
-  id: string;
-  mode: AccessMode;
-}
-/**
- * Payload of access_mode, taken only from a window's connection: connected bot `id` runs its next command in `mode`, and its work moves on the same event: own to all hands it to the operator, all to own takes it back.
- */
-export interface AccessModePayload {
-  id: string;
-  mode: AccessMode;
-}
-/**
- * Payload of access_refuse (a waiting request `id`), access_revoke (a connected bot `id`, whose work becomes the operator's at once) and access_invite_cancel (a made bot `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
+ * Payload of access_approve (a waiting request `id`, which becomes a connection of the kind it asked for; a request gone, a full list or a taken name changes nothing), access_refuse (a waiting request `id`), access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
  */
 export interface AccessIdPayload {
   id: string;
 }
 /**
- * The bot that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no bot started (mission-87). Set from the coordination ledger for every bot-started root whatever the bot's mode, and shown, not an owner: `owns` is true only while the bot stands in own mode and keeps the work in its own cell; a bot of the whole Hide works as the operator, so its work is the operator's (false), as it is once the bot disconnects.
+ * The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's, so `owns` is always false (PRD external-connections D-12); the same release's screens change takes it away.
  */
 export interface BotStarter {
   /**

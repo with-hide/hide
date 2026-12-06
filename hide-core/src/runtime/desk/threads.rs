@@ -418,6 +418,14 @@ impl Threads {
     /// Takes a pass's read of what each thread's sessions do; a thread whose
     /// read moved moves its `rev`, so a window holding it reads its tabs
     /// again (review S2). Whether any moved.
+    /// What thread `thread`'s sessions do, as a pass reads it.
+    #[cfg(test)]
+    pub(super) fn test_spawned(&mut self, thread: u64, facts: SpawnedFacts) {
+        let mut read = self.spawned.clone();
+        read.insert(thread, facts);
+        self.read_spawned(read);
+    }
+
     fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
         if read == self.spawned {
             return false;
@@ -582,10 +590,15 @@ impl Threads {
     }
 
     /// The thread a post with key `intent` made, if one did.
-    pub(super) fn by_intent(&self, intent: &str) -> Option<u64> {
+    /// The thread a post keyed `intent` opened: by `connection` when one
+    /// posts, whose keys are its own (PRD external-connections B10), else
+    /// by the operator's window or an automation.
+    pub(super) fn by_intent(&self, intent: &str, connection: Option<&str>) -> Option<u64> {
         self.lines
             .values()
-            .find(|line| line.intent.as_deref() == Some(intent))
+            .find(|line| {
+                line.intent.as_deref() == Some(intent) && line.opener.connection() == connection
+            })
             .map(|line| line.number)
     }
 
@@ -1187,7 +1200,12 @@ impl Runtime {
             {
                 Some(DeskThreadBlocked::SignedOut)
             }
-            DeskAgentState::Ready | DeskAgentState::Checking | DeskAgentState::Preparing => None,
+            // A message fetches its adapter and waits for it (PRD
+            // external-connections B44).
+            DeskAgentState::Ready
+            | DeskAgentState::Checking
+            | DeskAgentState::NotFetched
+            | DeskAgentState::Preparing => None,
         }
     }
 
@@ -2070,6 +2088,8 @@ impl Runtime {
                 attachments: Vec::new(),
                 once: false,
                 to_agent: None,
+                author: crate::model::DeskThreadOpener::Operator,
+                intent: None,
             });
             self.desk_start_turn(seat, thread, agent, message, Some(sent), Read::default());
             told = true;

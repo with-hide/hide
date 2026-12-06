@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, deskTakesMessage, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -415,7 +415,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const agent = selection.agent ? desk?.agents.find((one) => one.id === selection.agent) : undefined;
-  const canSend = agent?.state === "ready" && !(threads?.unreadable ?? false);
+  const canSend = deskTakesMessage(agent?.state) && !(threads?.unreadable ?? false);
   const post = useThreadSend({
     thread: null,
     bot: named ? botId : null,
@@ -1129,7 +1129,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
             state={paused ? "paused" : held ? "held" : "waiting"}
             lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once }))}
             cleared={cleared}
-            sendable={!answering && agent?.state === "ready"}
+            sendable={!answering && deskTakesMessage(agent?.state)}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}

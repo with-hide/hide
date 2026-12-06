@@ -8,6 +8,8 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
         at_ms,
         mentions: Vec::new(),
         attachments: Vec::new(),
+        author: Default::default(),
+        intent: None,
     }
 }
 
@@ -27,6 +29,7 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         mentions: Vec::new(),
         missions: Vec::new(),
         automations: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -39,6 +42,8 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         attachments: Vec::new(),
         once: false,
         to_agent: None,
+        author: Default::default(),
+        intent: None,
     }
 }
 
@@ -565,6 +570,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             text: "Merge".into(),
             at_ms: 9,
             message: 99,
+            author: Default::default(),
         }),
         replaced,
     };

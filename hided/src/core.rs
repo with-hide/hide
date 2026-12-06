@@ -193,6 +193,11 @@ enum Command {
         command: hide_core::DeskThreadCommand,
         reply: Sender<Result<serde_json::Value, String>>,
     },
+    DeskTalk {
+        caller: String,
+        send: hide_core::DeskThreadSend,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -1107,6 +1112,26 @@ impl CoreHandle {
                 device: device.to_owned(),
                 caller: caller.to_owned(),
                 command,
+                reply,
+            })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
+    /// An outside connection's post or reply (`hide bot send|reply`),
+    /// answered on the core's owner thread as the connection `caller` names.
+    pub fn desk_thread_talk(
+        &self,
+        caller: &str,
+        send: hide_core::DeskThreadSend,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskTalk {
+                caller: caller.to_owned(),
+                send,
                 reply,
             })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
@@ -2398,8 +2423,15 @@ fn owner_loop(
                     hide_core::DeskThreadCommand::Ask { .. } => {
                         core.desk_thread_ask(&device, &caller, &command)
                     }
-                    _ => core.desk_thread_command(&command),
+                    _ => core.desk_thread_command(&caller, &command),
                 });
+            }
+            Command::DeskTalk {
+                caller,
+                send,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_thread_talk(&caller, send));
             }
             Command::Automation {
                 call,

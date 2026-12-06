@@ -1,18 +1,16 @@
 // Flow 8's world: one invented project with the learner's agent at work and a
-// bot already connected as 전체. The learner makes a second bot in Settings ›
-// 봇, and the world answers as the core does (`access_call`): the bot waits for
-// its AI with an invented code, and the learner copies the sentence for that AI.
-// An outside AI running `hide bot join` is something a practice screen
-// cannot run, so the join is staged: a few seconds after the learner sent the
-// sentence, its AI joins, the bot is connected in the mode picked and, in its
-// own space, its face lands on the rail. A few seconds later the 전체
-// bot's agent asks the operator a question, and its row stands in 내 차례
-// wearing that bot's face. Nothing leaves the page.
+// full connection already connected. The learner makes a second connection in
+// Settings › 봇, and the world answers as the core does (`access_call`): it
+// waits for its AI with an invented code, and the learner copies the sentence
+// for that AI. An outside AI running `hide bot join` is something a practice
+// screen cannot run, so the join is staged: a few seconds after the learner
+// sent the sentence, its AI joins and the connection is listed. A few seconds
+// later the first connection's agent asks the operator a question, and its row
+// stands in 내 차례 wearing that connection's face. Nothing leaves the page.
 
 import type { AccessCall } from "../../accessCall";
-import type { BotModeKind } from "../../bots";
 import { BOT_NAME } from "../../externalTools";
-import type { AccessConnection, AccessInvite, AccessSection, AgentRow, PaneHeader } from "../../snapshot";
+import type { AccessConnection, AccessInvite, AccessMode, AccessSection, AgentRow, PaneHeader } from "../../snapshot";
 import { PRACTICE_COPY, type CoreEvent, type PracticeWorld, type WorldSnapshot } from "../world";
 import { agent, applyDesk, counted, deskSnapshot, oneTabDesk, rowRequest, rowState, type DeskModel, type PracticePlace } from "./kit";
 
@@ -36,15 +34,15 @@ const ASKS_AFTER_MS = 2_500;
 export const SENT = "practice_bot_sent";
 
 /**
- * What the world can change: the desk, the mode each connected bot works in,
- * the bot the learner made and when (it waits until its AI joins), whether
+ * What the world can change: the desk, the kind of each connection, the
+ * connection the learner made and when (it waits until its AI joins), whether
  * the learner copied its sentence, when the sentence went, when its AI
- * joined, and whether the 전체 bot's agent has asked.
+ * joined, and whether the full connection's agent has asked.
  */
 export type BotsModel = {
   desk: DeskModel;
-  modes: Record<string, BotModeKind>;
-  made: { name: string; mode: BotModeKind; at: number } | null;
+  modes: Record<string, AccessMode>;
+  made: { name: string; mode: AccessMode; at: number } | null;
   copied: boolean;
   sentAt: number | null;
   joinedAt: number | null;
@@ -65,13 +63,8 @@ const QUESTION = "Push the tag now?";
 
 function initial(): BotsModel {
   const lead = agent({ pane_id: "lead", identity_label: TITLE.lead, agent_kind: "claude", group: "working", mark: "going", status_code: "working", activity: "working", elapsed: "4m" });
-  return { desk: oneTabDesk({ id: "lead", agent: lead, title: TITLE.lead }), modes: { [FULL.connection]: "all" }, made: null, copied: false, sentAt: null, joinedAt: null, asked: false };
+  return { desk: oneTabDesk({ id: "lead", agent: lead, title: TITLE.lead }), modes: { [FULL.connection]: { kind: "full" } }, made: null, copied: false, sentAt: null, joinedAt: null, asked: false };
 }
-
-const modeOf = (payload: Record<string, unknown>): BotModeKind | null => {
-  const kind = (payload.mode as { kind?: unknown } | undefined)?.kind;
-  return kind === "own" || kind === "all" ? kind : null;
-};
 
 function apply(model: BotsModel, event: CoreEvent): BotsModel | null {
   const p = event.payload;
@@ -90,13 +83,6 @@ function apply(model: BotsModel, event: CoreEvent): BotsModel | null {
     // Taking the made bot back before its AI joined: the learner can make another.
     case "access_invite_cancel":
       return p.id === MADE.id && model.made && !joined(model) ? { ...model, made: null, copied: false, sentAt: null } : null;
-    // 모드 바꾸기 on a connected bot.
-    case "access_mode": {
-      const mode = modeOf(p);
-      const id = typeof p.id === "string" ? p.id : null;
-      if (!id || !mode || !(id in model.modes) || model.modes[id] === mode) return null;
-      return { ...model, modes: { ...model.modes, [id]: mode } };
-    }
     // The world's own beat: the 전체 bot's agent asks.
     case "practice_bot_asks":
       return model.asked ? null : { ...model, asked: true };
@@ -110,7 +96,7 @@ function apply(model: BotsModel, event: CoreEvent): BotsModel | null {
 
 /** The made bot as Settings' call answers it, with the invented code. */
 function madeAnswer(made: NonNullable<BotsModel["made"]>) {
-  return { id: MADE.id, name: made.name, mode: { kind: made.mode }, code: CODE, expires_ms: made.at + CODE_MS };
+  return { id: MADE.id, name: made.name, mode: made.mode, code: CODE, expires_ms: made.at + CODE_MS };
 }
 
 /** Settings' call, answered as the core would: a bot made once, by a name no bot has, and its code read again while it waits. */
@@ -118,7 +104,7 @@ function call(model: BotsModel, asked: AccessCall): { model: BotsModel | null; a
   if (asked.call === "invite") {
     if (!BOT_NAME.test(asked.name)) return { model: null, answer: { ok: false, code: "invalid_request" } };
     if (model.made || asked.name.toLowerCase() === FULL.name) return { model: null, answer: { ok: false, code: "access_name_taken" } };
-    const next = { ...model, made: { name: asked.name, mode: asked.mode.kind, at: Date.now() } };
+    const next = { ...model, made: { name: asked.name, mode: asked.mode, at: Date.now() } };
     return { model: next, answer: { ok: true, value: madeAnswer(next.made) } };
   }
   if (!model.made || joined(model) || asked.id !== MADE.id) return { model: null, answer: { ok: false, code: "access_invite_gone" } };
@@ -129,8 +115,8 @@ function call(model: BotsModel, asked: AccessCall): { model: BotsModel | null; a
   return { model: null, answer: { ok: true, value: madeAnswer(model.made) } };
 }
 
-function connection(id: string, name: string, program: string, mode: BotModeKind, nowMs: number, agents: number): AccessConnection {
-  return { id, name, mode: { kind: mode }, program, created_ms: nowMs - 2 * 24 * 60 * MINUTE_MS, last_used_ms: nowMs - MINUTE_MS, agent_count: agents, mission_count: 0 };
+function connection(id: string, name: string, program: string, mode: AccessMode, nowMs: number, agents: number): AccessConnection {
+  return { id, name, mode, program, created_ms: nowMs - 2 * 24 * 60 * MINUTE_MS, last_used_ms: nowMs - MINUTE_MS, post_count: 0, agent_count: agents, mission_count: 0 };
 }
 
 /** Settings › 봇 as the core sends it: the made bot while it waits for its AI, and the connected bots in the order they connected. */
@@ -138,7 +124,7 @@ function access(model: BotsModel, nowMs: number): AccessSection {
   const connections = [connection(FULL.connection, FULL.name, FULL.program, model.modes[FULL.connection]!, nowMs, model.asked ? 1 : 0)];
   const mode = model.modes[MADE.id];
   if (model.made && mode) connections.push(connection(MADE.id, model.made.name, MADE.program, mode, nowMs, 0));
-  const invites: AccessInvite[] = model.made && !joined(model) ? [{ id: MADE.id, name: model.made.name, mode: { kind: model.made.mode }, created_ms: model.made.at, expires_ms: model.made.at + CODE_MS }] : [];
+  const invites: AccessInvite[] = model.made && !joined(model) ? [{ id: MADE.id, name: model.made.name, mode: model.made.mode, created_ms: model.made.at, expires_ms: model.made.at + CODE_MS }] : [];
   return { machine: "This Mac", limit: 16, pending: [], invites, connections };
 }
 
@@ -168,14 +154,11 @@ function deskOf(model: BotsModel): DeskModel {
 function snapshot(model: BotsModel, nowMs: number): WorldSnapshot {
   const drawn = deskSnapshot([{ place: PLACE, model: deskOf(model) }], PLACE.project, nowMs);
   const rest = model.asked ? counted(drawn.rest, "needs_you") : drawn.rest;
-  const navigator = rest.navigator!;
-  // A bot in its own space has a cell beside the devices; a 전체 bot's work is the operator's and has none.
-  const tools = Object.entries(model.modes).filter(([, mode]) => mode === "own").map(([id]) => ({ connection: id, name: id === MADE.id ? model.made?.name ?? id : FULL.name, turn: 0, devices: [] }));
   const headers: Record<string, PaneHeader> = { lead: { working: true, notice: null, band: null, request: { text: TITLE.lead, images: 0 }, progress: "Editing src/payment/checkout.ts" } };
   if (model.asked) headers[BOT_PANE] = { working: false, notice: null, band: { kind: "answer", reason: QUESTION, since_unix_ms: (model.joinedAt ?? nowMs) + ASKS_AFTER_MS, read: false, action: null, more: 0 }, request: { text: TITLE.deploy, images: 0 } };
   return {
     ...drawn,
-    rest: { ...rest, navigator: { ...navigator, tools }, ui_state: { ...rest.ui_state, device_rail_visible: true }, terminal: { headers } },
+    rest: { ...rest, ui_state: { ...rest.ui_state, device_rail_visible: true }, terminal: { headers } },
     frames: { access: access(model, nowMs) },
   };
 }

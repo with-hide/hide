@@ -120,9 +120,13 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
-      const first = answer.value.items[0]?.id ?? Infinity;
+      const first = answer.value.items[0]?.id;
+      const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {
-        const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
+        // The earlier items kept are those held before the newest page's first, by where they stand: a message keeps the number it was taken with, so the order of the numbers is not the thread's.
+        const shown = now.page?.items ?? [];
+        const at = shown.findIndex((item) => item.id === first);
+        const kept = earlierLoaded.current ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
         return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
     });
@@ -132,7 +136,8 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   // The replies before the held ones, or every reply back to `through` (a find's hit on an older page) in one read.
   const readEarlier = useCallback((through?: number) => {
     const before = held.page?.items[0]?.id;
-    if (before === undefined || (through !== undefined && through >= before)) return;
+    // A find's hit already held needs no read: by the item, since a number does not say where it stands.
+    if (before === undefined || (through !== undefined && (held.page?.items ?? []).some((item) => item.id === through))) return;
     const round = sweeps.current;
     void callDeskThreads({ read: through === undefined ? { thread, before } : { thread, before, through } }).then((answer) => {
       // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.

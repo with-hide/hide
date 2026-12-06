@@ -3191,63 +3191,6 @@ pub(crate) fn end_gone_cores(ledger: &mut Ledger, machines: &[String], now: u64)
     true
 }
 
-/// The watches an own-mode bot keeps on work that is not its own, by id
-/// (mission-87): a bot moved from the whole Hide to its own work keeps no
-/// watch on the operator's agents or another bot's. `own` names the
-/// connections in own mode; the bot's work is read from the ledger as the
-/// rows read it (`started::hide_started`), and only when such a bot keeps a
-/// watch.
-fn unowned_watches(ledger: &Ledger, own: &[String]) -> Vec<String> {
-    let in_own_mode = |watch: &&crate::delivery::watch::Watch| {
-        watch
-            .parent
-            .access_connection()
-            .is_some_and(|connection| own.iter().any(|id| id == connection))
-    };
-    if !ledger.watches.iter().any(|watch| in_own_mode(&watch)) {
-        return Vec::new();
-    }
-    let work = started::hide_started(ledger).tool_work;
-    ledger
-        .watches
-        .iter()
-        .filter(in_own_mode)
-        .filter(|watch| {
-            let connection = watch.parent.access_connection();
-            !ledger.agents.iter().any(|record| {
-                record.actor.same_identity(&watch.target)
-                    && work.iter().any(|work| {
-                        Some(work.connection.as_str()) == connection && work.agent_id == record.id
-                    })
-            })
-        })
-        .map(|watch| watch.id.clone())
-        .collect()
-}
-
-/// Whether an own-mode bot keeps a watch [`end_unowned_watches`] ends.
-pub(crate) fn unowned_watches_left(ledger: &Ledger, own: &[String]) -> bool {
-    !unowned_watches(ledger, own).is_empty()
-}
-
-/// Ends the watches own-mode bots keep on work not their own. The store's
-/// upkeep runs it before every batch with the connections the core holds in
-/// own mode, so a mode change converges before the bot's next command or
-/// the watch's next warning. Whether it changed anything.
-pub(crate) fn end_unowned_watches(ledger: &mut Ledger, own: &[String]) -> bool {
-    let ended = unowned_watches(ledger, own);
-    if ended.is_empty() {
-        return false;
-    }
-    ledger.watches.retain(|watch| !ended.contains(&watch.id));
-    crate::diagnostic!(json!({
-        "component": "coordination",
-        "kind": "access.unowned_watches_ended",
-        "watches": ended,
-    }));
-    true
-}
-
 /// Ends a registration that no agent took over, the watches on it, the
 /// letters still waiting for it (`no_recipient`, B2) and the answer waits of
 /// the letters it sent or received, in one transition. Returns whether it was

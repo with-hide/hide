@@ -518,50 +518,37 @@ fn a_bot_sessions_delegated_child_never_reaches_the_operators_lists() {
     }
 }
 
-/// The tool `nightly` asks to connect under `id` with a key of `digit`s,
-/// and the operator approves it in `mode`; its connection's id. A revoked
-/// key is refused, so a new connection comes with a new key.
+/// The tool `nightly` asks to connect under `id` with a key of `digit`s as
+/// `mode`, and the operator approves it; its connection's id. A revoked key
+/// is refused, so a new connection comes with a new key.
 pub(super) fn connect(
     runtime: &mut Runtime,
     id: &str,
     digit: &str,
     mode: crate::access::Mode,
 ) -> String {
-    connect_as(runtime, "nightly", id, digit, mode)
-}
-
-/// `connect` under another tool's name.
-fn connect_as(
-    runtime: &mut Runtime,
-    name: &str,
-    id: &str,
-    digit: &str,
-    mode: crate::access::Mode,
-) -> String {
     let (asked, _) = runtime.access_call(crate::access::Call::Request {
-        name: name.into(),
+        name: "nightly".into(),
         key_sha256: crate::access::key_hash(&digit.repeat(64)),
         program: None,
         id: id.into(),
+        mode: Some(mode),
     });
     let connection = asked.unwrap()["id"].as_str().unwrap().to_owned();
     assert!(
         runtime.access_event(crate::runtime::access::AccessEvent::Approve {
             id: connection.clone(),
-            mode,
         })
     );
     connection
 }
 
-/// B16, D-14, D-40, mission-87: whose the work is follows the bot's
-/// connection on the event that moved it. An own-mode bot keeps what it
-/// started; the whole Hide works as the operator, so all mode hands the
-/// bot's agent to the operator at once, still naming the bot, and own mode
-/// takes it back; a disconnect hands it over, and a new connection under the
-/// same name is another connection, which takes nothing.
+/// PRD external-connections D-12: a full connection's agent is the
+/// operator's work from the start, naming the connection that started it,
+/// and stays the operator's once the connection ends; a new connection under
+/// the same name takes nothing.
 #[test]
-fn the_bots_work_is_the_operators_in_all_mode_or_once_it_disconnects() {
+fn a_connections_work_is_the_operators_and_names_the_connection() {
     use crate::access::Mode;
     use crate::runtime::access::AccessEvent;
     let mut runtime = runtime();
@@ -579,7 +566,7 @@ fn the_bots_work_is_the_operators_in_all_mode_or_once_it_disconnects() {
     let mut agent = row(Owner::Operator, Doing::Working);
     agent.lineage_session = Some("tool-session".into());
     runtime.snapshot.navigator.agents = vec![agent];
-    let connection = connect(&mut runtime, "00000000000000a7", "7", Mode::Own);
+    let connection = connect(&mut runtime, "00000000000000a7", "7", Mode::Full);
     runtime.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
         connection: connection.clone(),
         name: "nightly".into(),
@@ -588,10 +575,11 @@ fn the_bots_work_is_the_operators_in_all_mode_or_once_it_disconnects() {
         session: Some("tool-session".into()),
         ended: false,
     }];
-    runtime.refresh_agent_lineage();
-    runtime.sync_session_state();
-    runtime.refresh_agent_scopes();
-    let listed = |runtime: &Runtime| {
+    let listed = |runtime: &mut Runtime| {
+        runtime.refresh_agent_lineage();
+        runtime.sync_session_state();
+        runtime.publish_mission_asks();
+        runtime.refresh_agent_scopes();
         let subject = &runtime.snapshot.navigator.agents[0];
         let sessions = runtime.snapshot.navigator.workspaces[0]
             .agent_scope
@@ -599,45 +587,31 @@ fn the_bots_work_is_the_operators_in_all_mode_or_once_it_disconnects() {
             .iter()
             .any(|row| row.pane_id == "subject");
         assert_eq!(sessions, !subject.unlisted, "one decision for every list");
-        (subject.tool.as_ref().map(|tool| tool.owns), sessions)
+        assert!(runtime.snapshot.navigator.tools.is_empty(), "no tool cell");
+        (
+            subject
+                .tool
+                .as_ref()
+                .map(|tool| (tool.name.clone(), tool.owns)),
+            sessions,
+        )
     };
-    assert_eq!(listed(&runtime), (Some(true), false), "kept in own mode");
-
-    assert!(runtime.access_event(AccessEvent::Mode {
-        id: connection.clone(),
-        mode: Mode::All,
-    }));
-    assert_eq!(
-        listed(&runtime),
-        (Some(false), true),
-        "the whole Hide works as the operator, still naming the bot"
-    );
-    assert!(runtime.access_event(AccessEvent::Mode {
-        id: connection.clone(),
-        mode: Mode::Own,
-    }));
-    assert_eq!(
-        listed(&runtime),
-        (Some(true), false),
-        "own mode takes it back"
-    );
+    let operators = (Some(("nightly".to_owned(), false)), true);
+    assert_eq!(listed(&mut runtime), operators, "the operator's, naming it");
 
     assert!(runtime.access_event(AccessEvent::Revoke {
         id: connection.clone(),
     }));
     assert_eq!(
-        listed(&runtime),
-        (Some(false), true),
-        "a disconnect lets it go"
+        listed(&mut runtime),
+        operators,
+        "a disconnect changes nothing"
     );
-    let again = connect(&mut runtime, "00000000000000a8", "8", Mode::Own);
+    let again = connect(&mut runtime, "00000000000000a8", "8", Mode::Full);
     assert_ne!(again, connection);
-    runtime.refresh_agent_lineage();
-    runtime.sync_session_state();
-    runtime.refresh_agent_scopes();
     assert_eq!(
-        listed(&runtime),
-        (Some(false), true),
+        listed(&mut runtime),
+        operators,
         "a new connection of the same name takes nothing"
     );
 }
@@ -692,227 +666,26 @@ fn a_tools_own_question_never_leads_or_counts_on_the_operators_row() {
     assert!(reach(read(Owner::Operator)).task);
 }
 
-/// D-45, D-46, D-47, B40, B41, B43, B44: each tool connected at Act has its
-/// own cell beside the devices, empty or not, holding only its work; its
-/// agent's question is the tool's turn, the cell's grey number, and never
-/// the operator's Needs You; an answer typed into the pane takes it out of
-/// the tool's turn, and a disconnect takes the cell away.
+/// PRD external-connections D-12, D-17 of PRD hide-ai-work-home: the
+/// checkout Hide made for a connection's spawn is the operator's ordinary
+/// checkout, never listed beside Hide AI's.
 #[test]
-fn a_tools_cell_holds_its_work_and_counts_only_the_tools_turn() {
-    use crate::access::Mode;
-    use crate::runtime::access::AccessEvent;
+fn a_connections_checkout_is_the_operators_and_not_listed_with_hide_ais() {
+    use crate::coordination::started::{CheckoutTool, StartedCheckout};
     let mut runtime = runtime();
-    runtime.snapshot.navigator.workspaces = vec![workspace(
-        "project",
-        "Project",
-        "/fixture",
-        vec![checkout(
-            "project",
-            "work",
-            "/fixture/work",
-            Some(pane("subject", "/fixture/work")),
-        )],
-    )];
-    let mut agent = row(Owner::Operator, Doing::Working);
-    agent.lineage_session = Some("tool-session".into());
-    runtime.snapshot.navigator.agents = vec![agent];
-    let connection = connect(&mut runtime, "00000000000000a7", "7", Mode::Own);
-    let idle = connect_as(&mut runtime, "weekly", "00000000000000a8", "8", Mode::Own);
-    runtime.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
-        connection: connection.clone(),
-        name: "nightly".into(),
-        agent_id: "agent-1".into(),
-        pane_id: "subject".into(),
-        session: Some("tool-session".into()),
-        ended: false,
-    }];
-    let project = |runtime: &mut Runtime| {
-        runtime.refresh_agent_lineage();
-        runtime.sync_session_state();
-        runtime.publish_mission_asks();
-        runtime.refresh_agent_scopes();
-        let cells = runtime
-            .snapshot
-            .navigator
-            .tools
-            .iter()
-            .map(|cell| {
-                let cards = cell
-                    .devices
-                    .iter()
-                    .flat_map(|device| &device.tasks.cards)
-                    .map(|card| (card.root.clone(), card.state))
-                    .collect::<Vec<_>>();
-                (cell.connection.clone(), cell.turn, cards)
-            })
-            .collect::<Vec<_>>();
-        let operator = &runtime.snapshot.navigator.devices[0].agent_scope;
-        // The operator's cell: its 태스크 cards and its Needs You number.
-        (
-            cells,
-            (operator.tasks.cards.len(), operator.groups.needs_you),
-        )
-    };
-    use crate::agent_state::tally::tasks::TaskState;
-    assert_eq!(
-        project(&mut runtime),
-        (
-            vec![
-                (
-                    connection.clone(),
-                    0,
-                    vec![("subject".to_owned(), TaskState::Working)]
-                ),
-                (idle.clone(), 0, Vec::new()),
-            ],
-            (0, 0)
-        ),
-        "every Act tool has a cell, the one with no work too, and the operator's lists none of it"
-    );
-
-    let subject = &mut runtime.snapshot.navigator.agents[0];
-    subject.set_activity("stopped");
-    subject.demand = "question".into();
-    subject.unread = true;
-    assert_eq!(
-        project(&mut runtime),
-        (
-            vec![
-                (
-                    connection.clone(),
-                    1,
-                    vec![("subject".to_owned(), TaskState::NeedsYou)]
-                ),
-                (idle.clone(), 0, Vec::new()),
-            ],
-            (0, 0)
-        ),
-        "its question is the tool's turn, never the operator's"
-    );
-
-    // The operator answers in the agent's pane from the tool's cell.
-    let subject = &mut runtime.snapshot.navigator.agents[0];
-    subject.set_activity("working");
-    subject.demand = String::new();
-    subject.unread = false;
-    assert_eq!(
-        project(&mut runtime).0[0],
-        (
-            connection.clone(),
-            0,
-            vec![("subject".to_owned(), TaskState::Working)]
-        ),
-        "the answer takes it out of the tool's turn and leaves it the tool's"
-    );
-
-    assert!(runtime.access_event(AccessEvent::Revoke {
-        id: connection.clone(),
-    }));
-    assert!(runtime.access_event(AccessEvent::Revoke { id: idle.clone() }));
-    assert_eq!(
-        project(&mut runtime),
-        (Vec::new(), (1, 0)),
-        "a disconnect ends the cells, and the work let go is the operator's"
-    );
-}
-
-/// A runtime with one project whose checkout holds `agent` in pane
-/// `subject`, registered as the work of a tool `nightly` at Act; answers
-/// the connection.
-fn kept_by_tool(agent: SidebarAgentSnapshot) -> (Runtime, String) {
-    let mut runtime = runtime();
-    runtime.snapshot.navigator.workspaces = vec![workspace(
-        "project",
-        "Project",
-        "/fixture",
-        vec![checkout(
-            "project",
-            "work",
-            "/fixture/work",
-            Some(pane("subject", "/fixture/work")),
-        )],
-    )];
-    let mut agent = agent;
-    agent.lineage_session = Some("tool-session".into());
-    runtime.snapshot.navigator.agents = vec![agent];
     let connection = connect(
         &mut runtime,
         "00000000000000a7",
         "7",
-        crate::access::Mode::Own,
+        crate::access::Mode::Full,
     );
-    runtime.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
-        connection: connection.clone(),
-        name: "nightly".into(),
-        agent_id: "agent-1".into(),
-        pane_id: "subject".into(),
-        session: Some("tool-session".into()),
-        ended: false,
-    }];
-    (runtime, connection)
-}
-
-/// B29, B40 (together check, step 5): a tool's agent waiting on a person
-/// (`hide agent ask-human`) has not finished, so the tool's cell keeps its
-/// task among the work in progress, as a wait, and never in 끝남, however
-/// its last turn ended; the person's step is the operator's, in their own
-/// Needs You, and never the tool's turn.
-#[test]
-fn a_tools_agent_waiting_on_a_person_stays_in_progress_in_the_tools_cell() {
-    use crate::agent_state::tally::tasks::TaskState;
-    let mut agent = row(Owner::Operator, Doing::HumanTurn);
-    agent.set_activity("stopped");
-    agent.completed = true;
-    agent.unread = true;
-    let declared = agent.declared_human_turn.clone().unwrap();
-    let (mut runtime, connection) = kept_by_tool(agent);
-    // As the ledger's standing declaration lays it on every projection.
-    runtime.human_turns_laid.insert("subject".into(), declared);
-    runtime.refresh_agent_lineage();
-    runtime.sync_session_state();
-    runtime.publish_mission_asks();
-    runtime.refresh_agent_scopes();
-    let cell = &runtime.snapshot.navigator.tools[0];
-    assert_eq!(cell.connection, connection);
-    assert_eq!(
-        (
-            cell.turn,
-            cell.devices
-                .iter()
-                .flat_map(|device| &device.tasks.cards)
-                .map(|card| (card.root.as_str(), card.state))
-                .collect::<Vec<_>>()
-        ),
-        (0, vec![("subject", TaskState::Waiting)]),
-        "a person's step is no tool's turn and no finish"
-    );
-    assert_eq!(
-        runtime.snapshot.navigator.devices[0]
-            .agent_scope
-            .groups
-            .needs_you,
-        1,
-        "the person's step is the operator's"
-    );
-}
-
-/// D-17 of PRD hide-ai-work-home applied to a tool's work (together check,
-/// issue 2): the checkout Hide made for a tool's spawn is published beside
-/// Hide AI's, naming the tool, while the tool keeps its work, so the
-/// sidebar tree leaves it out by the same rule; once the tool lets go it is
-/// the operator's ordinary checkout and leaves the list.
-#[test]
-fn a_tools_checkout_is_listed_with_hide_ais_only_while_the_tool_acts() {
-    use crate::coordination::started::{CheckoutTool, StartedCheckout};
-    use crate::runtime::access::AccessEvent;
-    let (mut runtime, connection) = kept_by_tool(row(Owner::Operator, Doing::Working));
     runtime.hide_started.checkouts = vec![
         StartedCheckout {
             machine: crate::node::TEST_NODE.into(),
             path: "/fixture/.hide/worktrees/fixture/helper-task".into(),
             task: None,
             tool: Some(CheckoutTool {
-                connection: connection.clone(),
+                connection,
                 name: "nightly".into(),
             }),
         },
@@ -923,126 +696,18 @@ fn a_tools_checkout_is_listed_with_hide_ais_only_while_the_tool_acts() {
             tool: None,
         },
     ];
-    // The level event itself republishes the list: the snapshot is read right after it, with no refresh of the
-    // test's own.
     runtime.refresh_agent_lineage();
-    let listed = |runtime: &Runtime| {
-        runtime
-            .snapshot
-            .navigator
-            .hide_ai_checkouts
-            .iter()
-            .map(|listed| {
-                (
-                    listed.path.rsplit('/').next().unwrap().to_owned(),
-                    listed.tool.clone(),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        listed(&runtime),
-        [
-            ("helper-task".to_owned(), Some("nightly".to_owned())),
-            ("hide-memory-m72".to_owned(), None)
-        ]
-    );
-    assert!(runtime.access_event(AccessEvent::Revoke { id: connection }));
-    assert_eq!(
-        listed(&runtime),
-        [("hide-memory-m72".to_owned(), None)],
-        "a disconnect hands the checkout to the operator"
-    );
-}
-
-/// Operator decision 2026-11-15 (the tool's space reads as the operator's
-/// own, D-55): the tool's cell carries, for each checkout its sessions work
-/// in, the tree of those sessions drawn by the operator's checkout tree's
-/// rule, a delegated child open under its root, and the marks the
-/// checkout's badge counts; the operator's own tree and badge of the same
-/// checkout still hold only the operator's agent.
-#[test]
-fn a_tools_cell_carries_the_tree_of_its_sessions_in_each_checkout_they_work_in() {
-    let (mut runtime, connection) = kept_by_tool(row(Owner::Operator, Doing::Working));
-    let work = &mut runtime.snapshot.navigator.workspaces[0].checkouts[0];
-    for (tab_id, pane_id) in [("work:child", "child"), ("work:mine", "mine")] {
-        let mut tab = work.tabs[0].clone();
-        tab.id = Some(tab_id.into());
-        tab.panes = vec![pane(pane_id, "/fixture/work")];
-        work.tabs.push(tab);
-    }
-    let mut child = row(Owner::Operator, Doing::Working);
-    child.pane_id = "child".into();
-    child.lineage_session = Some("child-session".into());
-    child.declared_parent_pane_id = Some("subject".into());
-    child.declared_parent_session = Some("tool-session".into());
-    let mut mine = row(Owner::Operator, Doing::Working);
-    mine.pane_id = "mine".into();
-    mine.lineage_session = Some("mine-session".into());
-    runtime.snapshot.navigator.agents.extend([child, mine]);
-    runtime
-        .hide_started
-        .tool_work
-        .push(crate::coordination::started::ToolWork {
-            connection: connection.clone(),
-            name: "nightly".into(),
-            agent_id: "agent-2".into(),
-            pane_id: "child".into(),
-            session: Some("child-session".into()),
-            ended: false,
-        });
-    // The operator opened the session's tree, a choice the cell's tree follows as theirs does.
-    runtime.snapshot.ui_state.expanded_agent_pane_ids = vec!["subject".into()];
-    runtime.refresh_agent_lineage();
-    runtime.sync_session_state();
-    crate::agent_state::sync_checkout_agent_summaries(
-        &mut runtime.snapshot.navigator.workspaces,
-        &runtime.snapshot.navigator.agents,
-    );
-    runtime.publish_mission_asks();
-    runtime.refresh_agent_scopes();
-
-    let rows = |tree: &crate::agent_state::tally::lineage::Tree| {
-        tree.visible_rows
-            .iter()
-            .map(|row| (row.pane_id.clone(), row.depth))
-            .collect::<Vec<_>>()
-    };
-    let cell = &runtime.snapshot.navigator.tools[0];
-    assert_eq!(cell.connection, connection);
-    let trees = cell
-        .devices
+    let listed = runtime
+        .snapshot
+        .navigator
+        .hide_ai_checkouts
         .iter()
-        .flat_map(|device| &device.checkouts)
-        .map(|checkout| {
+        .map(|listed| {
             (
-                checkout.project_id.as_str(),
-                checkout.checkout_id.as_str(),
-                rows(&checkout.sidebar_tree),
-                checkout.marks,
+                listed.path.rsplit('/').next().unwrap().to_owned(),
+                listed.tool.clone(),
             )
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        trees,
-        vec![(
-            "project",
-            "work",
-            vec![("subject".to_owned(), 0), ("child".to_owned(), 1)],
-            crate::model::MarkCountsSnapshot {
-                going: 2,
-                ..Default::default()
-            },
-        )],
-        "the tool's session with its delegated child under it, and both on the checkout's badge"
-    );
-    let operator = &runtime.snapshot.navigator.workspaces[0].checkouts[0];
-    assert_eq!(
-        (
-            rows(&operator.agent_scope.sidebar_tree),
-            operator.agent_summary.marks.going
-        ),
-        (vec![("mine".to_owned(), 0)], 1),
-        "the operator's tree and badge of the same checkout hold only the operator's agent"
-    );
+    assert_eq!(listed, [("hide-memory-m72".to_owned(), None)]);
 }

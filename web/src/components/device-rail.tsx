@@ -13,7 +13,6 @@ import type { Peer } from "../pairing";
 import { useShellStore } from "../store";
 import { toolCells, useFrontTool } from "../toolCells";
 import { useUiStore } from "../ui";
-import type { AccessConnection } from "../snapshot";
 import { BotFace } from "./bot-mark";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { EntryContextMenu } from "./entry-menu";
@@ -26,7 +25,6 @@ import { SidebarMenus } from "./sidebar-menus";
 /** `link` is how another computer is reached, its mark; `place` is what its hint says after the name: where a WSL distribution is (PRD wsl-device B5), else the link's word. */
 export type Tile = { id: string; label: string; icon: "local" | "remote"; place?: string | null; link?: DeviceLink | null };
 
-const NO_BOTS: AccessConnection[] = [];
 
 /** The rounded square every tile is, the add tile included; a tile's marks hang off its corners, and the focus outline stands outside the selected ring. */
 const TILE = "relative flex size-(--size-icon-button-standard) shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring";
@@ -52,11 +50,6 @@ export function DeviceRail({ actions }: { actions: Actions }) {
   const guestPane = useUiStore((s) => s.screen?.kind === "guest");
   const front = useShellStore((s) => railFrontId(s.rest, guestPane));
   const tools = useShellStore((s) => toolCells(s.rest));
-  // Only a bot in its own space has a tile: its work gathers in its cell. A
-  // 전체 bot works as the operator, so its work is in the operator's lists
-  // and it is listed in Settings › 봇 alone.
-  const allBots = useShellStore((s) => s.access?.connections ?? NO_BOTS);
-  const bots = useMemo(() => allBots.filter((bot) => bot.mode.kind === "own"), [allBots]);
   // A tool's cell in front, read from what the center shows, is the one tile selected in place of a device's (PRD hide-external-control B40).
   const toolFront = useFrontTool()?.connection ?? null;
   // Every computer tile in one group before `+`: this computer, each device,
@@ -118,16 +111,13 @@ export function DeviceRail({ actions }: { actions: Actions }) {
               </button>
             </Hint>
           </li>
-          {/* Every bot in its own space, under a short line, after the devices and Add device, in the order they were approved (PRD hide-external-control D-50); each opens its cell. */}
-          {bots.length > 0 ? <li role="separator" aria-hidden="true" data-rail-tools-separator="true" className="h-(--size-hairline) w-(--size-icon) bg-border" /> : null}
-          {bots.map((bot) => {
-            const cell = tools.find((one) => one.connection === bot.id);
-            return (
-              <li key={bot.id} className="flex">
-                <BotTileView name={bot.name} turn={cell?.turn ?? 0} connection={bot.id} selected={cell !== undefined && cell.connection === toolFront} onSelect={() => (cell ? actions.focusTool(cell.connection) : actions.openSettings("externalTools"))} />
-              </li>
-            );
-          })}
+          {/* Each tool cell the core lays, under a short line, after the devices and Add device (PRD hide-external-control D-50); each opens its cell. No connection keeps a cell since the own-space mode went (PRD external-connections D-12). */}
+          {tools.length > 0 ? <li role="separator" aria-hidden="true" data-rail-tools-separator="true" className="h-(--size-hairline) w-(--size-icon) bg-border" /> : null}
+          {tools.map((cell) => (
+            <li key={cell.connection} className="flex">
+              <BotTileView name={cell.name} turn={cell.turn} connection={cell.connection} selected={cell.connection === toolFront} onSelect={() => actions.focusTool(cell.connection)} />
+            </li>
+          ))}
         </ul>
         {/* View, Help and Settings stand at the rail's foot, as a chat app's rail keeps its own. */}
         <div className="mt-auto flex flex-col items-center gap-xs pt-md" data-rail-menus="true">

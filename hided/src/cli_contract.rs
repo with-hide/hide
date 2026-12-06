@@ -1360,10 +1360,11 @@ pub const COMMANDS: &[Spec] = &[
         answers: &["ps"],
         refusals: &["here_unavailable", "ps_answer_unreadable"],
     },
-    // A bot's own connection (PRD hide-external-control D-25), run outside
-    // Hide's panes on the core's machine. Making a bot, approving, refusing,
-    // the mode and disconnecting are the operator's, in Settings › Bots; no
-    // command does them (B8).
+    // A connection's own commands (PRD hide-external-control D-25), run
+    // outside Hide's panes on the core's machine. Making a connection,
+    // approving, refusing and disconnecting are the operator's, in Settings
+    // › External connections and a bot's overview; no command does them
+    // (B8).
     Spec {
         words: &["bot", "join"],
         arguments: &[Arg {
@@ -1389,9 +1390,13 @@ pub const COMMANDS: &[Spec] = &[
         words: &["bot", "request"],
         arguments: &[],
         repeats: None,
-        needs_one_of: &[],
+        // One Hide Bot bot to talk with, or the full Hide (PRD
+        // external-connections D-13, B19).
+        needs_one_of: &["--bot", "--full"],
         options: &[
             required("--name", Key),
+            cleared("--bot", Text, &["--full"]),
+            exclusive("--full", &["--bot"]),
             switch("--no-wait"),
             switch("--json"),
         ],
@@ -1405,6 +1410,9 @@ pub const COMMANDS: &[Spec] = &[
             "access_limit",
             "access_name_taken",
             "access_key_unreadable",
+            "access_mode_required",
+            "access_bot_unknown",
+            "access_bot_off",
         ],
     },
     Spec {

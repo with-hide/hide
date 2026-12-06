@@ -1297,6 +1297,11 @@ impl Fixture {
         self.screen.event(kind, payload)
     }
 
+    /// Sends the core an event only this machine's own window may send.
+    pub fn window_event(&self, kind: &str, payload: Value) -> Result<()> {
+        renderer::Renderer::window(self.screen.port, &self.screen.token)?.event(kind, payload)
+    }
+
     /// Sets `agent` up on the device as an operator's would be before a
     /// spawn there: it has run, so its folder (`folder`, below the device
     /// account's home) is there, and it is switched on, so the device's kit

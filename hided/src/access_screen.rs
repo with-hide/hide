@@ -119,7 +119,7 @@ mod tests {
     fn a_make_reaches_the_core_with_the_id_and_code_hided_drew() {
         let frame = answer(
             &event(
-                json!({"request_id": "r1", "call": {"call": "invite", "name": "hermes", "mode": {"kind": "own"}}}),
+                json!({"request_id": "r1", "call": {"call": "invite", "name": "hermes", "mode": {"kind": "bot", "bot": "bot-2"}}}),
             ),
             fixed,
             |call| {
@@ -129,7 +129,9 @@ mod tests {
                         id: "00000000000000c1".into(),
                         code: "K7Q4MZ2PX3RD".into(),
                         name: "hermes".into(),
-                        mode: Mode::Own,
+                        mode: Mode::Bot {
+                            bot: "bot-2".into()
+                        },
                     }
                 );
                 Ok(json!({"code": "K7Q4-MZ2P-X3RD"}))

@@ -74,6 +74,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             limit: option("--limit")
                 .map(|value| value.parse::<u32>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
+            bot: None,
         },
         ("read", [number]) if allowed(&["--before", "--device"]) => DeskThreadCommand::Read {
             thread: thread_number(number).ok_or(USAGE)?,
@@ -81,6 +82,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
             device: option("--device").map(str::to_owned),
+            after: None,
+            wait: false,
         },
         _ => return Err(USAGE.to_owned()),
     };
@@ -137,6 +140,11 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
                     "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
                     value["thread"]
                 ),
+                // An outside connection's commands, which `hide bot`
+                // parses; this parser makes none of them.
+                DeskThreadCommand::Bots {}
+                | DeskThreadCommand::Send { .. }
+                | DeskThreadCommand::Reply { .. } => format!("{value}\n"),
             }
         );
     }
@@ -158,7 +166,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Run hide thread list for the threads there are",
-        "item_not_found" => "Run hide thread read <n> without --before",
+        "item_not_found" => {
+            "The thread no longer holds that item; read its newest page with hide thread read <n> and go on from an item it shows"
+        }
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
         "thread_on_another_device" => {
             "The thread is kept on another machine than this one; tell the operator, who can open it in Hide Bot there"
@@ -427,6 +437,8 @@ mod tests {
                         thread: 12,
                         before: Some(40),
                         device: None,
+                        after: None,
+                        wait: false,
                     },
                     json: true
                 }
@@ -441,11 +453,16 @@ mod tests {
                 thread: 11,
                 before: None,
                 device: Some("14ad0319".into()),
+                after: None,
+                wait: false,
             }
         );
         assert_eq!(
             parse(args(&["list"]).iter()).unwrap().command,
-            DeskThreadCommand::List { limit: None }
+            DeskThreadCommand::List {
+                limit: None,
+                bot: None,
+            }
         );
         assert_eq!(
             parse(

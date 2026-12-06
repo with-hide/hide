@@ -940,6 +940,12 @@ impl Conversation {
             .unwrap_or_default()
     }
 
+    /// The number an item is given when it is accepted, which it keeps. A
+    /// number names an item and never orders it, since a message that waited
+    /// is placed after replies numbered later: anything a connection reads
+    /// on from an item reads by where items stand
+    /// ([`crate::desk::thread_store::ThreadBody::placed_after`]), and a read
+    /// mark compares only numbers given at placement.
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -2015,6 +2021,25 @@ mod tests {
     use super::*;
     use crate::model::{DeskMention, DeskReplyState};
 
+    /// PRD external-connections B43: settings saved off stay off whatever
+    /// the default, and a store written before the switch existed reads
+    /// as the off it was then.
+    #[test]
+    fn hide_bots_saved_switch_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("desk.json");
+        let mut stored = Stored::default();
+        stored.settings.enabled = false;
+        std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+        assert!(!DeskStore::new(path.clone()).restore().settings.enabled);
+
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["settings"].as_object_mut().unwrap().remove("enabled");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(!DeskStore::new(path).restore().settings.enabled);
+    }
+
     /// PRD desk-own-desk B29, B30: Desk's desk is read on its own. A tree this
     /// build cannot read is an empty desk and the conversation stays; a
     /// store from before Desk's desk reads as an empty one; a View this
@@ -2613,6 +2638,8 @@ mod tests {
             at_ms: 0,
             mentions: Vec::<DeskMention>::new(),
             attachments: Vec::new(),
+            author: Default::default(),
+            intent: None,
         }
     }
 
@@ -3153,6 +3180,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         }
     }
 
@@ -3385,6 +3413,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3423,6 +3452,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3461,6 +3491,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
         assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
@@ -4127,6 +4158,8 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            author: Default::default(),
+            intent: None,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4143,6 +4176,8 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            author: Default::default(),
+            intent: None,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4192,6 +4227,8 @@ mod restart_tests {
             attachments: Vec::new(),
             once: false,
             to_agent: None,
+            author: Default::default(),
+            intent: None,
         };
         let mut stored = Stored::default();
         stored
@@ -4225,6 +4262,8 @@ mod restart_tests {
             attachments: vec![file("shot.png"), file("install.log")],
             once: false,
             to_agent: None,
+            author: Default::default(),
+            intent: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4234,6 +4273,8 @@ mod restart_tests {
             attachments: vec![file("only.png")],
             once: false,
             to_agent: None,
+            author: Default::default(),
+            intent: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

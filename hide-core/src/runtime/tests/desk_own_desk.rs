@@ -645,6 +645,27 @@ fn a_file_desks_agent_opens_goes_in_front_of_desks_desk() {
     assert_eq!(desk_views(&mut runtime).len(), 1);
 }
 
+/// PRD external-connections B15: a file Hide Bot's agent opens in a turn
+/// rides on that turn's reply, once however often it was opened, where it
+/// is: its machine, its checkout and its path.
+#[test]
+fn a_file_desks_agent_opens_in_a_turn_rides_on_its_reply() {
+    let (mut runtime, other, _) = desk_runtime_with_other("own-desk-carried");
+    let file = other.join("plan.md");
+    std::fs::write(&file, "plan\n").expect("fixture");
+    runtime.test_turn_start();
+    agent_open(&mut runtime, "r-1", &file).expect("Desk opens a file of a project");
+    agent_open(&mut runtime, "r-2", &file).expect("and again");
+
+    let files = runtime.test_turn_end();
+
+    let path = file.to_string_lossy().into_owned();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].device, crate::node::TEST_NODE);
+    assert_eq!(files[0].path, path);
+    assert!(path.starts_with(&files[0].root), "{files:?}");
+}
+
 #[test]
 fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_again_after_room_is_made()
  {

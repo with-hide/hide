@@ -72,17 +72,15 @@ export function deskBotFace(bot: { default: boolean; name: string; look: BotLook
 }
 
 /**
- * A bot's mode as the screen names it: `own`, its own space, where it reaches
- * only the agents and missions it started, or `all`, where it also reaches the
- * workspaces the operator works in.
+ * A connection's kind as the screen names it: `bot`, which talks with one
+ * Hide Bot bot, or `full`, which runs every command as the operator does
+ * (PRD external-connections D-10).
  */
 export type BotModeKind = AccessMode["kind"];
-export const BOT_MODES: readonly BotModeKind[] = ["own", "all"];
 
 /**
- * The 전체-mode bot that started an agent the operator now keeps, by its
- * name, or null: such a row carries `tool` only to name its starter
- * (`owns` false), while a bot in its own space keeps its work (`owns`).
+ * The connection that started an agent the operator keeps, by its name, or
+ * null: such a row carries `tool` only to name its starter (`owns` false).
  */
 export function botStarter(row: { tool?: ToolWork | null } | null | undefined): string | null {
   const tool = row?.tool;
