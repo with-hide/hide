@@ -21,6 +21,8 @@ import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
 import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
+import { ThreadAsks } from "./thread-asks";
+import { runningWork } from "./running-work";
 import { forgetScrolls } from "../../conversationScroll";
 import { drawnRows, layOutConversation, scrollConversation, watchResizes } from "./thread-test-layout";
 import { clearPreviews } from "../../filePreview";
@@ -2541,4 +2543,138 @@ it("draws a thread's reference and its token as the thread's chip, which opens i
   await act(async () => answer.querySelector<HTMLElement>('[data-mention-chip="thread"]')!.click());
   await act(async () => mine.querySelector<HTMLElement>('[data-mention-chip="thread"]')!.click());
   expect(actions.openDeskThread.mock.calls).toEqual([[18], [18]]);
+});
+
+describe("the running tray over the input box (Doop page 입력칸 위 · 도는 서브에이전트·백그라운드, candidate A)", () => {
+  // A shell call moved to the background, as the record writes it: the call, then the start the reader marks for it.
+  const backgrounded = (id: string, command: string, at: number) => [
+    { sessionUpdate: "tool_call", toolCallId: id, kind: "execute", title: command, status: "completed", rawInput: { command }, _meta: { hide: { at_ms: at } } },
+    { sessionUpdate: "tool_call_update", toolCallId: `bg:${id}`, _meta: { hide: { background_start: { kind: "command", call: id } } } },
+  ];
+  const runningRow = (subagents: AgentRow["subagent_rows"], background: number) => ({
+    ...claudeRow, subagents: subagents?.length || undefined, subagent_rows: subagents, turn: { phase: "working", left: { background, children: 0, subagents: subagents?.length ?? 0 } },
+  }) as AgentRow;
+  const explore = { id: "a1", kind: "Explore", task: "로그인 흐름 찾기", started_unix_ms: 3_000 };
+  const page = asked(answer("테스트를 뒤에서 돌릴게요.", 1_000), ...backgrounded("w1", "pnpm test --watch", 1_200), answer("탐색은 서브에이전트에게 맡길게요.", 2_500));
+
+  it("stands as one line in the box's tray while work runs, unfolds a row each oldest first, shares the tray under the questions, and goes once nothing runs", async () => {
+    const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "다크도 찍을지", at_unix_ms: 2_600 }] });
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow([explore], 1)] }));
+    const tray = container.querySelector<HTMLElement>("[data-desk-thread-asks]")!;
+    const line = tray.querySelector<HTMLElement>('[data-running-tray="folded"]')!;
+    expect(line.textContent).toContain("Running");
+    expect(line.querySelector("[data-running-counts]")?.textContent).toBe("Subagents 1 · Background 1");
+    expect(line.querySelector('[data-mark="going"]')).not.toBeNull();
+    // The question first, the running line under it, in the one tray.
+    const ask = tray.querySelector("[data-desk-thread-ask-row]")!;
+    expect(ask.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => line.click());
+    const rows = Array.from(tray.querySelectorAll<HTMLElement>("[data-running-row]"));
+    // Each row is the sidebar's subagent line, a background job's with its command as the task; its hover names what it draws.
+    expect(rows.map((row) => [row.dataset.runningKind, row.querySelector("[data-subagent-row]")?.getAttribute("title")])).toEqual([
+      ["subagent", "Explore · 로그인 흐름 찾기"],
+      ["background", "pnpm test --watch"],
+    ]);
+    expect(tray.querySelector('[data-running-tray="open"] [data-running-counts]')?.textContent).toBe("Subagents 1 · Background 1");
+    // The core counting a second subagent it does not name closes the list as `n more`.
+    await act(async () => useShellStore.setState({ agents: [{ ...runningRow([explore], 1), subagents: 2 }] }));
+    expect(tray.querySelector('[data-running-tray] [data-subagent-more]')?.textContent).toContain("1 more");
+    // Nothing runs: the line goes and the question stays alone in its tray.
+    await act(async () => useShellStore.setState({ agents: [runningRow(undefined, 0)] }));
+    expect(container.querySelector("[data-running-tray]")).toBeNull();
+    expect(container.querySelector("[data-desk-thread-ask-row]")).not.toBeNull();
+  });
+
+  // letter-59714: a session's conversation and a Hide Bot thread mount the one tray (`ThreadAsks`), which every screen hands
+  // its running work (`running`, typed required); the same work draws the same rows in it wherever it stands.
+  it("is the one tray a bot thread mounts: the same running work draws the same rows there as over a session's box", async () => {
+    const row = runningRow([explore, { id: "a2", kind: "general-purpose", task: "깨진 테스트 고치기", started_unix_ms: 3_500 }], 0);
+    const { container } = await mount(job, null);
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [row] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    // The bot thread's place: the tray alone with the list handed in, as DeskScreen hands it.
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    onTestFinished(() => { act(() => root.unmount()); host.remove(); });
+    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed running={{ work: runningWork(row, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
+    await act(async () => host.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const drawn = (scope: Element) => scope.querySelector('[data-desk-thread-asks] [data-running-tray="open"]')!.outerHTML;
+    expect(drawn(host)).toBe(drawn(container));
+    expect(host.querySelectorAll("[data-running-row]")).toHaveLength(2);
+  });
+
+  it("stands alone in the tray with no question, and draws nothing for an agent whose row counts nothing", async () => {
+    const { container } = await mount();
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow(undefined, 1)] }));
+    expect(container.querySelector("[data-desk-thread-asks]")?.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Background 1");
+    // The record still says the call started background work, but the core counts none: nothing over the box.
+    await act(async () => useShellStore.setState({ agents: [claudeRow] }));
+    expect(container.querySelector("[data-desk-thread-asks]")).toBeNull();
+  });
+
+  it("brings where a row's work started to the middle, reads the pages before for one started further up, and leaves one with no start time plain", async () => {
+    const scrolled: string[] = [];
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+    const { actions, container } = await mount();
+    const earlier = { id: "a0", kind: "Plan", task: "계획 세우기", started_unix_ms: 500 };
+    const untimed = { id: "a2", kind: "Review" };
+    await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow([earlier, explore, untimed], 1)] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const press = (id: string) => act(async () => container.querySelector<HTMLElement>(`button[data-running-row="${id}"]`)!.click());
+    await press("w1");
+    expect(scrolled.at(-1)).toContain("테스트를 뒤에서 돌릴게요.");
+    await press("subagent:a1");
+    expect(scrolled.at(-1)).toContain("탐색은 서브에이전트에게 맡길게요.");
+    // Started before every message the pages read hold: the page before is read in to find it.
+    await press("subagent:a0");
+    expect(actions.readOlderThread).toHaveBeenCalledWith(4);
+    // A subagent the hook gave no start time has no place to go to: its row is words, not a press.
+    expect(container.querySelector('[data-running-row="subagent:a2"]')?.tagName).not.toBe("BUTTON");
+  });
+
+  it("lists a session it started on top, and opens that session from its row as its chip does", async () => {
+    const onSession = vi.fn();
+    const { container } = await mount(job, null, { onSession });
+    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2",
+      state: { ...claudeRow.state, working: true, line: { text: "명령 실행 중", mode: "quiet" }, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+    const parent = { ...runningRow([explore], 1), lineage_child_pane_ids: ["w1:p7"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 } } as AgentRow;
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, child] }));
+    expect(container.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Sessions 1 · Subagents 1 · Background 1");
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-running-row]"));
+    expect(rows.map((one) => one.dataset.runningKind)).toEqual(["session", "subagent", "background"]);
+    // The session is its sidebar row: its title on the row's body, and the quiet sentence the sidebar leaves to its hover left out.
+    expect(rows[0]!.querySelector("[data-session-row-body] [data-agent-title]")?.textContent).toBe("결제 테스트 정리");
+    expect(rows[0]!.textContent).not.toContain("명령 실행 중");
+    await act(async () => container.querySelector<HTMLElement>('button[data-running-row="session:w1:p7"]')!.click());
+    expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
+  });
+
+  // verify round 1: the ones a kind counts but does not name stay with that kind, so `외 N개` never reads as the next kind's.
+  it("closes each kind with its own n more, in the line's order of kinds", async () => {
+    const { container } = await mount(job, null);
+    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", mark: "going", lineage_parent_pane_id: "w1:p2",
+      state: { ...claudeRow.state, working: true, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+    const parent = { ...runningRow([explore, { id: "a2", kind: "Plan", task: "취소 흐름 정리", started_unix_ms: 3_500 }], 2), subagents: 3,
+      lineage_child_pane_ids: ["w1:p7"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 2, done: 0 } } as AgentRow;
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, child] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const order = Array.from(container.querySelectorAll<HTMLElement>("[data-running-row], li[data-running-more]"), (one) => one.dataset.runningRow ?? `more:${one.dataset.runningMore}`);
+    expect(order).toEqual(["session:w1:p7", "more:session", "subagent:a1", "subagent:a2", "more:subagent", "w1", "more:background"]);
+  });
+
+  it("brings the operator's message to the middle for work the agent started before it wrote anything", async () => {
+    const scrolled: string[] = [];
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+    const { container } = await mount();
+    const asking = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "테스트 감시를 뒤에서 돌려 줘" }, _meta: { hide: { at_ms: 900 } } };
+    const tail = { record: "r1", start: 0, updates: [asking, ...backgrounded("w1", "pnpm test --watch", 1_000), answer("돌려 뒀어요.", 1_100)], parts: {}, sessions: {} };
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow(undefined, 1)] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    await act(async () => container.querySelector<HTMLElement>('button[data-running-row="w1"]')!.click());
+    expect(scrolled.at(-1)).toContain("테스트 감시를 뒤에서 돌려 줘");
+  });
 });

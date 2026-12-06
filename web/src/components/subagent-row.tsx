@@ -48,16 +48,18 @@ type LineSize = keyof typeof LINE_SIZE;
  * since a subagent has no pane to open. A kind or task the agent does not say
  * leaves only the plain word and the time. The list it stands in gives it its
  * role: a list item under a row, a disabled option in the child popover.
- * `size` is the list's: caption on the desktop, body on the phone.
+ * `size` is the list's: caption on the desktop, body on the phone. `mark` takes
+ * the subagent mark's slot for other work drawn in this line's shape, such as
+ * the `도는 중` tray's background job, whose task is its command (`code`, the code face).
  */
-export function SubagentLine({ row, size = "caption", className, ...rest }: { row: SubagentRow; size?: LineSize } & HTMLAttributes<HTMLDivElement>) {
+export function SubagentLine({ row, size = "caption", mark = <SubagentMark />, code = false, className, ...rest }: { row: SubagentRow; size?: LineSize; mark?: ReactNode; code?: boolean } & HTMLAttributes<HTMLDivElement>) {
   const { t } = useInterfaceTranslation();
   const named = row.kind ?? (row.task ? null : t("agents.subagents.unnamed"));
   return (
     <div title={subagentWords(t, row)} data-subagent-row={row.id} className={cn("flex min-w-0 items-center opacity-(--opacity-dimmed)", LINE_SIZE[size].line, className)} {...rest}>
-      <SubagentMark />
+      {mark}
       {named ? <span className="max-w-1/2 shrink-0 truncate text-subtle-foreground">{named}</span> : null}
-      {row.task ? <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.task}</span> : <span className="flex-1" />}
+      {row.task ? <span className={cn("min-w-0 flex-1 truncate text-muted-foreground", code && "font-mono")}>{row.task}</span> : <span className="flex-1" />}
       <Elapsed since={row.started_unix_ms} className={cn("shrink-0 font-mono text-muted-foreground", LINE_SIZE[size].time)} />
     </div>
   );

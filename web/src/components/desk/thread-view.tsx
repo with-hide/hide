@@ -25,6 +25,8 @@ import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
+import type { AgentRow } from "../../snapshot";
+import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
@@ -576,7 +578,7 @@ const LIT_MS = 2_000;
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_ROWS: readonly ConversationRow[] = [];
 
-/** The message a pressed question went to, the sentence of it lit (none for a question kept without its sentence), and the question. */
+/** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), and the row: a question or a piece of running work. */
 type Lit = { id: string; sentence: MarkdownMark | null; ask: string };
 
 /** The message a find's hit is in, by its line id, and the term found; `at` names the hit, so each step brings its message into view again. */
@@ -591,6 +593,8 @@ function litMessage(box: RefObject<HTMLDivElement | null>, id: string): HTMLElem
 
 /** The default a caller without questions gets, one array, so nothing reads it as changed. */
 const NO_ASKS: readonly AskLine[] = [];
+/** 무시하기 for a view that draws no question line, which never lists one to press it on. */
+const noAsk = () => undefined;
 
 /** The thread's clipboard and file chips, kept stable, so a message's Markdown is drawn again only when its words change. */
 function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null, onSession: ThreadPartActions["onSession"], onThread: ThreadPartActions["onThread"]): Words {
@@ -617,7 +621,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -625,6 +629,10 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   running?: boolean;
   /** When the session's running turn started (its row's last prompt), for the working line's time. */
   workingSince?: number | null;
+  /** The session's row, whose counts the `도는 중` tray over the input box reads (`runningWork`); none draws no tray. */
+  row?: RunningRow | null;
+  /** The rows the tray names the session's children from, by pane. */
+  childRows?: ReadonlyMap<string, AgentRow>;
   lines: readonly ThreadLine[];
   /** The record is still being read: `lines` is not the thread yet. */
   reading?: boolean;
@@ -686,7 +694,13 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   }), []);
   // Where each question was asked, decided once for the line (`askPlace`): found, not known until the pages before are read, or gone.
   const settled = !reading && failure === null;
-  const places = useMemo(() => new Map(asks.map((ask) => [ask.id, askPlace(turns, ask, { olderLeft, settled })])), [asks, turns, olderLeft, settled]);
+  // What the session still runs, and where each piece started: the newest message written by the time it started
+  // (`workPlace`); one with no start time has no place to go to.
+  const work = useMemo(() => runningWork(row, lines, childRows), [row, lines, childRows]);
+  const places = useMemo(() => new Map<string, ReturnType<typeof askPlace> | ReturnType<typeof workPlace>>([
+    ...asks.map((ask) => [ask.id, askPlace(turns, ask, { olderLeft, settled })] as const),
+    ...(work?.items ?? []).flatMap((item) => (item.since === null ? [] : [[item.id, workPlace(turns, item.since, { olderLeft, settled })] as const])),
+  ]), [asks, work, turns, olderLeft, settled]);
   const gone = useMemo(() => new Set(asks.filter((ask) => places.get(ask.id)?.state === "gone").map((ask) => ask.id)), [asks, places]);
   // A pressed question not found yet reads the pages before, one at a time, until it is found or gone; a gone one does nothing.
   const [seek, setSeek] = useState<{ id: string; press: number } | null>(null);
@@ -719,9 +733,20 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
-  const goTo = (ask: AskLine) => {
-    if (places.get(ask.id)?.state === "gone") return;
-    setSeek((now) => ({ id: ask.id, press: Math.max(now?.press ?? 0, lit?.press ?? 0) + 1 }));
+  const goTo = ({ id }: AskLine | RunningItem) => {
+    const place = places.get(id);
+    if (!place || place.state === "gone") return;
+    setSeek((now) => ({ id, press: Math.max(now?.press ?? 0, lit?.press ?? 0) + 1 }));
+  };
+  // A child session's row opens that session, as its chip does.
+  const openChild = (item: RunningItem) => {
+    if (item.kind !== "session") return;
+    const { child } = item;
+    actions.onSession({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id });
+  };
+  const canGo = (item: RunningItem) => {
+    const place = places.get(item.id);
+    return place !== undefined && place.state !== "gone";
   };
   useEffect(() => {
     if (!seek) return;
@@ -845,7 +870,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-sm pb-sm">
           {composer.queue}
           <div className="flex min-w-0 flex-col">
-            {onAsk ? <ThreadAsks asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} /> : null}
+            <ThreadAsks asks={onAsk ? asks : NO_ASKS} onGo={goTo} onSet={onAsk ?? noAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null } : null} />
             <div className="relative min-w-0">
               <DeskComposer
                 value={composer.value}
