@@ -78,6 +78,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
       fs.writeFileSync(path.join(stateDir, "desk", "threads", "1.json"), JSON.stringify(thread.body));
     });
     await withControl(daemon, (control) => control.until((rest) => agentIn(rest, pane)?.session_id === "fixture-one" || undefined, "the first agent's session"));
+    await page.goto("about:blank");
     await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
 
