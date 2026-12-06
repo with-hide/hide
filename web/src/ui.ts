@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import type { RequestPress } from "./externalTools";
 import type { DeskQuote } from "./deskQuote";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
@@ -634,6 +635,9 @@ type UiStore = {
   setPendingArchiveDelete: (pending: { id: string } | null) => void;
   setCycle: (cycle: Cycle | null) => void;
   showNotice: (notice: Notice) => void;
+  /** The request this window last refused from its 내 차례 row, until the core's `access` section answers it (`pressOutcome`). */
+  refusedRequest: RequestPress | null;
+  setRefusedRequest: (press: RequestPress | null) => void;
   dismissNotice: (id: number) => void;
   /** Dismisses every notice `match` accepts, or every notice. */
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
@@ -910,6 +914,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setPendingArchiveDelete: (pendingArchiveDelete) => set({ pendingArchiveDelete }),
   setCycle: (cycle) => set({ cycle }),
   showNotice: (notice) => set((state) => ({ notices: withNotice(state.notices, notice) })),
+  refusedRequest: null,
+  setRefusedRequest: (refusedRequest) => set({ refusedRequest }),
   dismissNotice: (id) => set((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) })),
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),

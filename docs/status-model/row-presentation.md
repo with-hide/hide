@@ -17,7 +17,7 @@ A waiting root intentionally keeps its still dot in the working tone, and a subd
 `row_tests::read_question_keeps_its_request_line_and_hue_without_operator_attention` and `row_tests::waiting_root_keeps_distinct_row_and_chip_decisions` pin these surface differences.
 
 `agent_state/tally.rs::phone` projects the phone’s groups, roots, places and safe row values from the published snapshot.
-`agent_state/push.rs` turns the projection and this machine's own lines (missions, Hide Bot questions, automations) into 내 차례, the one list every notice reads (`TurnList`), read in full before any screen or channel caps it: the missions and automations come from the core's own sections (`OwnAsks`), not from the phone's frames, which keep at most 24 open missions and 64 automations; hided's one notifier (`hided/src/notifier.rs`) judges what rings and what is withdrawn, and keeps pairing, push encryption, transport and where each notice goes.
+`agent_state/push.rs` turns the projection and this machine's own lines (missions, Hide Bot questions, automations, connection requests) into 내 차례, the one list every notice reads (`TurnList`), read in full before any screen or channel caps it: the missions and automations come from the core's own sections (`OwnAsks`), not from the phone's frames, which keep at most 24 open missions and 64 automations; hided's one notifier (`hided/src/notifier.rs`) judges what rings and what is withdrawn, and keeps pairing, push encryption, transport and where each notice goes.
 The phone reads the core's `holds_notification` value, and `emphasized` controls its compact title.
 When a new turn's read finishes before that pane's previous analysis, the label worker keeps one entry in its existing analysis queue and reconsiders the current turn after the old result lands.
 The old result cannot release the new turn's notice, and the new turn needs no further read to receive its judgment (`labels::notification_tests::a_late_analysis_cannot_release_the_next_turns_notice`).
@@ -25,9 +25,10 @@ A Hide AI row for a home is on the phone's list, and in 내 차례, only while i
 
 ### One notifier, five rules
 
-Every desktop, other-computer and phone notice of this machine's work leaves from the one notifier, and only for a line of 내 차례 (operator decision 2026-12-03, mission-126): a root agent in Needs You and unread, a mission that asks, a Hide Bot question, an automation stopped for a person, and an observer's warning nobody read within the hour on any row, delegated or not, which stands in 내 차례 on the watched row itself (`agent_state::escalation`).
+Every desktop, other-computer and phone notice of this machine's work leaves from the one notifier, and only for a line of 내 차례 (operator decision 2026-12-03, mission-126): a root agent in Needs You and unread, a mission that asks, a Hide Bot question, an automation stopped for a person, a connection request, and an observer's warning nobody read within the hour on any row, delegated or not, which stands in 내 차례 on the watched row itself (`agent_state::escalation`).
 A finished turn, a View to look at alone, and anything Working, Seen or resting is never a notice, and there is no Done switch; a `core-state.json` that has one still loads, and the field is dropped.
 The one exception is the notice that a new phone was paired, which is no line of 내 차례 and shows whatever the switch says (PRD device-connect-iroh D-70).
+A connection request's line (`LineKind::Connection`, keyed by the line a newer request of its name keeps, so the replacement rings nothing) stays on this machine: it rings alone, never in a batch, reaches this machine's desktop windows and no phone or other computer (`desktop_notices::route_here`), and the phone's number leaves it out (`TurnList::phone_len`).
 The notifier keeps five rules for every kind of line:
 
 1. A line that enters the list rings once, after the settle window (`notifier::SETTLE`, 3 s from the first line of the window).

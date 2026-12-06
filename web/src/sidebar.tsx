@@ -35,6 +35,7 @@ import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } fr
 import { SidebarMissionRow } from "./components/sidebar-mission-row";
 import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sidebar-automation-row";
 import { ownAskKey, ownAskRowId, standOwnAsks } from "./ownAsks";
+import { SidebarConnectionRow } from "./components/sidebar-connection-row";
 import { SidebarDeskAskRow, SidebarDeskReadRow } from "./components/sidebar-desk-ask-row";
 import { RAIL_ELBOW, TreeRails } from "./components/agent-tree";
 import { SubagentTreeRow } from "./components/subagent-row";
@@ -752,7 +753,9 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
         <ul aria-labelledby={`raised-group-${row.group}`}>
           {lines.map((line) => ("row" in line
             ? <RaisedAgentRow key={`${line.row.device ?? ""}:${line.row.agent.id}`} listed={line.row} context={context} />
-            : line.own.kind === "mission"
+            : line.own.kind === "connection"
+              ? <SidebarConnectionRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
+              : line.own.kind === "mission"
               ? <SidebarMissionRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />
               : line.own.kind === "automation"
                 ? <SidebarAutomationRow key={ownAskKey(line.own)} ask={line.own.ask} inset={PROJECT_COLUMN} actions={context.actions} number={context.numberOf?.(ownAskRowId(line.own), null) ?? null} />

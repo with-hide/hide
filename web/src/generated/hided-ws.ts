@@ -967,9 +967,9 @@ export interface AgentNotice {
      */
     state: "needs_you" | "done";
     /**
-     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
+     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
      */
-    kind?: "agent" | "mission" | "bot" | "automation" | "list";
+    kind?: "agent" | "mission" | "bot" | "automation" | "connection" | "list";
     /**
      * How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.
      */

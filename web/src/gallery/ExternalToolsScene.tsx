@@ -1,12 +1,16 @@
 // Production Settings › 봇 with invented bots
 // (PRD hide-external-control B2-B4, B11-B13): `state=pending`,
 // `connected`, `invites` (bots made here that wait for their AI, one with its
-// code run out) and `empty`. Making a bot, a new
+// code run out) and `empty`; `state=line` is the 내 차례 rows of two waiting
+// requests and the arrival notice (PRD external-connections B21, B22). Making a bot, a new
 // code, approve, mode, cancel and disconnect move the invented section as the
 // core would, with an invented code. No daemon and no keys.
-import { useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { configureAccessCalls, receiveAccessResult, type AccessCall } from "../accessCall";
-import { createActions } from "../actions";
+import { createActions, type Actions } from "../actions";
+import { ConnectionRequestToasts } from "../components/connection-request-toasts";
+import { SidebarConnectionRow } from "../components/sidebar-connection-row";
+import { ToastStack } from "../components/ui/toast";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
 import { NOTHING_UNDER_WAY } from "../pairing";
@@ -67,6 +71,31 @@ function fixture(state: string): AccessSection {
   };
 }
 
+/** The rows and the notice: the first request waits as the window opens, the second arrives after it. */
+function RequestLines({ actions }: { actions: Actions }) {
+  const [arrived, setArrived] = useState(false);
+  const waiting = useMemo(() => {
+    const since_unix_ms = Date.now() - 2 * MINUTE;
+    return [
+      { id: "gallery-req-1", line: "gallery-req-1", name: "orca-bot", since_unix_ms },
+      { id: "gallery-req-2", line: "gallery-req-2", name: "claude-code", bot: "강의준비", since_unix_ms },
+    ];
+  }, []);
+  useEffect(() => {
+    const shown = arrived ? waiting : waiting.slice(0, 1);
+    useShellStore.setState((state) => ({ rest: { ...state.rest, navigator: { devices: [{ id: "local", kind: "local", agent_scope: { connection_requests: shown } }] } } }) as never);
+    setArrived(true);
+  }, [arrived, waiting]);
+  return (
+    <div className="relative h-screen w-full bg-background">
+      <ul className="w-(--size-sidebar-min) bg-sidebar py-sm">
+        {waiting.map((request) => <SidebarConnectionRow key={request.id} ask={{ ...request, device_id: "local" }} inset="var(--spacing-md)" actions={actions} />)}
+      </ul>
+      <ToastStack><ConnectionRequestToasts actions={actions} /></ToastStack>
+    </div>
+  );
+}
+
 export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   const state = params.get("state") ?? "pending";
   const language = params.get("lang") ?? "ko";
@@ -103,9 +132,11 @@ export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   }, [state, language, theme, scale]);
   return <TooltipProvider><InterfaceLanguageBoundary />
     <div className="flex bg-background" data-gallery-scene="external-tools" data-scene-ready="true">
-      <div className="w-full max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-lg py-lg">
-        <ExternalToolsTab actions={actions} />
-      </div>
+      {state === "line" ? <RequestLines actions={actions} /> : (
+        <div className="w-full max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-lg py-lg">
+          <ExternalToolsTab actions={actions} />
+        </div>
+      )}
     </div>
   </TooltipProvider>;
 }

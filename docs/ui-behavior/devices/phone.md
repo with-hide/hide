@@ -70,7 +70,7 @@ Each connected computer that may open this one is told once too: its window show
 ### Settings > Bots
 
 Bots (봇) is a page of Settings' machine group, after Mobile, drawn from the core's `access` section (`web/src/settings/ExternalToolsTab.tsx`, `web/src/externalTools.ts`).
-A bot is an AI or a program outside Hide's panes that works in Hide under a name, and this page is the only place one is made or approved: a bot waiting or a request never reaches 내 차례, a badge, a notice or the phone, and no `hide` command makes, approves, refuses, changes or disconnects a bot.
+A bot is an AI or a program outside Hide's panes that works in Hide under a name, and this page is the only place one is made or approved: a bot waiting reaches no 내 차례, badge or notice, a request reaches the desktop's alone and never the phone ([A connection request](../workspace.md#a-connection-request)), and no `hide` command makes, approves, refuses, changes or disconnects a bot.
 Every bot runs on the core's machine, so each line names that machine the way Settings names it.
 Each bot is drawn as its owl on its tile colour, the same as its rail tile; a 전체 bot's owl wears a small lime square with a person in its lower corner, and a bot in its own space none.
 Making a bot and the bots waiting for their AI are this machine's own window's alone: another machine's view of this one and the phone list the connected bots and make none.
