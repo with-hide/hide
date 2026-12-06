@@ -508,6 +508,14 @@ fn keeps_a_pane_whose_writes_do_not_settle(released: bool) {
     let earlier_holder = before.holder.unwrap();
     let next = Connection::open(folder.home.path(), &folder.state);
     next.linked.recovered(HANG_LIMIT).unwrap();
+    // On screen, as the core asks for a pane it shows: a node attaches a
+    // pane it found running only once its screen is asked for.
+    next.service.control(TerminalControl::Attach {
+        pane: PANE.to_owned(),
+        size: None,
+        manual: false,
+    });
+    next.reports.wait_state(PANE, "controlling");
     answers(&next, "the earlier holder's shell answers");
     let pid = i32::try_from(earlier_holder.pid).unwrap();
     // SAFETY: a signal to the test's own holder process.
