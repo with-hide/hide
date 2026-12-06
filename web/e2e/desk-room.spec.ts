@@ -17,7 +17,7 @@ import { openBesideHideBot } from "./hide-bot-room";
 // from ⌘K (a sidebar row goes to the session's tab, PRD Hide Bot 2 B22), ⌘J between that session and its Agent tab, a file of the
 // desk saved without leaving a draft behind, the corner's notices above
 // Desk's input boxes, a sleeping session woken from beside Desk, a child's
-// ancestors in its head, Settings › Labs › Desk's switch, on in a new
+// ancestors in its head, Settings › 봇's switch, on in a new
 // install, and the session's 뷰 N list (PRD desk-own-desk B21-B25). Each test
 // starts one stack and asserts one contract.
 //
@@ -50,10 +50,10 @@ function deskLedger(node: string, pane: string, repo: string, session = "fixture
   };
 }
 
-/** Settings › Labs › Desk's switch, turned to `on` and closed again; every window follows the core without a restart. */
+/** Settings › 봇's switch, turned to `on` and closed again; every window follows the core without a restart. */
 async function switchDesk(page: Page, on: boolean) {
   await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="labs"]').click();
+  await page.locator('[data-settings-tab="bots"]').click();
   const use = page.locator("[data-desk-use]");
   if ((await use.getAttribute("data-desk-use")) !== String(on)) await use.click();
   await expect(use).toHaveAttribute("data-desk-use", String(on));
