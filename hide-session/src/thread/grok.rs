@@ -35,9 +35,10 @@ fn turn_completed(update: &Value, thread: &mut Thread) {
         _ if update["error"].is_object() => TurnCut::Error,
         _ => return,
     };
-    let record = update["prompt_id"]
-        .as_str()
-        .map_or_else(|| thread.at_ms().unwrap_or_default().to_string(), str::to_owned);
+    let record = update["prompt_id"].as_str().map_or_else(
+        || thread.at_ms().unwrap_or_default().to_string(),
+        str::to_owned,
+    );
     thread.turn_cut(cut, &record);
 }
 

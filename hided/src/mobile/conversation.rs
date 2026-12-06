@@ -1226,7 +1226,8 @@ fn call_meta(update: &Value, part: bool) -> Option<Value> {
     // Where a turn was cut short, and why in the core's words: the phone
     // draws the same end line, and one that does not know the mark draws
     // nothing.
-    if let Some(reason @ ("interrupted" | "error" | "limit")) = hide["turn_end"]["reason"].as_str() {
+    if let Some(reason @ ("interrupted" | "error" | "limit")) = hide["turn_end"]["reason"].as_str()
+    {
         kept.insert("turn_end".to_owned(), json!({"reason": reason}));
     }
     if let Some(questions) = hide["question"].as_array() {

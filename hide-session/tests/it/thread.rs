@@ -783,7 +783,10 @@ fn hide_and_harness_wrappers_stay_apart_from_the_operators_words() {
     let mut updates = json_of(&placed.read(None).unwrap());
     // The interruption is the turn's end, not a message (`turn_end`).
     let cut = updates.pop().unwrap();
-    assert_eq!(cut["_meta"]["hide"]["turn_end"], json!({"reason": "interrupted"}));
+    assert_eq!(
+        cut["_meta"]["hide"]["turn_end"],
+        json!({"reason": "interrupted"})
+    );
     let marks = updates
         .iter()
         .map(|update| {
@@ -1004,13 +1007,20 @@ fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
         ),
     ];
     for (format, records, expected) in cases {
-        let sample = SAMPLES.iter().find(|sample| sample.format == format).unwrap();
+        let sample = SAMPLES
+            .iter()
+            .find(|sample| sample.format == format)
+            .unwrap();
         let placed = Placed::new(sample);
         // The records that say how the others are written stay in front.
         let fixture = std::fs::read_to_string(&placed.path).unwrap();
         let header = fixture
             .lines()
-            .position(|line| line.contains("\"session_meta\"") || line.contains("\"type\": \"session\"") || line.contains("\"type\":\"session\""))
+            .position(|line| {
+                line.contains("\"session_meta\"")
+                    || line.contains("\"type\": \"session\"")
+                    || line.contains("\"type\":\"session\"")
+            })
             .map_or(0, |at| at + 1);
         let contents = fixture
             .lines()
@@ -1025,7 +1035,12 @@ fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
             .filter_map(|update| {
                 let hide = &update["_meta"]["hide"];
                 let reason = hide["turn_end"]["reason"].as_str()?.to_owned();
-                assert!(update["toolCallId"].as_str().unwrap().starts_with("turn_end:"));
+                assert!(
+                    update["toolCallId"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("turn_end:")
+                );
                 Some((reason, hide["at_ms"].as_u64()))
             })
             .collect::<Vec<_>>();
