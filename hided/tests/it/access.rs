@@ -1015,9 +1015,16 @@ async fn an_earlier_builds_whole_hide_tool_runs_as_full_and_its_other_tool_asks_
         // Another tool's request saves the list as schema 3, which keeps
         // the end through the restart after it.
         Tool::new(root.path(), "third").put_up("third");
-        let saved: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
-        assert_eq!(saved["schema_version"], 3, "{saved}");
-        assert_eq!(saved["ended"][0]["ended"], "reapprove", "{saved}");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let saved: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+            if saved["schema_version"] == 3 {
+                assert_eq!(saved["ended"][0]["ended"], "reapprove", "{saved}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "never saved: {saved}");
+            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the core saves the list off its lock
+        }
         drop(running);
         let running = hided::start_daemon(env).await.unwrap();
         for args in every {
