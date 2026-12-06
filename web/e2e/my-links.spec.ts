@@ -83,6 +83,10 @@ test("a web address in the operator's words is an answer's link in the room, a t
     const display = page.locator("[data-browser-address]");
     await post.getByText(SHORT).click();
     await expect(display).toHaveText(bare(SHORT));
+    // The desk floats over the room; Escape puts it away, as it does after an answer's link.
+    const desk = page.locator('[data-desk-tab-panel="beside_session"]');
+    await page.keyboard.press("Escape");
+    await expect(desk).toBeHidden();
 
     // The thread: its first post's addresses are links that open a page of Hide Bot's desk, as the reply's link does.
     await page.locator("[data-desk-thread-open='1']").click();
@@ -92,6 +96,8 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await themed(page, "my-links-thread");
     await opening.filter({ hasText: READ }).click();
     await expect(display.filter({ hasText: bare(READ) })).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(desk).toBeHidden();
     await side.locator(".cm-md-link").filter({ hasText: ANSWERED }).click();
     await expect(display.filter({ hasText: bare(ANSWERED) })).toHaveCount(1);
 
@@ -100,7 +106,8 @@ test("a web address in the operator's words is an answer's link in the room, a t
     const paired = await pairPhone(browser, daemon, relay, { viewport: { width: 402, height: 874 } });
     context = paired.context;
     const phone = paired.phone;
-    await context.route("https://**", (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
+    // The pages are answered here, never from the network.
+    await context.route(/^https:\/\/(www\.)?(youtube\.com|youtu\.be|reddit\.com)\//, (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
     await (await phoneRow(phone, pane, "agents")).tap();
     const said = phone.locator('[data-phone-message="you"]').filter({ hasText: SHORT });
     await expect(said.locator('a[target="_blank"]')).toHaveText(ADDRESSES);
