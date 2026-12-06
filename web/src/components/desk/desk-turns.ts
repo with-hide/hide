@@ -28,6 +28,8 @@ export type DeskTurnSource = {
   automations?: readonly DeskAutomationMention[];
   live: boolean;
   stopped: boolean;
+  /** How long a stopped turn worked, from the post it answered to its stop, where both are known. */
+  workedMs?: number | null;
 };
 
 /** What a segment's rows need beyond the rule's: the turn they come from and the items its part and letter rows stand for. */
@@ -36,7 +38,7 @@ export type DeskSegment = {
   rows: ConversationRow[];
   /** The turn's first gray line, which says how long it thought and how many lines were cut. */
   firstRun: string | null;
-  /** The turn's last piece of words, under which a stop is said. */
+  /** The turn's last piece of words. */
   lastWords: string | null;
 };
 
@@ -45,8 +47,10 @@ export type DeskRow =
   | { key: string; kind: "item"; item: DeskItem; index: number; turn?: string }
   /** A run of a turn's words, calls and the sessions and letters it came with, drawn by the row rule. */
   | { key: string; kind: "segment"; segment: DeskSegment }
-  /** A turn with no words, its stop or finished command said alone. */
+  /** A turn with no words or calls, its finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
+  /** Where the operator stopped a turn: one end line, no one's, that unfolds the turn's steps (operator 2026-12-06). */
+  | { key: string; kind: "turn_end"; source: DeskTurnSource; steps: ThreadLine[] }
   /** A turn whose lines a cap took all of: its gray line says so with nothing to open. */
   | { key: string; kind: "cut"; source: DeskTurnSource }
   /** Where the agent compacted during a turn: no one's line between the turn's messages, which it splits. */
@@ -242,7 +246,10 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed });
+    // The stop's time runs from the post the reply answered, the nearest of mine before it, to when the turn stopped.
+    const post = items.slice(0, index).findLast((one) => one.kind === "user");
+    const workedMs = post ? Math.max(0, item.at_ms - post.at_ms) : null;
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed, workedMs });
   });
   const turns = [...sources.values(), ...(live ? [live] : [])];
   const placed = placedIds(turns);
@@ -280,7 +287,10 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
       segment.lastWords = lastWords;
     }
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
-    if (lastWords === null && !source.live && (source.stopped || source.lines.length === 0)) rows.push({ key: `${source.key}~end`, kind: "end", source });
+    if (source.stopped && !source.live) {
+      const steps = pieces.flatMap((piece) => (Array.isArray(piece) ? piece.filter((line) => line.kind === "tool" || line.kind === "thought" || line.kind === "plan") : []));
+      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source, steps });
+    } else if (lastWords === null && !source.live && source.lines.length === 0) rows.push({ key: `${source.key}~end`, kind: "end", source });
     return start;
   };
   items.forEach((item, index) => {

@@ -29,6 +29,8 @@ function shape(rows: readonly DeskRow[]): string[] {
         return [`cut:${row.source.cut}`];
       case "compaction":
         return ["compaction"];
+      case "turn_end":
+        return [`turn_end:${row.source.workedMs ?? "-"}:${row.steps.length}`];
     }
   });
 }
@@ -137,9 +139,19 @@ describe("deskRows", () => {
     expect(shape(deskRows([older], null, closed).rows)).toEqual(["text:예전 답"]);
   });
 
-  it("says a reply with no words that stopped or ran only a command, and nothing more for a turn that only ran calls", () => {
-    expect(shape(deskRows([reply(1, "", [], { state: "stopped" })], null, closed).rows)).toEqual(["end"]);
+  it("says a reply with no words that ran only a command, and nothing more for a turn that only ran calls", () => {
     expect(shape(deskRows([reply(2, "", [])], null, closed).rows)).toEqual(["end"]);
     expect(shape(deskRows([reply(3, "", [call(0, "a", "failed")])], null, closed).rows)).toEqual(["run:1"]);
+  });
+
+  // Where the operator stopped a turn (operator 2026-12-06): one end line after the turn, with how long it worked from
+  // the post it answered and the turn's calls to unfold, whether or not it had words.
+  it("ends a stopped reply with one turn-end line, timed from the post it answered, holding the turn's calls", () => {
+    const post: DeskItem = { kind: "user", id: 1, text: "봐 줘", at_ms: 1_000, mentions: [] };
+    expect(shape(deskRows([post, reply(2, "", [], { state: "stopped", at_ms: 4_000 })], null, closed).rows)).toEqual(["item:user", "turn_end:3000:0"]);
+    expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { state: "stopped", at_ms: 61_000 })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:60000:1"]);
+    // A reply the failed turn's notice follows says it stopped once, in the notice.
+    const failed: DeskItem = { kind: "notice", id: 3, notice: "turn_failed", agent: "claude", detail: null };
+    expect(shape(deskRows([post, reply(2, "", [], { state: "stopped" }), failed], null, closed).rows)).toEqual(["item:user", "end", "item:notice"]);
   });
 });
