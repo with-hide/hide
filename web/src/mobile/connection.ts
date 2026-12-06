@@ -47,7 +47,7 @@ import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automation
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
-import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost } from "./stills";
+import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -247,8 +247,13 @@ function wake(): void {
 
 export function send(message: PhoneMessage): boolean {
   if (!socket || socket.readyState !== WebSocket.OPEN || !usePhone.getState().connected) return false;
-  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); return true; }
+  // The computer sends one transfer at a time: a message that ends it puts the picture it cuts off back in line.
+  const transfer = transferEnded(message);
+  if (transfer) stillsInterrupted();
+  try { socket.send(JSON.stringify(message)); if (watch) watch.sentAt = Date.now(); }
   catch { if (socket) lose(socket); return false; }
+  if (transfer === "freed") pumpStills();
+  return true;
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
@@ -565,10 +570,7 @@ export function closeDetail(): void {
   dropTransfer();
   dropFiles();
   patch({ detail: null, inputError: null, pendingInput: null });
-  // Closing ends the computer's transfer, a picture's too: it is asked again.
-  stillsInterrupted();
   send({ type: "close" });
-  pumpStills();
 }
 
 /** Opens one View full screen and asks hided for its content by id alone (B13, D-16). */
@@ -577,8 +579,6 @@ export function openLook(row: LookRow): void {
   if (!detail) return;
   const requestId = newRequestId();
   dropTransfer();
-  // The View's read replaces a picture's on the computer, which waits behind it.
-  stillsInterrupted();
   const sent = send({ type: "look_open", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: row.id });
   patch({ detail: { ...detail, look: { row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false } } });
 }
@@ -600,7 +600,6 @@ export function refreshLook(): void {
   const requestId = newRequestId();
   if (!send({ type: "look_open", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: look.row.id })) return;
   dropTransfer();
-  stillsInterrupted();
   patch({ detail: { ...detail, look: { ...look, requestId, refreshing: true } } });
 }
 

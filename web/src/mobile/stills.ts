@@ -3,10 +3,13 @@
 // `image`, its chunks under the phone's `look_ack` and a `look_end`, or a `look_result`; hided/src/mobile/looks.rs). The parts
 // that draw a picture read it through the desktop's `StillReader` (`pageStills.ts`); this is the phone's reader.
 //
-// The computer sends one transfer at a time, so pictures are read one after another, and never while a View's own read is in
-// flight, which a picture's request would replace; one a View's read replaced goes back first in line. A read no connection
-// carried, or that a lost connection cut off, rejects with `BytesUnsent`, which `pageStills.ts` reads again once the phone is
-// connected; an answer that is not a picture rejects with a plain error, and its step then draws no small frame.
+// The computer sends one transfer at a time, and a `look_open`, an `open` or a `close` ends the one it is sending, so pictures are
+// read one after another, never while a View's own read is in flight, and a message that ends the computer's transfer puts the
+// picture it cut off back in line (`transferEnded`, which `send` asks of every message). A picture asked again while it waits or
+// is read joins that read; the newest asked is read first, so the pictures on screen come before those of a page left behind,
+// and past `WAITING_CAP` names the oldest asked is let go as unsent. A read no connection carried, or that a lost connection or
+// the cap let go, rejects with `BytesUnsent`, which `pageStills.ts` reads again once a part draws it on a live link; an answer that
+// is not a picture rejects with a plain error, and its step then draws no small frame.
 
 import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
@@ -25,19 +28,39 @@ export function bindStills(send: Send, newRequestId: () => string): void {
   requestId = newRequestId;
 }
 
-type Asked = { still: string; resolve: (picture: Blob) => void; reject: (error: Error) => void };
+type Settle = { resolve: (picture: Blob) => void; reject: (error: Error) => void };
+type Asked = { still: string; settles: Settle[] };
 type Reading = Asked & { requestId: string; assembly: Assembly | null };
 
-/** The pictures asked for and not yet read, the first asked first; at most the pictures the mission frames list. */
+/**
+ * The most names waiting: one mission's pictures (`MISSION_PICTURES` in hide-core's phone missions). Names come only from the
+ * mission frames, and a name asked again joins its read, so the line holds at most the names of the pages the phone drew.
+ */
+export const WAITING_CAP = 200;
+
+/** The pictures asked for and not yet read, the newest asked last and read first. */
 const waiting: Asked[] = [];
 let reading: Reading | null = null;
 
 /** Reads the kept picture `still` from the computer; rejects when the computer has no picture by that name or sends something else. */
 export function readPhoneStill(still: string): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    waiting.push({ still, resolve, reject });
+    const settle = { resolve, reject };
+    if (reading?.still === still) {
+      reading.settles.push(settle);
+      return;
+    }
+    const at = waiting.findIndex((asked) => asked.still === still);
+    const asked = at < 0 ? { still, settles: [] } : waiting.splice(at, 1)[0]!;
+    asked.settles.push(settle);
+    waiting.push(asked);
+    if (waiting.length > WAITING_CAP) unsent(waiting.shift()!, "dropped");
     pumpStills();
   });
+}
+
+function unsent(asked: Asked, reason: "not_connected" | "socket_closed" | "dropped"): void {
+  for (const settle of asked.settles) settle.reject(new BytesUnsent(reason));
 }
 
 /** A View's own read is in flight: a picture's request now would replace it on the computer. */
@@ -49,39 +72,56 @@ function viewReading(): boolean {
 /** Asks for the next picture in line, when none is read and no View's read is in flight. */
 export function pumpStills(): void {
   if (reading || viewReading()) return;
-  const next = waiting.shift();
+  const next = waiting.pop();
   if (!next) return;
   const id = requestId();
   if (!sendMessage({ type: "still_open", request_id: id, still: next.still })) {
     // No connection now: every picture waiting is unsent, read again once the phone is connected.
     stillsLost();
-    next.reject(new BytesUnsent("not_connected"));
+    unsent(next, "not_connected");
     return;
   }
   reading = { ...next, requestId: id, assembly: null };
 }
 
-/** A View's read replaced the picture being read on the computer: it goes back first in line, read again by the next `pumpStills`. */
+/**
+ * What a message does to the computer's one transfer: a `look_open` takes it for a View, an `open` or a `close` ends it and leaves
+ * it free; null for a message that leaves it be. `send` puts a picture the message cuts off back in line before sending it, and
+ * asks for the next picture once the transfer is free.
+ */
+export function transferEnded(message: PhoneMessage): "taken" | "freed" | null {
+  switch (message.type) {
+    case "look_open":
+      return "taken";
+    case "open":
+    case "close":
+      return "freed";
+    default:
+      return null;
+  }
+}
+
+/** A message ended the picture being read on the computer: it goes back in line to be read next, by the next `pumpStills`. */
 export function stillsInterrupted(): void {
   if (!reading) return;
-  const { still, resolve, reject } = reading;
+  const { still, settles } = reading;
   reading = null;
-  waiting.unshift({ still, resolve, reject });
+  waiting.push({ still, settles });
 }
 
 /** The connection is gone: the picture being read and every one waiting reject as unsent, and are read again once it is back. */
 export function stillsLost(): void {
-  const unsent = [...(reading ? [reading] : []), ...waiting.splice(0)];
+  const cut = [...(reading ? [reading] : []), ...waiting.splice(0)];
   reading = null;
-  for (const asked of unsent) asked.reject(new BytesUnsent("socket_closed"));
+  for (const asked of cut) unsent(asked, "socket_closed");
 }
 
 function settle(picture: Blob | null): void {
   const done = reading;
   reading = null;
-  if (done) {
-    if (picture) done.resolve(picture);
-    else done.reject(new Error("still_unreadable"));
+  for (const settle of done?.settles ?? []) {
+    if (picture) settle.resolve(picture);
+    else settle.reject(new Error("still_unreadable"));
   }
   pumpStills();
 }

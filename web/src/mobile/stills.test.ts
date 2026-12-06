@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { BytesUnsent } from "../fileBytes";
-import { bindStills, onStillFrame, pumpStills, readPhoneStill, stillsInterrupted, stillsLost } from "./stills";
+import { bindStills, onStillFrame, pumpStills, readPhoneStill, stillsInterrupted, stillsLost, transferEnded, WAITING_CAP } from "./stills";
 import { patch, usePhone, type Detail } from "./store";
 
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7]);
@@ -36,6 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stillsLost();
   patch({ detail: null });
 });
 
@@ -108,4 +109,28 @@ it("rejects as unsent a read no connection carried or that a lost connection cut
   onStillFrame({ type: "look_result", request_id: asked.request_id, view_id: asked.still, state: "refused" }, confirm);
   const answer = await refused;
   expect("error" in answer && !(answer.error instanceof BytesUnsent)).toBe(true);
+});
+
+it("joins a picture asked again to its read, reads the newest asked first, and lets the oldest go unsent past the cap", async () => {
+  const name = (n: number) => n.toString(16).padStart(32, "0");
+  const first = settled(readPhoneStill(name(1)));
+  const again = settled(readPhoneStill(name(1)));
+  expect(opens().map((open) => open.still), "a picture asked again while it is read joins that read").toEqual([name(1)]);
+  // Pages visited one after another on a slow link: each name waits once, however often it is asked.
+  const asked = Array.from({ length: WAITING_CAP + 1 }, (_, at) => settled(readPhoneStill(name(at + 2))));
+  for (let at = 0; at < 5; at += 1) void readPhoneStill(name(WAITING_CAP + 2)).catch(() => {});
+  serveImage(opens()[0]!.request_id, name(1), JPEG);
+  for (const read of [await first, await again]) expect(read).toHaveProperty("value");
+  // The newest asked is read next; the oldest went unsent once the line passed its cap.
+  expect(opens()[1]!.still).toBe(name(WAITING_CAP + 2));
+  const oldest = await asked[0]!;
+  expect("error" in oldest && oldest.error instanceof BytesUnsent).toBe(true);
+});
+
+it("puts a picture back in line when a message ends the computer's transfer, and asks for it again once the transfer is free", () => {
+  expect(transferEnded({ type: "open", device_id: "local", pane_id: "w1:p1", view: "conversation" })).toBe("freed");
+  expect(transferEnded({ type: "close" })).toBe("freed");
+  expect(transferEnded({ type: "look_open", request_id: "r", device_id: "local", pane_id: "w1:p1", view_id: "v" })).toBe("taken");
+  expect(transferEnded({ type: "look_ack", request_id: "r", seq: 0 })).toBeNull();
+  expect(transferEnded({ type: "still_open", request_id: "r", still: "a".repeat(32) })).toBeNull();
 });

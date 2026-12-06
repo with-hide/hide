@@ -31,6 +31,7 @@
 //! the phone has not confirmed (`look_ack`), whichever transfer sent them
 //! (`Pace`): a transfer is paced by the phone and never by a timer.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::ws::Message;
@@ -267,15 +268,17 @@ pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
     Ok(StillRequest { request_id, still })
 }
 
-/// Whether the phone's mission frame lists the picture `still` on a step:
-/// a phone reads only a picture it was shown, never one a name could guess.
-pub fn listed_still(missions: &PhoneMissions, still: &str) -> bool {
+/// The kept pictures a mission frame lists on its steps: a connection keeps
+/// the set of the frame it last sent, and a phone reads only a picture that
+/// frame showed it, never one a name could guess or another connection saw.
+pub fn picture_names(missions: &PhoneMissions) -> HashSet<String> {
     missions
         .items
         .iter()
         .flat_map(|mission| &mission.nodes)
         .flat_map(|node| &node.pictures)
-        .any(|picture| picture.still == still)
+        .map(|picture| picture.still.clone())
+        .collect()
 }
 
 fn valid_request_id(id: &str) -> bool {
@@ -1834,7 +1837,8 @@ mod tests {
 
     /// mission-136 c1: a `still_open` names a request and a picture by the
     /// core's shape of a name, and nothing a path could ride in; a phone may
-    /// read only a picture its mission frame lists on a step.
+    /// read only a picture its mission frame lists on a step
+    /// (`picture_names`; the request itself, in `phone.rs`).
     #[test]
     fn a_still_request_names_a_listed_picture_and_nothing_a_path_could_ride_in() {
         let name = "0123456789abcdef0123456789abcdef";
@@ -1878,9 +1882,8 @@ mod tests {
             "local",
             &super::super::projection::project(&rest, "local"),
         );
-        assert!(listed_still(&missions, name));
-        assert!(!listed_still(&missions, &"f".repeat(32)));
-        assert!(!listed_still(&PhoneMissions::default(), name));
+        assert_eq!(picture_names(&missions), HashSet::from([name.to_owned()]));
+        assert!(picture_names(&PhoneMissions::default()).is_empty());
     }
 
     /// mission-136 c1: a kept picture reaches the phone along a View's own

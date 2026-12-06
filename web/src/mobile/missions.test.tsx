@@ -1107,3 +1107,47 @@ it("shows a done step's newest kept picture beside its row with the count, opens
     await unmount();
   }
 });
+
+it("asks again for a picture whose read opening or closing the worker cut off, and draws it when the step list comes back", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => `blob:${blob.size}`, revokeObjectURL: () => {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const worker = { device_id: "local", pane_id: "w1:p2" };
+  const newest = "1".repeat(32);
+  const page = mission("m-cut", { nodes: [node("a", "done", { agent: worker, pictures: [{ still: newest, label: "After" }] })] });
+  const { container, click, serve, socket, unmount } = await connect([page]);
+  const jpeg = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3));
+  try {
+    const row = {
+      kind: "agent" as const, ...worker, root_pane_id: worker.pane_id, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude",
+      title: "worker", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-cut"]');
+    const cut = socket.sent.find((message) => message.type === "still_open")!;
+    // Opening the worker ends the computer's transfer, the picture's too: the phone asks for it again under a new request.
+    await click('[data-phone-step="a"]');
+    const order = socket.sent.filter((message) => message.type === "still_open" || message.type === "open").map((message) => message.type);
+    expect(order).toEqual(["still_open", "open", "still_open"]);
+    const again = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
+    expect(again.still).toBe(newest);
+    expect(again.request_id).not.toBe(cut.request_id);
+    // Back to the steps: closing the worker ends that read too, and the picture is asked for once more, after the close.
+    await click('[data-phone-back="true"]');
+    const kinds = socket.sent.map((message) => message.type).filter((type) => ["still_open", "open", "close"].includes(type));
+    expect(kinds).toEqual(["still_open", "open", "still_open", "close", "still_open"]);
+    const last = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
+    expect(last.still).toBe(newest);
+    // A late frame of a read that was cut off is nobody's.
+    await serve({ type: "look_end", request_id: again.request_id as string, view_id: newest });
+    const picture = () => container.querySelector('[data-phone-step-pictured="a"] [data-phone-step-picture] img');
+    expect(picture(), "an empty frame while it is read").toBeNull();
+    await serve({ type: "look_head", request_id: last.request_id as string, view_id: newest, mode: "image", size: 7, total: 7, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id: last.request_id as string, seq: 0, data: jpeg });
+    await serve({ type: "look_end", request_id: last.request_id as string, view_id: newest });
+    expect(picture()?.getAttribute("src")).toBe("blob:7");
+    expect(socket.sent.filter((message) => message.type === "still_open"), "the step list back joins the read in flight").toHaveLength(3);
+  } finally {
+    await unmount();
+  }
+});
