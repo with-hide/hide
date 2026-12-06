@@ -248,7 +248,10 @@ pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
     let Some(fields) = message.as_object() else {
         return Err(Malformed::Invalid);
     };
-    if let Some(name) = fields.keys().find(|name| !STILL_FIELDS.contains(&name.as_str())) {
+    if let Some(name) = fields
+        .keys()
+        .find(|name| !STILL_FIELDS.contains(&name.as_str()))
+    {
         return Err(Malformed::Beyond(name.chars().take(32).collect()));
     }
     let still = message
@@ -1901,8 +1904,20 @@ mod tests {
         let _transfer = open_still(&mobile, &pace, "s-1", name, frames.clone());
         let head = sent_next(&mut sent).await;
         assert_eq!(
-            (&head["type"], &head["view_id"], &head["mode"], &head["chunks"], &head["truncated"]),
-            (&json!("look_head"), &json!(name), &json!("image"), &json!(2), &json!(false))
+            (
+                &head["type"],
+                &head["view_id"],
+                &head["mode"],
+                &head["chunks"],
+                &head["truncated"]
+            ),
+            (
+                &json!("look_head"),
+                &json!(name),
+                &json!("image"),
+                &json!(2),
+                &json!(false)
+            )
         );
         let mut joined = Vec::new();
         loop {

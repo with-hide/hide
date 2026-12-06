@@ -1937,7 +1937,11 @@ fn still_open(
     let request = match looks::still_request(message) {
         Ok(request) => request,
         Err(looks::Malformed::Beyond(field)) => {
-            refusal_logged("scope.refused", Some(phone_id), &format!("still_field:{field}"));
+            refusal_logged(
+                "scope.refused",
+                Some(phone_id),
+                &format!("still_field:{field}"),
+            );
             return refused();
         }
         Err(looks::Malformed::Invalid) => {

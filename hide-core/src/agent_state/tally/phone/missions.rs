@@ -2834,10 +2834,15 @@ mod tests {
             .iter()
             .map(|picture| (picture.still.as_str(), picture.label.chars().count()))
             .collect();
-        let (first, second, newest) = (format!("{:032x}", 0), format!("{:032x}", 1), "f".repeat(32));
+        let (first, second, newest) =
+            (format!("{:032x}", 0), format!("{:032x}", 1), "f".repeat(32));
         assert_eq!(
             names,
-            vec![(first.as_str(), 10), (second.as_str(), 10), (newest.as_str(), CARD_CHARS)]
+            vec![
+                (first.as_str(), 10),
+                (second.as_str(), 10),
+                (newest.as_str(), CARD_CHARS)
+            ]
         );
         assert_eq!(sent.nodes[0].pictures[0].label, "index.html");
         let wire = serde_json::to_value(sent).unwrap();
@@ -2860,7 +2865,10 @@ mod tests {
         let long = "가".repeat(TEXT_CHARS * 2);
         // A count that does not divide the cap, so one step goes past it.
         let per_node = 7;
-        assert!(MISSION_PICTURES % per_node != 0 && per_node * crate::dag::NODE_LIMIT > MISSION_PICTURES);
+        assert!(
+            !MISSION_PICTURES.is_multiple_of(per_node)
+                && per_node * crate::dag::NODE_LIMIT > MISSION_PICTURES
+        );
         let checkers: Vec<Value> = (0..crate::mission_criteria::CHECKER_LIMIT)
             .map(|_| json!({"worker": {"agent": "codex"}, "agent_id": "agent-7", "state": "pass", "pane_id": "w1:p2"}))
             .collect();

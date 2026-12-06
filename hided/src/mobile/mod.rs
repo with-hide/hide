@@ -3328,7 +3328,9 @@ pub(super) fn test_mobile_from(
         attachments: Arc::new(crate::attachments::Attachments::new(
             &directory.join("state"),
         )),
-        page_stills: Arc::new(crate::page_stills::PageStills::new(&directory.join("state"))),
+        page_stills: Arc::new(crate::page_stills::PageStills::new(
+            &directory.join("state"),
+        )),
     })
 }
 
