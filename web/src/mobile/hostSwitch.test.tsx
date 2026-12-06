@@ -363,15 +363,15 @@ it("enters only the computer asked last when two are pressed before the saved li
 
 it.each([
   ["mission", "missions", { type: "missions", items: [], failed: false }],
-  ["automation", "automations", { type: "automations", items: [] }],
+  ["automation", "agents", { type: "automations", items: [] }],
 ] as const)("draws the list screen of a computer opened on its %s while its record is on the way, and says when it is out of reach", async (kind, tab, frame) => {
   const { connection, hosts, serve } = await pageOnA();
   const link = kind === "mission" ? hosts.missionLink({ room: B }, "x1") : hosts.automationLink({ room: B }, "x1");
   await act(async () => connection.openAddress(link));
   await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
   const b = FakeSocket.all[1]!;
-  // The missions tab's list, or the automations screen, which opens from the 에이전트 tab and has no place on the bar (mission-131).
-  const tabs = () => container.querySelector(tab === "automations" ? '[data-phone-automations="true"]' : `[data-phone-tabs="${tab}"]`);
+  // The missions tab's list, or the 에이전트 list an automation's page opens over (mission-131).
+  const tabs = () => container.querySelector(`[data-phone-tabs="${tab}"]`);
   expect(tabs()).not.toBeNull();
   expect(container.querySelector('[data-phone-list-state="connecting"]')).not.toBeNull();
   // Out of reach before its record came: the screen says so and stays.
@@ -387,6 +387,7 @@ it.each([
   const again = FakeSocket.all[3]!;
   await act(async () => again.open());
   await serve(again, hello("Mac B"));
+  await serve(again, AGENTS);
   await serve(again, frame);
   expect(tabs()).not.toBeNull();
   expect(container.querySelector('[data-phone-list-state="connecting"]')).toBeNull();
@@ -472,54 +473,10 @@ it("opens what a pressed address of the open computer asks in front of its detai
   expect(usePhone.getState()).toMatchObject({ detail: null, tab: "missions", missionOpen: "m1" });
   await act(async () => connection.openAddress(hosts.hostLink({ room: A })));
   expect(usePhone.getState()).toMatchObject({ detail: null, tab: "attention", listScope: "all" });
+  // A bot's tile in the 에이전트 tab's bot section opens its room (mission-131).
+  await act(async () => connection.openAddress(hosts.botLink({ room: A }, "deploy")));
+  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "agents", botOpen: "deploy", listScope: "all" });
   expect(FakeSocket.all).toHaveLength(1);
-});
-
-// docs/adr/0059-mobile-companion/transport-and-app.md: a hello field may hold a screen's place before its frame; the automations
-// screen's place is the first line of the 에이전트 tab (mission-131).
-it.each([
-  ["a computer that says it sends automations keeps the 자동화 line through the switch", true, true, 1, 1],
-  ["an older computer that says nothing of automations has no 자동화 line", undefined, undefined, 0, 0],
-  ["a saved answer the hello no longer gives drops the line", true, undefined, 1, 0],
-] as const)("%s", async (_name, saved, said, before, after) => {
-  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
-    { room: A, name: "Mac A", protocol: 5, lastSeen: null },
-    { room: B, name: "Mac B", protocol: 5, lastSeen: null, automations: saved },
-  ]));
-  const { connection, usePhone, hosts, serve } = await pageOnA();
-  // The switch keeps the 에이전트 tab the page stood on.
-  const places = () => container.querySelectorAll("[data-phone-automations-line]").length;
-  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
-  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
-  const b = FakeSocket.all[1]!;
-  expect(places()).toBe(before);
-  await act(async () => b.open());
-  await serve(b, { ...hello("Mac B"), automations: said });
-  expect(places()).toBe(after);
-  await vi.waitFor(() => expect((JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1")!) as { room: string; automations?: boolean }[]).find((row) => row.room === B)!.automations).toBe(said === true));
-  await serve(b, AGENTS);
-  expect(places()).toBe(after);
-  // A lost connection changes no place.
-  await act(async () => { b.readyState = 3; b.onclose?.(); });
-  expect(usePhone.getState().connected).toBe(false);
-  expect(places()).toBe(after);
-});
-
-it("draws the automations screen's loading line when it is opened before its frame", async () => {
-  localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
-    { room: A, name: "Mac A", protocol: 5, lastSeen: null },
-    { room: B, name: "Mac B", protocol: 5, lastSeen: null, automations: true },
-  ]));
-  const { connection, hosts, serve } = await pageOnA();
-  await act(async () => connection.openAddress(hosts.hostLink({ room: B })));
-  await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(2));
-  await act(async () => container.querySelector<HTMLElement>("[data-phone-automations-line]")!.click());
-  expect(container.querySelector('[data-phone-automations="true"] [data-phone-list-state="connecting"]')).not.toBeNull();
-  const b = FakeSocket.all[1]!;
-  await act(async () => b.open());
-  await serve(b, { ...hello("Mac B"), automations: true });
-  await serve(b, { type: "automations", items: [] });
-  expect(container.querySelector('[data-phone-automations-state="empty"]')).not.toBeNull();
 });
 
 // A QR load reads its pairing (the relay's WASM first) while a notification of another computer may already be opening it.

@@ -7,7 +7,7 @@ import { TabBar } from "./TabBar";
 import type { ConnectableHost, Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
-import type { AgentGroup, ListTab, PhoneAgent, PhoneMission } from "./protocol";
+import type { AgentGroup, ListTab, PhoneAgent, PhoneBot, PhoneMission } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -340,6 +340,28 @@ it("gathers another computer's automations that stopped for a person", async () 
   expect(chip(ask)).toBe("맥미니");
   await act(async () => ask.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=nightly`);
+});
+
+// mission-131 (operator decision 2026-12-06): the 에이전트 tab's bot section gathers every computer's bots, each tile with its
+// computer's letters while the section mixes computers, another computer's opening its room there; one computer chosen, its own.
+it("gathers every computer's bots in the 에이전트 tab's one bot section, with their computers' letters while they mix", async () => {
+  pair(MAC, MINI);
+  const hide = (over: Partial<PhoneBot> = {}): PhoneBot => ({ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, ...over });
+  patch({ bots: { bots: [hide(), hide({ id: "review", name: "Review", default: false, unread: true })], rows: [], omitted: 0, asks: [], unreadable: false } });
+  const { watch, tell } = watcher();
+  await render(watch, "agents");
+  const tiles = () => [...container.querySelectorAll<HTMLElement>("[data-phone-bot-section] [data-phone-bot]")].map((tile) => [tile.getAttribute("data-phone-bot"), tile.querySelector("[data-phone-computer]")?.textContent ?? null]);
+  // Only this computer's bots so far: no letters.
+  expect(tiles()).toEqual([["hide", null], ["review", null]]);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], bots: [{ id: "hide", name: "Hide", default: true, look: null, unread: false, turn: true }] });
+  expect(tiles()).toEqual([["hide", "MB"], ["review", "MB"], ["hide", "맥"]]);
+  expect(container.querySelector("[data-phone-bot-section] h2")!.textContent).toBe("Bots3");
+  // Another computer's Hide opens its room on that computer.
+  await act(async () => container.querySelector<HTMLElement>(`[data-phone-bot-host="${MINI.room}"] button`)!.click());
+  expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&bot=hide`);
+  // This computer chosen alone: its own bots, no letters.
+  await act(async () => usePhone.setState({ listScope: "one" }));
+  expect(tiles()).toEqual([["hide", null], ["review", null]]);
 });
 
 // Operator decision 2026-12-03: another computer's once automation whose run ended is a line of 읽을 것 here, with its

@@ -1,6 +1,6 @@
 # Automation screen
 
-- Code: `web/src/AutomationScreen.tsx`, `web/src/AutomationForm.tsx`, `web/src/automationDraft.ts`, `web/src/automationWords.ts`, `hide-core/src/runtime/automations.rs`, `web/src/AutomationBotFields.tsx`, `web/src/components/desk/glance-automations.tsx`, `web/src/mobile/AutomationsScreen.tsx`, `web/src/mobile/AutomationDetail.tsx`
+- Code: `web/src/AutomationScreen.tsx`, `web/src/AutomationForm.tsx`, `web/src/automationDraft.ts`, `web/src/automationWords.ts`, `hide-core/src/runtime/automations.rs`, `web/src/AutomationBotFields.tsx`, `web/src/components/desk/glance-automations.tsx`, `web/src/mobile/AutomationRows.tsx`, `web/src/mobile/AutomationDetail.tsx`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## The automation screen
@@ -87,5 +87,5 @@ Deleting a bot that automations write to says so in its confirm, `이 봇을 쓰
 A bot's 개요 lists the automations that write to it as `자동화 N` under its projects, and with none still stands `자동화`, one line and `＋ 새 자동화` (B5, B6, Doop ③; mission-134 decision 3): each row its name, its next time, its schedule and the agent its posts take (`봇 설정대로` while it follows the bot), its five newest results as marks and `마지막 #57`, its last thread; a row opens the automation on the automation screen, its `⋯` holds that screen's own 편집, 지금 실행, 멈춤 or 다시 켜기 and 삭제, which asks first (`GlanceAutomations` in `web/src/components/desk/glance-automations.tsx`, the confirm `AutomationRemoveDialog` shared with the screen), and the part's `+` opens a new automation's form with that bot picked.
 In the room the automation's post is the automation's, never the operator's: the repeat mark in place of `나`, the automation's name and `자동화` ([Hide Bot's threads](hide-bot.md#the-room)); its thread's head is the thread's title, `<name> · <MM-DD>` (B9).
 A bot's reply that names an automation it made (`@automation(<id> <name>)`) shows it as one chip, the repeat mark, its name, its schedule and its next time, which opens it on the automation screen; one the app no longer holds is its name as the reply wrote it (B7).
-On the phone a bot automation's line on the automations screen and on its page leads with the bot's face and name while the phone lists that bot, a run's row opens its thread in that bot's room, the bot tab's row of an automation's post names the automation with the repeat tile, the thread's first post names it above its words, and a reply's automation chip opens the automation's page (B20).
+On the phone a bot automation's page leads its schedule line with the bot's face and name while the phone lists that bot, a run's row opens its thread in that bot's room, a bot room's row of an automation's post names the automation with the repeat tile, the thread's first post names it above its words, and a reply's automation chip opens the automation's page (B20).
 
