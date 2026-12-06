@@ -1,8 +1,7 @@
-import { BotIcon, ChevronDownIcon, SquareTerminalIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import { ToolMarkIcon } from "../conversation/tool-lines";
 import { useElapsed } from "../elapsed";
 import { StatusMark } from "../status-mark";
 import { useEscapeLayer } from "../ui/layer";
@@ -95,10 +94,12 @@ function kindWord(t: T, kind: RunningItem["kind"]): string {
   return kind === "session" ? t("desk.running.session") : kind === "subagent" ? t("desk.running.subagent") : t("desk.running.backgroundWord");
 }
 
-/** A session's terminal, a subagent's robot, as where it ended draws it (`BackgroundEndLine`), or a command's mark. */
+/** Each kind's mark as Doop ③ draws it: a session's terminal in its box, a subagent's robot (as where it ended draws it, `BackgroundEndLine`), a background job's prompt. */
+const KIND_ICON = { session: SquareTerminalIcon, subagent: BotIcon, background: TerminalIcon } as const;
+
 function KindIcon({ kind }: { kind: RunningItem["kind"] }) {
-  if (kind === "session") return <SquareTerminalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-running-mark="session" />;
-  return kind === "subagent" ? <BotIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-running-mark="subagent" /> : <ToolMarkIcon mark="command" />;
+  const Icon = KIND_ICON[kind];
+  return <Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-running-mark={kind} />;
 }
 
 /** One running piece of work: its kind, its name and what it does, its time; a press opens a session, or goes to where the rest started, when it can. */
