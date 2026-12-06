@@ -48,6 +48,13 @@ const sent = (words: string, atMs: number): AcpSessionUpdate => ({ sessionUpdate
 const cut = (id: string, reason: "interrupted" | "error" | "limit", atMs?: number): AcpSessionUpdate => ({ sessionUpdate: "tool_call_update", toolCallId: `turn_end:${id}`, _meta: { hide: { ...(atMs === undefined ? {} : { at_ms: atMs }), turn_end: { reason } } } });
 
 describe("a turn's end (operator 2026-12-06)", () => {
+  it("runs no call of a turn cut short any more, whatever the record left it as, so it is never the live call", () => {
+    const rows = rowsOf([sent("멈춰 봐", 1_000), run("c1", "sleep 150", "in_progress"), cut("t1", "interrupted", 9_000)], {}, { working: true, foot: true });
+    const end = rows.find((row) => row.kind === "turn_end")!;
+    expect(end.kind === "turn_end" && end.steps.map((line) => line.kind === "tool" && [line.status, line.cut])).toEqual([["in_progress", true]]);
+    expect(rows.find((row) => row.kind === "foot")).toMatchObject({ live: null });
+  });
+
   it("stands once at the end of its turn, with how long the turn ran and the turn's steps it unfolds, and not where the agent went on", () => {
     const updates = [
       sent("PR 정리해 줘", 1_000),

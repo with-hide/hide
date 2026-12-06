@@ -246,7 +246,17 @@ function endOnce(items: TurnItem[]): TurnItem[] {
   const last = items.findLastIndex((item) => item.kind === "turn_end");
   if (last === -1) return items;
   const stands = !items.slice(last).some(goesOn);
-  return items.filter((item, at) => item.kind !== "turn_end" || (stands && at === last));
+  const kept = items.filter((item, at) => item.kind !== "turn_end" || (stands && at === last));
+  return stands ? kept.map((item) => (item.kind === "run" ? { ...item, run: { ...runOf(cutShort(item.run.lines)), key: item.run.key } } : item)) : kept;
+}
+
+/**
+ * A turn's lines once the turn was cut short: a call its record left without a result (Codex writes none for the
+ * command the stop ended) runs no more, so it is marked `cut` and shows no `실행 중` clock and never stands as the live
+ * call; what the record says of a call is kept.
+ */
+export function cutShort<T extends ThreadLine>(lines: readonly T[]): T[] {
+  return lines.map((line) => (line.kind === "tool" && (line.status === "pending" || line.status === "in_progress") ? { ...line, cut: true } : line));
 }
 
 /**
@@ -360,7 +370,7 @@ export function carryKeys(rows: readonly ConversationRow[], drawn: ReadonlySet<s
   });
 }
 
-const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && (line.status === "pending" || line.status === "in_progress");
+const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && !line.cut && (line.status === "pending" || line.status === "in_progress");
 
 /**
  * The rows of a conversation's turns (mockup v3 sections 1, 2, 5), one at a time so a long turn is never one row

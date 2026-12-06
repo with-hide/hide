@@ -8,7 +8,7 @@ import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSes
 import type { DeskAutomationMention } from "../../snapshot";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
 import { markdownSyntax } from "../../markdownSyntax";
-import { conversationRows, conversationTurns, type AgentLine, type ConversationRow } from "../conversation/rows";
+import { conversationRows, conversationTurns, cutShort, type AgentLine, type ConversationRow } from "../conversation/rows";
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
 export type DeskTurnSource = {
@@ -258,7 +258,8 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
   const partItems: DeskRowItems = new WeakMap();
   const rows: DeskRow[] = [];
   const turn = (source: DeskTurnSource, foot: boolean) => {
-    const pieces = turnPieces(source, byId, partItems, calls);
+    // A stopped reply's calls run no more, whatever its record left them as.
+    const pieces = turnPieces(source, byId, partItems, calls).map((piece) => (source.stopped && Array.isArray(piece) ? cutShort(piece) : piece));
     if (foot && !Array.isArray(pieces.at(-1))) pieces.push([]);
     const start = rows.length;
     let firstRun: string | null = null;

@@ -508,7 +508,7 @@ export type ThreadLine =
    * `awaitingInput` is a call whose agent sent its input empty, as an input still streaming starts
    * (claude-agent-acp titles such a command `Terminal`), until the input comes.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
