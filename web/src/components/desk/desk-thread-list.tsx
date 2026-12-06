@@ -31,7 +31,7 @@ import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { FoundWords, SentFiles } from "./desk-chat";
 import { bringToMiddle } from "../conversation/bring-to-middle";
-import { ClockWords, ThreadClock } from "./thread-clock";
+import { AgoWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
@@ -143,9 +143,10 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
         {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
-          <span className="flex shrink-0 items-center gap-xxs">
+          // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
+          <span className="pointer-events-auto flex shrink-0 items-center gap-xxs" onClick={onOpen}>
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
-            {replyAt != null ? <><span aria-hidden="true">·</span><ClockWords at={replyAt} /></> : null}
+            {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
           </span>
         ) : null}
         {waiting && !turn ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
