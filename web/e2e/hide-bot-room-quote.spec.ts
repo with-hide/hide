@@ -12,11 +12,18 @@ import { chooseTheme, screenshot } from "./wire";
 
 const REPLY = "둘 다 아직 열려 있어요. 외부 기여자의 PR이에요.";
 const WORDS = "그럼 3580부터 고쳐 줘";
-/** Thread 1's reply is item 2 (`threadOf`); thread 2's post quotes it as `quotedText` in `web/src/deskQuote.ts` writes it. */
-const QUOTING = `> [Hide · 20:41](#thread-1-item-2)\n> ${REPLY}\n\n${WORDS}`;
+/** The page's clock, so the quote heads the spec writes read as the window writes them. */
+const ZONE = "UTC";
+test.use({ timezoneId: ZONE });
+const SOURCE = threadOf(1, "이슈 3580, 3589 처리 안 됐어?", REPLY, [], []);
+/** Thread 1's reply, item 2 (`threadOf`), as a post's head names it: its writer and its time (`postHead`). */
+const REPLIED = (SOURCE.body as { conversation: { items: { at_ms: number }[] } }).conversation.items[0]!.at_ms;
+const HEAD = `Hide · ${new Date(REPLIED).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: ZONE })}`;
+/** Thread 2's post quotes that reply as `quotedText` in `web/src/deskQuote.ts` writes it. */
+const QUOTING = `> [${HEAD}](#thread-1-item-2)\n> ${REPLY}\n\n${WORDS}`;
 
 function files(): ThreadFiles {
-  const made = [threadOf(1, "이슈 3580, 3589 처리 안 됐어?", REPLY, [], []), threadOf(2, QUOTING, "3580부터 볼게요.", [], [])];
+  const made = [SOURCE, threadOf(2, QUOTING, "3580부터 볼게요.", [], [])];
   return { index: JSON.stringify({ schema_version: 1, next_number: 3, lines: made.map((one) => one.line) }), bodies: made.map((one) => JSON.stringify(one.body)) };
 }
 
@@ -30,6 +37,7 @@ test("a thread row's 인용해 말하기 quotes its last reply over the room's b
 
     // The quoting post: its row draws the quote over its words, its thread is titled by the words, not the quote.
     const quoting = room.locator("[data-desk-thread-row='2']");
+    await expect(quoting.locator("[data-desk-quote='2']")).toContainText(HEAD);
     await expect(quoting.locator("[data-desk-quote='2']")).toContainText(REPLY);
     await expect(quoting.locator("[data-desk-thread-text]")).toContainText(WORDS);
     await page.locator("[data-desk-thread-open='2']").click();
@@ -47,6 +55,8 @@ test("a thread row's 인용해 말하기 quotes its last reply over the room's b
     await page.locator("[data-menu-item='quote']").click();
     const band = room.locator("[data-desk-quote-band='2'][data-desk-quote-thread='1']");
     await expect(band).toContainText(REPLY);
+    // The band names the same reply at the same time as the post that quoted it.
+    await expect(band).toContainText(HEAD);
     await expect(room.locator("[data-desk-composer-input]")).toBeFocused();
     for (const theme of ["dark", "light"] as const) {
       await chooseTheme(page, theme);
