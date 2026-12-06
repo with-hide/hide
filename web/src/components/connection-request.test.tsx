@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "../actions";
-import { openOwnLine, ownNoticeTarget } from "../agentNotices";
+import { noticeWords, openOwnLine, ownNoticeTarget } from "../agentNotices";
+import { translate } from "../i18n/client";
 import { clientI18n } from "../i18n/translator";
 import { NOTHING_UNDER_WAY } from "../pairing";
 import type { AccessPending } from "../snapshot";
@@ -128,4 +129,13 @@ it("says the request changed when a refusal or a notification press finds it rep
   await act(async () => { openOwnLine({ ...page.actions, showScreen: (_screen, then) => then?.() }, line); });
   expect(page.changed()).toEqual(["요청이 바뀌었어요"]);
   expect(useUiStore.getState().settingsTab).toBe("externalTools");
+});
+
+it("words the operating system's notice as the corner's, and offers no 거절 in another machine's window", async () => {
+  const page = await mount([first]);
+  await act(async () => { useShellStore.setState({ pairing: null } as never); });
+  expect(page.q("[data-connection-ask-more]")).toBeNull();
+  expect(await page.menu()).toEqual([]);
+  const notice = { tag: "hide:connection|r1", kind: "connection", state: "needs_you", title: "claude-code", detail: "강의준비" } as const;
+  expect(noticeWords(translate, notice)).toEqual({ title: "claude-code에서 연결을 요청했어요", body: "강의준비 봇과 대화하려고 해요" });
 });
