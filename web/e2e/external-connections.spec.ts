@@ -82,7 +82,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
     const part = page.locator('[data-desk-glance-part="connections"]');
-    await expect(part).toContainText("External connections 0");
+    await expect(part.locator("h3")).toHaveText("External connectionsConnect");
     await expect(part.locator("[data-desk-glance-connections-empty]")).toHaveText("An outside AI talks to this bot");
 
     // B2-B4: the short dialog, a name the core takes, then the sentence with the one-time code.

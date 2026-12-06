@@ -1,4 +1,4 @@
-import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { EllipsisIcon, PlugIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import type { MadeBot } from "../../accessCall";
 import type { Actions } from "../../actions";
@@ -11,16 +11,18 @@ import { InviteRow } from "../../settings/ExternalToolsTab";
 import type { AccessConnection, AccessInvite } from "../../snapshot";
 import { ConnectionFace } from "../bot-mark";
 import { useMinuteClock } from "../elapsed";
-import { EntryDropdown, type MenuEntry } from "../entry-menu";
+import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { CountedName, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
 
 // A bot's 개요 외부 연결 part (PRD external-connections B1, B3, B5; final3.html ①, Doop final ⑧), right under its
-// automations and drawn as they are: `외부 연결 n` with `＋ 연결하기` always there, one quiet line while there is
-// none, a row per connection (its letter face, its name bold, its last use at the right and `글 n개` under it), and a
-// row per code that waits for its AI (the code's time left, Copy sentence and Cancel, or New code once it ran out).
-// A connection row's press, and the first item of its `⋯`, open Settings › 외부 연결; the `⋯`'s red Disconnect acts at once. The rows are the core's
-// `access` section; only this machine's own window makes, copies or disconnects (B38).
+// automations and drawn by the same parts (operator 2026-12-06): `외부 연결 n` after the plug, or `외부 연결` with none,
+// with `＋ 연결하기` always there, one quiet line while there is none, a row per connection (its letter face in the
+// icon's column, its name bold, its last use at the right and `글 n개` under it), and a row per code that waits for its
+// AI (the code's time left, Copy sentence and Cancel, or New code once it ran out). A connection row's press, and the
+// first item of its `⋯` or of its right-click menu, open Settings › 외부 연결; the menu's red Disconnect acts at once.
+// The rows are the core's `access` section; only this machine's own window makes, copies or disconnects (B38).
 
 /** What a connection row's `⋯` does. */
 type ConnectionAction = "settings" | "disconnect";
@@ -38,20 +40,21 @@ export function GlanceConnections({ bot, connections, invites, machine, own, act
   const { t } = useInterfaceTranslation();
   const [making, setMaking] = useState(false);
   const [shown, setShown] = useState<MadeBot | null>(null);
-  const label = t("externalTools.overview.title", { n: connections.length });
+  const label = connections.length > 0 ? t("externalTools.overview.title", { count: connections.length }) : t("externalTools.overview.titleNone");
   const waiting = own ? invites : [];
   return (
-    <section aria-label={label} data-desk-glance-part="connections">
-      <h3 className="flex items-center gap-xs px-xs pb-xxs text-caption text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {own ? (
-          <Button variant="text" size="inline" className="gap-xxs text-caption text-subtle-foreground" aria-label={t("externalTools.overview.addLabel")} onClick={() => setMaking(true)} data-desk-glance-connection-new="true">
+    <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part="connections">
+      <PartHead
+        icon={<PlugIcon />}
+        label={connections.length > 0 ? <CountedName phrase={(options) => t("externalTools.overview.title", options)} count={connections.length} /> : label}
+        end={own ? (
+          <Button variant="text" size="inline" className="gap-xxs text-caption font-normal text-subtle-foreground" aria-label={t("externalTools.overview.addLabel")} onClick={() => setMaking(true)} data-desk-glance-connection-new="true">
             <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
             {t("externalTools.overview.add")}
           </Button>
         ) : null}
-      </h3>
-      {connections.length + waiting.length === 0 ? <p className="px-xs pb-xxs text-caption text-muted-foreground" data-desk-glance-connections-empty="true">{t("externalTools.overview.empty")}</p> : null}
+      />
+      {connections.length + waiting.length === 0 ? <GlanceEmpty data-desk-glance-connections-empty="true">{t("externalTools.overview.empty")}</GlanceEmpty> : null}
       {connections.map((connection) => <ConnectionRow key={connection.id} connection={connection} own={own} actions={actions} />)}
       {waiting.map((invite) => <InviteRow key={invite.id} invite={invite} botName={bot.face.name} machine={machine} actions={actions} onShow={setShown} size="glance" />)}
       {making ? <ConnectDialog bot={bot} machine={machine} actions={actions} onClose={() => setMaking(false)} /> : null}
@@ -74,27 +77,30 @@ function ConnectionRow({ connection, own, actions }: { connection: AccessConnect
     if (action === "settings") actions.openSettings("externalTools");
     else actions.revokeAccess(connection.id);
   };
+  // A right-click on the row opens the `⋯`'s menu at the pointer.
   return (
-    <div className="group/connection relative flex min-w-0 items-start gap-xs rounded-xs px-xs py-xs hover:bg-accent" data-desk-glance-connection={connection.id}>
-      <RowOverlayButton aria-label={`${connection.name} · ${t("externalTools.overview.inSettings")}`} hover={false} onClick={() => pick("settings")} data-desk-glance-connection-open={connection.id} />
-      <span className="pointer-events-none relative flex h-(--size-sidebar-line) shrink-0 items-center"><ConnectionFace name={connection.name} size="row" /></span>
-      <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-xs">
-          <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{connection.name}</span>
-          <span className={cn("shrink-0 text-caption tabular-nums text-muted-foreground", menu ? "hidden" : "group-hover/connection:hidden group-focus-within/connection:hidden hoverless:hidden")}>{agoText(connection.last_used_ms, now, t, language)}</span>
-          <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/connection:flex group-focus-within/connection:flex hoverless:flex")}>
-            <EntryDropdown
-              label={menuLabel}
-              items={items}
-              onOpenChange={setMenu}
-              onSelect={pick}
-              data-desk-glance-connection-menu={connection.id}
-              trigger={<Button variant="row-action" size="icon-xs" aria-label={menuLabel} data-desk-glance-connection-more={connection.id}><EllipsisIcon /></Button>}
-            />
+    <EntryContextMenu asChild label={menuLabel} items={() => items} onSelect={pick} data-desk-glance-connection-context={connection.id}>
+      <div className={cn("group/connection relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW)} data-desk-glance-connection={connection.id}>
+        <RowOverlayButton aria-label={`${connection.name} · ${t("externalTools.overview.inSettings")}`} hover={false} onClick={() => pick("settings")} data-desk-glance-connection-open={connection.id} />
+        <GlanceSlot className="pointer-events-none relative h-(--size-sidebar-line)"><ConnectionFace name={connection.name} size="row" /></GlanceSlot>
+        <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-xs">
+            <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{connection.name}</span>
+            <span className={cn("shrink-0 text-caption tabular-nums text-muted-foreground", menu ? "hidden" : "group-hover/connection:hidden group-focus-within/connection:hidden hoverless:hidden")}>{agoText(connection.last_used_ms, now, t, language)}</span>
+            <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/connection:flex group-focus-within/connection:flex hoverless:flex")}>
+              <EntryDropdown
+                label={menuLabel}
+                items={items}
+                onOpenChange={setMenu}
+                onSelect={pick}
+                data-desk-glance-connection-menu={connection.id}
+                trigger={<Button variant="row-action" size="icon-xs" aria-label={menuLabel} data-desk-glance-connection-more={connection.id}><EllipsisIcon /></Button>}
+              />
+            </span>
           </span>
+          <span className="truncate text-caption text-subtle-foreground" data-desk-glance-connection-posts={connection.post_count}>{t("externalTools.posts", { count: connection.post_count })}</span>
         </span>
-        <span className="truncate text-caption text-subtle-foreground" data-desk-glance-connection-posts={connection.post_count}>{t("externalTools.posts", { count: connection.post_count })}</span>
-      </span>
-    </div>
+      </div>
+    </EntryContextMenu>
   );
 }

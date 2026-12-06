@@ -118,3 +118,13 @@ it("names the part once with the automation icon, books a once automation not ye
   expect(ended.textContent).toContain("Once · #57");
   expect(ended.textContent).toContain("Yesterday 12:00");
 });
+
+it("opens a row's ⋯ menu on a right-click on the row, and each item acts as it does there", async () => {
+  const acted: [string, string][] = [];
+  await render(<GlanceAutomations automations={[automation()]} desk={null} onOpen={vi.fn()} onNew={vi.fn()} onAction={(id, action) => acted.push([id, action])} />);
+  const row = document.querySelector("[data-desk-glance-automation='a1']")!;
+  await act(async () => { row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  expect(items()).toEqual(["Edit", "Run now", "Pause", "Delete"]);
+  await act(async () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find((item) => item.textContent === "Run now")!.click());
+  expect(acted).toEqual([["a1", "run"]]);
+});
