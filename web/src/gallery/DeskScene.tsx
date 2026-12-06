@@ -388,7 +388,7 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
       glance={gathered}
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
       projects={sceneProjects(gathered)}
-      automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} onNew={noop} onAction={noop} />}
+      automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
       threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
       settings={noop}
       onMission={noop}

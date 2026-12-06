@@ -48,6 +48,7 @@ import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from
 import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
+import { AutomationForm } from "./AutomationForm";
 import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
 import { StartFolder } from "./components/desk/start-folder";
@@ -1233,7 +1234,8 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const threads = useShellStore((s) => s.deskThreads);
   const cards = useMemo(() => laneCards(section), [section]);
   const glance = useMemo(() => (section ? botGlance(section.glance, cards, bot) : null), [section, cards, bot]);
-  const automationItems = useShellStore((s) => s.automations?.items);
+  const automationSection = useShellStore((s) => s.automations);
+  const automationItems = automationSection?.items;
   const automations = useMemo(() => botAutomations(automationItems, bot), [automationItems, bot]);
   const desk = useShellStore((s) => s.desk);
   const named = desk?.bots !== undefined;
@@ -1316,7 +1318,7 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
           automations={automations}
           desk={desk}
           onOpen={(id) => actions.openAutomation(id)}
-          onNew={() => actions.newBotAutomation(bot)}
+          newForm={(close) => (automationSection ? <AutomationForm section={automationSection} automation={null} dialog={{ bot, close }} actions={actions} /> : null)}
           onAction={(id, action) => (action === "edit" ? actions.editAutomation(id) : actions.automation(action, id))}
         />
       )}

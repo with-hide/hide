@@ -1,5 +1,5 @@
 import { ChevronLeftIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
 import { callAutomations, type SchedulePreview } from "./automationCall";
@@ -7,9 +7,11 @@ import { addCall, botDraftFor, datePlus, draftOf, type Runner, draftSchedule, ed
 import { onceText, scheduleText, untilText, wallDay, whenText, WEEKDAYS, weekdayText } from "./automationWords";
 import { BotRunnerFields } from "./AutomationBotFields";
 import { AgentPicker } from "./components/agent-picker";
+import { BotFace } from "./components/bot-mark";
 import { useMinuteClock } from "./components/elapsed";
 import { Button } from "./components/ui/button";
 import { Checkbox } from "./components/ui/checkbox";
+import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Input } from "./components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { Textarea } from "./components/ui/textarea";
@@ -33,6 +35,9 @@ import { useUiStore } from "./ui";
 // (`preview`); a value the core refuses is one red line under its field and
 // [만들기] waits until it reads. A make opens the new automation's detail,
 // with its manual run's terminal when it was asked to run now (B8).
+// A bot's 개요 opens the same form in a dialog over the bot, its 실행할 것
+// that bot, fixed; a make closes the dialog and the bot stays in front
+// (mission-132 three-asks 3).
 
 const OWN_FOLDER = "__own";
 const DEFAULT_EFFORT = "__default";
@@ -74,12 +79,15 @@ function useFolders(): Workspace[] {
   return useMemo(() => listedWorkspaces(workspaces ?? []).filter((workspace) => workspace.device_id === local && !workspace.temporary), [workspaces, local]);
 }
 
-export function AutomationForm({ section, automation, example = null, bot = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation opened from this bot's 개요 (PRD bot-automation B6). */ bot?: string | null; actions: Actions }) {
+/** The form opened in a dialog over a bot's 개요: a new automation that writes to `bot`, which `close` puts away. */
+export type BotAutomationDialog = { bot: string; close: () => void };
+
+export function AutomationForm({ section, automation, example = null, dialog = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation opened from a bot's 개요, drawn inside its `DialogContent`. */ dialog?: BotAutomationDialog | null; actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const [draft, setDraft] = useState<FormDraft>(() => (example && !automation
     ? exampleDraft(example, section.last_choice, { name: t(EXAMPLE_WORDS[example].name), task: t(EXAMPLE_WORDS[example].task) })
-    : bot && !automation ? botDraftFor(bot, section.last_choice) : draftOf(automation, section.last_choice)));
+    : dialog && !automation ? botDraftFor(dialog.bot, section.last_choice) : draftOf(automation, section.last_choice)));
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [sending, setSending] = useState(false);
   const [touched, setTouched] = useState({ name: false, task: false });
@@ -119,7 +127,9 @@ export function AutomationForm({ section, automation, example = null, bot = null
   const { preview, ownFolder } = usePreview(draft.schedule, draft.name);
   const desk = useShellStore((s) => s.desk);
   // 봇 is offered only while Hide Bot is on; a bot automation opened while it is off keeps its choice drawn (D-17).
-  const runners = deskOn(desk) || draft.runner === "bot";
+  // In a bot's dialog the bot is fixed, so there is nothing to pick.
+  const runners = dialog === null && (deskOn(desk) || draft.runner === "bot");
+  const fixedBot = dialog ? botsOf(desk).find((one) => one.id === dialog.bot) ?? null : null;
   const setRunner = (runner: Runner) => {
     if (runner === draft.runner) return;
     const first = botsOf(desk)[0]?.id ?? null;
@@ -140,7 +150,7 @@ export function AutomationForm({ section, automation, example = null, bot = null
     setRefusal(null);
   };
   const changeSchedule = (patch: Partial<ScheduleDraft>) => change({ schedule: { ...draft.schedule, ...patch } });
-  const close = () => useUiStore.getState().setAutomations(automation ? { form: null } : { selected: null, run: null, form: null });
+  const close = () => (dialog ? dialog.close() : useUiStore.getState().setAutomations(automation ? { form: null } : { selected: null, run: null, form: null }));
 
   const submit = async (runNow: boolean) => {
     if (blocked) return;
@@ -158,6 +168,8 @@ export function AutomationForm({ section, automation, example = null, bot = null
     if (!open.current) return;
     setSending(false);
     if (!answer.ok) return setRefusal({ field: refusalField(answer.code), code: answer.code });
+    // From a bot's dialog the bot stays in front, its 개요 listing the new automation from the section.
+    if (dialog) return dialog.close();
     // The new automation's detail, with the terminal of the run it started, held until the section has them (B8).
     // A bot's run is its post in the bot's room, opened from its mark; only an agent's run has a run screen (PRD bot-automation D-28).
     const run = draft.runner === "bot" ? null : answer.value.run ?? null;
@@ -172,6 +184,99 @@ export function AutomationForm({ section, automation, example = null, bot = null
     return empty ? <RefusalLine code={empty} field={name} /> : null;
   };
   const scheduleRefusal = refusal?.field === "schedule" ? refusal.code : refused && preview.state === "refused" ? preview.code : null;
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void submit(false);
+  };
+  const fields = (
+    <>
+      <div className="grid max-w-(--size-mission-panel-words) grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-lg gap-y-md">
+        <Field label={t("automationScreen.form.name")} htmlFor="automation-name">
+          <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={leave("name")} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
+          {field("name")}
+        </Field>
+        {dialog ? (
+          <Field label={t("automationScreen.form.runner")}>
+            <span className="flex h-(--size-control) min-w-0 items-center gap-xs text-body text-foreground" data-automation-field="runner" data-automation-runner-fixed={dialog.bot}>
+              {fixedBot ? <BotFace bot={fixedBot} size="line" /> : null}
+              <span className="truncate">{fixedBot?.name}</span>
+            </span>
+            {field("bot")}
+          </Field>
+        ) : runners ? (
+          <Field label={t("automationScreen.form.runner")}>
+            <ToggleGroup type="single" className="self-start" value={draft.runner} onValueChange={(value) => value && setRunner(value as Runner)} data-automation-field="runner">
+              <ToggleGroupItem value="agent" data-automation-runner="agent">{t("automationScreen.form.runnerAgent")}</ToggleGroupItem>
+              <ToggleGroupItem value="bot" data-automation-runner="bot">{t("automationScreen.form.runnerBot")}</ToggleGroupItem>
+            </ToggleGroup>
+          </Field>
+        ) : null}
+        {draft.runner === "bot" && desk ? (
+          <Field label="">
+            <BotRunnerFields desk={desk} bot={draft.bot} fixed={dialog !== null} folders={folders} change={(bot) => change({ bot })} field={field} />
+          </Field>
+        ) : null}
+        <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">
+          <Textarea id="automation-task" rows={4} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={leave("task")} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
+          {field("task")}
+        </Field>
+        {draft.runner === "agent" ? (<>
+        <Field label={t("automationScreen.form.agent")}>
+          <AgentFields draft={draft} change={change} actions={actions} />
+          <p className="text-caption text-muted-foreground">{t("automationScreen.form.agentHint")}</p>
+          {field("agent")}
+        </Field>
+        <Field label={t("automationScreen.form.folder")}>
+          <Select value={draft.folder ?? OWN_FOLDER} onValueChange={(value) => change({ folder: value === OWN_FOLDER ? null : value, worktree: false })}>
+            <SelectTrigger aria-label={t("automationScreen.form.folder")} className="w-full min-w-0" data-automation-field="folder"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={OWN_FOLDER}>{t("automationScreen.form.folderNone")}</SelectItem>
+              {draft.folder !== null && !chosen ? <SelectItem value={draft.folder}>{draft.folder}</SelectItem> : null}
+              {folders.map((workspace) => <SelectItem key={workspace.id} value={workspace.path} description={workspace.path}>{workspace.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {draft.folder === null && ownFolder ? (
+            <p className="truncate font-mono text-caption text-muted-foreground" data-automation-own-folder="true">{shownOwnFolder(section.own_folder_root, ownFolder)}</p>
+          ) : null}
+          {git ? (
+            <label className="flex items-center gap-xs text-body text-subtle-foreground">
+              <Checkbox checked={draft.worktree} onCheckedChange={(checked) => change({ worktree: checked === true })} data-automation-field="worktree" />
+              {t("automationScreen.form.worktree")}
+            </label>
+          ) : null}
+          {field("folder")}
+        </Field>
+        </>) : null}
+        <Field label={t("automationScreen.form.schedule")}>
+          <ScheduleFields schedule={draft.schedule} change={changeSchedule} language={language} zone={section.zone} />
+          {scheduleRefusal ? <RefusalLine code={scheduleRefusal} field="schedule" /> : keptPast && automation?.schedule.kind === "once" ? <DoneLine schedule={automation.schedule} /> : <PreviewLine preview={preview} />}
+        </Field>
+      </div>
+      {refusal?.field === "form" ? <div className="pt-md"><RefusalLine code={refusal.code} field="form" /></div> : null}
+    </>
+  );
+  const buttons = (
+    <>
+      <Button type="button" variant="text" size="sm" onClick={close} data-automation-cancel="true">{t("automationScreen.form.cancel")}</Button>
+      {automation ? null : (
+        <Button type="button" variant="secondary" size="sm" disabled={blocked} onClick={() => void submit(true)} data-automation-create-run="true">{t("automationScreen.form.createRun")}</Button>
+      )}
+      <Button type="submit" size="sm" disabled={blocked} data-automation-create={automation ? undefined : "true"} data-automation-save={automation ? "true" : undefined}>
+        {automation ? t("automationScreen.form.save") : t("automationScreen.form.create")}
+      </Button>
+    </>
+  );
+  if (dialog) {
+    return (
+      <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit} data-automation-form="new" data-automation-dialog={dialog.bot}>
+        <DialogHeader>
+          <DialogTitle className="truncate">{fixedBot ? t("automationScreen.form.newBotTitle", { name: fixedBot.name }) : t("automationScreen.form.newTitle")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody>{fields}</DialogBody>
+        <DialogFooter>{buttons}</DialogFooter>
+      </form>
+    );
+  }
   return (
     <>
       <div className="flex shrink-0 items-center gap-sm border-b border-border px-lg py-sm" data-automation-form-head="true">
@@ -181,78 +286,9 @@ export function AutomationForm({ section, automation, example = null, bot = null
         </Button>
         <h1 className="min-w-0 flex-1 truncate text-subhead font-semibold">{automation ? t("automationScreen.form.editTitle", { name: automation.name }) : t("automationScreen.form.newTitle")}</h1>
       </div>
-      <form
-        className="min-h-0 flex-1 overflow-y-auto px-lg py-md"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit(false);
-        }}
-        data-automation-form={automation ? "edit" : "new"}
-      >
-        <div className="grid max-w-(--size-mission-panel-words) grid-cols-[max-content_minmax(0,1fr)] items-start gap-x-lg gap-y-md">
-          <Field label={t("automationScreen.form.name")} htmlFor="automation-name">
-            <Input id="automation-name" autoFocus value={draft.name} maxLength={80} placeholder={t("automationScreen.form.namePlaceholder")} onChange={(event) => change({ name: event.target.value })} onBlur={leave("name")} aria-invalid={refusal?.field === "name" || missing("name") !== null || undefined} data-automation-field="name" />
-            {field("name")}
-          </Field>
-          {runners ? (
-            <Field label={t("automationScreen.form.runner")}>
-              <ToggleGroup type="single" className="self-start" value={draft.runner} onValueChange={(value) => value && setRunner(value as Runner)} data-automation-field="runner">
-                <ToggleGroupItem value="agent" data-automation-runner="agent">{t("automationScreen.form.runnerAgent")}</ToggleGroupItem>
-                <ToggleGroupItem value="bot" data-automation-runner="bot">{t("automationScreen.form.runnerBot")}</ToggleGroupItem>
-              </ToggleGroup>
-            </Field>
-          ) : null}
-          {draft.runner === "bot" && desk ? (
-            <Field label="">
-              <BotRunnerFields desk={desk} bot={draft.bot} folders={folders} change={(bot) => change({ bot })} field={field} />
-            </Field>
-          ) : null}
-          <Field label={draft.runner === "bot" ? t("automationScreen.form.botTask") : t("automationScreen.form.task")} htmlFor="automation-task">
-            <Textarea id="automation-task" rows={4} value={draft.task} placeholder={draft.runner === "bot" ? t("automationScreen.form.botTaskPlaceholder") : t("automationScreen.form.taskPlaceholder")} onChange={(event) => change({ task: event.target.value })} onBlur={leave("task")} aria-invalid={refusal?.field === "task" || missing("task") !== null || undefined} data-automation-field="task" />
-            {field("task")}
-          </Field>
-          {draft.runner === "agent" ? (<>
-          <Field label={t("automationScreen.form.agent")}>
-            <AgentFields draft={draft} change={change} actions={actions} />
-            <p className="text-caption text-muted-foreground">{t("automationScreen.form.agentHint")}</p>
-            {field("agent")}
-          </Field>
-          <Field label={t("automationScreen.form.folder")}>
-            <Select value={draft.folder ?? OWN_FOLDER} onValueChange={(value) => change({ folder: value === OWN_FOLDER ? null : value, worktree: false })}>
-              <SelectTrigger aria-label={t("automationScreen.form.folder")} className="w-full min-w-0" data-automation-field="folder"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={OWN_FOLDER}>{t("automationScreen.form.folderNone")}</SelectItem>
-                {draft.folder !== null && !chosen ? <SelectItem value={draft.folder}>{draft.folder}</SelectItem> : null}
-                {folders.map((workspace) => <SelectItem key={workspace.id} value={workspace.path} description={workspace.path}>{workspace.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            {draft.folder === null && ownFolder ? (
-              <p className="truncate font-mono text-caption text-muted-foreground" data-automation-own-folder="true">{shownOwnFolder(section.own_folder_root, ownFolder)}</p>
-            ) : null}
-            {git ? (
-              <label className="flex items-center gap-xs text-body text-subtle-foreground">
-                <Checkbox checked={draft.worktree} onCheckedChange={(checked) => change({ worktree: checked === true })} data-automation-field="worktree" />
-                {t("automationScreen.form.worktree")}
-              </label>
-            ) : null}
-            {field("folder")}
-          </Field>
-          </>) : null}
-          <Field label={t("automationScreen.form.schedule")}>
-            <ScheduleFields schedule={draft.schedule} change={changeSchedule} language={language} zone={section.zone} />
-            {scheduleRefusal ? <RefusalLine code={scheduleRefusal} field="schedule" /> : keptPast && automation?.schedule.kind === "once" ? <DoneLine schedule={automation.schedule} /> : <PreviewLine preview={preview} />}
-          </Field>
-        </div>
-        {refusal?.field === "form" ? <div className="pt-md"><RefusalLine code={refusal.code} field="form" /></div> : null}
-        <div className="flex max-w-(--size-mission-panel-words) flex-wrap justify-end gap-sm pt-lg">
-          <Button type="button" variant="text" size="sm" onClick={close} data-automation-cancel="true">{t("automationScreen.form.cancel")}</Button>
-          {automation ? null : (
-            <Button type="button" variant="secondary" size="sm" disabled={blocked} onClick={() => void submit(true)} data-automation-create-run="true">{t("automationScreen.form.createRun")}</Button>
-          )}
-          <Button type="submit" size="sm" disabled={blocked} data-automation-create={automation ? undefined : "true"} data-automation-save={automation ? "true" : undefined}>
-            {automation ? t("automationScreen.form.save") : t("automationScreen.form.create")}
-          </Button>
-        </div>
+      <form className="min-h-0 flex-1 overflow-y-auto px-lg py-md" onSubmit={onSubmit} data-automation-form={automation ? "edit" : "new"}>
+        {fields}
+        <div className="flex max-w-(--size-mission-panel-words) flex-wrap justify-end gap-sm pt-lg">{buttons}</div>
       </form>
     </>
   );

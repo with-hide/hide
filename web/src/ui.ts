@@ -144,13 +144,11 @@ export type AutomationPlace = {
   arriving: boolean;
   /** The starting point a new automation's form opens on, picked on the empty screen (B2, B4); null opens it blank. */
   example: AutomationExample | null;
-  /** The bot a new automation's form opens on, 실행할 것 = 봇, from that bot's 개요 (PRD bot-automation B6); null opens it on the agent. */
-  bot: string | null;
   /** The done once automations are unfolded under the table (mission-104 S-1); folded each time the screen is entered. */
   doneOpen: boolean;
 };
 
-export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, bot: null, doneOpen: false };
+export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
@@ -864,7 +862,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   missionRenaming: null,
   setMissionRenaming: (missionRenaming) => set({ missionRenaming }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
-  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, bot: null, ...patch } }),
+  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),
   taskTable: { filter: "all", task: null },
   showTaskTable: (filter, task) => set({ taskTable: { filter, task } }),
