@@ -1,6 +1,6 @@
 # A turn's end in a conversation
 
-- Code: `web/src/components/conversation/turn-end-line.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/desk/desk-turns.ts`, `web/src/components/conversation/session-end-line.tsx`, `hide-session/src/thread/build.rs`, `hided/src/mobile/conversation.rs`
+- Code: `web/src/components/conversation/turn-end-line.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/desk/desk-turns.ts`, `web/src/components/conversation/session-end-line.tsx`, `hide-session/src/thread/build.rs`, `hided/src/mobile/conversation.rs`, `hide-core/src/runtime/desk.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Rule
@@ -18,17 +18,23 @@ The session reader turns each record of a cut into one `tool_call_update` of its
 | --- | --- | --- |
 | Claude Code | a `user` record `[Request interrupted by user]` or `… for tool use]` | a synthetic reply marked `isApiErrorMessage`, `limit` when its `error` is `rate_limit` |
 | Codex | `event_msg` `turn_aborted` with `reason` `interrupted` | `event_msg` `task_complete` carrying an `error`, `limit` when its `codex_error_info` is `usage_limit_exceeded` |
-| Pi, omp | a reply with `stopReason` `aborted`; Pi 1.0.4 writes an Esc during a tool call as `error`, drawn as recorded | a reply with `stopReason` `error`; no limit kind |
-| Grok | `turn_completed` with `stop_reason` `cancelled` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error` |
-| Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind |
+| Pi | a reply with `stopReason` `aborted`; Pi 1.0.4 writes an Esc during a tool call as `error`, drawn as recorded | a reply with `stopReason` `error`; no limit kind |
+| omp | a reply whose `errorId` has the UserInterrupt flag; its own silent abort (SilentAbort) and any other abort draw no line | a reply with `stopReason` `error`, `limit` when its `errorId` has the UsageLimit flag |
+| Grok | `turn_completed` with `stop_reason` `cancelled`, at its `_meta.agentTimestampMs` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error`, the error never caused here |
+| Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind; seen only retried, so a failure it gave up on may draw no line |
 
 The agent's own words about the stop (Codex's `<turn_aborted>` note, the line Claude Code shows for a refusal) are never a second line, and one stop written twice in a row is read once.
-An end the agent wrote more after in the same turn was retried (Pi and agy write an error and then try again), so only the newest end with nothing of the agent's after it stands.
+The operator's stop always stands, since no agent tries a stopped turn again, and an older computer's or device's stop, sent as the agent's words marked `interrupted`, reads as the same line.
+An error or a limit the agent went straight on after, or that a newer end follows directly, was retried (Pi and agy write an error and then try again), so it draws nothing; where background work ended between them woke the agent to new work, and the end before it stands.
+A wake that draws no line (Claude Code's quota resume, a watched command's event) cannot be told from a retry, so the end before it is dropped, a gap [INSTALL.md](../INSTALL.md#what-each-system-supports) names.
+While the session still works, an error or a limit at the end of its running turn waits, since it may be being retried, and stands once the session rests.
 An agent that records nothing of a stop gets no line, never a guess, and one that records no limit kind reads its limit as `오류`; [INSTALL.md: What each system supports](../INSTALL.md#what-each-system-supports) holds those gaps.
 
-A phone that reads the thread is sent the mark as it is (`call_meta`), and an older phone that reads words alone is sent the stop as its `stopped` message.
+A phone whose `open` says it draws the line (`turn_end`) is sent the mark as it is (`call_meta`); an older phone that reads the thread is sent the stop as the `interrupted` words it drew and no refusal, which it never drew, and one that reads words alone the stop as its `stopped` message (`Form::of`, `redact`).
+A turn's end also ends what the phone lists as still running, as a new message does (`hided/src/mobile/calls.rs`).
 
-A Hide Bot thread's reply the operator stopped (`state` `stopped`) ends in the same line, `중단됨` with the time from the post it answered to the stop (`deskRows`, `web/src/components/desk/desk-turns.ts`), on the desktop with the turn's calls to unfold and on the phone (`BotThread.tsx`) with nothing to unfold; a turn the bot's agent failed says so once in its notice, as before.
+A Hide Bot thread's stopped reply ends in the same line from the end the core writes on it (`end`: `interrupted` for the operator's stop, `exited` for a process that ended under it, read `종료됨`, and `worked_ms` from the turn's message, else its start, to the end, `finish_turn`), on the desktop with the turn's calls to unfold (`deskRows`, `web/src/components/desk/desk-turns.ts`) and on the phone (`BotThread.tsx`) with nothing to unfold.
+A reply a size cap cut, one whose failed turn its notice says once, and one kept before the core wrote an end draw no line, never a guessed time.
 
 ## Why
 
@@ -37,4 +43,4 @@ The agents' records were measured on their installed versions the same day, by s
 
 ## Check
 
-`hide-session/tests/it/thread.rs` (`each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind`, from each agent's real record shape), `web/src/components/desk/thread-panel.test.tsx` (the line, its unfolding, the retried error), `web/src/components/conversation/rows.test.ts` and `hided/src/mobile/conversation.rs` (`a_turns_cut_reaches_a_phone_as_its_mark_alone`, the older phone's `stopped`).
+`hide-session/tests/it/thread.rs` (`each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind`, from each agent's real record shape, omp's silent abort included), `web/src/components/desk/thread-panel.test.tsx` (the line, its unfolding, the retried error), `web/src/components/conversation/rows.test.ts` (the older mark, a wake after an end, a working session's error), `web/src/components/desk/desk-turns.test.ts` and `hide-core/src/runtime/desk.rs` (`a_stopped_reply_records_why_it_ended_and_how_long_it_worked`), and `hided/src/mobile/conversation.rs` (`a_turns_cut_reaches_a_phone_as_its_mark_alone`, each phone form).
