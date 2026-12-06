@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { conversationRows, conversationTurns, runCounts, type ConversationRow } from "../components/conversation/rows";
 import { letterPeerName } from "../components/letter-mark";
-import { phoneLines } from "./messages";
-import { MESSAGE_CHARS, mergeConversation, type Conversation, type PhoneAgent, type PhoneThreadUpdate } from "./protocol";
+import { phoneBots, phoneLines, phoneMessages } from "./messages";
+import { MESSAGE_CHARS, mergeConversation, type Conversation, type PhoneAgent, type PhoneBot, type PhoneThreadRow, type PhoneThreadUpdate } from "./protocol";
 
 // What a Mac sends a phone that reads the thread (hided/src/mobile/conversation.rs): a call's kind, state and time, its title
 // empty, and a fixed-length token in place of each piece of its input, each place and each changed line.
@@ -31,6 +31,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `run:${JSON.stringify(runCounts(row.run.lines))}`;
       case "letter":
         return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "notices":
+        return `notices:${row.notices.map((notice) => `${notice.kind ?? "-"}:${notice.first}`).join("|")}${row.open ? ":open" : ""}`;
       case "end":
         return `end:${row.end.session.name}:${row.end.stopped ? row.end.reason ?? "stopped" : "done"}`;
       case "question":
@@ -83,11 +85,11 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     expect(shape(rowsOf(value, [peer], new Set([rows[0]!.key])))[0]).toBe("letter:received:reply:확인을 넣었어요:open");
   });
 
-  it("draws Hide's ring for a delegated session's end as that end, and as Hide's letter from a Mac that sends no end", () => {
+  it("draws Hide's ring for a delegated session's end as that end, and as Hide's notice from a Mac that sends no end", () => {
     const ring = (notice: { name: string; stopped: boolean; reason: string | null } | undefined) => at({ sessionUpdate: "user_message_chunk", messageId: "e", content: { type: "text", text: "🦉 Hide 진행: ✓ agent-two" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "✓ agent-two", ...(notice ? { notice } : {}) } } });
     expect(shape(rowsOf(conversation([ring({ name: "agent-two", stopped: false, reason: null }), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["end:agent-two:done", "text:반영했어요."]);
-    // A Mac from before the end's mark sends the ring's letter marks alone, which the phone draws as it did.
-    expect(shape(rowsOf(conversation([ring(undefined), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["letter:received:progress:✓ agent-two", "text:반영했어요."]);
+    // A Mac from before the end's mark sends the ring's letter marks alone: Hide's own notice, its log line.
+    expect(shape(rowsOf(conversation([ring(undefined), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["notices:progress:✓ agent-two", "text:반영했어요."]);
   });
 
   it("draws the agent's own question with the answer it got", () => {
@@ -171,5 +173,19 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
   it("draws a Mac before the thread as words alone: the operator's bubble, the agent's words, no gray line", () => {
     const rows = rowsOf(conversation([], { messages: [{ id: 1, who: "you", text: "재 줘", truncated: false, at_ms: 0 }, { id: 2, who: "agent", text: "248 MB예요.", truncated: false, at_ms: 0 }] }));
     expect(shape(rows)).toEqual(["user:재 줘", "text:248 MB예요."]);
+  });
+
+  // mission-135 hide-notice, verify F1: a letter from a bot's thread is that bot's message on the phone as on the desktop,
+  // from the bots and thread rows the phone already holds; Hide's own notices are no one's message either way.
+  it("writes a letter from a bot's thread the phone lists as that bot's message, and one from a thread it does not list as no one's", () => {
+    const letter = (id: string, thread: number) => at({ sessionUpdate: "user_message_chunk", messageId: id, content: { type: "text", text: "테스트도 봐 줘" }, _meta: { hide: { origin: "letter", from: `hide:thread:${thread}`, kind: "request", at_ms: 1_000 } } });
+    const notice = (id: string) => at({ sessionUpdate: "user_message_chunk", messageId: id, content: { type: "text", text: "🦉 Hide 진행: PR 4120 is in main" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "PR 4120 is in main", at_ms: 2_000 } } });
+    const rows = rowsOf(conversation([notice("n1"), letter("l1", 12), say("agent_message_chunk", "볼게요.", "a1"), letter("l2", 40), notice("n2")]));
+    const bot = { id: "b2", name: "배포 점검", default: false, look: null } as PhoneBot;
+    const held = { bots: [bot], rows: [{ number: 12, bot: "b2" } as PhoneThreadRow] };
+    const writers = (bots: ReturnType<typeof phoneBots>) => phoneMessages(rows, (message) => ({ message }), bots).places.map((place) => place.writer?.sender.kind === "bot" ? `bot:${place.writer.sender.bot.name}` : place.writer?.sender.kind ?? "none");
+    expect(writers(phoneBots(held))).toEqual(["none", "bot:배포 점검", "agent", "none", "none"]);
+    // With no bots held (Hide Bot off, an older computer), the letter is no one's, never Hide's.
+    expect(writers(phoneBots(null))).toEqual(["none", "none", "agent", "none", "none"]);
   });
 });

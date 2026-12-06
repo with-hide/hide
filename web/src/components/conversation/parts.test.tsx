@@ -7,7 +7,8 @@ import { LetterTag } from "../letter-mark";
 import { QuestionLineView } from "./question-line";
 import { SessionEndLine } from "./session-end-line";
 import { CompactionLine } from "./compaction-line";
-import { conversationTurns, type BackgroundLine, type QuestionLine, type ToolRun } from "./rows";
+import { conversationTurns, type BackgroundLine, type Notice, type QuestionLine, type ToolRun } from "./rows";
+import { HideNotices } from "./hide-notice";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -159,4 +160,46 @@ it("draws where the agent compacted as one divider that says so and nothing more
   const line = host.querySelector<HTMLElement>("[data-conversation-compaction]")!;
   expect(line.textContent).toBe("Conversation summarized");
   expect(line.querySelector("button")).toBeNull();
+});
+
+// Operator 2026-12-06 (mission-135 hide-notice, Doop frames ⑥ E, ⑦ F and ⑫ K): Hide's own notice is its log line in a
+// dashed box, no face, no name head and no envelope; a run of them folds into one line that a press unfolds and folds.
+const notice = (key: string, kind: Notice["kind"], first: string, at: number, open = false): Notice => ({ key, kind, first, text: first, at, open });
+
+it("draws one Hide notice as its log line in a dashed box: its kind's dot, Hide and the kind, its line and its time", async () => {
+  const toggle = vi.fn();
+  const host = await render(<HideNotices notices={[notice("n1", "request", "release-check 기다림 끝", Date.UTC(2026, 11, 6, 9, 57))]} open={false} onToggle={toggle} onToggleRun={vi.fn()} />);
+  expect(host.querySelector("[data-notice-box]")?.className).toContain("border-dashed");
+  const line = host.querySelector<HTMLElement>("[data-conversation-notice]")!;
+  expect(line.querySelector("[data-notice-dot]")?.className).toContain("bg-warning");
+  expect(line.querySelector("[data-notice-from]")?.textContent).toBe("Hide Request");
+  expect(line.querySelector('[data-notice-text="line"]')?.className).toContain("truncate");
+  expect(line.querySelector("time")).not.toBeNull();
+  expect(host.querySelector("[data-bot-face], [data-letter-tag], [data-rail-mark], [data-desk-message-head]")).toBeNull();
+  await act(async () => line.querySelector("button")!.click());
+  expect(toggle).toHaveBeenCalledExactlyOnceWith("n1");
+  // Pressed, the whole text stands in place, wrapped and selectable.
+  const opened = await render(<HideNotices notices={[{ ...notice("n1", "progress", "PR 4120 is in main", 0, true), text: "PR 4120 is in main\n둘째 줄" }]} open={false} onToggle={vi.fn()} onToggleRun={vi.fn()} />);
+  expect(opened.querySelector('[data-notice-text="whole"]')?.textContent).toBe("PR 4120 is in main\n둘째 줄");
+  expect(opened.querySelector("[data-notice-dot]")?.className).toContain("bg-status-working");
+});
+
+it("folds a run of Hide notices into one line with their count, their lines and their time span, and unfolds it into theirs", async () => {
+  const at = Date.UTC(2026, 11, 6, 9, 56);
+  const run = [notice("n2", "progress", "PR 4121 is in main", at), notice("n3", "request", "release-check 기다림 끝", at + 60_000), notice("n4", "report", "CI passed", at + 120_000)];
+  const toggleRun = vi.fn();
+  const folded = await render(<HideNotices notices={run} open={false} onToggle={vi.fn()} onToggleRun={toggleRun} />);
+  const head = folded.querySelector<HTMLElement>("[data-notices-head]")!;
+  expect(head.querySelector("[data-notice-from]")?.textContent).toBe("3 Hide notices");
+  expect(head.querySelector("[data-notices-texts]")?.textContent).toBe("PR 4121 is in main · release-check 기다림 끝 · CI passed");
+  expect(head.querySelector("[data-notice-span]")?.textContent).toMatch(/^\S+–\S+$/);
+  expect(folded.querySelectorAll("[data-conversation-notice]")).toHaveLength(0);
+  expect(head.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => head.querySelector("button")!.click());
+  expect(toggleRun).toHaveBeenCalledTimes(1);
+  // Unfolded, each notice is its own line under the head, in the same one box.
+  const unfolded = await render(<HideNotices notices={run} open onToggle={vi.fn()} onToggleRun={vi.fn()} />);
+  expect(unfolded.querySelectorAll("[data-notice-box]")).toHaveLength(1);
+  expect(Array.from(unfolded.querySelectorAll<HTMLElement>("[data-conversation-notice]"), (line) => line.dataset.conversationNotice)).toEqual(["progress", "request", "report"]);
+  expect(unfolded.querySelector("[data-notices-head] button")?.getAttribute("aria-expanded")).toBe("true");
 });

@@ -6,7 +6,7 @@
 // Desk's own conversation and the phone all feed this rule `ThreadLine`s and draw its rows with the parts beside it,
 // so the same record reads the same everywhere. Nothing here reads the store, a pane or a Desk job.
 
-import type { DeskSessionRef, LetterKind, SessionEnd, ThreadHidePart, ThreadLine, WorkingPhase } from "../../desk";
+import { letterFromHide, type DeskSessionRef, type LetterKind, type SessionEnd, type ThreadHidePart, type ThreadLine, type WorkingPhase } from "../../desk";
 import { diffCounts } from "./diff";
 
 export type UserLine = Extract<ThreadLine, { kind: "user" }>;
@@ -162,6 +162,25 @@ function sentLetter(line: HideLine & { part: Extract<ThreadHidePart, { kind: "le
 export function receivedLetter(line: UserLine): Letter {
   const text = line.text.trim();
   return { key: line.id, direction: "received", from: line.from, peer: line.peer, kind: line.letterKind, first: line.summary ?? firstLine(text), text, command: null };
+}
+
+/**
+ * A notice Hide itself sent the session (its notifier's doorbell line, `🦉 Hide 진행: …`), drawn as Hide's own log line and
+ * never as a speaker's message (operator 2026-12-06): its kind, its line, its whole text and when it came. `key` is the
+ * line's own, which its whole text unfolds by; `open` says it is unfolded.
+ */
+export type Notice = { key: string; kind: LetterKind | null; first: string; text: string; at: number | null; open: boolean };
+
+/** Whether a message that reached the session is a notice Hide itself sent: a letter from Hide that is not a session's end. */
+export const isHideNotice = (line: UserLine): boolean => line.origin === "letter" && line.end === null && letterFromHide(line.from);
+
+/** The key a run of notices folds and unfolds by, apart from its first notice's own key, which unfolds that notice's text. */
+export const noticesKey = (id: string): string => `${id}~notices`;
+
+/** A notice as its log line draws it: a doorbell's line is its summary alone, an envelope its words. */
+function noticeOf(line: UserLine, open: ReadonlySet<string>): Notice {
+  const text = line.summary ?? line.text.trim();
+  return { key: line.id, kind: line.letterKind, first: line.summary ?? firstLine(text), text, at: line.atMs, open: open.has(line.id) };
 }
 
 const firstLine = (text: string) => text.trim().split("\n", 1)[0] ?? "";
@@ -329,6 +348,11 @@ type RowOf =
   | { kind: "user"; line: UserLine; handed: boolean }
   /** A letter's band; `at` is when a received one came, the time its writer's message heads with. */
   | { kind: "letter"; letter: Letter; open: boolean; at: number | null }
+  /**
+   * Notices Hide itself sent, one after another with nothing between (`HideNotices`): one is its log line, several fold
+   * into one line that `open` unfolds into theirs.
+   */
+  | { kind: "notices"; notices: Notice[]; open: boolean }
   /** Hide's doorbell line for a delegated session's end, drawn as that end's line (`SessionEndLine`). */
   | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
@@ -397,7 +421,19 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
       first = false;
       rows.push({ ...row, turn: turn.key, gap });
     };
-    if (turn.user) {
+    if (turn.user && isHideNotice(turn.user)) {
+      // A notice right after a notice, with nothing between, joins its line; the run is known by each notice's fold key.
+      const notice = noticeOf(turn.user, open);
+      const last = rows.at(-1);
+      if (last?.kind === "notices") {
+        const aliases = [...(last.aliases ?? []), noticesKey(notice.key)];
+        rows[rows.length - 1] = { ...last, notices: [...last.notices, notice], aliases, open: aliases.some((key) => open.has(key)) };
+        first = false;
+      } else {
+        const key = noticesKey(notice.key);
+        push({ key, kind: "notices", notices: [notice], open: open.has(key), aliases: [key] });
+      }
+    } else if (turn.user) {
       if (turn.user.end) push({ key: turn.user.id, kind: "end", end: turn.user.end });
       else if (turn.user.origin === "letter") {
         const letter = receivedLetter(turn.user);
@@ -481,6 +517,8 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       const lines = row.line.text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / 80)), 0);
       return gap + 26 * lines;
     }
+    case "notices":
+      return gap + 24 * (row.notices.length > 1 && row.open ? row.notices.length + 1 : 1) + row.notices.reduce((sum, notice) => sum + (notice.open ? 24 * notice.text.split("\n").length : 0), 0);
     case "letter":
       return gap + 28 + (row.open ? 24 * Math.max(1, row.letter.text.split("\n").length) : 0);
     case "views":

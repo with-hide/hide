@@ -29,7 +29,7 @@ import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, useKindWord } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
-import { PhoneConversationRow, phoneLines, phoneMessages, type ShownFiles } from "./messages";
+import { PhoneConversationRow, phoneBots, phoneLines, phoneMessages, type ShownFiles } from "./messages";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
@@ -474,7 +474,10 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
     return message.who === "you" && message.text.trim().length === 0 ? null : { message };
   }, [key, sent]);
   // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule.
-  const placed = useMemo(() => phoneMessages(rows, files), [rows, files]);
+  // A letter from a bot's thread the phone lists is that bot's message, as on the desktop (`phoneBots`).
+  const held = usePhone((s) => s.bots);
+  const bots = useMemo(() => phoneBots(held), [held]);
+  const placed = useMemo(() => phoneMessages(rows, files, bots), [rows, files, bots]);
   const onSession = (name: string) => {
     const target = keys.get(name);
     return target ? () => openDetail(target) : null;
