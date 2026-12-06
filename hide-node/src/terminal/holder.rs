@@ -567,12 +567,11 @@ impl SessionWriter for HolderWriter {
 /// What a node's start found of its holders and did about them.
 #[derive(Debug, Default)]
 pub struct Recovered {
-    /// Panes whose holders run, attached to the service, in name order.
-    pub attached: Vec<String>,
-    /// Panes whose holders run, past [`MAX_ATTACHED_PANES`]: the service
-    /// reports them `attach_limit`; they run on, and their screens are kept
-    /// by their holders.
-    pub kept: Vec<String>,
+    /// Panes whose holders run, in name order, each followed and none
+    /// attached for being found: a pane attaches when its screen is asked
+    /// for ([`Service::holder_found`]), and until then its holder keeps its
+    /// screen.
+    pub running: Vec<String>,
     /// Panes that ended, with the reason their records name.
     pub ended: Vec<(String, Option<EndReason>)>,
     /// Panes whose holders speak a version too old to speak to, left
@@ -1400,13 +1399,14 @@ impl Holders {
 
     /// What a node does when it starts: reconciles the records, and the
     /// holders they name, until everything found is taken up (or
-    /// [`RECONCILE_ROUNDS`] have run), asks the service to attach every holder
-    /// that runs, by name, at the size each has, and reports each pane that
-    /// ended while no node was there with the reason its record names. The
-    /// service attaches the first [`MAX_ATTACHED_PANES`] and reports the rest
-    /// `attach_limit`, as it does a start past its cap; they run on, their
-    /// screens held by their holders. Each pane is reported once, by what the
-    /// last round that took it up found.
+    /// [`RECONCILE_ROUNDS`] have run), follows every holder that runs and
+    /// tells the service it was found, which attaches only a pane whose
+    /// screen was already asked for ([`Service::holder_found`]), and reports
+    /// each pane that ended while no node was there with the reason its
+    /// record names. A pane nobody asked for runs on unattached, its screen
+    /// held by its holder, so the panes on screen never wait behind the
+    /// attach cap for panes no one looks at. Each pane is reported once, by
+    /// what the last round that took it up found.
     pub fn recover(&self, owner: &hide_kit::panes::Owner, service: &Service) -> Recovered {
         let mut recovered = Recovered::default();
         let mut judged: BTreeMap<String, Judgment> = BTreeMap::new();
@@ -1519,27 +1519,15 @@ impl Holders {
         for (pane, holder) in alive {
             let socket = hide_kit::layout::holder_socket(&self.state_dir, &holder);
             self.known.insert(&pane, socket.clone());
-            // Every pane that runs is followed, attached or kept past the
-            // attach cap alike.
+            // Every pane that runs is followed, attached or not.
             self.watches.watch(&pane, socket);
-            // No size: a holder keeps its own, and the screen that comes back
-            // is the one it holds at this moment.
-            service.control(TerminalControl::Attach {
-                pane: pane.clone(),
-                size: None,
-                manual: false,
-            });
-            if recovered.attached.len() < MAX_ATTACHED_PANES {
-                recovered.attached.push(pane);
-            } else {
-                recovered.kept.push(pane);
-            }
+            service.holder_found(&pane);
+            recovered.running.push(pane);
         }
         crate::diagnostic!(json!({
             "component": "pane_holder",
             "kind": "pane_holder.recovered",
-            "attached": recovered.attached.len(),
-            "kept_unattached": recovered.kept.len(),
+            "running": recovered.running.len(),
             "ended": recovered.ended.len(),
             "unsupported": recovered.unsupported.len(),
             "unjudged": recovered.unjudged.len(),
