@@ -1,24 +1,31 @@
-import { BotIcon, ChevronDownIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
+import { AgentRowMark } from "../../AgentRowMark";
+import { detailLine, lineParts, lineTone, markTone, sidebarLine } from "../../agentRow";
+import { botStarter } from "../../bots";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import { useElapsed } from "../elapsed";
+import type { AgentRow } from "../../snapshot";
+import { AgentRecordTitle } from "../agent-record-title";
+import { Elapsed, useElapsed } from "../elapsed";
+import { RowLineText } from "../row-line-text";
+import { SessionRowBody } from "../session-row";
 import { StatusMark } from "../status-mark";
+import { SubagentLine, SubagentMoreLine, subagentWords } from "../subagent-row";
 import { useEscapeLayer } from "../ui/layer";
 import { RowButton } from "../ui/row-button";
 import { FoldButton, TrayRule } from "./thread-asks";
 import type { RunningItem, RunningWork } from "./running-work";
 
-// One row is one line with room above and below over its inset hairline; the list is four rows tall and scrolls past that.
-const LIST_HEIGHT = "max-h-[calc((1lh+var(--spacing-sm)*2+var(--size-hairline))*4)]";
+// A session's row stands about two of the sidebar's lines tall, a subagent's one; the list is about four rows tall and scrolls past that.
+const LIST_HEIGHT = "max-h-[calc(var(--size-sidebar-line)*7)]";
 
 /**
  * What a session still runs, in the input box's tray (Doop page `입력칸 위 · 도는 서브에이전트·백그라운드`, candidate
  * A, frames ② ③ ⑥): folded, one line of the breathing working dot, `도는 중`, `세션 n · 서브에이전트 n · 백그라운드 n`
  * (a kind with none left out), how long the oldest has run and `⌄`; unfolded under a head of `도는 중 N` and `접기 ⌃`,
- * one row each, the sessions it started first and the rest oldest first, the kind's icon and word, a session's name,
- * agent and what it does now, a subagent's kind and task or a background job's command or description, and its time,
- * in a list four rows tall that scrolls inside, so the box below never moves; Esc folds it. The ones the core counts
+ * one row each in the sidebar's own shapes (`RunningRow`), the sessions it started first and the rest oldest first, in a
+ * list about four rows tall that scrolls inside, so the box below never moves; Esc folds it. The ones the core counts
  * but does not name close the list as `외 N개`. A session's row opens that session (`onOpen`), as its chip does; any
  * other row whose start the conversation can go to is a press (`onGo`), bringing that place to the middle as a `확인할
  * 것` row brings its message; `lit` is the one gone to now, and a row `canGo` refuses is plain. It stands in the
@@ -70,17 +77,19 @@ export function RunningTray({ work, onGo, onOpen, canGo, lit = null }: {
         {work.items.map((item) => (
           <li key={item.id} className="min-w-0">
             <TrayRule />
-            <RunningRow item={item} lit={lit === item.id} onPress={item.kind === "session" ? (item.pane ? () => onOpen(item) : null) : canGo(item) ? () => onGo(item) : null} />
+            <RunningRow item={item} lit={lit === item.id} onPress={item.kind === "session" ? () => onOpen(item) : canGo(item) ? () => onGo(item) : null} />
           </li>
         ))}
-        {(["session", "subagent", "background"] as const).filter((kind) => unnamed[kind] > 0).map((kind) => (
+        {unnamed.subagent > 0 ? (
+          <li className="min-w-0" data-running-more="subagent">
+            <TrayRule />
+            <SubagentMoreLine count={unnamed.subagent} listed={work.subagents - unnamed.subagent} className="px-md" />
+          </li>
+        ) : null}
+        {(["session", "background"] as const).filter((kind) => unnamed[kind] > 0).map((kind) => (
           <li key={kind} className="min-w-0" data-running-more={kind}>
             <TrayRule />
-            <div className="flex min-w-0 items-center gap-xs px-md py-sm text-muted-foreground">
-              <KindIcon kind={kind} />
-              <span className="shrink-0">{kindWord(t, kind)}</span>
-              <span className="min-w-0 truncate">{t("desk.running.more", { count: unnamed[kind] })}</span>
-            </div>
+            <SubagentLine row={{ id: `more:${kind}`, task: t("desk.running.more", { count: unnamed[kind] }) }} mark={kind === "background" ? <BackgroundMark /> : <StatusMark mark="going" />} className="px-md" />
           </li>
         ))}
       </ol>
@@ -88,42 +97,53 @@ export function RunningTray({ work, onGo, onOpen, canGo, lit = null }: {
   );
 }
 
-type T = ReturnType<typeof useInterfaceTranslation>["t"];
-
-function kindWord(t: T, kind: RunningItem["kind"]): string {
-  return kind === "session" ? t("desk.running.session") : kind === "subagent" ? t("desk.running.subagent") : t("desk.running.backgroundWord");
+/** A background job's mark in a subagent line's mark slot: the shell prompt, as small as the subagent's dot stands. */
+function BackgroundMark() {
+  return (
+    <span aria-hidden="true" data-running-mark="background" className="inline-flex size-(--size-agent-mark) shrink-0 items-center justify-center text-muted-foreground">
+      <TerminalIcon className="size-full" />
+    </span>
+  );
 }
 
-/** Each kind's mark as Doop ③ draws it: a session's terminal in its box, a subagent's robot (as where it ended draws it, `BackgroundEndLine`), a background job's prompt. */
-const KIND_ICON = { session: SquareTerminalIcon, subagent: BotIcon, background: TerminalIcon } as const;
-
-function KindIcon({ kind }: { kind: RunningItem["kind"] }) {
-  const Icon = KIND_ICON[kind];
-  return <Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" data-running-mark={kind} />;
-}
-
-/** One running piece of work: its kind, its name and what it does, its time; a press opens a session, or goes to where the rest started, when it can. */
+/**
+ * One running piece of work in the sidebar's own shape: a session as its sidebar row draws it (status mark, agent
+ * mark, title and time, then the line the sidebar gives it, such as `답장 1개 기다림`), a subagent as the sidebar
+ * lists it under its agent, a background job in that same line with its command as the task. A press opens a
+ * session, or goes to where the rest started, when it can.
+ */
 function RunningRow({ item, lit, onPress }: { item: RunningItem; lit: boolean; onPress: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
-  const said = [item.name, item.words].filter(Boolean).join(" · ");
-  // A session's agent and what it does now read as one line after its name (`Codex · 명령 실행 중`).
-  const words = item.kind === "session" ? [item.agent, item.words].filter(Boolean).join(" · ") || null : item.words;
-  const body = (
-    <>
-      <KindIcon kind={item.kind} />
-      <span className="shrink-0 text-subtle-foreground">{kindWord(t, item.kind)}</span>
-      {item.name ? <span className="max-w-1/3 shrink-0 truncate font-medium text-foreground">{item.name}</span> : null}
-      {words ? <span className={cn("min-w-0 flex-1 truncate", item.command ? "font-mono text-foreground" : "text-muted-foreground")} title={words}>{item.command ? words.trim().split("\n", 1)[0] : words}</span> : <span className="flex-1" />}
-      <RunAge since={item.since} />
-    </>
-  );
+  const body = item.kind === "session" ? <SessionLine child={item.child} />
+    : <SubagentLine row={item.subagent} mark={item.kind === "background" ? <BackgroundMark /> : undefined} className="min-w-0 flex-1" />;
+  const said = item.kind === "session" ? item.child.identity_label : subagentWords(t, item.subagent);
   const marks = { "data-running-row": item.id, "data-running-kind": item.kind, "data-lit": lit ? "true" : undefined };
   return onPress ? (
-    <RowButton className={cn("gap-xs rounded-none px-md py-sm", lit && "bg-accent")} aria-label={t(item.kind === "session" ? "desk.running.open" : "desk.running.go", { work: said || kindWord(t, item.kind) })} onClick={onPress} {...marks}>
+    <RowButton className={cn("rounded-none px-md py-0", lit && "bg-accent")} aria-label={t(item.kind === "session" ? "desk.running.open" : "desk.running.go", { work: said })} onClick={onPress} {...marks}>
       {body}
     </RowButton>
   ) : (
-    <div className={cn("flex min-w-0 items-center gap-xs px-md py-sm", lit && "bg-accent")} {...marks}>{body}</div>
+    <div className={cn("flex min-w-0 px-md", lit && "bg-accent")} {...marks}>{body}</div>
+  );
+}
+
+/** A child session's row as the sidebar draws it in the project tree, where the rows above already say the project. */
+function SessionLine({ child }: { child: AgentRow }) {
+  const { t } = useInterfaceTranslation();
+  const line = detailLine(child, sidebarLine(child, { lookChip: true }));
+  return (
+    <SessionRowBody
+      mark={<>
+        <StatusMark mark={child.mark} human={child.human_turn !== undefined} className={markTone(child)} />
+        <AgentRowMark kind={child.agent_kind} bot={botStarter(child)} profile={child.profile} />
+      </>}
+      markHidden
+      head={<>
+        <AgentRecordTitle agent={child} className={child.state.title_emphasized ? "text-foreground" : "text-subtle-foreground"} />
+        <Elapsed since={child.last_prompt_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" />
+      </>}
+      detail={line ? <RowLineText aria-hidden="true" parts={lineParts(t, child, line)} className={cn("flex-1", lineTone(line, child))} /> : null}
+    />
   );
 }
 
@@ -132,10 +152,4 @@ function RunFor({ since }: { since: number | null }) {
   const { t } = useInterfaceTranslation();
   const elapsed = useElapsed(since);
   return elapsed === null ? null : <span className="shrink-0 text-caption text-muted-foreground" data-running-for="true">{t("desk.running.for", { time: elapsed })}</span>;
-}
-
-/** How long one has run: `2분`. */
-function RunAge({ since }: { since: number | null }) {
-  const elapsed = useElapsed(since);
-  return elapsed === null ? null : <span className="shrink-0 text-caption text-muted-foreground" data-running-age="true">{elapsed}</span>;
 }

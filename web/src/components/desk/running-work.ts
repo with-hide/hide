@@ -1,22 +1,20 @@
-import { agentProductName } from "../../agentAdapters";
-import { rowLine } from "../../agentRow";
 import type { ThreadLine } from "../../desk";
-import type { AgentRow } from "../../snapshot";
+import type { AgentRow, SubagentRow } from "../../snapshot";
 import { subagentsOf } from "../subagent-row";
 
 /** What the `도는 중` tray reads from a session's row: the counts the core publishes for it, and its children. */
 export type RunningRow = Pick<AgentRow, "subagents" | "subagent_rows" | "turn" | "lineage_child_pane_ids" | "direct_child_counts">;
 
-/** What the tray reads of a child session's row: its name, agent, line and turn. */
-export type RunningChild = Pick<AgentRow, "pane_id" | "identity_label" | "agent_kind" | "turn" | "last_prompt_at_unix_ms" | "mark" | "state">;
-
 /**
- * One piece of work still running, as the tray lists it: a session this one started with its name (`name`), its
- * agent (`agent`) and what it does now (`words`), its pane to open (`pane`); a subagent with its kind (`name`) and
- * task (`words`); or a background job with its command (`command`, drawn in the code face) or the description its
- * start gave. `since` is when it started, from the core, the hook or the record, null when none says.
+ * One piece of work still running, as the tray lists it: a session this one started, drawn as the sidebar draws its
+ * row (`child`); a subagent as the sidebar lists it under its agent (`subagent`); or a background job in a subagent's
+ * line, its command or the description its start gave as the task. `since` is when it started, from the core, the
+ * hook or the record, null when none says.
  */
-export type RunningItem = { id: string; kind: "session" | "subagent" | "background"; name: string | null; agent: string | null; words: string | null; command: boolean; since: number | null; pane: string | null };
+export type RunningItem =
+  | { id: string; kind: "session"; since: number | null; child: AgentRow }
+  | { id: string; kind: "subagent"; since: number | null; subagent: SubagentRow }
+  | { id: string; kind: "background"; since: number | null; subagent: SubagentRow };
 
 /**
  * The work a session still runs (Doop page `입력칸 위 · 도는 서브에이전트·백그라운드`, candidate A): how many sessions
@@ -26,7 +24,7 @@ export type RunningItem = { id: string; kind: "session" | "subagent" | "backgrou
 export type RunningWork = { sessions: number; subagents: number; background: number; items: RunningItem[]; since: number | null };
 
 /** A child whose turn has not finished: it works, or it waits on work it started, as the core's count of them reads it. */
-const childRuns = (child: RunningChild) => child.turn?.phase === "working" || child.turn?.phase === "waiting";
+const childRuns = (child: AgentRow) => child.turn?.phase === "working" || child.turn?.phase === "waiting";
 
 /**
  * The running work of a session, or null when nothing runs. Every count is the core's: its direct children whose turn
@@ -37,7 +35,7 @@ const childRuns = (child: RunningChild) => child.turn?.phase === "working" || ch
  * the newest of them as many as the core counts (an older one whose end the record never wrote is not running); a
  * subagent the record started in the background is the hooks' to count, not the record's.
  */
-export function runningWork(row: RunningRow | null | undefined, lines: readonly ThreadLine[], rows: ReadonlyMap<string, RunningChild> = new Map()): RunningWork | null {
+export function runningWork(row: RunningRow | null | undefined, lines: readonly ThreadLine[], rows: ReadonlyMap<string, AgentRow> = new Map()): RunningWork | null {
   if (!row) return null;
   const subagents = subagentsOf(row);
   const sessionCount = row.direct_child_counts?.working ?? 0;
@@ -49,20 +47,18 @@ export function runningWork(row: RunningRow | null | undefined, lines: readonly 
       const child = rows.get(pane);
       return child && childRuns(child) ? [child] : [];
     })
-    .map((child): RunningItem => ({
-      id: `session:${child.pane_id}`, kind: "session", name: child.identity_label || null, agent: agentProductName(child.agent_kind) ?? null,
-      words: rowLine(child)?.text || null, command: false, since: child.turn?.started_at_unix_ms ?? child.last_prompt_at_unix_ms ?? null, pane: child.pane_id,
-    }))
+    .map((child): RunningItem => ({ id: `session:${child.pane_id}`, kind: "session", since: child.turn?.started_at_unix_ms ?? child.last_prompt_at_unix_ms ?? null, child }))
     .sort(byStart)
     .slice(0, sessionCount);
   const started: RunningItem[] = [];
   for (const line of lines) {
     if (line.kind !== "tool" || !line.background || line.background.ended || line.background.kind === "subagent") continue;
-    started.push({ id: line.id, kind: "background", name: null, agent: null, words: line.input ?? line.background.description ?? line.subject, command: line.input !== null, since: line.startedAtMs, pane: null });
+    const words = (line.input ?? line.background.description ?? line.subject ?? "").trim().split("\n", 1)[0];
+    started.push({ id: line.id, kind: "background", since: line.startedAtMs, subagent: { id: line.id, task: words, started_unix_ms: line.startedAtMs ?? undefined } });
   }
   const background = backgroundCount === 0 ? [] : started.slice(-backgroundCount);
   const rest = [
-    ...subagents.rows.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", name: one.kind ?? null, agent: null, words: one.task ?? null, command: false, since: one.started_unix_ms ?? null, pane: null })),
+    ...subagents.rows.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })),
     ...background,
   ].sort(byStart);
   const items = [...sessions, ...rest];

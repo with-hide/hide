@@ -267,7 +267,8 @@ function runningChild(parent: string, now: number): AgentRow {
   return {
     ...row("w1:7c", "결제 테스트 정리", "going", "codex"),
     lineage_parent_pane_id: parent,
-    state: { ...row("w1:7c", "결제 테스트 정리", "going", "codex").state, line: { text: "명령 실행 중", mode: "quiet" } },
+    state: { ...row("w1:7c", "결제 테스트 정리", "going", "codex").state, line: { text: "명령 실행 중", mode: "quiet" }, mark_tone: { kind: "working", read: false }, chip_tone: { kind: "working", read: false } },
+    last_prompt_at_unix_ms: now - 6 * 60_000,
     turn: { phase: "working", started_at_unix_ms: now - 6 * 60_000, left: { background: 0, children: 0, subagents: 0 } },
   } as AgentRow;
 }

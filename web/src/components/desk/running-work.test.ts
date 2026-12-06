@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
-import { runningWork, type RunningChild, type RunningRow } from "./running-work";
+import type { AgentRow } from "../../snapshot";
+import { runningWork, type RunningItem, type RunningRow } from "./running-work";
+
+// What a row names: a session by its row's title and pane, the rest by the kind and task its subagent line draws.
+const named = (item: RunningItem) => item.kind === "session" ? [item.kind, item.child.identity_label, item.child.pane_id] : [item.kind, item.subagent.kind ?? null, item.subagent.task ?? null];
 
 // A record as the session readers write it: a shell call, the start of the work it moved to the background, its end.
 const call = (id: string, command: string, at: number): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, kind: "execute", title: command, status: "completed", rawInput: { command }, _meta: { hide: { at_ms: at } } });
@@ -34,7 +38,7 @@ describe("runningWork", () => {
   it("names the background jobs the record started and has not ended, never a subagent, oldest first, with the subagents the hooks list", () => {
     const work = runningWork(row(1, 2, [{ id: "a1", kind: "Explore", task: "로그인 흐름 찾기", started_unix_ms: 2_500 }]), record)!;
     expect(work).toMatchObject({ subagents: 1, background: 2, since: 1_000 });
-    expect(work.items.map((item) => [item.kind, item.name, item.words, item.since])).toEqual([
+    expect(work.items.map((item) => [...named(item), item.since])).toEqual([
       ["background", null, "pnpm test --watch", 1_000],
       ["subagent", "Explore", "로그인 흐름 찾기", 2_500],
       ["background", null, "tail -f log", 3_000],
@@ -43,22 +47,22 @@ describe("runningWork", () => {
 
   it("names only as many background jobs as the core counts, the newest, so an older one the record never ended reads as done", () => {
     const work = runningWork(row(0, 1), record)!;
-    expect(work.items.map((item) => item.words)).toEqual(["tail -f log"]);
+    expect(work.items.map(named)).toEqual([["background", null, "tail -f log"]]);
   });
 
-  it("lists the sessions it started whose turn has not finished first, each with its name, agent and what it does now", () => {
-    const child = (pane: string, phase: "working" | "waiting" | "resting", started: number, line: string | null): RunningChild => ({
+  it("lists the sessions it started whose turn has not finished first, each with its own row to draw as the sidebar does", () => {
+    const child = (pane: string, phase: "working" | "waiting" | "resting", started: number, line: string | null) => ({
       pane_id: pane, identity_label: `결제 ${pane}`, agent_kind: "codex", mark: "going", last_prompt_at_unix_ms: null,
       turn: { phase, started_at_unix_ms: started, left: { background: 0, children: 0, subagents: 0 } },
-      state: { line: line ? { text: line, mode: "quiet" } : null } as RunningChild["state"],
-    });
+      state: { line: line ? { text: line, mode: "quiet" } : null },
+    }) as unknown as AgentRow;
     const rows = new Map([child("p2", "working", 5_000, "명령 실행 중"), child("p3", "resting", 100, null), child("p4", "waiting", 3_000, null)].map((one) => [one.pane_id, one]));
     const work = runningWork({ ...row(0, 1), lineage_child_pane_ids: ["p2", "p3", "p4"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 2, done: 0 } }, record, rows)!;
     expect(work).toMatchObject({ sessions: 2, background: 1 });
-    expect(work.items.map((item) => [item.kind, item.name, item.agent, item.words, item.pane])).toEqual([
-      ["session", "결제 p4", "Codex", null, "p4"],
-      ["session", "결제 p2", "Codex", "명령 실행 중", "p2"],
-      ["background", null, null, "tail -f log", null],
+    expect(work.items.map(named)).toEqual([
+      ["session", "결제 p4", "p4"],
+      ["session", "결제 p2", "p2"],
+      ["background", null, "tail -f log"],
     ]);
   });
 

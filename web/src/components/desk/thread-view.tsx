@@ -26,7 +26,8 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { RunningTray } from "./running-tray";
-import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
+import type { AgentRow } from "../../snapshot";
+import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
@@ -632,7 +633,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   /** The session's row, whose counts the `도는 중` tray over the input box reads (`runningWork`); none draws no tray. */
   row?: RunningRow | null;
   /** The rows the tray names the session's children from, by pane. */
-  childRows?: ReadonlyMap<string, RunningChild>;
+  childRows?: ReadonlyMap<string, AgentRow>;
   lines: readonly ThreadLine[];
   /** The record is still being read: `lines` is not the thread yet. */
   reading?: boolean;
@@ -740,8 +741,9 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   };
   // A child session's row opens that session, as its chip does.
   const openChild = (item: RunningItem) => {
-    const child = item.pane ? childRows?.get(item.pane) : undefined;
-    if (child) actions.onSession({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id });
+    if (item.kind !== "session") return;
+    const { child } = item;
+    actions.onSession({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id });
   };
   const canGo = (item: RunningItem) => {
     const place = places.get(item.id);
