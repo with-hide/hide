@@ -20,8 +20,23 @@ export type StillReader = (still: string) => Promise<Blob>;
 /** The shell's own reader: the `file_bytes` read with `still` on the shell's socket (`requestStillBytes`), a JPEG. */
 export const shellStills: StillReader = (still) => requestStillBytes(still).then((bytes) => new Blob([bytes as BlobPart], { type: "image/jpeg" }));
 
-/** The reader the parts below read with; the gallery hands its drawn pictures in through it. */
-export const StillReaderContext = createContext<StillReader>(shellStills);
+/**
+ * How the parts below read a picture: `read` reads one by its name, and
+ * `useLive` (a hook) says whether the link that carries the read is up, so a
+ * read waits for it and a read it never carried is read again once it is.
+ * The phone hands in its own reader and its link's liveness.
+ */
+export type StillSource = { read: StillReader; useLive: () => boolean };
+
+/** Whether the shell's socket is live. */
+function useShellLive(): boolean {
+  return useShellStore((state) => state.connection === "live");
+}
+
+/** The shell's own source: its socket's reader and liveness. */
+export const shellStillSource: StillSource = { read: shellStills, useLive: useShellLive };
+
+export const StillReaderContext = createContext<StillSource>(shellStillSource);
 
 /** The most failed names kept: a name is a picture's content, so a newer picture comes under a new name and the oldest failures drop first. */
 export const FAILED_STILLS_CAP = 256;
@@ -81,13 +96,13 @@ function hold(still: string, read: StillReader): Held {
 /**
  * A kept picture's address while the part that draws it is shown, read once
  * by its name and shared by every part that draws it at the same time; null
- * while it is read and while the shell's socket is not live, when nothing can
- * be read. A read the socket never carried is read again once it is live; one
- * whose name is refused is marked failed.
+ * while it is read and while its link is not live, when nothing can be read.
+ * A read the link never carried is read again once it is live; one whose
+ * name is refused is marked failed.
  */
 export function useStillPicture(still: string): string | null {
-  const read = useContext(StillReaderContext);
-  const live = useShellStore((state) => state.connection === "live");
+  const { read, useLive } = useContext(StillReaderContext);
+  const live = useLive();
   const [src, setSrc] = useState<string | null>(() => held.get(still)?.src ?? null);
   useEffect(() => {
     if (!live) {

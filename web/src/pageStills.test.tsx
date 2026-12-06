@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BytesUnsent, configureFileBytes, receiveBytes, receiveBytesRefusal } from "./fileBytes";
 import { useShellStore } from "./store";
-import { FAILED_STILLS_CAP, StillReaderContext, markStillFailed, shellStills, useFailedStills, useStillDrawable, useStillPicture, type StillReader } from "./pageStills";
+import { create } from "zustand";
+import { FAILED_STILLS_CAP, StillReaderContext, markStillFailed, shellStillSource, shellStills, useFailedStills, useStillDrawable, useStillPicture, type StillReader, type StillSource } from "./pageStills";
 
 // The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
 vi.hoisted(() => {
@@ -58,11 +59,12 @@ function Picture({ still }: { still: string }) {
   return <i data-src={src ?? ""} data-drawable={String(drawable)} />;
 }
 
-async function mount(reader: StillReader, stills: string[]) {
+async function mount(reader: StillReader, stills: string[], useLive: StillSource["useLive"] = shellStillSource.useLive) {
   const host = document.createElement("div");
   const root = createRoot(host);
+  const source: StillSource = { read: reader, useLive };
   await act(async () => {
-    root.render(<StillReaderContext.Provider value={reader}>{stills.map((still, index) => <Picture key={index} still={still} />)}</StillReaderContext.Provider>);
+    root.render(<StillReaderContext.Provider value={source}>{stills.map((still, index) => <Picture key={index} still={still} />)}</StillReaderContext.Provider>);
   });
   await act(async () => {});
   return { host, unmount: () => act(() => root.unmount()) };
@@ -104,6 +106,20 @@ it("draws no address while the socket is not live", async () => {
   expect(host.querySelector("i")!.dataset.src).toMatch(/^blob:/);
   await act(async () => useShellStore.setState({ connection: "reconnecting" }));
   expect(host.querySelector("i")!.dataset.src).toBe("");
+  await unmount();
+});
+
+it("reads by the liveness its source hands in, as the phone's link, not the shell's socket", async () => {
+  useShellStore.setState({ connection: "reconnecting" });
+  const link = create<{ connected: boolean }>(() => ({ connected: false }));
+  const reader = vi.fn<StillReader>(() => Promise.resolve(new Blob(["x"], { type: "image/jpeg" })));
+  const { host, unmount } = await mount(reader, [NAME], () => link((state) => state.connected));
+  expect(reader).not.toHaveBeenCalled();
+  expect(host.querySelector("i")!.dataset.src).toBe("");
+  await act(async () => link.setState({ connected: true }));
+  await act(async () => {});
+  expect(reader).toHaveBeenCalledTimes(1);
+  expect(host.querySelector("i")!.dataset.src).toMatch(/^blob:/);
   await unmount();
 });
 

@@ -13576,8 +13576,10 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
 }
 
 /// A page a node's worker opened is pictured each time it draws (mission-136):
-/// its window's report of the load settling asks one picture, a report that
-/// changes nothing asks none, a reload asks again, and a file asks none. The
+/// a load owes a picture, asked the first moment its window reports it loaded
+/// and shown by a slot (an agent's page loads off screen first), once; a
+/// report that changes nothing asks none, a reload asks again, and a file
+/// asks none. The
 /// row carries the newest picture's name, which replaces the earlier one,
 /// still after the page closed; the kept names are the links' alone.
 #[test]
@@ -13640,42 +13642,76 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
     runtime.link_mission_view(&key, &page, "recipient", 10);
     let notes = project_view(&mut runtime, "/checkouts/fixture/notes.md");
     runtime.link_mission_view(&key, &notes, "recipient", 20);
-    let report = |runtime: &mut Runtime, loading: bool, failure: Option<&str>| {
+    let report = |runtime: &mut Runtime, loading: bool, failure: Option<&str>, shown: bool| {
         let payload = serde_json::from_value(json!({
             "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
             "display_id": page, "url": "https://example.test/made", "title": "Made",
-            "load": 7, "loading": loading, "failure": failure,
+            "load": 7, "loading": loading, "failure": failure, "shown": shown,
         }))
         .unwrap();
         runtime.record_browser_state(payload)
     };
     let asks = |runtime: &mut Runtime| runtime.take_still_work(u64::MAX).asks;
     // Not drawn yet: a page still loading or failed asks nothing.
-    report(&mut runtime, true, None);
-    report(&mut runtime, false, Some("refused"));
+    report(&mut runtime, true, None, true);
+    report(&mut runtime, false, Some("refused"), true);
     assert!(asks(&mut runtime).is_empty());
-    // Its first load settles: one picture is asked, and the report announces it.
-    report(&mut runtime, true, None);
-    assert!(report(&mut runtime, false, None));
+    // An agent's page loads off screen: loaded but shown by no slot, it asks
+    // nothing, and the first moment a slot shows it, one picture is asked,
+    // which the report announces.
+    report(&mut runtime, true, None, false);
+    report(&mut runtime, false, None, false);
+    assert!(asks(&mut runtime).is_empty());
+    assert!(report(&mut runtime, false, None, true));
     let first = asks(&mut runtime);
     assert_eq!(first.len(), 1);
     assert_eq!(
         (first[0].node.as_str(), first[0].display_id.as_str()),
         ("cause", page.as_str())
     );
-    // The same drawn page reported again asks nothing.
-    report(&mut runtime, false, None);
+    // The same shown page reported again asks nothing.
+    report(&mut runtime, false, None, true);
     assert!(asks(&mut runtime).is_empty());
     runtime
         .keep_page_still(&first[0], "a0000000000000000000000000000001", 100)
         .unwrap();
-    // A reload draws it again: another picture, which replaces the first.
-    report(&mut runtime, true, None);
-    report(&mut runtime, false, None);
+    // Hidden and shown again with no new load, it owes no picture.
+    report(&mut runtime, false, None, false);
+    report(&mut runtime, false, None, true);
+    assert!(asks(&mut runtime).is_empty());
+    // A reload while shown draws it again: another picture, which replaces
+    // the first.
+    report(&mut runtime, true, None, true);
+    report(&mut runtime, false, None, true);
     let second = asks(&mut runtime);
     assert_eq!(second.len(), 1);
     runtime
         .keep_page_still(&second[0], "a0000000000000000000000000000002", 200)
+        .unwrap();
+    // A reload faster than its window's report says only that it started one
+    // more load: it owes a picture too.
+    let fast = |runtime: &mut Runtime, loads: u64| {
+        let payload = serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": page, "url": "https://example.test/made", "title": "Made",
+            "load": 7, "loading": false, "shown": true, "loads": loads,
+        }))
+        .unwrap();
+        runtime.record_browser_state(payload);
+    };
+    fast(&mut runtime, 3);
+    let third = asks(&mut runtime);
+    assert_eq!(third.len(), 1);
+    runtime
+        .keep_page_still(&third[0], "a0000000000000000000000000000003", 250)
+        .unwrap();
+    fast(&mut runtime, 3);
+    assert!(asks(&mut runtime).is_empty());
+    fast(&mut runtime, 4);
+    let fourth = asks(&mut runtime);
+    assert_eq!(fourth.len(), 1);
+    runtime
+        .keep_page_still(&fourth[0], "a0000000000000000000000000000002", 260)
         .unwrap();
     // The worker opening the same drawn page again pictures it at once.
     runtime.link_mission_view(&key, &page, "recipient", 30);
@@ -13766,7 +13802,7 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
             serde_json::from_value(json!({
                 "workspace": {"device_id": device.0, "path": device.1},
                 "display_id": remote, "url": "https://example.test/there", "title": "There",
-                "load": 3, "loading": loading,
+                "load": 3, "loading": loading, "shown": true,
             }))
             .unwrap(),
         );

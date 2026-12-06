@@ -4,10 +4,13 @@
 //!
 //! The core decides when a picture is wanted and which ones are kept; hided
 //! takes and stores them (`hided/src/page_stills.rs`):
-//! 1. A page View linked to a node's current attempt finishes drawing: the
-//!    window that draws it reports the load settled (`browser_state`), or the
-//!    worker links a page that has already drawn (`hide browser open` of the
-//!    same page again). The core queues one ask ([`StillAsk`]) per link.
+//! 1. A page View linked to a node's current attempt owes a picture after
+//!    each load and when its worker links it again (`hide browser open` of
+//!    the same page). The first moment the window that draws it reports it
+//!    both loaded and shown on screen (`browser_state`, its `shown`: an
+//!    agent's page loads off screen, where Chromium draws nothing), the core
+//!    queues one ask ([`StillAsk`]) per link. A kept picture pays the debt; a
+//!    `not_drawn` answer leaves it owed, and a page never shown stays owed.
 //! 2. hided's stills worker takes the asks on the core's next announcement,
 //!    has the window that draws the page take its picture (the one still path,
 //!    `BrowserControl::display_still`), writes it under a new random name, and
@@ -205,9 +208,12 @@ impl Runtime {
         asked
     }
 
-    /// Whether page View `display_id` of `key` has drawn its current load:
-    /// its window reported it settled, present and not failed.
-    pub(super) fn page_drawn(&self, key: &WorkspaceKey, display_id: &str) -> bool {
+    /// Whether page View `display_id` of `key` is owed a picture its window
+    /// can take now: its current load settled, present and not failed, a slot
+    /// on screen shows it, and no picture of it was kept since that load
+    /// started or a node linked it. A page never shown stays owed, and its row
+    /// draws its name.
+    pub(super) fn page_owes_still(&self, key: &WorkspaceKey, display_id: &str) -> bool {
         let Some(display) = self.view_display(key, display_id) else {
             return false;
         };
@@ -220,7 +226,23 @@ impl Runtime {
                         && page.present
                         && !page.loading
                         && page.failure.is_none()
+                        && page.shown
+                        && page.owed
                 })
+    }
+
+    /// A node linked page View `display_id` of `key`: it owes a picture
+    /// again, and is asked one now when its window can take it.
+    pub(super) fn owe_page_still(&mut self, key: &WorkspaceKey, display_id: &str) {
+        if let Some(page) =
+            self.browser_pages
+                .get_mut(&(key.0.clone(), key.1.clone(), display_id.to_owned()))
+        {
+            page.owed = true;
+        }
+        if self.page_owes_still(key, display_id) {
+            self.ask_page_stills(key, display_id);
+        }
     }
 
     /// The asks waiting, taken, and the kept names when they moved since
@@ -278,6 +300,14 @@ impl Runtime {
             name: name.to_owned(),
             at_unix_ms,
         });
+        // Its page owes no picture until it loads again or is linked again.
+        if let Some(page) = self.browser_pages.get_mut(&(
+            ask.device_id.clone(),
+            ask.checkout_path.clone(),
+            ask.display_id.clone(),
+        )) {
+            page.owed = false;
+        }
         let dropped = cap_stills(&mut self.missions.book.missions, NODE_STILLS, TOTAL_STILLS);
         if !dropped.is_empty() {
             crate::diagnostic!(json!({

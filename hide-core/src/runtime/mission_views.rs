@@ -215,8 +215,8 @@ pub struct LinkedView {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reopens: Vec<ViewReopen>,
     /// The name of the kept picture of a node's page as it last drew
-    /// (`PageStill::name`, mission-136), which hided serves at
-    /// `/page-still/{name}`; none on a decision's row, for a file or diff,
+    /// (`PageStill::name`, mission-136), which hided reads by a `file_bytes`
+    /// read with `still`; none on a decision's row, for a file or diff,
     /// and for a page that has no picture.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub still: Option<String>,
@@ -291,11 +291,11 @@ impl Runtime {
         if changed {
             self.save_missions();
         }
-        // A page already drawn, as one the worker opens again without a new
-        // load, is pictured now; one still loading is at its draw
-        // (`mission_stills.rs`).
-        if linked && self.page_drawn(key, view_id) {
-            self.ask_page_stills(key, view_id);
+        // A page linked owes a picture: one already loaded and shown, as one
+        // the worker opens again without a new load, is pictured now, and any
+        // other once it is (`mission_stills.rs`).
+        if linked {
+            self.owe_page_still(key, view_id);
         }
     }
 

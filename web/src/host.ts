@@ -109,7 +109,7 @@ export type BrowserPageState = {
 export type BrowserHostEvent =
   | { kind: "window-focus"; focused: boolean }
   /** `external` marks an outside file's page, whose address is a path the core never holds (PRD outside-path-in-hide). */
-  | { kind: "state"; workspace: string; id: string; load: number; state: BrowserPageState; external?: true }
+  | { kind: "state"; workspace: string; id: string; load: number; state: BrowserPageState; external?: true; /** A slot on screen shows the page now, so it has drawn; absent from an older host. */ shown?: boolean; /** How many loads its contents started, so a load faster than a report is still told; absent from an older host. */ loads?: number }
   /** Actual debugger ownership, scoped to `device_id + NUL + checkout_path`. */
   | { kind: "attached"; workspace: string; id: string; attached: boolean }
   /** The host unloaded the page (hidden and idle, or past its live-page cap); the core reports that load `unloaded` until it loads again. */
