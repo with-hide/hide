@@ -29,6 +29,11 @@ const TEXT_CHARS: usize = 200;
 /// row that ends in an ellipsis long before. Shorter than a title, because
 /// an open mission is sent whole or not at all.
 const CARD_CHARS: usize = 80;
+/// The most kept pictures one mission's done steps carry (mission-136): the
+/// core keeps at most `TOTAL_STILLS` (200) across every mission, so this
+/// binds only a record that broke that cap; past it a step keeps its newest
+/// and the rest are counted in the log.
+pub const MISSION_PICTURES: usize = 200;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct PhoneMissions {
@@ -396,6 +401,23 @@ pub struct PhoneNode {
     pub verdict: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checks: Option<crate::missions::Checks>,
+    /// A done step's kept pictures, the pages its worker opened as they last
+    /// drew (`LinkedView::still` on the node's `views`, the rows the desktop's
+    /// `결과` reads, mission-136), oldest first, so the last is the newest:
+    /// the step row's small picture is the last, and its count is how many.
+    /// Absent for a step that kept none, and from a Mac before pictures,
+    /// where the row is drawn as before.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<PhonePicture>,
+}
+
+/// One kept picture of a done step: the name the phone asks the Mac for its
+/// bytes by (`still_open`, `hided/src/mobile/looks.rs`), which says no path,
+/// and its View's name as its tab says it, the large view's name pill.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PhonePicture {
+    pub still: String,
+    pub label: String,
 }
 
 /// Who works a step as its card's worker row names them: the agent and its
@@ -721,6 +743,44 @@ struct NodeIn {
     verdict: Option<String>,
     #[serde(default)]
     checks: Option<crate::missions::Checks>,
+    #[serde(default)]
+    views: Vec<NodeViewIn>,
+}
+
+/// A done node's View as its `결과` row reads it (`LinkedView`): only its
+/// name and its kept picture reach the phone.
+#[derive(Deserialize)]
+struct NodeViewIn {
+    label: String,
+    #[serde(default)]
+    still: Option<String>,
+}
+
+/// The kept pictures of a done step's Views, in their order, each as the
+/// phone names it; a name that is not the core's shape is left out, since
+/// it could not be asked for. `room` is what is left of the mission's
+/// `MISSION_PICTURES`, and a step past it keeps its newest.
+fn phone_pictures(views: Vec<NodeViewIn>, room: &mut usize) -> Vec<PhonePicture> {
+    let mut pictures: Vec<PhonePicture> = views
+        .into_iter()
+        .filter_map(|view| {
+            let still = view.still.filter(|name| crate::valid_still_name(name))?;
+            Some(PhonePicture {
+                still,
+                label: cut_to(&view.label, CARD_CHARS),
+            })
+        })
+        .collect();
+    let over = pictures.len().saturating_sub(*room);
+    if over > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "mobile_phone", "kind": "mission.pictures_capped",
+            "left_out": over, "cap": MISSION_PICTURES,
+        }));
+        pictures.drain(..over);
+    }
+    *room -= pictures.len();
+    pictures
 }
 
 /// The worker's plan as the steps bar reads it (`PlanView`).
@@ -1215,6 +1275,7 @@ fn phone_mission(
         present: mission.conductor.present,
         takes_answers: mission.conductor.takes_answers,
     };
+    let mut pictures_room = MISSION_PICTURES;
     let nodes = mission
         .nodes
         .into_iter()
@@ -1336,6 +1397,8 @@ fn phone_mission(
                     .map(|line| cut_to(line, CARD_CHARS)),
                 verdict: result.then_some(source.verdict).flatten(),
                 checks: result.then_some(source.checks).flatten(),
+                // The core lists a node's Views only once it is done.
+                pictures: phone_pictures(source.views, &mut pictures_room),
             }
         })
         .collect();
@@ -2715,6 +2778,135 @@ mod tests {
         assert_eq!(
             projected(&json!({"navigator": {"agents": []}})),
             PhoneMissions::default()
+        );
+    }
+
+    /// The view rows the core lists for a done node (`linkedView` in
+    /// `contracts/hided-ws.schema.json`), as many as `count`, each with a
+    /// picture named after its place and a label of `label`.
+    fn pictured(count: usize, label: &str) -> Vec<Value> {
+        (0..count)
+            .map(|at| {
+                json!({
+                    "device_id": "local", "checkout_path": "/private/never-send/repo-wt",
+                    "display_id": format!("d{at}"), "view": format!("v{at}"), "kind": "browser",
+                    "label": label, "by": "worker", "still": format!("{at:032x}"),
+                })
+            })
+            .collect()
+    }
+
+    /// A done step's kept pictures reach the phone in the order the desktop's
+    /// `결과` lists them, the newest last, by name and label only: a View with
+    /// no picture, and a name that is not the core's shape, are not carried,
+    /// and a step whose Views kept none, like every step from a Mac before
+    /// pictures, carries no `pictures` at all, which the phone reads as a row
+    /// drawn as before.
+    #[test]
+    fn a_done_steps_kept_pictures_reach_the_phone_newest_last_and_a_mac_before_them_sends_none() {
+        let mut views = pictured(2, "index.html");
+        views.insert(
+            1,
+            json!({"device_id": "local", "checkout_path": "/repo", "display_id": "f", "view": "vf",
+                   "kind": "file", "label": "notes.md", "by": "worker"}),
+        );
+        views.push(json!({"device_id": "local", "checkout_path": "/repo", "display_id": "x", "view": "vx",
+                          "kind": "browser", "label": "bad", "by": "worker", "still": "../index.json"}));
+        let long = "가".repeat(TEXT_CHARS);
+        views.push(json!({"device_id": "local", "checkout_path": "/repo", "display_id": "l", "view": "vl",
+                          "kind": "browser", "label": long, "by": "worker", "still": "f".repeat(32)}));
+        let rest = rest(
+            vec![mission(
+                "m1",
+                10,
+                "running",
+                vec![
+                    node("a", json!({"status": "done", "views": views})),
+                    node("b", json!({"status": "done", "views": []})),
+                    node("c", json!({"status": "done"})),
+                ],
+            )],
+            json!({}),
+        );
+        let sent = &projected(&rest).items[0];
+        let names: Vec<(&str, usize)> = sent.nodes[0]
+            .pictures
+            .iter()
+            .map(|picture| (picture.still.as_str(), picture.label.chars().count()))
+            .collect();
+        let (first, second, newest) = (format!("{:032x}", 0), format!("{:032x}", 1), "f".repeat(32));
+        assert_eq!(
+            names,
+            vec![(first.as_str(), 10), (second.as_str(), 10), (newest.as_str(), CARD_CHARS)]
+        );
+        assert_eq!(sent.nodes[0].pictures[0].label, "index.html");
+        let wire = serde_json::to_value(sent).unwrap();
+        assert_eq!(
+            wire["nodes"][0]["pictures"][2],
+            json!({"still": newest, "label": "가".repeat(CARD_CHARS)})
+        );
+        assert!(!wire.to_string().contains("never-send"), "{wire}");
+        for older in [1, 2] {
+            assert!(wire["nodes"][older].get("pictures").is_none(), "{wire}");
+        }
+    }
+
+    /// A mission whose done steps carry the most pictures the phone takes,
+    /// each with the longest label, beside done steps' longest cards, still
+    /// reaches the phone whole; a record past that cap keeps each step's
+    /// newest and leaves out the oldest of the step that went past it.
+    #[test]
+    fn an_open_mission_with_the_most_pictures_fits_whole_and_past_the_cap_the_oldest_go() {
+        let long = "가".repeat(TEXT_CHARS * 2);
+        // A count that does not divide the cap, so one step goes past it.
+        let per_node = 7;
+        assert!(MISSION_PICTURES % per_node != 0 && per_node * crate::dag::NODE_LIMIT > MISSION_PICTURES);
+        let checkers: Vec<Value> = (0..crate::mission_criteria::CHECKER_LIMIT)
+            .map(|_| json!({"worker": {"agent": "codex"}, "agent_id": "agent-7", "state": "pass", "pane_id": "w1:p2"}))
+            .collect();
+        let nodes = (0..crate::dag::NODE_LIMIT)
+            .map(|at| {
+                node(
+                    &format!("n{at}"),
+                    json!({
+                        "title": long, "pane_id": "w1:p2", "status": "done", "kind": "general",
+                        "line": long, "launched": {"agent": "claude", "model": long},
+                        "worker": {"agent": "claude", "model": long},
+                        "started_at_unix_ms": 1_790_000_000_000_u64, "finished_at_unix_ms": 1_790_000_600_000_u64,
+                        "criteria": [
+                            {"key": "review", "kind": "review", "state": "open", "checkers": checkers},
+                            {"key": "verify", "kind": "verify", "state": "open", "checkers": checkers},
+                        ],
+                        "views": pictured(per_node, &long),
+                    }),
+                )
+            })
+            .collect();
+        let mut full = mission("m1", 10, "running", nodes);
+        full["title"] = json!(long);
+        let projected = projected(&rest(vec![full], json!({})));
+        assert_eq!(projected.omitted, 0);
+        let sent = &projected.items[0];
+        let carried: usize = sent.nodes.iter().map(|node| node.pictures.len()).sum();
+        assert_eq!(carried, MISSION_PICTURES);
+        let bytes = wire_len(sent);
+        assert!(bytes <= LIST_BUDGET, "{bytes} bytes");
+        // The step that went past the cap kept its newest, the last row.
+        let cut = sent
+            .nodes
+            .iter()
+            .find(|node| node.pictures.len() < per_node)
+            .unwrap();
+        assert_eq!(
+            cut.pictures.last().map(|picture| picture.still.clone()),
+            Some(format!("{:032x}", per_node - 1))
+        );
+        assert!(
+            sent.nodes
+                .iter()
+                .skip_while(|node| node.pictures.len() == per_node)
+                .skip(1)
+                .all(|node| node.pictures.is_empty())
         );
     }
 }
