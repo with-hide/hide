@@ -10,8 +10,6 @@ export const whatsNewScenesEnglish = {
   "whatsNewScene.conversation.reply": "The cause was the **session expiry**.\n- `SESSION_TTL` was set to 5 minutes\n- I raised it to 30 and started the tests in the background",
   "whatsNewScene.conversation.tests": "Tests",
   "whatsNewScene.conversation.answer": "I still get this screen. The log is attached too.",
-  "whatsNewScene.conversation.letter": "Review the session expiry fix.",
-  "whatsNewScene.conversation.question": "I raised the session expiry to 30 minutes. Does the sign-in screen still come back?",
 
   "whatsNewScene.connect.mini": "Mac mini",
   "whatsNewScene.gitlab.waiting": "Reading the projects",
@@ -128,8 +126,6 @@ const ko: Catalog<typeof whatsNewScenesEnglish> = {
   "whatsNewScene.conversation.reply": "원인은 **세션 만료 시간**이었어요.\n- `SESSION_TTL`이 5분으로 들어가 있었어요\n- 30분으로 바꾸고 테스트를 백그라운드로 돌렸어요",
   "whatsNewScene.conversation.tests": "테스트",
   "whatsNewScene.conversation.answer": "아직 이 화면이 떠요. 로그도 같이 봐 줘.",
-  "whatsNewScene.conversation.letter": "세션 만료 고친 거 리뷰해 줘.",
-  "whatsNewScene.conversation.question": "세션 만료 시간을 30분으로 늘렸어요. 아직 로그인 화면이 다시 뜨나요?",
 
   "whatsNewScene.connect.mini": "Mac mini",
   "whatsNewScene.gitlab.waiting": "프로젝트를 읽는 중",
@@ -246,8 +242,6 @@ const zh: Catalog<typeof whatsNewScenesEnglish> = {
   "whatsNewScene.conversation.reply": "原因是**会话过期时间**。\n- `SESSION_TTL` 被设成了 5 分钟\n- 已改为 30 分钟，测试在后台运行",
   "whatsNewScene.conversation.tests": "测试",
   "whatsNewScene.conversation.answer": "还是出现这个画面。日志也一起附上了。",
-  "whatsNewScene.conversation.letter": "帮我审查一下会话过期的修复。",
-  "whatsNewScene.conversation.question": "我把会话过期时间延长到了 30 分钟。登录页面还会再出现吗？",
 
   "whatsNewScene.connect.mini": "Mac mini",
   "whatsNewScene.gitlab.waiting": "正在读取项目",
@@ -364,8 +358,6 @@ const ja: Catalog<typeof whatsNewScenesEnglish> = {
   "whatsNewScene.conversation.reply": "原因は**セッションの有効期限**でした。\n- `SESSION_TTL` が 5 分になっていました\n- 30 分に変えて、テストをバックグラウンドで回しました",
   "whatsNewScene.conversation.tests": "テスト",
   "whatsNewScene.conversation.answer": "まだこの画面が出ます。ログも添付します。",
-  "whatsNewScene.conversation.letter": "セッション期限の修正をレビューして。",
-  "whatsNewScene.conversation.question": "セッションの有効期限を 30 分に延ばしました。まだログイン画面が出ますか？",
 
   "whatsNewScene.connect.mini": "Mac mini",
   "whatsNewScene.gitlab.waiting": "プロジェクトを読み込み中",

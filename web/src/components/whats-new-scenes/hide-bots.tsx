@@ -4,13 +4,20 @@
 // the sidebar's bot tiles, an earlier post in it and its 개요 at the right; the
 // room reads like a chat, oldest first, each new post coming in at the bottom
 // and the ones above moving up.
+// First the pointer opens the box's agent menu, the bar's Claude Code ▾, and
+// picks Codex: the bar reads Codex and the bot's next post runs on it. The
+// room's box sets the agent of the bot's next post; a thread keeps its agent
+// once posted (its own box's agent is fixed), so the switch comes before the
+// post. The menu is drawn in the picture with the menu's own classes and
+// rows (`menu-styles`, `AgentItemLabel`), since the real one opens in a layer
+// outside the picture.
 // The operator writes 이번 주 관심 종목 뉴스 정리해 줘 in the room's box and
 // sends it; the post's reply is in progress for about three seconds, then the
 // bot's reply says it started a session, and 개요 gathers the report file it
 // writes. At 08:30 an automation, 아침 시장 브리핑, posts 어제 시장 요약해 줘
 // under its own outlined face, and the bot answers it. Then the bot says the
 // report is done and asks the operator to look, its tile's dot turning to the
-// operator's turn. Nothing is pressed, since a post is only written. The
+// operator's turn. The
 // working line's owl is left out of the reply bar (another change removes it
 // there); its words stay, and the box shows its agent bar without the
 // permission menu, so the words read whole at the picture's width. Drawn from
@@ -19,40 +26,54 @@
 // bots, posts and work are examples with no real prices or names of stocks,
 // never the operator's.
 
-import { useMemo } from "react";
-import type { DeskJob } from "../../desk";
+import { CheckIcon } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { deskAgentLines, type DeskJob } from "../../desk";
 import type { BotWeek } from "../../generated/hided-ws";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import type { DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskThreadProject, DeskThreadRow } from "../../snapshot";
+import { AgentItemLabel, agentItemName } from "../agent-picker";
 import { BotWeekLine } from "../desk/bot-week";
 import { DeskAgentBar, DeskComposer } from "../desk/desk-composer";
+import { DESK_MENU_DROPDOWN } from "../desk/desk-menu";
 import { DeskChatHead } from "../desk/desk-room";
 import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
 import { DeskThreadList } from "../desk/desk-thread-list";
 import { SidebarBots } from "../sidebar-bots";
+import { menuCheckRow, menuCheckSlot, menuContent, menuItem } from "../ui/menu-styles";
+import { ScenePointer, usePointerAt } from "./pointer";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
-export const HIDE_BOTS_LOOP_MS = 13_000;
+export const HIDE_BOTS_LOOP_MS = 14_200;
+/** The pointer goes to the box's agent menu and opens it, then picks Codex; the bar reads Codex, about 1.5 s in all. */
+const POINT_AGENT = 100;
+const PRESS_AGENT = 700;
+const MENU = 750;
+const POINT_CODEX = 800;
+const PRESS_CODEX = 1_350;
+const SWITCHED = 1_500;
 /** The operator's words come into the box a letter at a time, then are sent: the post goes in, its reply in progress. */
-const TYPE = 400;
-const TYPED = 1_600;
-const SENT = 1_900;
+const TYPE = 1_600;
+const TYPED = 2_800;
+const SENT = 3_100;
 /** About three seconds on, the bot's reply says it started a session. */
-const STARTED = 4_900;
+const STARTED = 6_100;
 /** 개요 gathers the report the session writes. */
-const GATHERED = 6_100;
+const GATHERED = 7_300;
 /** The automation's 08:30 post goes in, and the bot works on it. */
-const AUTOMATED = 7_300;
+const AUTOMATED = 8_500;
 /** The bot has answered the automation's post. */
-const BRIEFED = 8_500;
+const BRIEFED = 9_700;
 /** The bot says the report is done and asks the operator to look; its tile's dot is the operator's turn. */
-const ASKS = 9_700;
+const ASKS = 10_900;
 /** The moment a still picture shows: both posts, the operator's asking, 개요 with the report, the tile's turn dot. */
-export const HIDE_BOTS_STILL_MS = 11_000;
+export const HIDE_BOTS_STILL_MS = 12_200;
 
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
+/** The box's selection once Codex is picked: the agent's own model and effort until its first session. */
+const CODEX_SELECTION = { agent: "codex" as const, model: null, effort: null };
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 /** The scene's clock in the reader's own time, so a still picture says the same times: the operator posts at 08:20 and the automation at 08:30. */
@@ -62,8 +83,11 @@ const INVEST_ID = "invest";
 const AUTOMATION = { kind: "automation" as const, id: "market-briefing", day: "2026-12-06" };
 /** The folder the investing bot keeps its notes in. */
 const NOTES: DeskThreadProject = { id: "invest-notes", label: "invest-notes", gone: false };
-/** The one agent the room's box offers, as the box's agent bar names it. */
-const AGENTS: DeskAgent[] = [{ id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] }];
+/** The agents the room's box offers, as the box's agent bar names them. */
+const AGENTS: DeskAgent[] = [
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] },
+  { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [] },
+];
 /**
  * The reply bar's working line keeps its words and leaves out its owl, which another change takes off the bar; and a
  * post coming into the room rises in at the bottom, as the list draws it.
@@ -99,7 +123,7 @@ function story(t: Translate) {
   const invest = bot(INVEST_ID, t("whatsNewScene.hideBots.invest"), { look: { animal: "fox", color: "mustard" }, look_picked: true });
   // The session the post started, which 개요's report row names as where it came from.
   const session: DeskJob = {
-    id: "pane:s1", agent_id: null, pane_id: "s1", title: t("whatsNewScene.hideBots.session"), agent_kind: "claude", project: { workspace_id: NOTES.id, label: NOTES.label }, location: { kind: "checkout", label: "main" },
+    id: "pane:s1", agent_id: null, pane_id: "s1", title: t("whatsNewScene.hideBots.session"), agent_kind: "codex", project: { workspace_id: NOTES.id, label: NOTES.label }, location: { kind: "checkout", label: "main" },
     state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
     reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW, read: true, mission: null, workers: [], bot: INVEST_ID, thread: 9,
   };
@@ -125,12 +149,42 @@ function beatOf(at: number): string {
   if (at >= STARTED) return "started";
   if (at >= SENT) return "posted";
   if (at >= TYPE) return "typing";
-  return "room";
+  return "agent";
+}
+
+/** Where the pointer is, by the part's mark: coming in, at the bar's agent menu, then at Codex in it; gone once picked. */
+function pointerTarget(at: number): string | null {
+  if (at < POINT_AGENT) return null;
+  if (at < POINT_CODEX) return '[data-desk-bar="agent"]';
+  return '[data-scene-agent-line="codex"]';
+}
+
+const pressedAt = (at: number) => [PRESS_AGENT, PRESS_CODEX].some((press) => at >= press && at < press + 250);
+
+/**
+ * Where the agent menu stands, in percent of the scene: over the bar's agent menu, its right edge on the menu's, as the
+ * real one opens (`align="end"`, `side="top"`). A still picture in a test has no layout and keeps `fallback`.
+ */
+function useMenuPlace(scene: RefObject<HTMLElement | null>, open: boolean): { right: number; bottom: number } {
+  const [place, setPlace] = useState({ right: 40, bottom: 12 });
+  useLayoutEffect(() => {
+    if (!open || !scene.current) return;
+    const root = scene.current.getBoundingClientRect();
+    const bar = scene.current.querySelector('[data-desk-bar="agent"]')?.getBoundingClientRect();
+    if (!bar || root.width === 0 || root.height === 0) return;
+    setPlace({ right: ((root.right - bar.right) / root.width) * 100, bottom: ((root.bottom - bar.top) / root.height) * 100 });
+  }, [scene, open]);
+  return place;
 }
 
 export function HideBotsScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const told = useMemo(() => story(t), [t]);
+  const scene = useRef<HTMLDivElement>(null);
+  const selection = at < SWITCHED ? SELECTION : CODEX_SELECTION;
+  const menuOpen = at >= MENU && at < SWITCHED;
+  const menu = useMenuPlace(scene, menuOpen);
+  const point = usePointerAt(scene, pointerTarget(at), { left: 35, top: 82 }, at);
   const asks = at >= ASKS;
   const working = at >= SENT && !asks;
   const active = (working ? 1 : 0) + (at >= AUTOMATED && at < BRIEFED ? 1 : 0);
@@ -142,7 +196,7 @@ export function HideBotsScene({ at }: SceneProps) {
   const rows = postsAt(at, told);
   const words = typed(told.post, at);
   return (
-    <div className={cn("relative flex overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-bots" data-scene-beat={beatOf(at)} aria-hidden inert>
+    <div ref={scene} className={cn("relative flex overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-bots" data-scene-beat={beatOf(at)} aria-hidden inert>
       <style>{SCENE_CSS}{ROOM_CSS}</style>
       {/* The sidebar's bots as one column of tiles, so the room beside it keeps a post's whole bar at the picture's width. */}
       <div className="flex w-(--size-bot-tile) shrink-0 flex-col border-r border-border bg-sidebar pt-sm">
@@ -158,7 +212,7 @@ export function HideBotsScene({ at }: SceneProps) {
         </div>
         <div className="shrink-0 px-md pb-md" data-scene-box={words === "" ? "empty" : "typing"}>
           <DeskComposer value={words} draft={{ text: words, mentions: [] }} label={t("desk.composer.labelOf", { name: told.invest.name })} placeholder={t("desk.composer.placeholderOf", { name: told.invest.name })} onChange={noop} onSend={noop}>
-            <DeskAgentBar agents={AGENTS} selection={SELECTION} onAgent={noop} onModel={noop} onEffort={noop} />
+            <DeskAgentBar agents={AGENTS} selection={selection} onAgent={noop} onModel={noop} onEffort={noop} />
           </DeskComposer>
         </div>
       </div>
@@ -174,6 +228,30 @@ export function HideBotsScene({ at }: SceneProps) {
           onFold={noop}
         />
       </div>
+      {menuOpen ? <AgentMenu at={at} place={menu} /> : null}
+      <ScenePointer {...point} shown={at < TYPE} pressed={pressedAt(at)} />
+    </div>
+  );
+}
+
+/**
+ * The box's agent menu as it opens over the bar: each agent's line with its mark, Claude Code's checked, Codex's lit once
+ * the pointer is on it; under the pointer, which the real menu's layer would cover.
+ */
+function AgentMenu({ at, place }: { at: number; place: { right: number; bottom: number } }) {
+  const { lines, showLeft } = deskAgentLines(AGENTS, null);
+  return (
+    <div className={cn(menuContent, DESK_MENU_DROPDOWN, "wns-fade absolute z-0 mb-sm")} style={{ right: `${place.right}%`, bottom: `${place.bottom}%` }} data-scene-agent-menu="">
+      {lines.map((line) => {
+        const checked = line.agent === SELECTION.agent;
+        const lit = line.agent === "codex" && at >= POINT_CODEX + 400;
+        return (
+          <div key={line.agent} role="menuitemradio" aria-checked={checked} data-state={checked ? "checked" : "unchecked"} data-highlighted={lit ? "" : undefined} className={cn(menuItem, menuCheckRow)} data-scene-agent-line={line.agent}>
+            <span className={menuCheckSlot}>{checked ? <CheckIcon className="size-(--size-icon-sm)" /> : null}</span>
+            <AgentItemLabel kind={line.agent} label={agentItemName(line.agent, showLeft)} profile={line.name} className="truncate" />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -193,14 +271,16 @@ function typed(words: string, at: number): string {
  * in progress, at work, then asking; then the automation's 08:30 post, worked on and answered.
  */
 function postsAt(at: number, told: Story): DeskThreadRow[] {
+  // Yesterday's post ran on Claude Code; the posts after the switch run on Codex.
   const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } });
   const opener = { ...AUTOMATION, name: told.autoName };
+  const codex = { agent: "codex" as const };
   const briefing = at < AUTOMATED ? null
-    : at < BRIEFED ? row(10, told.autoPost, BRIEFING_AT, { opener })
-      : row(10, told.autoPost, BRIEFING_AT, { opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } });
+    : at < BRIEFED ? row(10, told.autoPost, BRIEFING_AT, { ...codex, opener })
+      : row(10, told.autoPost, BRIEFING_AT, { ...codex, opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } });
   const post = at < SENT ? null
-    : at < STARTED ? row(9, told.post, NOW, {})
-      : at < ASKS ? row(9, told.post, NOW, { state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
-        : row(9, told.post, NOW, { state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
+    : at < STARTED ? row(9, told.post, NOW, codex)
+      : at < ASKS ? row(9, told.post, NOW, { ...codex, state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
+        : row(9, told.post, NOW, { ...codex, state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
   return [earlier, post, briefing].filter((one): one is DeskThreadRow => one !== null);
 }

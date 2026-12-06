@@ -35,7 +35,8 @@ export type PracticeDesk = { place: PracticePlace; model: DeskModel };
 /** Every practice project's folder is under this invented root. */
 const ROOT = "/work";
 
-const projectPath = (place: PracticePlace) => `${ROOT}/${place.project}`;
+/** The folder of a project's main checkout on the practice screen. */
+export const projectPath = (place: PracticePlace) => `${ROOT}/${place.project}`;
 /** The id of a desk's one checkout. */
 export const checkoutId = (place: PracticePlace) => `${place.project}:${place.branch}`;
 

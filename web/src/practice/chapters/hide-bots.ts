@@ -1,7 +1,7 @@
 // Flow 14: handing work to a Hide Bot (PRD Hide Bot 2), the chapter the What's
 // new window's Hide Bot card opens. It starts in the room of 투자, a bot that
-// already exists, where this morning's automation post and its answer stand.
-// The learner asks for this week's watchlist news and sends it; a few seconds
+// already exists, beside yesterday's answered post. The learner asks for this
+// week's watchlist news and sends it; a few seconds
 // later the bot's agent answers and starts a session (staged: no agent runs
 // on a practice screen, `../worlds/hide-bots.ts`); closing the thread shows
 // the room's 개요, where that session and its report file are gathered.

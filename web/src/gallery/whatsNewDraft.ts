@@ -3,12 +3,12 @@
 // have yet, so a release's main features, its summary line and its scenes are
 // reviewed before the release writes them into `web/src/releases.json`. The
 // words are the draft of 1.4.0, the version after 1.3.2 (1.3.3 is skipped):
-// four main features on trial (operator 2026-12-06), handing work to a Hide
-// Bot (beta), the much improved phone app, conversation mode and connecting
-// devices (a phone pairs in the phone card, so the devices card adds a server); a
-// summary line; and the other changes and fixes from main since v1.3.2, each
-// one plain sentence. The conversation card has no Try it (operator
-// 2026-12-06). Hide Bot's line does not say where it is turned on yet;
+// three main features, handing work to a Hide Bot (beta), the much improved
+// phone app and connecting devices (a phone pairs in the phone card, so the
+// devices card adds a server); a summary line; and the other changes and
+// fixes from main since v1.3.2, each one plain sentence, conversation mode's
+// among them (operator 2026-12-06: a row, not a card). Hide Bot's line does
+// not say where it is turned on yet;
 // that is written once mission-133 moves it to Settings › Bots, and its
 // external tool connections join the changes as one row then.
 
@@ -16,10 +16,10 @@ export const DRAFT_ENTRY = {
   version: "1.4.0",
   date: "2026-12-06",
   summary: {
-    en: "Hand work to a bot (beta) · a much better phone app · easier-to-read conversations · simpler device connections",
-    ko: "봇에게 일 맡기기 (베타) · 크게 좋아진 폰 앱 · 더 읽기 쉬운 대화 · 쉬워진 기기 연결",
-    "zh-CN": "把工作交给机器人（测试版） · 大幅改进的手机应用 · 更易读的对话 · 更简单的设备连接",
-    ja: "ボットに仕事を任せる（ベータ） · 大きく良くなったスマホアプリ · 読みやすくなった会話 · 簡単になったデバイス接続",
+    en: "Hand work to a bot (beta) · a much better phone app · simpler device connections",
+    ko: "봇에게 일 맡기기 (베타) · 크게 좋아진 폰 앱 · 쉬워진 기기 연결",
+    "zh-CN": "把工作交给机器人（测试版） · 大幅改进的手机应用 · 更简单的设备连接",
+    ja: "ボットに仕事を任せる（ベータ） · 大きく良くなったスマホアプリ · 簡単になったデバイス接続",
   },
   highlights: [
     {
@@ -51,19 +51,6 @@ export const DRAFT_ENTRY = {
       },
     },
     {
-      drawing: "conversation",
-      // No Try it on this card (operator 2026-12-06): its practice chapter, conversation, stays in the practice list.
-      chapter: null,
-      settings: null,
-      measure: "hide_feature_used:pane_conversation",
-      text: {
-        en: { title: "Conversation mode reads at a glance", line: "What an agent did and its letters, with names, gather on one thin line beside its words. Summaries and stopped turns show in grey, and a question is one sentence." },
-        ko: { title: "대화 모드가 한눈에 읽혀요", line: "에이전트가 한 일과 주고받은 편지가 이름과 함께 말 옆 가는 선 하나에 모여요. 요약한 자리와 멈춘 차례는 회색으로, 질문은 한 문장으로 보여요." },
-        "zh-CN": { title: "对话模式一目了然", line: "智能体做的事和收发的信件，带着名字汇集在话语旁的一条细线上。总结处和停下的回合显示为灰色，提问只有一句话。" },
-        ja: { title: "会話モードがひと目で読めます", line: "エージェントがしたことと手紙が、名前と一緒に言葉の横の細い線にまとまります。要約した場所と止めた番は灰色で、質問は1文で表示されます。" },
-      },
-    },
-    {
       drawing: "devices",
       chapter: "connect",
       settings: null,
@@ -77,6 +64,7 @@ export const DRAFT_ENTRY = {
     },
   ],
   changes: [
+    { kind: "change", text: { en: "In conversation mode, what an agent did and its letters gather on one line beside its words, and a question is one sentence.", ko: "대화 모드에서 에이전트가 한 일과 편지가 말 옆 선 하나에 모이고, 질문은 한 문장으로 보여요.", "zh-CN": "在对话模式中，智能体做的事和信件汇集在话语旁的一条线上，提问只有一句话。", ja: "会話モードで、エージェントがしたことと手紙が言葉の横の1本の線にまとまり、質問は1文で表示されます。" } },
     { kind: "fix", text: { en: "A link in a conversation opens just like a link in the terminal.", ko: "대화 속 링크가 터미널 링크와 똑같이 열려요.", "zh-CN": "对话中的链接和终端里的链接打开方式一样。", ja: "会話の中のリンクがターミナルのリンクと同じように開きます。" } },
     { kind: "change", text: { en: "Search finds missions and automations from any screen.", ko: "검색이 어느 화면에서든 미션과 자동화까지 찾아요.", "zh-CN": "在任何画面都能搜索到任务和自动化。", ja: "検索がどの画面からでもミッションと自動化まで見つけます。" } },
     { kind: "change", text: { en: "Rename a mission or its steps from its map.", ko: "미션 지도에서 미션과 단계의 이름을 바꿀 수 있어요.", "zh-CN": "可以在任务地图上重命名任务和步骤。", ja: "ミッションのマップで、ミッションとステップの名前を変えられます。" } },

@@ -41,16 +41,6 @@ describe("the conversation scene", () => {
     ]);
   });
 
-  it("asks one sentence under the agent's answer once its tests end, until the answer is sent", async () => {
-    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:scene", revokeObjectURL: () => undefined }));
-    const asked = [];
-    for (const at of [2_800, 3_600, SCENES.conversation.stillAt]) {
-      const scene = await draw("conversation", at);
-      const ask = scene.querySelector<HTMLElement>("[data-desk-thread-ask-words]");
-      asked.push([ask?.textContent ?? null, scene.querySelector("[data-desk-thread-ask-gone]") !== null]);
-    }
-    expect(asked).toEqual([[null, false], ["I raised the session expiry to 30 minutes. Does the sign-in screen still come back?", false], [null, false]]);
-  });
 });
 
 describe("the devices scene", () => {
@@ -102,16 +92,17 @@ describe("the connect scene", () => {
 });
 
 describe("the Hide Bot scene", () => {
-  it("types and sends the operator's post, shows it in progress, then the session, 개요's report, the automation's 08:30 post and the ask with the tile's turn dot", async () => {
+  it("switches the box to Codex, types and sends the operator's post, shows it in progress, then the session, 개요's report, the automation's 08:30 post and the ask with the tile's turn dot", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 2_500, 5_300, 6_500, 7_700, 8_900, SCENES["hide-bots"].stillAt]) {
+    for (const at of [0, 1_000, 2_200, 3_700, 6_500, 7_700, 8_900, 10_100, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
       const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-thread-row="${number}"] [data-desk-thread-state]`)?.dataset.deskThreadState ?? null;
       const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="invest"]')?.dataset.sidebarBotDot ?? null;
       beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot]);
     }
     expect(beats).toEqual([
-      ["room", "empty", null, null, "0", null],
+      ["agent", "empty", null, null, "0", null],
+      ["agent", "empty", null, null, "0", null],
       ["typing", "typing", null, null, "0", null],
       ["posted", "empty", "thinking", null, "0", "working"],
       ["started", "empty", "working", null, "0", "working"],
@@ -122,10 +113,24 @@ describe("the Hide Bot scene", () => {
     ]);
   });
 
+  it("opens the box's agent menu on Claude Code, then the bar reads Codex and the post runs on it", async () => {
+    const before = await draw("hide-bots", 0);
+    expect(before.querySelector('[data-desk-bar="agent"]')?.textContent).toContain("Claude Code");
+    expect(before.querySelector("[data-scene-agent-menu]")).toBeNull();
+    const open = await draw("hide-bots", 1_000);
+    expect([...open.querySelectorAll<HTMLElement>("[data-scene-agent-line]")].map((line) => [line.dataset.sceneAgentLine, line.dataset.state])).toEqual([["claude", "checked"], ["codex", "unchecked"]]);
+    const after = await draw("hide-bots", 1_550);
+    expect(after.querySelector("[data-scene-agent-menu]")).toBeNull();
+    expect(after.querySelector('[data-desk-bar="agent"]')?.textContent).toContain("Codex");
+    const answered = await draw("hide-bots", 6_500);
+    expect(answered.querySelector('[data-desk-thread-row="9"] [data-bot-reply-agent]')?.getAttribute("data-bot-reply-agent")).toBe("codex");
+    expect(answered.querySelector('[data-desk-thread-row="8"] [data-bot-reply-agent]')?.getAttribute("data-bot-reply-agent")).toBe("claude");
+  });
+
   it("says the operator's post is in progress on its reply bar, then that a session gathers it, and 개요 lists the report", async () => {
-    const progress = await draw("hide-bots", 2_500);
+    const progress = await draw("hide-bots", 3_700);
     expect(progress.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')?.getAttribute("data-desk-thread-working")).toBe("thinking");
-    const gathered = await draw("hide-bots", 6_500);
+    const gathered = await draw("hide-bots", 7_700);
     expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')).toBeNull();
     expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-preview]')?.textContent).toBe("Gathering it in a session.");
     expect(gathered.querySelector("[data-desk-glance-file]")?.textContent).toContain("watchlist-notes.md");
