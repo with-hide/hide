@@ -186,7 +186,11 @@ async fn run(
     shutdown: Ending,
 ) {
     let mut cleanup = Cleanup::default();
+    let left = Arc::new(LeftFiles::default());
     loop {
+        if left.take() {
+            cleanup.left_file(Instant::now());
+        }
         let seen = cleanup.seen(Instant::now());
         let reading = Arc::clone(&core);
         let work = match tokio::task::spawn_blocking(move || reading.page_still_work(seen)).await {
@@ -214,20 +218,13 @@ async fn run(
                     Arc::clone(&stills),
                     Arc::clone(&core),
                     Arc::clone(&control),
+                    Arc::clone(&left),
                     ask.clone(),
                 ),
             )
             .await
-            .unwrap_or_else(|_| {
-                Err(NotTaken {
-                    reason: "timeout".to_owned(),
-                    left_file: false,
-                })
-            });
-            if let Err(NotTaken { reason, left_file }) = outcome {
-                if left_file {
-                    cleanup.left_file(Instant::now());
-                }
+            .unwrap_or_else(|_| Err("timeout".to_owned()));
+            if let Err(reason) = outcome {
                 hide_core::diagnostic!(json!({
                     "component": "page_stills", "kind": "page_still.not_taken",
                     "mission": ask.mission, "node": ask.node, "view_id": ask.display_id,
@@ -239,6 +236,8 @@ async fn run(
             () = shutdown.ended() => return,
             // An owed cleanup is tried again when due, announced or not.
             () = cleanup.due() => continue,
+            // A take that outlived its deadline left a file behind.
+            () = left.wake.notified() => continue,
             changed = changes.recv() => match changed {
                 // What was missed is in the next take, which drains the asks.
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -303,18 +302,25 @@ impl Cleanup {
     }
 }
 
-/// Why a picture was not kept, and whether its file is still in the folder.
-struct NotTaken {
-    reason: String,
-    left_file: bool,
+/// The pictures a take wrote, the core refused, and the folder would not
+/// let go of. A take's blocking work outlives its deadline, so it reports
+/// here, never through its answer, which no one may read any more; the
+/// worker takes the mark and owes a sweep.
+#[derive(Default)]
+struct LeftFiles {
+    left: std::sync::atomic::AtomicBool,
+    wake: tokio::sync::Notify,
 }
 
-impl From<String> for NotTaken {
-    fn from(reason: String) -> Self {
-        Self {
-            reason,
-            left_file: false,
-        }
+impl LeftFiles {
+    fn mark(&self) {
+        self.left.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    /// Whether a file was left since the last look.
+    fn take(&self) -> bool {
+        self.left.swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -323,11 +329,12 @@ async fn take(
     stills: Arc<PageStills>,
     core: Arc<CoreHandle>,
     control: Arc<BrowserControl>,
+    left: Arc<LeftFiles>,
     ask: StillAsk,
-) -> Result<(), NotTaken> {
-    tokio::task::spawn_blocking(move || -> Result<(), NotTaken> {
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
         if !control.has_window() {
-            return Err("no_window".to_owned().into());
+            return Err("no_window".to_owned());
         }
         let listed = core
             .workspace_query(
@@ -342,17 +349,17 @@ async fn take(
             .and_then(|views| views.iter().find(|shown| shown.view_id == ask.display_id))
             .ok_or_else(|| "display_closed".to_owned())?;
         if page.kind != "browser" {
-            return Err("not_a_page".to_owned().into());
+            return Err("not_a_page".to_owned());
         }
         let jpeg = control
             .display_still(&listed, &ask.display_id, STILL_BYTES, true)
             .map_err(|(reason, _)| reason.to_owned())??;
         if jpeg.len() as u64 > STILL_BYTES {
-            return Err("too_large".to_owned().into());
+            return Err("too_large".to_owned());
         }
         let name = stills
             .write(&jpeg)
-            .map_err(|error| NotTaken::from(format!("write_failed: {}", error.kind())))?;
+            .map_err(|error| format!("write_failed: {}", error.kind()))?;
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
@@ -362,8 +369,10 @@ async fn take(
             ask.display_id.clone(),
         );
         if let Err(reason) = core.keep_page_still(ask, name.clone(), at) {
-            let left_file = !stills.remove(&name);
-            return Err(NotTaken { reason, left_file });
+            if !stills.remove(&name) {
+                left.mark();
+            }
+            return Err(reason);
         }
         hide_core::diagnostic!(json!({
             "component": "page_stills", "kind": "page_still.kept",
@@ -372,7 +381,7 @@ async fn take(
         Ok(())
     })
     .await
-    .map_err(|_| NotTaken::from("worker_lost".to_owned()))?
+    .map_err(|_| "worker_lost".to_owned())?
 }
 
 #[cfg(test)]
@@ -411,6 +420,24 @@ mod tests {
         cleanup.left_file(later);
         assert_eq!(cleanup.seen(later), Some(1));
         assert_eq!(cleanup.seen(later + CLEANUP_RETRY), None);
+    }
+
+    /// A take whose deadline passed while its blocking work went on still
+    /// hands the worker a file it left behind (written, refused by the
+    /// core, not deleted): the mark wakes the worker, which owes a sweep.
+    #[tokio::test]
+    async fn a_file_left_after_its_take_timed_out_still_owes_a_sweep() {
+        let left = Arc::new(LeftFiles::default());
+        let late = Arc::clone(&left);
+        std::thread::spawn(move || late.mark()).join().unwrap();
+        left.wake.notified().await;
+        assert!(left.take());
+        assert!(!left.take(), "taken once");
+        let mut cleanup = Cleanup::default();
+        let now = Instant::now();
+        cleanup.swept(1, true, now);
+        cleanup.left_file(now);
+        assert_eq!(cleanup.seen(now + CLEANUP_RETRY), None);
     }
 
     /// A picture written reads back by its name; a name that is not a

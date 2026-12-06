@@ -2987,7 +2987,6 @@ impl Runtime {
                     loads,
                     owed,
                     debt,
-                    kept_debt: known.map_or(0, |known| known.kept_debt),
                 },
             );
         }

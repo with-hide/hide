@@ -26,9 +26,6 @@ pub(super) struct ReportedBrowserPage {
     /// Counts the debts it took, a load's or a link's, so a picture pays
     /// only the debt it was asked for.
     pub debt: u64,
-    /// The debt the last picture kept of it paid: a picture of an older
-    /// debt finishing later is refused, never kept over a newer one.
-    pub kept_debt: u64,
 }
 
 pub(super) struct RecordedAction {
