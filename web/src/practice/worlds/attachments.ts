@@ -1,8 +1,8 @@
 // Flow 12's world: one invented project with an agent that measured memory and reported, and the learner's phone beside the
 // screen, open on that agent's conversation. The phone's `+` stands in for the system's picker: it attaches a screenshot and a log
 // as a pick would, and leaves out a 14 MB trace with its line, since a file past 10 MB is never sent. The log uploads for a moment
-// with its band; send types the files' paths and the words into the agent's own screen as one message, the files stand over the
-// bubble, and the agent answers. A practice screen has no phone, no picker and no relay, so the phone is drawn beside the screen
+// with its band; send types the files' paths and the words into the agent's own screen as one message, the files stand under
+// the words of the phone's message, and the agent answers. A practice screen has no phone, no picker and no relay, so the phone is drawn beside the screen
 // from the phone's own parts (`PracticePhone.tsx`). Nothing leaves the page.
 
 import { sampleShot } from "../../components/sample-shot";
@@ -102,7 +102,7 @@ function sentFiles(model: AttachmentsModel, thumb: string): SentFile[] {
   return kept(model).map((file) => ({ stage: file.id, name: file.name, size: file.size, kind: file.kind, thumb: file.kind === "photo" ? thumb : null }));
 }
 
-/** The phone's detail of the agent: its report, the reply bar with its files until it goes, then the files over the bubble and the answer. */
+/** The phone's detail of the agent: its report, the reply bar with its files until it goes, then the sent message with its files and the answer. */
 function phone(model: AttachmentsModel): PracticePhoneScreen {
   const thumb = sampleShot();
   const said: PracticePhoneScreen["said"] = [{ who: "agent", text: REPORT }];

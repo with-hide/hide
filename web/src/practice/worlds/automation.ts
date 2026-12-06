@@ -4,7 +4,7 @@
 // the screen's events (seen, shown, paused), and plays one automation through
 // a night: made from a starting point, its scheduled run starts when the
 // morning comes, the run's agent reads the issues and opens a briefing for
-// the learner (a View), and the run's row stands in Needs You until the
+// the learner (a View), and the run's row stands in Unread until the
 // learner opens the run, where the terminal is on the left and the briefing
 // on the desk on the right.
 // The morning is the world's own beat (`later`), begun when the learner comes
@@ -92,7 +92,7 @@ export type AutomationModel = {
 
 /** Whether an automation was made. */
 export const isMade = (model: AutomationModel) => model.made !== null;
-/** Whether the run finished and its row stands in Needs You, not yet looked at. */
+/** Whether the run finished and its row stands in Unread, not yet looked at. */
 export const runWaits = (model: AutomationModel) => model.stage >= 4 && !model.resolved;
 /** Whether the screen shows the run: the learner opened it, or the core's focus is on its pane. */
 export const runViewed = (model: AutomationModel) => model.viewing || model.focus;
@@ -231,7 +231,7 @@ function apply(model: AutomationModel, event: CoreEvent): AutomationModel | null
       return model.stage === 2 ? startRun(model, false) : to({ ...model, gathered: model.gathered || model.focus, resolved: model.viewing }, 4);
     case "automation_seen":
       return model.stage >= 4 && !model.seen ? { ...model, seen: true } : null;
-    // The run's terminal shows, or no longer does; a finished run shown is dealt with, and its row leaves Needs You.
+    // The run's terminal shows, or no longer does; a finished run shown is dealt with, and its row leaves Unread.
     case "automation_run_viewing": {
       if (model.stage < 3 || typeof p.on !== "boolean") return null;
       const viewing = p.on;
@@ -312,7 +312,7 @@ function call(model: AutomationModel, request: AutomationCall): Answered {
 const BRIEFING_VIEW = "view-briefing";
 const runTitleRequest = (model: AutomationModel, at: number) => rowRequest(model.made!.task, RUN_TITLE, at, null);
 
-/** The run agent's row as the core sends it: out of the lists while it works, in Needs You marked `볼 것` once its briefing waits, and put away once the run was looked at. */
+/** The run agent's row as the core sends it: out of the lists while it works, in Unread marked `볼 것` once its briefing waits (never Needs You: operator decision 2026-12-03), and put away once the run was looked at. */
 function runRow(model: AutomationModel): AgentRow {
   const made = model.made!;
   const base = {
@@ -328,7 +328,7 @@ function runRow(model: AutomationModel): AgentRow {
     return agent({ ...base, group: "seen", mark: "quiet", status_code: "done", activity: "stopped", elapsed: "1m", unlisted: true, resolved: { at_unix_ms: at, source: "operator" }, state: rowState("quiet", true, at), request: runTitleRequest(model, began) });
   }
   return agent({
-    ...base, group: "needs_you", mark: "look", status_code: "done", activity: "stopped", unread: true, elapsed: "4s",
+    ...base, group: "done", mark: "look", status_code: "done", activity: "stopped", unread: true, elapsed: "4s",
     state: rowState("look", true, at), request: runTitleRequest(model, began),
     look: { group: "done", count: 1, view_id: BRIEFING_VIEW, label: BRIEFING_FILE, workspace_id: RUN_PLACE.project, checkout_id: checkoutId(RUN_PLACE) },
   });
@@ -340,12 +340,12 @@ function headerOf(model: AutomationModel, pane: string): PaneHeader {
   return { working: true, notice: null, band: null, request: { text: RUN_TITLE, images: 0 }, progress: "Reading yesterday's issues, pull requests and notifications" };
 }
 
-/** The 태스크 list: the lead at work, and the run once it waits in 내 차례. */
+/** The 태스크 list: the lead at work, and the run once it waits in 읽을 것. */
 function tasks(model: AutomationModel, nowMs: number): ProjectTasksScope {
   const recency = new Date(nowMs).toISOString();
   const lead = { root: LEAD, state: "working" as const, group: "working" as const, members: [LEAD], checkouts: [checkoutId(PLACE)], recency, stage: 1 as const };
   if (!runWaits(model)) return { cards: [lead], needs_you: 0, recency };
-  return { cards: [{ root: RUN_PANE, state: "needs_you", group: "needs_you", members: [RUN_PANE], checkouts: [checkoutId(RUN_PLACE)], recency, stage: 1 }, lead], needs_you: 1, recency };
+  return { cards: [{ root: RUN_PANE, state: "done", group: "done", members: [RUN_PANE], checkouts: [checkoutId(RUN_PLACE)], recency, stage: 1 }, lead], needs_you: 0, recency };
 }
 
 // --- The automation ----------------------------------------------------------------------------
@@ -398,7 +398,7 @@ function snapshot(model: AutomationModel, nowMs: number): WorldSnapshot {
   const front = model.focus && runDesk ? RUN_PLACE.project : PLACE.project;
   const drawn = deskSnapshot(desks, front, nowMs);
   // An agent not at work is counted where its row stands; the run's tab is the automation's own, which no tab list draws.
-  const lined = runWaits(model) ? counted(drawn.rest, "needs_you") : model.stage >= 4 ? counted(drawn.rest, "seen") : drawn.rest;
+  const lined = runWaits(model) ? counted(drawn.rest, "done") : model.stage >= 4 ? counted(drawn.rest, "seen") : drawn.rest;
   const base = withTasks(lined, tasks(model, nowMs));
   const navigator = base.navigator!;
   const workspaces = navigator.workspaces!.map((workspace) => (workspace.id === RUN_PLACE.project

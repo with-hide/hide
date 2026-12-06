@@ -262,15 +262,24 @@ const tone = (kind: StatusTone["kind"], read = false): StatusTone => ({ kind, re
  * A row's state as the core states it (`row_state`), for the five ways a row
  * stands in a practice: working, asking (a question or approval), done (a
  * root's unread result), quiet (a finished child or a read result) and look (a
- * finished agent whose View waits to be looked at, which stands in Needs You).
+ * finished agent whose View waits to be looked at, which stands in Unread with
+ * the finished work to read, never in Needs You: operator decision 2026-12-03).
  */
 export function rowState(kind: "working" | "asking" | "done" | "quiet" | "look", root: boolean, since: number, extra: Partial<AgentState> = {}): AgentState {
   const base = { ...workingState(since), root };
-  if (kind === "asking" || kind === "look") {
+  if (kind === "asking") {
     Object.assign(base, {
-      attention: true, needs_you: true, title_emphasized: true, asking: kind === "asking", working: false,
-      chip_tone: tone("warning"), mark_tone: tone("warning"), bucket: "turn", attention_rank: 1, link_rank: 0, search_tone: "attention", subtree: "waiting", link: kind === "asking" ? "question" : "idle",
-      verb: kind === "asking" ? "answer" : "result", session: { group: "needs_you", line: null, unfinished: false }, tree_rank: 0,
+      attention: true, needs_you: true, title_emphasized: true, asking: true, working: false,
+      chip_tone: tone("warning"), mark_tone: tone("warning"), bucket: "turn", attention_rank: 1, link_rank: 0, search_tone: "attention", subtree: "waiting", link: "question",
+      verb: "answer", session: { group: "needs_you", line: null, unfinished: false }, tree_rank: 0,
+    } satisfies Partial<AgentState>);
+  }
+  if (kind === "look") {
+    // An unread result like `done`, drawn with the look mark's colour.
+    Object.assign(base, {
+      attention: true, title_emphasized: root, working: false,
+      chip_tone: tone("warning"), mark_tone: tone("warning"), bucket: "turn", attention_rank: 2, link_rank: 2, search_tone: "done", subtree: "unread", link: "idle",
+      verb: "result", session: { group: "done", line: null, unfinished: false }, tree_rank: 2,
     } satisfies Partial<AgentState>);
   }
   if (kind === "done") {
@@ -635,17 +644,20 @@ export function withLineage(rest: SnapshotRest, parent: string, children: readon
 
 /**
  * Every agent scope in `rest` with `count` of its agents, one by default,
- * counted where their rows stand as the core counts them: Seen at rest, or
- * waiting on the operator in Needs You. The kit counts every agent as working.
+ * counted where their rows stand as the core counts them: Seen at rest,
+ * waiting on the operator in Needs You, or to read in Unread with the look
+ * mark (a View waiting to be looked at). The kit counts every agent as working.
  */
-export function counted(rest: SnapshotRest, as: "seen" | "needs_you", count = 1): SnapshotRest {
+export function counted(rest: SnapshotRest, as: "seen" | "needs_you" | "done", count = 1): SnapshotRest {
   const asks = as === "needs_you" ? count : 0;
+  const reads = as === "done" ? count : 0;
+  const bucket = as === "seen" ? "resting" : "turn";
   const scope = (one: AgentScope): AgentScope => ({
     ...one,
     overview_needs_you: one.overview_needs_you + asks, needs_you_lines: one.needs_you_lines + asks, has_working: one.groups.working > count,
     groups: { ...one.groups, [as]: one.groups[as] + count, working: one.groups.working - count },
-    marks: { ...one.marks, turn: one.marks.turn + asks, going: one.marks.going - count },
-    buckets: { ...one.buckets, [asks ? "turn" : "resting"]: one.buckets[asks ? "turn" : "resting"] + count, working: one.buckets.working - count },
+    marks: { ...one.marks, turn: one.marks.turn + asks, unread: one.marks.unread + reads, going: one.marks.going - count },
+    buckets: { ...one.buckets, [bucket]: one.buckets[bucket] + count, working: one.buckets.working - count },
     turns: { ...one.turns, question: one.turns.question + asks },
     tree: { ...one.tree, needs_you: one.tree.needs_you || asks > 0 },
     sidebar_tree: { ...one.sidebar_tree, needs_you: one.sidebar_tree.needs_you || asks > 0 },
@@ -657,7 +669,7 @@ export function counted(rest: SnapshotRest, as: "seen" | "needs_you", count = 1)
       ...checkout,
       agent_summary: checkout.agent_summary && {
         ...checkout.agent_summary, [as]: checkout.agent_summary[as] + count, working: checkout.agent_summary.working - count,
-        marks: { ...checkout.agent_summary.marks, turn: checkout.agent_summary.marks.turn + asks, going: checkout.agent_summary.marks.going - count },
+        marks: { ...checkout.agent_summary.marks, turn: checkout.agent_summary.marks.turn + asks, unread: checkout.agent_summary.marks.unread + reads, going: checkout.agent_summary.marks.going - count },
       },
     })),
   }));
