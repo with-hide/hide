@@ -7,9 +7,9 @@ import { resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const ORIGIN = 'https://app.withhide.dev';
-const MAX_FILES = 4096;
+const MAX_FILES = 8192;
 const MAX_FILE = 16 * 1024 * 1024;
-const MAX_SITE = 256 * 1024 * 1024;
+const MAX_SITE = 512 * 1024 * 1024;
 // Required server-only secrets, no defaults. Missing values stop before any upload.
 export const SECRETS = {
   PHONE_VERCEL_TOKEN: /^\S{1,512}$/,
@@ -48,7 +48,7 @@ export function inventory(value) {
     }
     size += entry.size;
   }
-  if (size > MAX_SITE) throw new Error('Phone site exceeds 256 MiB; retain old protocols and review the host limit.');
+  if (size > MAX_SITE) throw new Error('Phone site exceeds 512 MiB; retain old protocols and review the host limit.');
   const numbers = [...new Set(Object.keys(value.files).filter(p => /^p\/[1-9]\d*\/index.html$/.test(p)).map(p => Number(p.split('/')[1])))].sort((a, b) => a - b);
   if (!numbers.length || numbers.some(n => !Number.isSafeInteger(n))) throw new Error('Phone site has no valid protocol bundles');
   for (const path of Object.keys(value.files).filter(p => p.startsWith('p/'))) {
