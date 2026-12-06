@@ -262,10 +262,22 @@ function runningPage(now: number): ThreadPage {
   };
 }
 
-/** The row of the session `runningPage` draws: the subagents its hooks count and name, and the command its turn left running. */
+/** The session `runningPage`'s session started, which still runs a command: the tray's session row. */
+function runningChild(parent: string, now: number): AgentRow {
+  return {
+    ...row("w1:7c", "결제 테스트 정리", "going", "codex"),
+    lineage_parent_pane_id: parent,
+    state: { ...row("w1:7c", "결제 테스트 정리", "going", "codex").state, line: { text: "명령 실행 중", mode: "quiet" } },
+    turn: { phase: "working", started_at_unix_ms: now - 6 * 60_000, left: { background: 0, children: 0, subagents: 0 } },
+  } as AgentRow;
+}
+
+/** The row of the session `runningPage` draws: the session it started, the subagents its hooks count and name, and the command its turn left running. */
 function runningRow(base: AgentRow, now: number): AgentRow {
   return {
     ...base,
+    lineage_child_pane_ids: ["w1:7c"],
+    direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 },
     mark: "waiting",
     state: { ...base.state, working: false, asking: false },
     wait: "subagents",
@@ -341,7 +353,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
     const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
-    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), state.startsWith("running") ? runningRow(own, now) : own];
+    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), ...(state.startsWith("running") ? [runningRow(own, now), runningChild(own.pane_id, now)] : [own])];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       rows: thread(job.pane_id!, rowsPage()),
