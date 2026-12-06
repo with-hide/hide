@@ -347,11 +347,19 @@ function runningWork(now: number): Pick<DeskThreadRow, "subagent_rows" | "backgr
   };
 }
 
-/** The session thread 42 started, still working: the tray's session row. */
+/**
+ * The session thread 42 started, still working, as the sidebar holds its row (the one the tray draws, as a session's
+ * conversation draws its children): its agent, when its turn began and its line, as running-tray's gallery child has.
+ */
 function runningSession(now: number, cards: DeskJob[]): AgentRow {
   const mention = cards.find((card) => card.id === "mention")!;
-  const row = agent({ pane_id: mention.pane_id!, group: "working", mark: "going", status_code: "working", elapsed: "6m", state: galleryAgentState("a1", null, now - 6 * MINUTE), identity_label: mention.title, agent_kind: mention.agent_kind });
-  return { ...row, turn: { phase: "working", started_at_unix_ms: now - 6 * MINUTE, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+  const row = agent({ pane_id: mention.pane_id!, group: "working", mark: "going", status_code: "working", elapsed: "6m", state: galleryAgentState("a1", null, now - 6 * MINUTE), identity_label: mention.title, agent_kind: mention.agent_kind ?? "claude" });
+  return {
+    ...row,
+    state: { ...row.state, line: { text: "명령 실행 중", mode: "quiet" }, mark_tone: { kind: "working", read: false }, chip_tone: { kind: "working", read: false } },
+    last_prompt_at_unix_ms: now - 6 * MINUTE,
+    turn: { phase: "working", started_at_unix_ms: now - 6 * MINUTE, left: { background: 0, children: 0, subagents: 0 } },
+  } as AgentRow;
 }
 
 function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; mission: Mission } {
@@ -437,7 +445,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: state === "needs-you" ? [READ_FILE] : [] } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
-      rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
+      // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
+      rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
       access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
       pairing: NOTHING_UNDER_WAY,
     } as never);
