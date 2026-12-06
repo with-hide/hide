@@ -1,0 +1,38 @@
+# A turn's end in a conversation
+
+- Code: `web/src/components/conversation/turn-end-line.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/conversation/session-end-line.tsx`, `hide-session/src/thread/build.rs`, `hided/src/mobile/conversation.rs`
+- Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
+
+## Rule
+
+A turn cut short stands in the session's conversation as one gray divider, its caption first and the rule after it (`TurnEndLine` on `RuleLine`, operator decision 2026-12-06): `중단됨 · 1초 일함 ›` for the operator's stop, `차례 끊김 · 오류 · 4분 일함 ›` or `차례 끊김 · 사용 한도 · …` for a refusal.
+The reason stands in the warning colour, and the time runs from the turn's message to the end, shown only where the records say both.
+It stands in no one's message, as the compaction's divider does, beside Desk, in a pane's conversation mode, in a Hide Bot thread and on the phone, which all draw it through the same part and the same row rule (`conversationRows`).
+Pressed, it unfolds the turn's calls, thoughts and plan changes under it on a hairline, and folds them on the next press; a turn with none, and the phone, which opens no run, have nothing to press.
+
+Its words are a session's end's (`useEndParts` in `session-end-line.tsx`), so the delegated session's end line and node (`SessionEndLine`, `RailEnd`) say `중단됨` for the same stop, and `차례 끊김 · 오류` or `· 사용 한도` for the same refusal.
+
+The session reader turns each record of a cut into one `tool_call_update` of its own, `turn_end:<record>`, marked `_meta.hide.turn_end.reason` in the core's words for a session's end (`interrupted`, `error`, `limit`, `hide_core::model::SessionEnd`) and `at_ms` with when the record says the turn ended (`Thread::turn_cut`):
+
+| Agent | Stop (`interrupted`) | Refusal (`error`; `limit` where the record names it) |
+| --- | --- | --- |
+| Claude Code | a `user` record `[Request interrupted by user]` or `… for tool use]` | a synthetic reply marked `isApiErrorMessage`, `limit` when its `error` is `rate_limit` |
+| Codex | `event_msg` `turn_aborted` with `reason` `interrupted` | `event_msg` `task_complete` carrying an `error`, `limit` when its `codex_error_info` is `usage_limit_exceeded` |
+| Pi, omp | a reply with `stopReason` `aborted` | a reply with `stopReason` `error`; no limit kind |
+| Grok | `turn_completed` with `stop_reason` `cancelled` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error` |
+| Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind |
+
+The agent's own words about the stop (Codex's `<turn_aborted>` note, the line Claude Code shows for a refusal) are never a second line, and one stop written twice in a row is read once.
+An end the agent wrote more after in the same turn was retried (Pi and agy write an error and then try again), so only the newest end with nothing of the agent's after it stands.
+An agent that records nothing of a stop gets no line, never a guess, and one that records no limit kind reads its limit as `오류`; [INSTALL.md: What each system supports](../INSTALL.md#what-each-system-supports) holds those gaps.
+
+A phone that reads the thread is sent the mark as it is (`call_meta`), and an older phone that reads words alone is sent the stop as its `stopped` message.
+
+## Why
+
+The operator asked that a stopped turn read as another app's `Interrupted after 1s ›` does (2026-12-06): until then a stop was a tiny `중단됨` with no time, Codex 0.174's stop drew nothing at all (its note moved to a `developer` message), and an error or a usage limit left the conversation silent.
+The agents' records were measured on their installed versions the same day, by stopping each and making each fail, and Grok and Antigravity, which this guide's hooks table had listed as reporting no stop, do record one.
+
+## Check
+
+`hide-session/tests/it/thread.rs` (`each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind`, from each agent's real record shape), `web/src/components/desk/thread-panel.test.tsx` (the line, its unfolding, the retried error), `web/src/components/conversation/rows.test.ts` and `hided/src/mobile/conversation.rs` (`a_turns_cut_reaches_a_phone_as_its_mark_alone`, the older phone's `stopped`).
