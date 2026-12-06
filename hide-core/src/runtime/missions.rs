@@ -6329,39 +6329,29 @@ impl Runtime {
     /// oldest first, so its Needs You number counts each once however much
     /// it asks: the mission's one 내 차례 row, never the Conductor's row as
     /// well. Run after the mission views, which decide the asks.
-    ///
-    /// A mission an external tool keeps would ask the tool on its cell (PRD
-    /// hide-external-control B30, D-46); none does since every connection's
-    /// work is the operator's (PRD external-connections D-12).
     pub(super) fn publish_mission_asks(&mut self) -> bool {
         let mut waiting: std::collections::BTreeMap<String, Vec<(u64, String)>> =
-            std::collections::BTreeMap::new();
-        let mut kept: std::collections::BTreeMap<String, Vec<(u64, String)>> =
             std::collections::BTreeMap::new();
         for mission in &self.snapshot.missions.items {
             // Oldest first, as the view orders them.
             let Some(since) = mission.asks.first().map(|ask| ask.since_unix_ms) else {
                 continue;
             };
-            let owner = match mission.tool.as_ref().filter(|tool| tool.owns) {
-                Some(tool) => kept.entry(tool.connection.clone()),
-                None => {
-                    // A row the operator put away stays out until a newer raise asks them.
-                    let put_away = self
-                        .missions
-                        .book
-                        .get(&mission.id)
-                        .and_then(|record| record.put_away_unix_ms);
-                    if put_away.is_some_and(|at| {
-                        super::mission_asks::newest_ask_since(mission)
-                            .is_some_and(|newest| newest <= at)
-                    }) {
-                        continue;
-                    }
-                    waiting.entry(mission.device_id.clone())
-                }
-            };
-            owner.or_default().push((since, mission.id.clone()));
+            // A row the operator put away stays out until a newer raise asks them.
+            let put_away = self
+                .missions
+                .book
+                .get(&mission.id)
+                .and_then(|record| record.put_away_unix_ms);
+            if put_away.is_some_and(|at| {
+                super::mission_asks::newest_ask_since(mission).is_some_and(|newest| newest <= at)
+            }) {
+                continue;
+            }
+            waiting
+                .entry(mission.device_id.clone())
+                .or_default()
+                .push((since, mission.id.clone()));
         }
         let oldest_first = |asks: std::collections::BTreeMap<String, Vec<(u64, String)>>| {
             asks.into_iter()
@@ -6371,15 +6361,9 @@ impl Runtime {
                 })
                 .collect()
         };
-        // No connection keeps work since the own-work mode went (PRD
-        // external-connections D-12), so no tool has a cell; the cells go
-        // with the same release's screens change.
-        let tools = Vec::new();
-        let devices = self
-            .agent_scope_cache
-            .note_mission_asks(oldest_first(waiting));
-        let tools = self.agent_scope_cache.note_tools(tools, oldest_first(kept));
-        (devices || tools) && self.refresh_agent_scopes()
+        self.agent_scope_cache
+            .note_mission_asks(oldest_first(waiting))
+            && self.refresh_agent_scopes()
     }
 }
 

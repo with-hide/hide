@@ -1,8 +1,8 @@
 //! Whose work a row is decides which of the operator's lists it reaches
 //! (docs/status-model.md, Ownership). The operator's own rows and Hide AI's
 //! rows reach the same lists as before external tools existed (PRD
-//! hide-external-control B37); an external tool's work reaches them only to
-//! ask a person (B26-B29); a View it opened is drawn in its cell (D-38).
+//! hide-external-control B37); an outside connection's work is the
+//! operator's and only names the connection (PRD external-connections D-12).
 
 use super::*;
 use crate::model::{DeclaredHumanTurn, HideAiSnapshot, ToolWorkSnapshot, UnseenViewFact};
@@ -12,9 +12,8 @@ use crate::model::{DeclaredHumanTurn, HideAiSnapshot, ToolWorkSnapshot, UnseenVi
 enum Owner {
     Operator,
     HideAi,
-    /// An external tool, whose connection stands at Act (`true`) or no
-    /// longer does: View only, disconnected or left.
-    Tool(bool),
+    /// An outside connection, which started the row and keeps none of it.
+    Connection,
     /// A Hide Bot thread, which started the row's session under itself
     /// (PRD Hide Bot 2 D-22).
     Bot,
@@ -119,17 +118,16 @@ fn row(owner: Owner, doing: Doing) -> SidebarAgentSnapshot {
                 once: false,
             });
         }
-        Owner::Tool(owns) => agent.tool = Some(tool(owns)),
+        Owner::Connection => agent.tool = Some(tool()),
         Owner::Bot => agent.bot_thread = Some(7),
     }
     agent
 }
 
-fn tool(owns: bool) -> ToolWorkSnapshot {
+fn tool() -> ToolWorkSnapshot {
     ToolWorkSnapshot {
         connection: "c0ffee00c0ffee00".into(),
         name: "nightly".into(),
-        owns,
     }
 }
 
@@ -298,49 +296,31 @@ fn each_row_reaches_the_operators_lists_by_whose_work_it_is() {
     }
 }
 
-/// B26, B28, B29 (D-09, D-37, D-38): a tool's agent reaches the operator's
-/// lists only to ask a person; its own question, its done turn, its work and
-/// the Views it opened are the tool's to read (the cell draws the eye on its
-/// row). Once the tool no longer keeps it (View only, disconnected, left) it
-/// is the operator's row in every way (D-14).
+/// PRD external-connections D-12: a row a connection started reaches every
+/// list as the operator's own row does, whatever it does.
 #[test]
-fn a_tools_agent_reaches_the_operator_only_for_a_person() {
-    let cases = [
-        (Doing::Working, pool_only()),
-        (Doing::Resting, pool_only()),
-        (Doing::Question, pool_only()),
-        (Doing::Done, pool_only()),
-        (Doing::HumanTurn, called_out(false)),
-        (Doing::Look, pool_only()),
-    ];
-    for (doing, expected) in cases {
+fn a_connections_agent_reaches_the_operators_lists_as_their_own() {
+    for doing in [
+        Doing::Working,
+        Doing::Resting,
+        Doing::Question,
+        Doing::Done,
+        Doing::HumanTurn,
+        Doing::Look,
+    ] {
         assert_eq!(
-            reach(row(Owner::Tool(true), doing)),
-            expected,
-            "kept {doing:?}"
-        );
-        assert_eq!(
-            reach(row(Owner::Tool(false), doing)),
+            reach(row(Owner::Connection, doing)),
             reach(row(Owner::Operator, doing)),
-            "let go {doing:?}"
+            "{doing:?}"
         );
     }
-    let mut asking = row(Owner::Tool(true), Doing::Question);
-    crate::agent_state::rederive(&mut asking);
-    assert_eq!(
-        asking.mark,
-        crate::agent_state::RowMark::Waiting,
-        "its question waits on the tool, not on the operator"
-    );
-    assert!(asking.unlisted, "the phone reads the core's one decision");
 }
 
-/// B46, D-52: the phone has no tool's cell, so a tool's row that reaches its
-/// list, a person's turn, names the tool, on the wire and so on its
-/// second line; the operator's own rows send no name, which an older phone
-/// therefore never meets.
+/// B46: a row a connection started names the connection on the phone, on
+/// the wire and so on its second line; the operator's own rows send no name,
+/// which an older phone therefore never meets.
 #[test]
-fn a_tools_row_on_the_phone_names_the_tool() {
+fn a_connections_row_on_the_phone_names_the_connection() {
     let sent = |owner: Owner, doing: Doing| {
         let phone = phone_of(&settled(vec![row(owner, doing)]));
         let listed = phone
@@ -351,56 +331,15 @@ fn a_tools_row_on_the_phone_names_the_tool() {
     };
     let doing = Doing::HumanTurn;
     assert_eq!(
-        sent(Owner::Tool(true), doing),
+        sent(Owner::Connection, doing),
         Some(serde_json::json!("nightly")),
-        "kept {doing:?}"
+        "the connection's {doing:?}"
     );
     assert_eq!(
         sent(Owner::Operator, doing),
         None,
         "the operator's {doing:?}"
     );
-}
-
-/// B27, B29: a child a tool's agent started with `--parent here` stays off
-/// the operator's lists, whatever it asks; only its person's turn rises, to
-/// the tool's agent, which then stands in Needs You.
-#[test]
-fn a_tools_delegated_child_rises_to_the_operator_only_for_a_person() {
-    let child = |doing: Doing| {
-        let mut child = row(Owner::Tool(true), doing);
-        child.pane_id = "child".into();
-        child.lineage_session = Some("child-session".into());
-        child.spawned_from_pane_id = Some("subject".into());
-        child.declared_parent_session = Some("tool-session".into());
-        child
-    };
-    let child_reach = |doing: Doing| {
-        let mut parent = row(Owner::Tool(true), Doing::Working);
-        parent.lineage_session = Some("tool-session".into());
-        let mut agents = vec![parent, child(doing)];
-        let workspaces = vec![workspace(
-            "project",
-            "Project",
-            "/fixture",
-            vec![checkout(
-                "project",
-                "work",
-                "/fixture/work",
-                Some(pane("subject", "/fixture/work")),
-            )],
-        )];
-        crate::agent_state::apply_lineage(&mut agents, &workspaces, &[]);
-        assert!(agents[1].delegated);
-        assert!(agents[1].unlisted, "{doing:?}: the child is never listed");
-        reach_among(agents)
-    };
-    // A child's View goes through the runtime's own open in
-    // `unseen_views::a_tools_delegated_childs_view_follows_every_delegated_childs_rule`.
-    for doing in [Doing::Working, Doing::Question, Doing::Done] {
-        assert_eq!(child_reach(doing), pool_only(), "{doing:?}");
-    }
-    assert_eq!(child_reach(Doing::HumanTurn), called_out(false));
 }
 
 /// PRD Hide Bot 2 B17, B19, B20, D-22: a session a Hide Bot thread started
@@ -587,16 +526,9 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
             .iter()
             .any(|row| row.pane_id == "subject");
         assert_eq!(sessions, !subject.unlisted, "one decision for every list");
-        assert!(runtime.snapshot.navigator.tools.is_empty(), "no tool cell");
-        (
-            subject
-                .tool
-                .as_ref()
-                .map(|tool| (tool.name.clone(), tool.owns)),
-            sessions,
-        )
+        (subject.tool.as_ref().map(|tool| tool.name.clone()), sessions)
     };
-    let operators = (Some(("nightly".to_owned(), false)), true);
+    let operators = (Some("nightly".to_owned()), true);
     assert_eq!(listed(&mut runtime), operators, "the operator's, naming it");
 
     assert!(runtime.access_event(AccessEvent::Revoke {
@@ -614,56 +546,6 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
         operators,
         "a new connection of the same name takes nothing"
     );
-}
-
-/// B28, B29: a tool's agent that asks its tool something, such as the
-/// decision of a mission it conducts, and also opened a View or waits on a
-/// person shows the operator's side only the person's turn, and its own row the
-/// View or the person's turn: its mark, its line and `외 N건` leave the tool's
-/// question out. The operator's own
-/// row keeps counting its question behind its person's turn.
-#[test]
-fn a_tools_own_question_never_leads_or_counts_on_the_operators_row() {
-    let asking = |owner: Owner, doing: Doing| {
-        let mut agent = row(owner, doing);
-        agent.demand = "question".into();
-        agent.unread = true;
-        agent.detail = Some("Which order?".into());
-        crate::agent_state::rederive(&mut agent);
-        agent
-    };
-    let looking = asking(Owner::Tool(true), Doing::Look);
-    assert_eq!(
-        looking.group, "seen",
-        "the View calls no one: its eye is drawn in the tool's cell"
-    );
-    assert_eq!(looking.mark, crate::agent_state::RowMark::Look);
-    assert_eq!(
-        looking.state.ask, None,
-        "the row says the View, not the question"
-    );
-    let person = asking(Owner::Tool(true), Doing::HumanTurn);
-    assert_eq!(person.mark, crate::agent_state::RowMark::Turn);
-    let ask = person.state.ask.unwrap();
-    assert_eq!(
-        (ask.what.as_deref(), ask.more),
-        (Some("github.com/login"), 0),
-        "no 외 N건 for the tool's question"
-    );
-    let own = asking(Owner::Operator, Doing::HumanTurn);
-    assert_eq!(own.state.ask.unwrap().more, 1);
-
-    // A question the operator read, on the tool's pane, is still the tool's:
-    // it does not lift the row into the 태스크 list's 내 차례 as the
-    // operator's own read question does.
-    let read = |owner: Owner| {
-        let mut agent = row(owner, Doing::Resting);
-        agent.demand = "question".into();
-        agent.changed_at_unix_ms = Some(1);
-        agent
-    };
-    assert_eq!(reach(read(Owner::Tool(true))), pool_only());
-    assert!(reach(read(Owner::Operator)).task);
 }
 
 /// PRD external-connections D-12, D-17 of PRD hide-ai-work-home: the

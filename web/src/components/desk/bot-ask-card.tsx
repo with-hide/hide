@@ -25,9 +25,10 @@ export const BOT_ASK_FRAME = "flex min-w-0 flex-col border border-warning/50";
 
 /**
  * A question once answered, or replaced by the agent's next one: one dim line, what became of it and the question, the
- * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`).
+ * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`). An answer an outside connection
+ * wrote names it at the line's end (`by`, PRD external-connections B11, B12); the operator's names no one.
  */
-export function BotAskFold({ answered, question, size, ...data }: { answered: boolean; question: string; size: "compact" | "touch" } & Record<`data-${string}`, string | undefined>) {
+export function BotAskFold({ answered, question, size, by = null, ...data }: { answered: boolean; question: string; size: "compact" | "touch"; by?: string | null } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
   return (
     <p className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", size === "compact" ? "text-micro" : "text-body")} title={question} {...data}>
@@ -35,6 +36,12 @@ export function BotAskFold({ answered, question, size, ...data }: { answered: bo
       <span className="shrink-0">{t(answered ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
       <span aria-hidden="true">·</span>
       <span className="min-w-0 truncate">{question}</span>
+      {by ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="shrink-0 font-medium text-subtle-foreground" data-desk-ask-answered-by={by}>{by}</span>
+        </>
+      ) : null}
     </p>
   );
 }
@@ -58,7 +65,7 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
   const [sending, setSending] = useState(false);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return <BotAskFold answered={answer !== null} question={item.question} size="compact" data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
+    return <BotAskFold answered={answer !== null} question={item.question} size="compact" by={answer?.author?.kind === "connection" ? answer.author.name : null} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");

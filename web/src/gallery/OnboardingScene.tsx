@@ -396,7 +396,7 @@ export function OnboardingScene({ theme, state, system, language, scale, page = 
   // The host and the stores are in place before the first render, since the wizard asks the host which one it is in.
   useMemo(() => {
     window.hideHost = sceneHost(system, permissionOf(state, system), update);
-    useShellStore.setState({ connection: "live", rest: sceneRest(state, system), agents: [], revision: 1, mobile: SCENE_MOBILE, desk: page === "labs" ? SCENE_DESK : null } as never);
+    useShellStore.setState({ connection: "live", rest: sceneRest(state, system), agents: [], revision: 1, mobile: SCENE_MOBILE, desk: page === "bots" ? SCENE_DESK : null } as never);
     // The Overview's Work tab is where an empty device, or one on its way, says so (UI_BEHAVIOR, Overview).
     const device = state.startsWith("home-device") ? "window" : undefined;
     useUiStore.setState({ screen: { kind: "main", ...(device ? { deviceId: device } : {}) }, overviewOpen: false, mainView: state === "home-no-agent-work" || device ? "work" : "backlog" } as never);

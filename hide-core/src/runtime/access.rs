@@ -635,7 +635,6 @@ impl Runtime {
         crate::model::ToolWorkSnapshot {
             connection: work.connection.clone(),
             name: work.name.clone(),
-            owns: false,
         }
     }
 
@@ -932,7 +931,6 @@ mod tests {
         let starter = serde_json::to_value(crate::model::ToolWorkSnapshot {
             connection: "00000000000000b1".into(),
             name: "bot-1".into(),
-            owns: false,
         })
         .unwrap();
         assert!(fits(&defs["botStarter"], &starter), "{starter}");

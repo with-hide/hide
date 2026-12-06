@@ -11,7 +11,7 @@
 
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { BotDot, BotFace, BotFaceWithDot, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
 import { formatDateTime } from "../../i18n/format";
@@ -23,9 +23,9 @@ import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { AuthorFace, AuthorName } from "./post-author";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { FoundWords, SentFiles } from "./desk-chat";
@@ -64,8 +64,9 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 }) {
   const { t } = useInterfaceTranslation();
   const shownFiles = row.attachments.length;
-  // An automation's post stands under its name with the `자동화` chip, never as the operator's (PRD bot-automation B9).
-  const automation = row.opener?.kind === "automation" ? row.opener : null;
+  // An automation's or a connection's post stands under its name with its chip, never as the operator's (PRD
+  // bot-automation B9, external-connections B11).
+  const author = row.opener;
   return (
     <div
       className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : "hover:bg-accent")}
@@ -78,16 +79,11 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
-      ) : automation ? <AutomationFace /> : <MyFace />}
+      ) : <AuthorFace author={author} />}
       <div className="flex min-w-0 flex-col">
         {grouped ? null : (
           <div className="flex items-baseline gap-sm">
-            {automation ? (
-              <>
-                <b className="min-w-0 truncate text-body font-semibold text-foreground" data-desk-thread-automation={automation.id}>{automation.name}</b>
-                <Badge variant="outline" className="shrink-0">{t("desk.list.automation")}</Badge>
-              </>
-            ) : <b className="text-body font-semibold text-foreground">{t("desk.list.me")}</b>}
+            <b className="min-w-0 truncate text-body font-semibold text-foreground" data-desk-thread-author={author?.kind ?? "operator"} data-desk-thread-automation={author?.kind === "automation" ? author.id : undefined}><AuthorName author={author} /></b>
             <ThreadClock at={row.at_unix_ms} />
           </div>
         )}

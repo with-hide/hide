@@ -4,6 +4,7 @@ import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
 import type { BotDraft } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { botConnections } from "../../externalTools";
 import { useShellStore } from "../../store";
 import { cn } from "../../lib/utils";
 import type { DeskAgent, DeskAgentId, DeskBot } from "../../snapshot";
@@ -181,6 +182,8 @@ export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot:
   const { t } = useInterfaceTranslation();
   // The automations that write to it stop, each until another bot is chosen (PRD bot-automation D-14).
   const automations = useShellStore((s) => (bot ? (s.automations?.items ?? []).filter((automation) => automation.bot?.id === bot.id).length : 0));
+  // Its outside connections end with it (PRD external-connections B29); the sentence ends as the others do.
+  const connections = useShellStore((s) => (bot ? botConnections(s.access, bot.id).connections.length : 0));
   return (
     <AlertDialog open={bot !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
       {bot ? (
@@ -191,6 +194,7 @@ export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot:
               {t("deskBots.delete.body", { count: bot.threads })}
               {bot.running > 0 ? <> {t("deskBots.delete.running", { count: bot.running })}</> : null}
               {automations > 0 ? <> {t("deskBots.delete.automations", { count: automations })}</> : null}
+              {connections > 0 ? <> <span data-bot-delete-connections={connections}>{t("externalTools.overview.deleteBot", { count: connections })}</span></> : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error ? <Note tone="error" data-bot-delete-error="true">{error}</Note> : null}

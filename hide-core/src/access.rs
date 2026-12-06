@@ -1129,7 +1129,7 @@ pub const DESK_NO_PROMPT_NEXT: &str = "This session no longer shows the approval
 pub const OPERATOR_ONLY: &str = "access_operator_only";
 /// What a connection refused [`BOT_TALK_ONLY`] is told, by the core's
 /// refusals and hided's alike.
-pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>; for anything else ask the operator for a full connection";
+pub const BOT_TALK_ONLY_NEXT_ACTION: &str = "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, see where it stands with hide bot status and end it with hide bot leave; for anything else ask the operator for a full connection";
 /// A command only an agent in a Hide pane can mean (B22).
 pub const NEEDS_AGENT: &str = "access_needs_agent";
 /// A connection's spawn named a parent (B23).

@@ -1208,14 +1208,13 @@
       ]
     },
     "botStarter": {
-      "description": "The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's, so `owns` is always false (PRD external-connections D-12); the same release's screens change takes it away.",
+      "description": "The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's (PRD external-connections D-12).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["connection", "name", "owns"],
+      "required": ["connection", "name"],
       "properties": {
         "connection": { "description": "The bot's connection id (`accessConnection.id`); a new connection of the same name is another id.", "type": "string" },
-        "name": { "description": "The name the bot connected with.", "type": "string" },
-        "owns": { "type": "boolean" }
+        "name": { "description": "The name the bot connected with.", "type": "string" }
       }
     },
     "accessSnapshot": {

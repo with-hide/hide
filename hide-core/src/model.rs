@@ -1114,11 +1114,6 @@ pub struct NavigatorSnapshot {
     /// D-09); a row whose root is live again only feeds that root's record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot>,
-    /// One cell per external tool connected at Act, beside the devices
-    /// (PRD hide-external-control D-45, D-47): the work it keeps, which the
-    /// operator's own scopes leave out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<crate::agent_state::ToolCell>,
 }
 
 /// Hide AI started this agent, read from the coordination ledger's record of
@@ -1152,7 +1147,9 @@ pub struct HideAiSnapshot {
     pub once: bool,
 }
 
-/// An external tool's work on a row (PRD hide-external-control D-09, D-15).
+/// The outside connection that started a row's root or a mission, which
+/// names it and keeps none of it: every connection's work is the operator's
+/// (PRD external-connections D-12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ToolWorkSnapshot {
     /// The tool's connection, by id (`AccessConnectionSnapshot::id`): a new
@@ -1161,12 +1158,6 @@ pub struct ToolWorkSnapshot {
     pub connection: String,
     /// The name the tool connected with, which the pane head writes.
     pub name: String,
-    /// Always false: every connection's work is the operator's since the
-    /// own-work mode went (PRD external-connections D-12), and this names
-    /// the connection as the starter only. The screens that still read it,
-    /// the rail's tool tile and cell, go with the same release's screens
-    /// change, which takes the field away.
-    pub owns: bool,
 }
 
 /// The home's turn: the operator is to act on the work the agent did
@@ -9528,7 +9519,6 @@ impl Snapshot {
                 hide_ai_checkouts: Vec::new(),
                 sleeping_sessions: Vec::new(),
                 archived_sessions: Vec::new(),
-                tools: Vec::new(),
             },
             overlay: OverlaySnapshot {
                 kind: None,

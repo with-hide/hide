@@ -1,6 +1,7 @@
-import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AutomationFace, BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
+import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
 import { sentAttachment } from "../../deskComposer";
@@ -485,7 +486,7 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * button names the agent's own option on hover. Once answered it folds to one
  * dim line: how it was answered and the command's start.
  */
-export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal. */ onAnswer: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string }) {
+export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal. */ onAnswer: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
   const { t } = useInterfaceTranslation();
   const buttons = approvalButtons(item.options);
   const firstReject = buttons.find(refuses) ?? null;
@@ -519,6 +520,12 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
         </p>
       ) : null}
       {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground [overflow-wrap:anywhere]">{item.reason}</p> : null}
+      {hideOnly ? (
+        <p className="flex min-w-0 items-start gap-xs text-caption text-warning" data-desk-approval-hide-only="true">
+          <LockIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" />
+          <span className="min-w-0 break-keep">{t("desk.approval.hideOnly")}</span>
+        </p>
+      ) : null}
       {refusing ? (
         <div className="flex min-w-0 flex-col gap-xs pt-xxs">
           <Input
@@ -775,10 +782,10 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, ...actions }: {
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, outsideReaches = false, ...actions }: {
   items: readonly DeskItem[];
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
-  first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** The automation that wrote it, whose name it stands under (PRD bot-automation B9); none for the operator's. */ automation?: string | null } | null;
+  first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
   bot?: { face: DeskBotFaceOf; name: string; agent: string | null } | null;
   /** The way to replies older than the page, between the first post and them. */
@@ -798,6 +805,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   working?: { phase: WorkingPhase; since: number | null; place?: number } | null;
   /** A find's hit the conversation holds: kept lit while the find shows it, each step bringing it to the middle. */
   found?: DeskFound | null;
+  /** An outside connection can read this bot's threads, so an approval card says only Hide answers it (PRD external-connections B13). */
+  outsideReaches?: boolean;
 } & DeskChatActions) {
   const { t } = useInterfaceTranslation();
   const hover = useMessageHover();
@@ -849,7 +858,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const replyOf = useMemo(() => new Map<string, Extract<DeskItem, { kind: "reply" }>>(items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, item] as const] : []))), [items]);
   // Each row's writer: mine, or the bot's with the agent it answered on; an answer's calls, sessions, letters, cards
   // and notices stand in the bot's message, and a model change and where the agent compacted are lines between messages.
-  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null }) | null => {
+  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
     if (row.kind === "compaction") return null;
     if (row.kind !== "item") {
       const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
@@ -861,10 +870,10 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     const answer = row.turn === undefined ? undefined : replyOf.get(row.turn);
     return own && row.turn !== undefined ? { ...own, agent: answer?.agent ?? own.agent, message: row.turn, messageAt: answer?.at_ms } : own;
   };
-  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null }) | null => {
+  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
     switch (item.kind) {
       case "user":
-        return { key: "me", at: item.at_ms, agent: null };
+        return { key: authorKey(item.author), at: item.at_ms, agent: null, author: item.author };
       case "model":
       case "profile":
         return null;
@@ -896,8 +905,10 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const linkList = railLinks(units);
   let linkAt = 0;
   const links = built.rows.map((row) => linkList.slice(linkAt, (linkAt += row.kind === "segment" ? row.segment.rows.length : 1)));
-  const faceOf = (by: { key: string; agent: string | null }) => (by.key === "me" ? <MyFace /> : <BotFace bot={writer.face} size="message" agent={by.agent} />);
-  const nameOf = (by: { key: string }) => (by.key === "me" ? t("desk.list.me") : writer.name);
+  // A post's writer is its author (the operator, an automation, an outside connection); every other row is the bot's.
+  const posted = (by: { key: string }) => by.key !== "bot";
+  const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor }) => (posted(by) ? <AuthorFace author={by.author} /> : <BotFace bot={writer.face} size="message" agent={by.agent} />);
+  const nameOf = (by: { key: string; author?: PostAuthor }) => (posted(by) ? <AuthorName author={by.author} /> : writer.name);
   const quoteTools = (post: QuotedPost, menu: DeskPostMenu) => <PostTools onAction={(action) => menu.onPost(post, action)} />;
   const toolsOf = (row: DeskRow): ReactNode => {
     if (!posts) return null;
@@ -930,7 +941,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           </RuleLine>
         );
       case "approval":
-        return <DeskApprovalCard item={item} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />;
+        return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />;
       case "notice":
         return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={(queued.length > 0 && item.notice === "turn_failed") || items.slice(index + 1).some((later) => later.kind === "user")} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
       case "handed": {
@@ -970,7 +981,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       {first && head ? (
         <>
           <li className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found === first.item ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            <ThreadMessage face={first.automation ? <AutomationFace /> : <MyFace />} name={first.automation ?? t("desk.list.me")} at={first.at_ms} grouped={false} ends tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.automation ? "automation" : "me"}>
+            <ThreadMessage face={<AuthorFace author={first.author} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} found={hit?.item === first.item ? hit.term : null} />
             </ThreadMessage>
           </li>

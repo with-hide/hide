@@ -1,13 +1,12 @@
-// Production Settings › 봇 and the device rail's bot tiles with invented bots
-// (PRD hide-external-control B2-B4, B11-B13, D-50): `state=pending`,
+// Production Settings › 봇 with invented bots
+// (PRD hide-external-control B2-B4, B11-B13): `state=pending`,
 // `connected`, `invites` (bots made here that wait for their AI, one with its
-// code run out), `empty`, and `rail` for the rail alone. Making a bot, a new
+// code run out) and `empty`. Making a bot, a new
 // code, approve, mode, cancel and disconnect move the invented section as the
 // core would, with an invented code. No daemon and no keys.
 import { useLayoutEffect, useMemo } from "react";
 import { configureAccessCalls, receiveAccessResult, type AccessCall } from "../accessCall";
 import { createActions } from "../actions";
-import { BotTileView, RailTileView } from "../components/device-rail";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
 import { NOTHING_UNDER_WAY } from "../pairing";
@@ -68,25 +67,6 @@ function fixture(state: string): AccessSection {
   };
 }
 
-/** The rail's tool cells, after This Mac and a short line, one waiting on two answers. */
-const RAIL: { name: string; turn: number }[] = [
-  { name: "nightly", turn: 2 },
-  { name: "slack-relay", turn: 0 },
-  { name: "orca", turn: 1 },
-];
-
-function Rail({ selected }: { selected: string | null }) {
-  return (
-    <nav aria-label="rail" data-gallery-rail="true" className="flex w-(--size-rail) shrink-0 flex-col items-center gap-md self-stretch border-r border-border bg-sidebar py-md">
-      <RailTileView tile={{ id: "gallery-mac", label: "This Mac", icon: "local" }} selected={selected === null} counts={{ needs_you: 2, done: 0 }} connected onSelect={() => undefined} />
-      <span aria-hidden="true" className="h-(--size-hairline) w-(--size-icon) bg-border" />
-      {RAIL.map((bot) => (
-        <BotTileView key={bot.name} name={bot.name} turn={bot.turn} connection={bot.name} selected={bot.name === selected} onSelect={() => undefined} />
-      ))}
-    </nav>
-  );
-}
-
 export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   const state = params.get("state") ?? "pending";
   const language = params.get("lang") ?? "ko";
@@ -123,12 +103,9 @@ export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   }, [state, language, theme, scale]);
   return <TooltipProvider><InterfaceLanguageBoundary />
     <div className="flex bg-background" data-gallery-scene="external-tools" data-scene-ready="true">
-      <Rail selected={state === "rail" ? "nightly" : null} />
-      {state === "rail" ? null : (
-        <div className="w-full max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-lg py-lg">
-          <ExternalToolsTab actions={actions} />
-        </div>
-      )}
+      <div className="w-full max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-lg py-lg">
+        <ExternalToolsTab actions={actions} />
+      </div>
     </div>
   </TooltipProvider>;
 }

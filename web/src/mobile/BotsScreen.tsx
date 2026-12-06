@@ -13,7 +13,8 @@ import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
-import { AutomationFace, BotDot, BotFaceWithDot, MyFace } from "../components/bot-mark";
+import { BotDot, BotFaceWithDot } from "../components/bot-mark";
+import { AuthorFace, AuthorName, namedAuthor } from "../components/desk/post-author";
 import { ClockWords } from "../components/desk/thread-clock";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -217,14 +218,10 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
     <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
       {row.unread ? <BotDot dot="unread" className="pointer-events-none absolute top-[calc(var(--spacing-md)_+_var(--size-icon-button-standard)_/_2)] left-sm size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2" /> : null}
-      {row.automation !== undefined
-        ? <AutomationFace className="pointer-events-none relative size-(--size-icon-button-standard)" />
-        : <MyFace className="pointer-events-none relative size-(--size-icon-button-standard) text-micro" />}
+      <AuthorFace author={namedAuthor(row)} size="tile" className="pointer-events-none relative" />
       <div className="pointer-events-none relative flex min-w-0 flex-col">
         <div className="flex items-baseline gap-sm">
-          {row.automation !== undefined
-            ? <b className="min-w-0 truncate text-micro font-semibold text-foreground" data-phone-thread-automation="true">{row.automation}</b>
-            : <b className="text-micro font-semibold text-foreground">{t("desk.list.me")}</b>}
+          <b className="min-w-0 truncate text-micro font-semibold text-foreground" data-phone-thread-author={namedAuthor(row)?.kind ?? "operator"} data-phone-thread-automation={row.automation !== undefined ? "true" : undefined}><AuthorName author={namedAuthor(row)} /></b>
           <span className="shrink-0 text-micro text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
         </div>
         <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-body text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>

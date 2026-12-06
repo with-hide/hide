@@ -133,7 +133,7 @@ function botRow(model: BotsModel): AgentRow {
   const at = (model.joinedAt ?? Date.now()) + ASKS_AFTER_MS;
   return agent({
     pane_id: BOT_PANE, identity_label: TITLE.deploy, agent_kind: "claude", group: "needs_you", mark: "turn", status_code: "question", demand: "question", activity: "idle", unread: true, elapsed: "2s",
-    tool: { connection: FULL.connection, name: FULL.name, owns: false },
+    tool: { connection: FULL.connection, name: FULL.name },
     request: rowRequest(TITLE.deploy, TITLE.deploy, at, FULL.name),
     state: rowState("asking", true, at, { ask: { verb: "answer", what: QUESTION, more: 0 }, line: { text: QUESTION, mode: "request", tone: { kind: "warning", read: false } } }),
   });

@@ -73,19 +73,9 @@ impl RowMark {
     pub(crate) fn awake(agent: &SidebarAgentSnapshot) -> Self {
         let ownership = ownership_of(agent);
         let (demand, activity, _) = axes_of(agent);
-        // A tool's agent calls the operator only for a person's turn, its
-        // own or raised to it; its question, its block and every other raise
-        // are the tool's to answer, so they neither outrank a View it opened
-        // nor take the mark. The View's mark is drawn in the tool's cell, as
-        // on any agent's row, and calls no one (PRD hide-external-control
-        // B28, B29, D-38).
-        let tool = ownership == Ownership::Tool;
         // A Hide Bot thread's session calls no one from its row, whatever
         // it asks: its thread answers it first (PRD Hide Bot 2 D-22).
-        let kept = tool || ownership == Ownership::Bot;
-        if tool && agent.human_turn.is_some() {
-            return Self::Turn;
-        }
+        let kept = ownership == Ownership::Bot;
         // A View to look at is the mark only when nothing else is asked:
         // a block, a question, an approval or a raise outranks it and takes
         // the mark (D-18). Once the operator read the row it waits on no
@@ -95,13 +85,12 @@ impl RowMark {
         let running = activity == AgentActivity::Working || agent.wait.is_some();
         if agent.look.is_some()
             && !running
-            && (tool
-                || (super::axes::look_unread(agent)
-                    && demand == AgentDemand::None
-                    && !agent.blocked
-                    && agent.raised.is_empty()
-                    && agent.escalation.is_none()
-                    && agent.declared_human_turn.is_none()))
+            && super::axes::look_unread(agent)
+            && demand == AgentDemand::None
+            && !agent.blocked
+            && agent.raised.is_empty()
+            && agent.escalation.is_none()
+            && agent.declared_human_turn.is_none()
         {
             return Self::Look;
         }
@@ -112,14 +101,11 @@ impl RowMark {
             return Self::Turn;
         }
         // A demand the operator has read stays theirs until it is answered;
-        // a delegated child's is its parent's (B8, B24), and a tool's agent's
-        // is the tool's (PRD hide-external-control B28), so it waits on that
-        // answer, in progress rather than at rest.
+        // a delegated child's is its parent's (B8, B24), and a thread's
+        // session's is its thread's, so it waits on that answer, in progress
+        // rather than at rest.
         if demand != AgentDemand::None {
-            return if matches!(
-                ownership,
-                Ownership::Delegated | Ownership::Tool | Ownership::Bot
-            ) {
+            return if matches!(ownership, Ownership::Delegated | Ownership::Bot) {
                 Self::Waiting
             } else {
                 Self::Turn
@@ -456,11 +442,9 @@ pub mod phone {
         /// row carries none, so a phone that predates it reads nothing new.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub starred: bool,
-        /// The external tool whose work the row is, by its name, which the
-        /// phone leads the row's second line with as the desktop's sidebar
-        /// row does: the phone has no tool's cell, so a tool's person's turn
-        /// or View reaches its list named (PRD hide-external-control B46,
-        /// D-52). Absent on the operator's own rows, so a phone that predates
+        /// The outside connection that started the row's work, by its name,
+        /// which the phone leads the row's second line with as the desktop's
+        /// sidebar row does (PRD hide-external-control B46). Absent on the operator's own rows, so a phone that predates
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
@@ -1177,9 +1161,8 @@ pub mod phone {
                 continue;
             }
             // The core's `listed_for_operator`, as the row publishes it: a row
-            // Hide AI's home or an external tool keeps is on the phone only
-            // while it is in Needs You (PRD hide-ai-work-home B4, PRD
-            // hide-external-control B26); its detail stays reachable from there.
+            // Hide AI's home keeps is on the phone only while it is in Needs
+            // You (PRD hide-ai-work-home B4); its detail stays reachable from there.
             if agent.get("unlisted").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
@@ -1216,13 +1199,9 @@ pub mod phone {
                         .unwrap_or_else(|| str_of(agent, "group"))
                         .to_owned()
                 },
-                // The phone has no tool's cell, where a tool's View is drawn
-                // (PRD hide-external-control D-52), so a row the tool keeps
-                // carries no View to look at.
                 look: agent
                     .pointer("/look/label")
                     .and_then(Value::as_str)
-                    .filter(|_| agent.pointer("/tool/owns").and_then(Value::as_bool) != Some(true))
                     .and_then(crate::agent_state::first_line_cut),
                 read: read_ask,
                 starred,

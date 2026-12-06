@@ -23,6 +23,7 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { ConnectionFace } from "../components/bot-mark";
 import { BOT_ASK_FRAME, BotAskFold } from "../components/desk/bot-ask-card";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
@@ -172,7 +173,7 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
   const progress = useMemo(() => progressBefore(items), [items]);
   return (
     <div className="flex min-w-0 flex-col gap-md" data-phone-bot-page="ok">
-      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} automation={page.row.automation} />
+      <Mine text={page.head.text} truncated={page.head.truncated === true} files={page.head.files} at={page.head.at_unix_ms} automation={page.row.automation} connection={page.row.connection} />
       {olderMore && items.length > 0 ? (
         <div className="flex flex-col items-center gap-xs">
           <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={olderReading || !connected} data-phone-bot-earlier="true" onClick={() => readThread(thread, items[0]!.id)}>
@@ -200,8 +201,12 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
 
 /** The operator's words: a bubble at the right, its files by name, its time under it. */
 /** `truncated`: the words were cut on the computer to fit the phone, as the agent conversation cuts a long message. */
-/** The operator's post, or the first post an automation wrote, which names it above its words (PRD bot-automation B9, B20). */
-function Mine({ text, truncated = false, files, at, automation }: { text: string; truncated?: boolean; files: string[]; at: number; automation?: string }) {
+/**
+ * The operator's post, or one an automation or an outside connection wrote, which names it above its words (PRD
+ * bot-automation B9, B20; external-connections B11): an automation by its repeat mark and name, a connection by its
+ * letter face, its name and `외부 연결`, as the desktop's thread names them.
+ */
+function Mine({ text, truncated = false, files, at, automation, connection }: { text: string; truncated?: boolean; files: string[]; at: number; automation?: string; connection?: string }) {
   const { t, i18n } = useInterfaceTranslation();
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
@@ -209,6 +214,12 @@ function Mine({ text, truncated = false, files, at, automation }: { text: string
         <span className="flex max-w-5/6 min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-phone-bot-automation-post="true">
           <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
           <span className="min-w-0 truncate font-medium text-foreground">{automation}</span>
+        </span>
+      ) : connection !== undefined ? (
+        <span className="flex max-w-5/6 min-w-0 items-center gap-xs text-caption text-muted-foreground" data-phone-bot-connection-post={connection}>
+          <ConnectionFace name={connection} size="row" />
+          <span className="min-w-0 truncate font-medium text-foreground">{connection}</span>
+          <span className="shrink-0">{t("desk.list.connection")}</span>
         </span>
       ) : null}
       <p className={OPERATOR_BUBBLE}>{text}</p>
@@ -272,7 +283,7 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
   const { t, i18n } = useInterfaceTranslation();
   switch (item.kind) {
     case "user":
-      return <Mine text={item.text} truncated={item.truncated === true} files={item.files} at={item.at_ms} />;
+      return <Mine text={item.text} truncated={item.truncated === true} files={item.files} at={item.at_ms} connection={item.connection} />;
     case "reply":
       return <Reply item={item} language={i18n.language} t={t} />;
     case "letter":
@@ -394,7 +405,7 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
   const refusal = usePhone((s) => (s.botRefusal?.box === choiceBox ? s.botRefusal.code : null));
   const ownWords = usePhone((s) => s.botDrafts[choiceBox] ?? "");
   // The desktop's fold: the question, since the answer is the post right after it.
-  if (item.answer || item.replaced) return <BotAskFold answered={Boolean(item.answer)} question={item.question} size="touch" data-phone-bot-card={item.answer ? "answered" : "replaced"} />;
+  if (item.answer || item.replaced) return <BotAskFold answered={Boolean(item.answer)} question={item.question} size="touch" by={item.answer?.author?.kind === "connection" ? item.answer.author.name : null} data-phone-bot-card={item.answer ? "answered" : "replaced"} />;
   const answer = (text: string, way: "choice" | "direct") => {
     const words = text.trim();
     if (!words) return;
