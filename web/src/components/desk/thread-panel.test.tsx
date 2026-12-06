@@ -2613,4 +2613,17 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     // A subagent the hook gave no start time has no place to go to: its row is words, not a press.
     expect(container.querySelector('[data-running-row="subagent:a2"]')?.tagName).not.toBe("BUTTON");
   });
+
+  it("brings the operator's message to the middle for work the agent started before it wrote anything", async () => {
+    const scrolled: string[] = [];
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+    const { container } = await mount();
+    const asking = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "테스트 감시를 뒤에서 돌려 줘" }, _meta: { hide: { at_ms: 900 } } };
+    const tail = { record: "r1", start: 0, updates: [asking, ...backgrounded("w1", "pnpm test --watch", 1_000), answer("돌려 뒀어요.", 1_100)], parts: {}, sessions: {} };
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow(undefined, 1)] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    await act(async () => container.querySelector<HTMLElement>('button[data-running-row="w1"]')!.click());
+    expect(scrolled.at(-1)).toContain("테스트 감시를 뒤에서 돌려 줘");
+  });
 });

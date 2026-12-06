@@ -26,7 +26,7 @@ import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
 import { RunningTray } from "./running-tray";
-import { runningWork, type RunningItem, type RunningRow } from "./running-work";
+import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
@@ -692,12 +692,12 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   }), []);
   // Where each question was asked, decided once for the line (`askPlace`): found, not known until the pages before are read, or gone.
   const settled = !reading && failure === null;
-  // What the session still runs, and where each piece started, found as a question's message is: the agent's words
-  // written by the time it started; one with no start time has no place to go to.
+  // What the session still runs, and where each piece started: the newest message written by the time it started
+  // (`workPlace`); one with no start time has no place to go to.
   const work = useMemo(() => runningWork(row, lines), [row, lines]);
-  const places = useMemo(() => new Map([
+  const places = useMemo(() => new Map<string, ReturnType<typeof askPlace> | ReturnType<typeof workPlace>>([
     ...asks.map((ask) => [ask.id, askPlace(turns, ask, { olderLeft, settled })] as const),
-    ...(work?.items ?? []).flatMap((item) => (item.since === null ? [] : [[item.id, askPlace(turns, { at_unix_ms: item.since }, { olderLeft, settled })] as const])),
+    ...(work?.items ?? []).flatMap((item) => (item.since === null ? [] : [[item.id, workPlace(turns, item.since, { olderLeft, settled })] as const])),
   ]), [asks, work, turns, olderLeft, settled]);
   const gone = useMemo(() => new Set(asks.filter((ask) => places.get(ask.id)?.state === "gone").map((ask) => ask.id)), [asks, places]);
   // A pressed question not found yet reads the pages before, one at a time, until it is found or gone; a gone one does nothing.

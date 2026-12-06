@@ -7,11 +7,11 @@ import { useElapsed } from "../elapsed";
 import { StatusMark } from "../status-mark";
 import { useEscapeLayer } from "../ui/layer";
 import { RowButton } from "../ui/row-button";
-import { FoldButton } from "./thread-asks";
+import { FoldButton, TrayRule } from "./thread-asks";
 import type { RunningItem, RunningWork } from "./running-work";
 
-// One row is one line with room above and below; the list is four rows tall, its hairlines included, and scrolls past that.
-const LIST_HEIGHT = "max-h-[calc((1lh+var(--spacing-sm)*2)*4+var(--size-hairline)*3)]";
+// One row is one line with room above and below over its inset hairline; the list is four rows tall and scrolls past that.
+const LIST_HEIGHT = "max-h-[calc((1lh+var(--spacing-sm)*2+var(--size-hairline))*4)]";
 
 /**
  * What a session still runs, in the input box's tray (Doop page `입력칸 위 · 도는 서브에이전트·백그라운드`, candidate
@@ -63,15 +63,19 @@ export function RunningTray({ work, onGo, canGo, lit = null }: {
       </div>
       <ol className={cn("min-w-0 overflow-y-auto", LIST_HEIGHT)} data-running-list={work.items.length}>
         {work.items.map((item) => (
-          <li key={item.id} className="min-w-0 border-t border-hairline">
+          <li key={item.id} className="min-w-0">
+            <TrayRule />
             <RunningRow item={item} lit={lit === item.id} onGo={canGo(item) ? () => onGo(item) : null} />
           </li>
         ))}
         {(["subagent", "background"] as const).filter((kind) => unnamed[kind] > 0).map((kind) => (
-          <li key={kind} className="flex min-w-0 items-center gap-xs border-t border-hairline px-md py-sm text-muted-foreground" data-running-more={kind}>
-            <KindIcon kind={kind} />
-            <span className="shrink-0">{kindWord(t, kind)}</span>
-            <span className="min-w-0 truncate">{t("desk.running.more", { count: unnamed[kind] })}</span>
+          <li key={kind} className="min-w-0" data-running-more={kind}>
+            <TrayRule />
+            <div className="flex min-w-0 items-center gap-xs px-md py-sm text-muted-foreground">
+              <KindIcon kind={kind} />
+              <span className="shrink-0">{kindWord(t, kind)}</span>
+              <span className="min-w-0 truncate">{t("desk.running.more", { count: unnamed[kind] })}</span>
+            </div>
           </li>
         ))}
       </ol>
