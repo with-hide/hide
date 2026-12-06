@@ -2,8 +2,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { configureFileBytes, receiveBytes, receiveBytesRefusal } from "./fileBytes";
+import { BytesUnsent, configureFileBytes, receiveBytes, receiveBytesRefusal } from "./fileBytes";
+import { useShellStore } from "./store";
 import { FAILED_STILLS_CAP, StillReaderContext, markStillFailed, shellStills, useFailedStills, useStillDrawable, useStillPicture, type StillReader } from "./pageStills";
+
+// The shell's modules reach xterm, which asks jsdom for a canvas it lacks.
+vi.hoisted(() => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+});
 
 const NAME = "0123456789abcdef0123456789abcdef";
 
@@ -22,6 +28,7 @@ beforeEach(() => {
   let made = 0;
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:still-${(made += 1)}`, revokeObjectURL: () => {} }));
   useFailedStills.setState({ failed: new Set() });
+  useShellStore.setState({ connection: "live" });
 });
 
 afterEach(() => {
@@ -71,8 +78,37 @@ it("reads a picture once for every part drawing it at the same time", async () =
   await unmount();
 });
 
-it("marks a picture that cannot be read failed, so its View draws its name", async () => {
-  const reader: StillReader = () => Promise.reject(new Error("not_found"));
+it("reads a picture again once the socket is live after a read no socket carried, and marks none failed", async () => {
+  let reads = 0;
+  const reader: StillReader = () => {
+    reads += 1;
+    return reads === 1 ? Promise.reject(new BytesUnsent("socket_closed")) : Promise.resolve(new Blob(["x"], { type: "image/jpeg" }));
+  };
+  const { host, unmount } = await mount(reader, [NAME]);
+  expect(reads).toBe(1);
+  expect(host.querySelector("i")!.dataset.src).toBe("");
+  expect(useFailedStills.getState().failed.has(NAME)).toBe(false);
+  await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+  expect(host.querySelector("i")!.dataset.src).toBe("");
+  await act(async () => useShellStore.setState({ connection: "live" }));
+  await act(async () => {});
+  expect(reads).toBe(2);
+  expect(host.querySelector("i")!.dataset.src).toMatch(/^blob:/);
+  expect(host.querySelector("i")!.dataset.drawable).toBe("true");
+  await unmount();
+});
+
+it("draws no address while the socket is not live", async () => {
+  const reader = vi.fn<StillReader>(() => Promise.resolve(new Blob(["x"], { type: "image/jpeg" })));
+  const { host, unmount } = await mount(reader, [NAME]);
+  expect(host.querySelector("i")!.dataset.src).toMatch(/^blob:/);
+  await act(async () => useShellStore.setState({ connection: "reconnecting" }));
+  expect(host.querySelector("i")!.dataset.src).toBe("");
+  await unmount();
+});
+
+it("marks a picture whose name is refused failed, so its View draws its name", async () => {
+  const reader: StillReader = () => Promise.reject(new Error("outside_checkout"));
   const { host, unmount } = await mount(reader, [NAME]);
   expect(host.querySelector("i")!.dataset.drawable).toBe("false");
   expect(useFailedStills.getState().failed.has(NAME)).toBe(true);
