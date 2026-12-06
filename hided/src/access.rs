@@ -62,7 +62,7 @@ pub const REFUSALS: &[&str] = &[
 pub fn next_action(reason: &str) -> Option<&'static str> {
     Some(match hide_core::coordination::split_refusal(reason).0 {
         "access_from_pane" => {
-            "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes"
+            "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes"
         }
         "access_pending" => {
             "Wait until the operator approves the request in Settings > External connections; the next hide command then runs as the tool"

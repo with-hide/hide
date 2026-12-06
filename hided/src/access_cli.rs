@@ -1,6 +1,10 @@
-//! `hide bot join|request|status|leave|list`: an external tool's own
-//! connection to Hide (PRD hide-external-control B1-B19, B32), and the key
-//! a tool's every other `hide` command runs with.
+//! `hide bot`: a program outside Hide's panes connected to Hide (PRD
+//! hide-external-control B1-B19; PRD external-connections D-10, D-20).
+//! `join|request|status|leave` are the connection's own, and the key a
+//! connection's every other `hide` command runs with; `status --all` lists
+//! every connection; `list|read|send|reply` are its talk with Hide Bot's
+//! bots, the core's thread commands, run and drawn as `hide thread` runs and
+//! draws them (`thread_cli::run_command`).
 //!
 //! A tool keeps one file per connection in its own home
 //! (`hide_kit::layout::access_keys`), private to its account: `<name>.request`
@@ -25,9 +29,18 @@ use hide_core::access::{normalize_code, reservable_name, spaced_code, valid_key,
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use hide_core::DeskThreadCommand;
+
 use crate::env::Env;
 
-pub const USAGE: &str = "hide bot join <code> [--json]\nhide bot request --name <name> (--bot <id|name> | --full) [--no-wait] [--json]\nhide bot status [--json]\nhide bot leave [--json]\nhide bot list [--json]";
+pub const USAGE: &str = "hide bot list [<bot>] [--limit <n>] [--json]\n\
+     hide bot send <bot> --body <text> [--file <path>]... --intent <key> [--json]\n\
+     hide bot reply <n> --body <text> [--file <path>]... --intent <key> [--json]\n\
+     hide bot read <n> [--after <item> | --before <item>] [--wait] [--json]\n\
+     hide bot join <code> [--json]\n\
+     hide bot request --name <name> (--bot <id|name> | --full) [--no-wait] [--json]\n\
+     hide bot status [--all] [--json]\n\
+     hide bot leave [--json]";
 
 const KEY_SCHEMA_VERSION: u32 = 1;
 /// A key file holds a name and a key: anything longer is not one.
@@ -64,7 +77,13 @@ pub enum Verb {
     },
     Status,
     Leave,
-    List,
+    /// `status --all`: every connection and request, as Settings ›
+    /// External connections lists them (B33); what `hide bot list` answered
+    /// before it listed bots.
+    Connections,
+    /// `list [<bot>]`, `read`, `send` and `reply`: the connection's talk
+    /// with Hide Bot (B6-B9), the core's own thread command.
+    Talk(DeskThreadCommand),
 }
 
 /// What a request asks for: one Hide Bot bot, by its id or name as Hide
@@ -77,7 +96,11 @@ pub enum Asks {
 
 pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli, String> {
     let verb = args.next().map(String::as_str);
+    if let Some(verb @ ("list" | "read" | "send" | "reply")) = verb {
+        return parse_talk(verb, args);
+    }
     let mut json = false;
+    let mut all = false;
     let mut name = None;
     let mut code = None;
     let mut wait = true;
@@ -105,6 +128,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli
                 _ => return Err(USAGE.to_owned()),
             },
             "--full" if verb == Some("request") && !full => full = true,
+            "--all" if verb == Some("status") && !all => all = true,
             _ => return Err(USAGE.to_owned()),
         }
     }
@@ -122,12 +146,174 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<AccessCli
             asks: asks.ok_or(USAGE)?,
             wait,
         },
+        (Some("status"), None, None) if all => Verb::Connections,
         (Some("status"), None, None) => Verb::Status,
-        (Some("leave"), None, None) => Verb::Leave,
-        (Some("list"), None, None) => Verb::List,
+        (Some("leave"), None, None) if !all => Verb::Leave,
         _ => return Err(USAGE.to_owned()),
     };
     Ok(AccessCli { verb, json })
+}
+
+/// `hide bot list|read|send|reply` (D-20): the bots, a bot's threads, a
+/// thread, a new post and a reply, as the core's thread command. A post or
+/// reply carries its retry key (`--intent`, B10) and at most as many files
+/// as a message (B14); a read reads on from an item or back before one,
+/// never both (B8).
+fn parse_talk<'a>(
+    verb: &str,
+    mut args: impl Iterator<Item = &'a String>,
+) -> Result<AccessCli, String> {
+    let usage = || USAGE.to_owned();
+    let mut json = false;
+    let mut wait = false;
+    let mut words: Vec<&str> = Vec::new();
+    let mut values: Vec<(&str, &str)> = Vec::new();
+    let mut files = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" if !json => json = true,
+            "--wait" if !wait => wait = true,
+            "--file" if files.len() < crate::attachments::MAX_FILES => {
+                let path = args.next().filter(|path| word(path)).ok_or_else(usage)?;
+                files.push(path.clone());
+            }
+            name @ ("--limit" | "--before" | "--after" | "--body" | "--intent") => {
+                let value = args.next().ok_or_else(usage)?;
+                let fits = match name {
+                    // Words to the bot, which may hold several lines.
+                    "--body" => !value.trim().is_empty(),
+                    _ => word(value),
+                };
+                if !fits || values.iter().any(|(seen, _)| *seen == name) {
+                    return Err(usage());
+                }
+                values.push((name, value.as_str()));
+            }
+            other if other.starts_with('-') => return Err(usage()),
+            other => words.push(other),
+        }
+    }
+    let value = |name: &str| {
+        values
+            .iter()
+            .find(|(seen, _)| *seen == name)
+            .map(|(_, value)| *value)
+    };
+    let number = |name: &str| {
+        value(name)
+            .map(|value| value.parse::<u64>().map_err(|_| usage()))
+            .transpose()
+    };
+    let only = |names: &[&str]| {
+        values.iter().all(|(name, _)| names.contains(name))
+            && (files.is_empty() || names.contains(&"--file"))
+            && (!wait || names.contains(&"--wait"))
+    };
+    let thread = |word: &str| crate::thread_cli::thread_number(word).ok_or_else(usage);
+    let posted = || {
+        Ok::<_, String>((
+            value("--body").ok_or_else(usage)?.to_owned(),
+            files.clone(),
+            Some(value("--intent").ok_or_else(usage)?.to_owned()),
+        ))
+    };
+    let command = match (verb, words.as_slice()) {
+        ("list", []) if only(&[]) => DeskThreadCommand::Bots {},
+        ("list", [bot]) if only(&["--limit"]) => DeskThreadCommand::List {
+            limit: value("--limit")
+                .map(|value| value.parse::<u32>().map_err(|_| usage()))
+                .transpose()?,
+            bot: Some((*bot).to_owned()),
+        },
+        ("read", [number_word]) if only(&["--after", "--before", "--wait"]) => {
+            let (after, before) = (number("--after")?, number("--before")?);
+            if after.is_some() && before.is_some() {
+                return Err(usage());
+            }
+            DeskThreadCommand::Read {
+                thread: thread(number_word)?,
+                before,
+                device: None,
+                after,
+                wait,
+            }
+        }
+        ("send", [bot]) if only(&["--body", "--file", "--intent"]) => {
+            let (text, files, intent) = posted()?;
+            DeskThreadCommand::Send {
+                bot: Some((*bot).to_owned()),
+                text,
+                files,
+                intent,
+            }
+        }
+        ("reply", [number_word]) if only(&["--body", "--file", "--intent"]) => {
+            let (text, files, intent) = posted()?;
+            DeskThreadCommand::Reply {
+                thread: thread(number_word)?,
+                text,
+                files,
+                intent,
+            }
+        }
+        _ => return Err(usage()),
+    };
+    Ok(AccessCli {
+        verb: Verb::Talk(command),
+        json,
+    })
+}
+
+/// An option's one-word value: not empty, not an option's dash, no control
+/// character.
+fn word(value: &str) -> bool {
+    !value.trim().is_empty() && !value.starts_with('-') && !value.chars().any(char::is_control)
+}
+
+/// Each `--file` as an absolute path, read against the folder the command
+/// runs in: hided copies it from its own process, whose folder is not this
+/// one (B14).
+fn absolute_files(command: DeskThreadCommand) -> Result<DeskThreadCommand, Refusal> {
+    let absolute = |files: Vec<String>| {
+        files
+            .into_iter()
+            .map(|file| {
+                std::path::absolute(&file)
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .map_err(|_| {
+                        Refusal::with(
+                            "file_unreadable",
+                            crate::desk_talk::next_action("file_unreadable").to_owned(),
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok(match command {
+        DeskThreadCommand::Send {
+            bot,
+            text,
+            files,
+            intent,
+        } => DeskThreadCommand::Send {
+            bot,
+            text,
+            files: absolute(files)?,
+            intent,
+        },
+        DeskThreadCommand::Reply {
+            thread,
+            text,
+            files,
+            intent,
+        } => DeskThreadCommand::Reply {
+            thread,
+            text,
+            files: absolute(files)?,
+            intent,
+        },
+        command => command,
+    })
 }
 
 /// Where a tool connection stands with the core.
@@ -199,11 +385,12 @@ impl Refusal {
 
 pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
     let answer = match &cli.verb {
+        Verb::Talk(command) => return talk(env, command, cli.json),
         Verb::Join { code } => join(env, code),
         Verb::Request { name, asks, wait } => request(env, name, asks, *wait),
         Verb::Status => status(env),
         Verb::Leave => leave(env),
-        Verb::List => list(env),
+        Verb::Connections => connections(env),
     };
     match answer {
         Ok(value) => {
@@ -221,6 +408,27 @@ pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
             Err(refusal.code)
         }
     }
+}
+
+/// A connection's talk with Hide Bot: the same core command and answer as
+/// `hide thread list|read` (B32). `hide bot` is the outside program's topic
+/// (`hided/AGENTS.md`, One name per thing): an agent in a pane reads with
+/// `hide thread` and is refused here before a file is read.
+fn talk(env: &Env, command: &DeskThreadCommand, json: bool) -> Result<(), String> {
+    let refused = |refusal: Refusal| {
+        crate::cli_answer::print(
+            &json!({"ok": false, "error": {"code": refusal.code, "message": refusal.message}}),
+        );
+        Err(refusal.code)
+    };
+    if let Err(refusal) = refuse_in_pane(env) {
+        return refused(refusal);
+    }
+    let command = match absolute_files(command.clone()) {
+        Ok(command) => command,
+        Err(refusal) => return refused(refusal),
+    };
+    crate::thread_cli::run_command(env, &command, json, crate::thread_cli::Spelling::Bot)
 }
 
 /// `hide bot join <code>`: takes the bot the operator made in Settings
@@ -401,7 +609,7 @@ fn request(env: &Env, name: &str, asks: &Asks, wait: bool) -> Result<Value, Refu
 fn wait_for_answer(env: &Env, name: &str, mut answer: Value) -> Result<Value, Refusal> {
     let folder = hide_kit::layout::access_keys(&env.home);
     eprintln!(
-        "Waiting up to {} minutes for the operator to approve {name} in Settings > Bots.",
+        "Waiting up to {} minutes for the operator to approve {name} in Settings > External connections.",
         ANSWER_WAIT.as_secs() / 60
     );
     let deadline = Instant::now() + ANSWER_WAIT;
@@ -578,7 +786,9 @@ fn leave(env: &Env) -> Result<Value, Refusal> {
 
 /// `hide bot list`: the tools connected and the requests waiting, read
 /// as the connected tool this command runs as (B17).
-fn list(env: &Env) -> Result<Value, Refusal> {
+/// `hide bot status --all`: every connection and request (B33); a bot
+/// connection is refused it as any command but its talk.
+fn connections(env: &Env) -> Result<Value, Refusal> {
     let answer = crate::workspace_cli::Credential::acquire(env)
         .and_then(|mut credential| crate::workspace_cli::request_access_list(&mut credential))
         .map_err(|code| Refusal::new(&code))?;
@@ -677,7 +887,7 @@ fn ask(env: &Env, ask: AccessAsk) -> Result<Value, Refusal> {
 
 fn waiting(mut value: Value, name: &str) -> Value {
     value["next_action"] = json!(format!(
-        "Once the operator approves it in Settings > Bots, the next hide command runs as {name}; hide bot request --name {name} waits for the answer"
+        "Once the operator approves it in Settings > External connections, the next hide command runs as {name}; hide bot request --name {name} with the same --bot or --full, without --no-wait, waits for the answer"
     ));
     value
 }
@@ -816,11 +1026,15 @@ fn fresh_key() -> Result<String, Refusal> {
     Ok(hex::encode(bytes))
 }
 
-/// The mode a bot runs in, in words.
-fn mode_words(value: &Value) -> &'static str {
+/// The kind of connection, in words: a bot connection with the bot it
+/// talks with, or a full one.
+fn mode_words(value: &Value) -> String {
     match value["mode"]["kind"].as_str() {
-        Some("bot") => "bot connection",
-        _ => "full connection",
+        Some("bot") => format!(
+            "bot connection to {}",
+            value["mode"]["bot"].as_str().unwrap_or("its bot")
+        ),
+        _ => "full connection".to_owned(),
     }
 }
 
@@ -829,20 +1043,20 @@ fn draw(verb: &Verb, value: &Value) -> String {
     let state = value["state"].as_str().unwrap_or_default();
     let name = value["name"].as_str().unwrap_or_default();
     match (verb, state) {
-        (Verb::List, _) => draw_list(value),
+        (Verb::Connections, _) => draw_list(value),
         (Verb::Join { .. }, "connected") => format!(
-            "Connected to Hide as the bot {name} ({}).\nEvery hide command from this home now runs as {name}; a home that keeps several bots' keys picks one with HIDE_BOT=<name>.\nWhat the bot may do: hide guide, section Bots.\n",
+            "Connected to Hide as {name} ({}).\nEvery hide command from this home now runs as {name}; a home that keeps several connections' keys picks one with HIDE_BOT=<name>.\nWhat the connection may do: hide guide bots.\n",
             mode_words(value)
         ),
         (_, "pending") => format!(
-            "Waiting for the operator to approve {name} in Settings > Bots.\n{}\n",
+            "Waiting for the operator to approve {name} in Settings > External connections.\n{}\n",
             value["next_action"].as_str().unwrap_or_default()
         ),
         (_, "connected") => format!("Connected as {name} · {}\n", mode_words(value)),
         (_, "left") => format!(
             "Left. {name}'s key is removed, and the agents it started are the operator's now.\n"
         ),
-        _ => "Not connected. Run hide bot request --name <name> to connect.\n".to_owned(),
+        _ => "Not connected. Run hide bot request --name <name> (--bot <id|name> | --full) to connect.\n".to_owned(),
     }
 }
 
@@ -850,7 +1064,7 @@ fn draw_list(value: &Value) -> String {
     let rows = |key: &str| value[key].as_array().cloned().unwrap_or_default();
     let (connections, pending) = (rows("connections"), rows("pending"));
     let mut text = format!(
-        "{} of {} tools connected on {}\n",
+        "{} of {} connections on {}\n",
         connections.len(),
         value["limit"],
         value["machine"].as_str().unwrap_or_default()
@@ -941,7 +1155,7 @@ mod tests {
                 json: true
             })
         );
-        for verb in ["status", "leave", "list"] {
+        for verb in ["status", "leave"] {
             assert!(parse(args(&[verb]).iter()).is_ok(), "{verb}");
         }
         for wrong in [
@@ -964,9 +1178,131 @@ mod tests {
             &["list", "--json", "--json"],
             &["status", "--no-wait"],
             &["request", "--name", "x", "--full", "--no-wait", "--no-wait"],
+            &["status", "--all", "--all"],
+            &["leave", "--all"],
         ] {
             assert!(parse(args(wrong).iter()).is_err(), "{wrong:?}");
         }
+    }
+
+    /// PRD external-connections D-20, B6-B9, B33: the talk verbs read as the
+    /// core's thread commands, `list` alone as the bots and `status --all` as
+    /// every connection, and every other form is refused with the usage.
+    #[test]
+    fn the_talk_verbs_read_as_the_cores_thread_commands() {
+        let talk = |words: &[&str]| match parse(args(words).iter()) {
+            Ok(AccessCli {
+                verb: Verb::Talk(command),
+                ..
+            }) => command,
+            other => panic!("{words:?}: {other:?}"),
+        };
+        assert_eq!(talk(&["list"]), DeskThreadCommand::Bots {});
+        assert_eq!(
+            talk(&["list", "강의준비", "--limit", "5"]),
+            DeskThreadCommand::List {
+                limit: Some(5),
+                bot: Some("강의준비".into()),
+            }
+        );
+        assert_eq!(
+            talk(&["read", "#3", "--after", "7", "--wait", "--json"]),
+            DeskThreadCommand::Read {
+                thread: 3,
+                before: None,
+                device: None,
+                after: Some(7),
+                wait: true,
+            }
+        );
+        assert_eq!(
+            talk(&[
+                "send",
+                "hide",
+                "--body",
+                "정리해 줘\n둘째 줄",
+                "--file",
+                "a.md",
+                "--file",
+                "/b.png",
+                "--intent",
+                "k1"
+            ]),
+            DeskThreadCommand::Send {
+                bot: Some("hide".into()),
+                text: "정리해 줘\n둘째 줄".into(),
+                files: vec!["a.md".into(), "/b.png".into()],
+                intent: Some("k1".into()),
+            }
+        );
+        assert_eq!(
+            talk(&["reply", "12", "--intent", "k2", "--body", "응"]),
+            DeskThreadCommand::Reply {
+                thread: 12,
+                text: "응".into(),
+                files: vec![],
+                intent: Some("k2".into()),
+            }
+        );
+        assert_eq!(
+            parse(args(&["status", "--all", "--json"]).iter()),
+            Ok(AccessCli {
+                verb: Verb::Connections,
+                json: true
+            })
+        );
+        let nine: Vec<&str> = std::iter::once(["send", "hide", "--body", "x", "--intent", "k"])
+            .flatten()
+            .chain((0..9).flat_map(|_| ["--file", "/a"]))
+            .collect();
+        for wrong in [
+            &["list", "--limit", "5"][..],
+            &["list", "a", "b"],
+            &["list", "a", "--wait"],
+            &["read"],
+            &["read", "0"],
+            &["read", "3", "--after", "1", "--before", "2"],
+            &["read", "3", "--after", "x"],
+            &["read", "3", "--body", "x"],
+            &["send", "hide", "--body", "x"],
+            &["send", "hide", "--intent", "k"],
+            &["send", "--body", "x", "--intent", "k"],
+            &["send", "hide", "--body", " ", "--intent", "k"],
+            &["send", "hide", "--body", "x", "--intent", "-k"],
+            &["send", "hide", "--body", "x", "--intent", "k", "--wait"],
+            &["send", "hide", "--body", "x", "--intent", "k", "--file"],
+            &["reply", "x12", "--body", "x", "--intent", "k"],
+            &["reply", "3", "--body", "x", "--intent", "k", "--limit", "2"],
+            &nine,
+        ] {
+            assert_eq!(
+                parse(args(wrong).iter()),
+                Err(USAGE.to_owned()),
+                "{wrong:?}"
+            );
+        }
+    }
+
+    /// B14: a relative `--file` is read against the folder the command runs
+    /// in, since hided copies it from its own.
+    #[test]
+    fn a_relative_file_is_sent_as_its_absolute_path() {
+        let here = std::env::current_dir().unwrap();
+        let sent = absolute_files(DeskThreadCommand::Reply {
+            thread: 1,
+            text: "x".into(),
+            files: vec!["notes.md".into()],
+            intent: Some("k".into()),
+        })
+        .ok()
+        .unwrap();
+        let DeskThreadCommand::Reply { files, .. } = sent else {
+            panic!("a reply stays a reply");
+        };
+        assert_eq!(
+            files,
+            vec![here.join("notes.md").to_string_lossy().into_owned()]
+        );
     }
 
     #[test]
