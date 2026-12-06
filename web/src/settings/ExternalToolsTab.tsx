@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 import { callAccess, type MadeBot } from "../accessCall";
 import type { Actions } from "../actions";
 import { BotFace, ConnectionFace } from "../components/bot-mark";
+import { GLANCE_ROW, GlanceSlot } from "../components/desk/glance-panel";
 import { useMinuteClock, useRemaining } from "../components/elapsed";
 import { Group, Note } from "../components/settings-rows";
 import { Badge } from "../components/ui/badge";
@@ -26,6 +27,7 @@ import { botsOf } from "../deskBots";
 import { agoText, connectionBot, fullConnectionLine, leavesWork, ofKind, pressOutcome, requestLine, sentenceText, type RequestPress } from "../externalTools";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
+import { cn } from "../lib/utils";
 import { ownWindow } from "../pairing";
 import { coreMachineOwnName } from "../screenMachine";
 import type { AccessConnection, AccessInvite, AccessPending, AccessSection, DeskBot } from "../snapshot";
@@ -289,8 +291,8 @@ export function InviteRow({ invite, botName, machine, actions, onShow, size = "s
   // A bot's overview draws final3.html ①'s row: `연결 기다리는 중`, then the name, the time left and the presses on one line.
   if (glance) {
     return (
-      <div className="flex min-w-0 items-start gap-xs px-xs py-xs" data-access-invite={invite.id} data-access-invite-expired={String(expired)}>
-        <span className="flex h-(--size-sidebar-line) shrink-0 items-center"><ConnectionFace name={invite.name} size="row" className="opacity-(--opacity-dimmed)" /></span>
+      <div className={cn("flex min-w-0 items-start py-xs", GLANCE_ROW)} data-access-invite={invite.id} data-access-invite-expired={String(expired)}>
+        <GlanceSlot className="h-(--size-sidebar-line)"><ConnectionFace name={invite.name} size="row" className="opacity-(--opacity-dimmed)" /></GlanceSlot>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold text-foreground">{t("externalTools.invites.waiting")}</span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-xs text-caption text-subtle-foreground" data-access-invite-line={invite.id}>

@@ -167,7 +167,7 @@ it.each(["status", "project"] as const)("in %s keeps a read question's core-owne
   const line = task.querySelector('[data-task-line="resting"]')!;
   expect(line.textContent).toContain(question);
   expect(line.querySelector("[data-line-part]")?.textContent).toContain("질문");
-  expect(line.querySelector(".text-subtle-foreground")).not.toBeNull();
+  expect(line.querySelector(".text-muted-foreground")).not.toBeNull();
   expect(line.querySelector(".text-warning")).toBeNull();
 });
 

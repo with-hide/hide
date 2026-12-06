@@ -19,7 +19,7 @@ import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
-import { answeredLine, DESK_ANSWER_MAX, markedMission, sessionEnd } from "../desk";
+import { answeredLine, DESK_ANSWER_MAX, markedMention, markedMission, sessionEnd, textMentions } from "../desk";
 import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -38,7 +38,7 @@ import { OPERATOR_BUBBLE } from "./messages";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage } from "./protocol";
-import { closeThread, openAutomation, openMission, setBotDraft, usePhone } from "./store";
+import { closeThread, openAutomation, openMission, openThread, setBotDraft, usePhone } from "./store";
 import { LETTER_ARROW } from "../components/letter-mark";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
@@ -260,6 +260,26 @@ function AutomationName({ id, name }: { id: string; name: string }) {
   );
 }
 
+/**
+ * A thread a reply names (`@thread(<n> <title>)`, mission-132): the desktop's thread chip at the phone's size, its bot's
+ * face, `#n` and its title, which opens the thread while this phone holds its row; else its words, as a mission's name.
+ */
+function ThreadName({ number, title }: { number: number; title: string }) {
+  const { t } = useInterfaceTranslation();
+  const owner = usePhone((s) => (s.bots?.rows.find((row) => row.number === number) ?? s.botRoomOlder?.rows.find((row) => row.number === number))?.bot ?? null);
+  const bot = usePhone((s) => (owner === null ? null : (s.bots?.bots.find((one) => one.id === owner) ?? null)));
+  const words = title ? `#${number} ${title}` : `#${number}`;
+  if (!bot) return <span className="font-medium" data-phone-bot-thread={number}>{words}</span>;
+  return (
+    <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("desk.mention.open", { name: words })} data-phone-bot-thread={number} onClick={() => openThread(bot.id, number)}>
+      <PhoneChip className="text-mention-session">
+        <BotFace bot={bot} size="line" />
+        <span className="min-w-0 truncate">{words}</span>
+      </PhoneChip>
+    </Button>
+  );
+}
+
 function MissionName({ id, title }: { id: string; title: string }) {
   const { t } = useInterfaceTranslation();
   const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
@@ -345,16 +365,19 @@ function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: n
 /** The notices the phone words; another stays on the desktop. */
 const NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out"]);
 
-function replyParts(item: BotReply): InlinePart[] {
+/** The chips a reply's words `text` (its answer, else its progress lines) draw: its sessions, missions, automations and threads. */
+function replyParts(item: BotReply, text: string = item.text): InlinePart[] {
   return [
     ...item.sessions.map((session) => ({ token: `@session(${session.pane_id} ${session.name})`, node: <SessionName name={session.name} agent={session.agent_kind} mark={session.mark} /> })),
     ...item.missions.map((mission) => ({ token: markedMission(mission), node: <MissionName id={mission.id} title={mission.title} /> })),
     ...(item.automations ?? []).map((automation) => ({ token: `@automation(${automation.id} ${automation.name})`, node: <AutomationName id={automation.id} name={automation.name} /> })),
+    // The threads its words name, read from the words as the desktop reads them (`textMentions`).
+    ...textMentions(text, []).filter((mention) => mention.kind === "thread").map((mention) => ({ token: markedMention(mention), node: <ThreadName number={Number(mention.id)} title={mention.name} /> })),
   ];
 }
 
 function ReplyProgress({ item, lines }: { item: BotReply; lines: readonly string[] }) {
-  const parts = replyParts(item);
+  const parts = replyParts(item, lines.join("\n"));
   return (
     <div className="min-w-0" data-phone-bot-progress={item.id}>
       {lines.map((text, index) => (

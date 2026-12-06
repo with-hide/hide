@@ -4,7 +4,7 @@ import { catalogFor, type ProviderKind } from "../../agentPicker";
 import type { Actions } from "../../actions";
 import { refusalText, submitThreadInput, submitThreadLeftover } from "../../attachments";
 import { signedOutOnCore } from "../../hideAi";
-import type { DeskJob } from "../../desk";
+import type { DeskJob, DeskMention } from "../../desk";
 import { rowBotFace } from "../../deskBots";
 import { threadRow } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -12,7 +12,8 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
 import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
 import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
-import { checkoutOfPane, type DeskAgentId, type SleepingSession } from "../../snapshot";
+import { checkoutOfPane, localDeviceId, type DeskAgentId, type SleepingSession } from "../../snapshot";
+import { threadRowReference } from "../../agentReference";
 import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
 import { SignInCommand } from "../../settings/SignInCommand";
@@ -63,7 +64,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   paneConversation?: boolean;
   /** The pane whose thread this is; its card's when not given. */
   paneId?: string | null;
-  actions: Pick<Actions, "openThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal" | "copyText">;
+  actions: Pick<Actions, "openThread" | "openDeskThread" | "closeThread" | "readOlderThread" | "readNewerThread" | "readLatestThread" | "switchThread" | "observeCatalog" | "requestFileIndex" | "deskCommandsCheck" | "inputQueue" | "interruptThread" | "wakeAgent" | "wakeSleepingSession" | "askPane" | "answerPane" | "deskTerminal" | "copyText">;
   /** What names the bot whose thread handed the session its task (`handingCard`): that bot writes the record's first message. */
   handedBy?: Pick<DeskJob, "bot"> | null;
   focused?: boolean;
@@ -206,6 +207,12 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   const named = useMemo(() => sessionMentions(deskMentions, rest, paneId), [deskMentions, rest, paneId]);
   const checkout = paneId ? checkoutOfPane(rest, paneId) : null;
   const place = useMemo(() => (checkout ? { device: checkout.device, root: checkout.checkout.path } : null), [checkout?.device, checkout?.checkout.path]);
+  const here = localDeviceId(rest);
+  // A thread picked from the `@` goes in as its reference, as the pane head's `@` types it (mission-132).
+  const threadWords = (mention: DeskMention) => {
+    const number = Number(mention.id);
+    return threadRowReference(deskMentions?.threads?.find((one) => one.number === number) ?? { number, title: mention.name }, desk, here);
+  };
   const at = mentionAt(text, caret);
   const files = useMentionFiles(actions.requestFileIndex, place, at?.query ?? null);
   // A pick's words land on the next render, and the caret is placed after them in that render's layout pass.
@@ -232,12 +239,14 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
     onCommandsOpen: adapter && commandSection && (adapter.agent_cli in commandSection.lists || adapter.agent_cli in commandSection.unread) ? () => actions.deskCommandsCheck(adapter.agent_cli as DeskAgentId) : undefined,
     mentions: named,
     projects: false,
+    // This machine's Hide Bot threads, which `sessionMentions` keeps for a pane of this machine alone.
+    threads: "all",
     files,
     onCommand: (slash, command) => {
       const next = pickCommand({ text, mentions: [] }, slash, command);
       write({ text: next.draft.text, caret: next.caret });
     },
-    onMention: (place, mention) => write(pickWords(text, place, sessionWords(mention))),
+    onMention: (place, mention) => write(pickWords(text, place, mention.kind === "thread" ? threadWords(mention) : sessionWords(mention))),
     onFile: (place, file) => write(pickWords(text, place, fileWords(file))),
   });
 
@@ -332,6 +341,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   useLayoutEffect(() => {
     askedOlder.current = false;
   }, [thread?.generation, thread?.older, history]);
+  // A Hide Bot thread its words name opens in its bot's room, as its chip anywhere else opens it (mission-132).
+  const openThread = (number: number) => actions.openDeskThread(number);
   const reachTop = () => {
     if (taken || askedOlder.current || !thread?.has_older || (thread.older !== "idle" && thread.older !== "failed")) return;
     askedOlder.current = true;
@@ -420,6 +431,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         found={found}
         onReachBottom={reachBottom}
         onLatest={thread?.detached && !taken ? () => actions.readLatestThread(thread.generation) : undefined}
+        onThread={openThread}
         {...parts}
       />
       {uncertain && toTerminal ? <div className="px-md pb-md"><Button variant="text-link" size="inline" onClick={toTerminal}>{t("desk.thread.toTerminal")}</Button></div> : null}

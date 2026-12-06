@@ -15,11 +15,15 @@ export type PracticeDrag = { from: string; to: string; edge: "left" | "right" | 
  * then ⏎, or `text` into the field `input` marks (a palette's search box, a
  * dialog's field), where the palette answers as it is typed and ⏎ stays the
  * palette's. A field Esc can close is brought back first: a palette's by the
- * step's command, a dialog's by pressing what `open` marks. A pane's words may
+ * step's command, a dialog's by pressing what `open` marks. The words may
  * instead be a catalog key (`words`), read when they are typed, so the example
  * is in the learner's language.
  */
-export type PracticeTyping = { pane: string; text: string } | { pane: string; words: string } | { input: string; text: string; open?: string };
+export type PracticeTyping =
+  | { pane: string; text: string }
+  | { pane: string; words: string }
+  | { input: string; text: string; open?: string }
+  | { input: string; words: string; open?: string };
 
 /** A menu opened by right-clicking what `at` marks, then each of `path` pressed in turn: a submenu, then its item. */
 export type PracticeMenu = { at: string; path: string[] };

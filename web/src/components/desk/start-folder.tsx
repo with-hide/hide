@@ -1,9 +1,11 @@
 import { PlusIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { pathParts } from "../../settings/skillsMcp";
 import { Button } from "../ui/button";
 import { Note } from "../settings-rows";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { GlanceSlot } from "./glance-panel";
 
 /** A project the menu offers: Hide's registered project on this machine, with its folder. */
 export type StartFolderChoice = { id: string; label: string; path: string };
@@ -13,23 +15,24 @@ export type StartFolderChoice = { id: string; label: string; path: string };
  * on what a start folder does, then `시작 폴더 정하기`, whose menu lists Hide's projects, each with its folder, and
  * `프로젝트 추가…` under a rule; a pick is the bot's start folder at once, as the bot settings save it. With no project
  * in Hide the button is `프로젝트 추가`, which opens Add a project for this bot. Nothing makes the bot take one. A save
- * the core refused is said under the button, as the bot settings say it.
+ * the core refused is said under the button, as the bot settings say it. Its line and button stand on the part's name,
+ * as every part's quiet line does (operator 2026-12-06).
  */
 export function StartFolder({ projects, error, onPick, onAdd }: { projects: readonly StartFolderChoice[]; error: string | null; onPick: (project: string) => void; onAdd: () => void }) {
   const { t } = useInterfaceTranslation();
   const refused = error ? <Note tone="error" data-desk-glance-start-error="true">{error}</Note> : null;
   if (projects.length === 0) {
     return (
-      <div className="flex flex-col items-start gap-xs" data-desk-glance-start-folder="none">
-        <p className="text-caption text-muted-foreground">{t("desk.glance.startFolder.bodyNone")}</p>
+      <OnName data="none">
+        <p className="text-body text-muted-foreground">{t("desk.glance.startFolder.bodyNone")}</p>
         <Button variant="secondary" size="sm" onClick={onAdd} data-desk-glance-start-add="true">{t("desk.glance.startFolder.add")}</Button>
         {refused}
-      </div>
+      </OnName>
     );
   }
   return (
-    <div className="flex flex-col items-start gap-xs" data-desk-glance-start-folder="pick">
-      <p className="text-caption text-muted-foreground">{t("desk.glance.startFolder.body")}</p>
+    <OnName data="pick">
+      <p className="text-body text-muted-foreground">{t("desk.glance.startFolder.body")}</p>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="secondary" size="sm" data-desk-glance-start-pick="true">{t("desk.glance.startFolder.pick")}</Button>
@@ -49,6 +52,16 @@ export function StartFolder({ projects, error, onPick, onAdd }: { projects: read
         </DropdownMenuContent>
       </DropdownMenu>
       {refused}
+    </OnName>
+  );
+}
+
+/** The line and button past the icon's column, on the part's name. */
+function OnName({ data, children }: { data: "none" | "pick"; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 gap-sm" data-desk-glance-start-folder={data}>
+      <GlanceSlot />
+      <div className="flex min-w-0 flex-col items-start gap-xs">{children}</div>
     </div>
   );
 }

@@ -319,7 +319,7 @@ describe("Hide Bot's room", () => {
     expect(face.querySelector('[data-bot-face-hole="agent"]')?.className).toContain("badge-hole-bottom");
     expect(face.querySelector('[data-bot-face-hole="agent"] [data-bot-face]')).not.toBeNull();
     expect(bar().querySelector("time")?.getAttribute("datetime")).toBe(new Date(answered.at_ms).toISOString());
-    // `답글 n · 09:53` holds together, in the bar's own words rather than mono figures (operator 2026-12-05).
+    // `답글 n · 12분 전` holds together, in the bar's own words rather than mono figures (operator 2026-12-05, 2026-12-06).
     expect(bar().querySelector("time")?.parentElement?.nextElementSibling).toBe(bar().querySelector("[data-desk-thread-preview]"));
     expect(bar().querySelector("time")?.parentElement?.firstElementChild?.matches("[data-desk-thread-replies]")).toBe(true);
     expect(bar().querySelector("time")?.className).not.toContain("font-mono");
@@ -1807,6 +1807,8 @@ describe("Hide Bot's room", () => {
     await show(desk(), thread([answered], { state: "thinking", row: { mark: "going" } }));
     expect(said()?.getAttribute("data-working-line")).toBe("other");
     expect(said()?.textContent).toContain("Running a command");
+    // The bot's face beside it says who works: no owl (operator 2026-12-06).
+    expect(said()?.querySelector("[data-working-owl]")).toBeNull();
     expect(bar().querySelector("[data-desk-thread-replies]")).toBeNull();
     // The turn ended: the bar is its replies again.
     await act(async () => useShellStore.setState({ deskLive: null }));
@@ -2009,7 +2011,7 @@ describe("Hide Bot's room", () => {
     await sweepOnce();
     expect(asks, "each number once, in one call").toEqual([[7, 8]]);
     const chips = Array.from(document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-scroll-anchor='4'] [data-desk-thread-chip-gone]`));
-    expect(chips.map((chip) => chip.textContent), "the deleted one dims").toEqual(["7 old"]);
+    expect(chips.map((chip) => chip.textContent), "the deleted one dims").toEqual(["#7 old"]);
     expect(document.body.querySelector(`${OPEN} [data-scroll-anchor='4'] button`)?.textContent, "the kept one still opens").toContain("8 alive");
   });
 

@@ -37,17 +37,17 @@ async function render(one: DeskAsk, bots: DeskSection["bots"]) {
   });
 }
 
-// PRD Hide Bot 2 B18 (drawings ③ and ⑥): a bot's ask in 내 차례 wears that bot's face; on a session row's three lines
-// (mission-132 ②) its question is line two and the bot's name stands where a session's project does.
-it("wears the asking bot's face, says what it asks on line two and names the bot on line three, Hide Bot's on a core before many bots", async () => {
+// PRD Hide Bot 2 B18 (drawings ③ and ⑥): a bot's ask in 내 차례 wears that bot's face; on a session row's lines
+// (mission-132 ②) its question is line two, and no third line names the bot, whose face says it (operator 2026-12-06).
+it("wears the asking bot's face, says what it asks on line two and names no bot on a third line, Hide Bot's face on a core before many bots", async () => {
   const lines = () => [...document.querySelectorAll("[data-session-row-detail], [data-session-row-foot]")].map((line) => line.textContent);
   await render(ask("b2"), SCENE_BOTS);
   expect(document.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
-  expect(lines()).toEqual(["서명 키를 새로 만들까요?", "배포 점검"]);
+  expect(lines()).toEqual(["서명 키를 새로 만들까요?"]);
   expect(document.querySelector("[data-desk-ask-line]")?.closest("[data-session-row-detail]")).not.toBeNull();
   await render(ask(), undefined);
   expect(document.querySelector("[data-hide-bot-face]")).not.toBeNull();
-  expect(lines()).toEqual(["서명 키를 새로 만들까요?", "Hide Bot"]);
+  expect(lines()).toEqual(["서명 키를 새로 만들까요?"]);
 });
 
 // Operator 2026-12-03: a bot's line in 내 차례 is the operator's turn to answer it, so its press opens the thread with
@@ -93,7 +93,7 @@ it("draws the 태스크 row's time slot, and rests read with the turn mark dimme
   await renderLine(ask("b2"), threadsWith(threadRowOf(false)), { task: true, rest: true }, (event) => { sent.push(event); return true; });
   expect(document.querySelector("[data-desk-ask-more='7']")).not.toBeNull();
   expect(document.querySelector("[data-desk-ask-rest='true'] [data-mark='turn']")?.getAttribute("data-mark-read")).toBe("true");
-  expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-subtle-foreground");
+  expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-muted-foreground");
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
   expect(menuItems().slice(1, 3)).toEqual(["read (off)", "unread"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='unread']")!.click());
@@ -138,14 +138,14 @@ async function renderRead(files: DeskGlanceFile[], send: (event: { kind: string;
   return actions;
 }
 
-it("draws the done mark and its bot's face, #N and its first post, the reply's line and the bot with the View it opened", async () => {
+it("draws the done mark and its bot's face, #N and its first post, the reply's line and the View it opened, with no line naming the bot", async () => {
   await renderRead([file(false), file(false, 8)]);
   const row = document.querySelector("[data-desk-read='7']")!;
   expect(row.querySelector("[data-mark='done']")).not.toBeNull();
   expect(row.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
   expect(row.querySelector("[data-session-row-head]")?.textContent).toContain("#7 3장 슬라이드 정리해줘");
   expect(row.querySelector("[data-desk-read-line]")?.textContent).toBe("3장을 12장으로 줄였어요");
-  expect(row.querySelector("[data-session-row-foot]")?.textContent).toBe("배포 점검chapter3.html");
+  expect(row.querySelector("[data-session-row-foot]")?.textContent).toBe("chapter3.html");
   // Another thread's View is not this line's.
   expect(row.querySelectorAll("[data-look-chip]")).toHaveLength(1);
 });
@@ -154,6 +154,8 @@ it("prefers Hide AI's summary of the reply, and shows no chip once every View it
   await renderRead([file(true)], () => true, { ...finished, summary: "12장으로 줄임" });
   expect(document.querySelector("[data-desk-read-line]")?.textContent).toBe("12장으로 줄임");
   expect(document.querySelector("[data-look-chip]")).toBeNull();
+  // With no chip the row has no third line at all.
+  expect(document.querySelector("[data-session-row-foot]")).toBeNull();
 });
 
 it("opens the View at once on the thread's desk from its chip, and the thread's replies from the line", async () => {

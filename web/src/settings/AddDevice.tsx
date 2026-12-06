@@ -21,7 +21,7 @@
 // Hide runs is connected to, any other is added and used over WSL until its
 // row connects it.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import type { Actions } from "../actions";
 import { Button } from "../components/ui/button";
@@ -178,7 +178,7 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
   // What the chosen Host or distribution is read as, and its one press with SSH alone beside it, under the chosen row (Doop ⑥).
   const card =
     chosen === null ? null : (
-      <div className="ml-[calc(var(--size-icon)+var(--spacing-md))] mr-md mb-sm space-y-sm rounded-md bg-secondary px-md py-sm" data-add-device-card={chosen}>
+      <HostCard data-add-device-card={chosen}>
         {looking ? <Status tone="pending" data-ssh-look="looking">{t("pairing.ssh.looking")}</Status> : null}
         {lookLine ? <Status tone={lookLine.tone} data-ssh-look={looked?.state}>{t(lookLine.key)}</Status> : null}
         {way && way.kind !== "looking" ? <HostRead way={way} name={name} /> : null}
@@ -198,7 +198,7 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
             ) : null}
           </div>
         )}
-      </div>
+      </HostCard>
     );
   return (
     <div className="space-y-md" data-add-device-form="true">
@@ -245,13 +245,18 @@ function serverAddOutcome(answered: PairingResult): SwitchOutcome | null {
   return { kind: "failed", reason: answered.reason ?? "" };
 }
 
+/** The card under the chosen Host's row (Doop ⑥): what it was read as and its one press, set in under the radio. */
+export function HostCard({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string>) {
+  return <div className="ml-[calc(var(--size-icon)+var(--spacing-md))] mr-md mb-sm space-y-sm rounded-md bg-secondary px-md py-sm" {...data}>{children}</div>;
+}
+
 /**
  * What the chosen Host was read as, in one line before the press (Doop ⑥):
  * its system and whether Hide is there, and what connecting it as a server
  * does; a Host that cannot be a server says why, as a fact to read, not a
  * warning (operator decision 2026-11-28).
  */
-function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; name: string }) {
+export function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; name: string }) {
   const { t } = useInterfaceTranslation();
   const system = way.kind === "ssh" ? null : systemName(way.system);
   const read =
@@ -277,7 +282,7 @@ function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; na
 }
 
 /** One Host: chosen with a radio, or dimmed with why it cannot be (B51, B52). */
-function HostRow({ choice, disabled, onShow }: { choice: HostChoice; disabled: boolean; onShow: (() => void) | null }) {
+export function HostRow({ choice, disabled, onShow }: { choice: HostChoice; disabled: boolean; onShow: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const note = useId();
   const unavailable = choice.kind !== "available";

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { answeredLine, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, threadTurnLine, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, textMentions, threadTurnLine, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { threadReference } from "./agentReference";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -109,6 +110,23 @@ describe("a Desk message's mentions (B18)", () => {
     const session = { kind: "session" as const, id: "agent-7", name: "mention 버튼 정리" };
     const parts = mentionParts("@project(~/work/my app my app) 정리하고 @session(agent-7 mention 버튼 정리)에 알려줘 @me", [project, session], markedMention);
     expect(parts).toEqual([project, " 정리하고 ", session, "에 알려줘 @me"]);
+  });
+});
+
+describe("the threads words name (mission-132)", () => {
+  it("reads a thread's token by its number, and a token whose id is no number as words", () => {
+    expect(textMentions("이어서 @thread(18 커리큘럼 정리), 그리고 @thread(x 7)", [])).toEqual([{ kind: "thread", id: "18", name: "커리큘럼 정리" }]);
+  });
+
+  it("reads a pane's thread reference as its chip only on the machine it names", () => {
+    const reference = threadReference("Hide", 18, "커리큘럼 (2차) 정리", "mac-a");
+    const text = `${reference} 이거 이어서 해 줘`;
+    const [chip] = textMentions(text, [], "mac-a");
+    expect(chip).toEqual({ kind: "thread", id: "18", name: "커리큘럼 (2차) 정리", spelt: reference });
+    expect(mentionParts(text, [chip!], markedMention)).toEqual([chip, " 이거 이어서 해 줘"]);
+    expect(textMentions(text, [], "mac-b"), "another machine's thread of the same number").toEqual([]);
+    expect(textMentions(text, []), "no machine known").toEqual([]);
+    expect(textMentions("@Hide #18 정리 (thread 19, device mac-a)", [], "mac-a"), "a name and an address that disagree").toEqual([]);
   });
 });
 

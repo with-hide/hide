@@ -25,8 +25,8 @@ describe("parseReleaseFeed", () => {
     expect(dropped).toEqual([{ version: "1.2.10", reason: "date" }, { version: "1.2.11-rc.1", reason: "version" }]);
   });
 
-  it("refuses a version naming more than three main features", () => {
-    const { dropped } = parseReleaseFeed({ schema: 1, versions: [version("1.2.11", ["a", "b", "c", "d"])] });
+  it("refuses a version naming more than four main features", () => {
+    const { dropped } = parseReleaseFeed({ schema: 1, versions: [version("1.2.11", ["a", "b", "c", "d", "e"])] });
     expect(dropped).toEqual([{ version: "1.2.11", reason: "highlights" }]);
   });
 
@@ -66,7 +66,7 @@ describe("parseReleaseFeed", () => {
 const rec = (shown: string | null, seen: string | null, opened: string[] = []): WhatsNewRecord => ({ shown, seen, opened });
 
 describe("whatsNewOffer", () => {
-  const feed = feedOf(version("1.2.8", ["eight"]), version("1.2.9", ["nine"]), version("1.2.10", ["ten-a", "ten-b"]), version("1.2.11", ["eleven"]), version("1.2.12", [], 2));
+  const feed = feedOf(version("1.2.8", ["eight"]), version("1.2.9", ["nine-a", "nine-b"]), version("1.2.10", ["ten-a", "ten-b"]), version("1.2.11", ["eleven"]), version("1.2.12", [], 2));
 
   it("offers the new version's main features once, after a one-step update (B1)", () => {
     const result = whatsNewOffer(feed, "1.2.11", rec("1.2.10", "1.2.10"));
@@ -84,12 +84,12 @@ describe("whatsNewOffer", () => {
     expect(whatsNewOffer(feed, "1.2.12", rec("1.2.11", "1.2.11"))).toEqual({ kind: "quiet", save: { shown: "1.2.12" } });
   });
 
-  it("merges skipped versions newest first, at most three, with the version it came from (B9)", () => {
+  it("merges skipped versions newest first, at most four, with the version it came from (B9)", () => {
     const result = whatsNewOffer(feed, "1.2.11", rec("1.2.8", "1.2.8"));
     expect(result.kind).toBe("show");
     if (result.kind !== "show") return;
     expect(result.offer.from).toBe("1.2.8");
-    expect(result.offer.highlights.map((row) => [row.version, row.text.en.title])).toEqual([["1.2.11", "eleven"], ["1.2.10", "ten-a"], ["1.2.10", "ten-b"]]);
+    expect(result.offer.highlights.map((row) => [row.version, row.text.en.title])).toEqual([["1.2.11", "eleven"], ["1.2.10", "ten-a"], ["1.2.10", "ten-b"], ["1.2.9", "nine-a"]]);
     expect(result.offer.changes).toHaveLength(3);
   });
 
