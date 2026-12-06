@@ -56,6 +56,18 @@ export type DeskRow =
   /** Where the agent compacted during a turn: no one's line between the turn's messages, which it splits. */
   | { key: string; kind: "compaction"; source: DeskTurnSource };
 
+/**
+ * How long a bot's stopped reply at `index` worked: from the post it answered, the nearest of mine before it or else the
+ * thread's own post above the list (`postedAt`), to when it stopped; null for any other item. The desktop and the phone
+ * both ask this, each with its own items.
+ */
+export function stoppedWorkedMs(items: readonly { kind: string; at_ms?: number; state?: string }[], index: number, postedAt: number | null): number | null {
+  const item = items[index];
+  if (item?.kind !== "reply" || item.state !== "stopped" || item.at_ms === undefined) return null;
+  const sent = items.slice(0, index).findLast((one) => one.kind === "user")?.at_ms ?? postedAt;
+  return sent === null || sent === undefined ? null : Math.max(0, item.at_ms - sent);
+}
+
 /** The item a part or a letter row stands for, by the line (a session Desk started) or the letter's peer (one it sent). */
 export type DeskRowItems = WeakMap<object, DeskItem>;
 
@@ -246,10 +258,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    // The stop's time runs from the post the reply answered, the nearest of mine before it or else the thread's own
-    // post above the list (`postedAt`), to when the turn stopped.
-    const sent = items.slice(0, index).findLast((one) => one.kind === "user")?.at_ms ?? postedAt;
-    const workedMs = sent === null ? null : Math.max(0, item.at_ms - sent);
+    const workedMs = stoppedWorkedMs(items, index, postedAt);
     sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed, workedMs });
   });
   const turns = [...sources.values(), ...(live ? [live] : [])];

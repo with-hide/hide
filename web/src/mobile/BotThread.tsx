@@ -10,6 +10,7 @@
 import { goBack } from "./connection";
 import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { TurnEndLine } from "../components/conversation/turn-end-line";
+import { stoppedWorkedMs } from "../components/desk/desk-turns";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -185,7 +186,7 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
       {items.map((item, index) => (
         <Fragment key={item.id}>
           {progress.get(item.id)?.map(({ reply, lines }) => <ReplyProgress key={reply.id} item={reply} lines={lines} />)}
-          <Item item={item} bot={bot} thread={thread} workedMs={stoppedAfter(items, index, page.head.at_unix_ms)} />
+          <Item item={item} bot={bot} thread={thread} workedMs={stoppedWorkedMs(items, index, page.head.at_unix_ms)} />
         </Fragment>
       ))}
       {page.queued.map((queued) => (
@@ -267,17 +268,6 @@ function MissionName({ id, title }: { id: string; title: string }) {
       </PhoneChip>
     </Button>
   );
-}
-
-/**
- * How long a stopped reply's turn worked: from the nearest post of mine before it, or else the thread's own post above the
- * list (`postedAt`), to its stop, as the desktop says it.
- */
-function stoppedAfter(items: readonly PhoneItem[], index: number, postedAt: number | null): number | null {
-  const item = items[index]!;
-  if (item.kind !== "reply" || item.state !== "stopped") return null;
-  const sent = items.slice(0, index).findLast((one) => one.kind === "user")?.at_ms ?? postedAt;
-  return sent === null ? null : Math.max(0, item.at_ms - sent);
 }
 
 function Item({ item, bot, thread, workedMs }: { item: PhoneItem; bot: PhoneBot; thread: number; workedMs: number | null }) {
