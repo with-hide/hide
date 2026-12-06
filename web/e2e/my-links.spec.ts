@@ -27,10 +27,28 @@ const ADDRESSES = [WATCH, SHORT, READ];
 /** The browser display's address, as its toolbar names it: without the scheme. */
 const bare = (url: string) => url.replace(/^https?:\/\//, "");
 
+/** The phone in Light and Dark, as its system says, each captured. */
 async function themed(page: Page, name: string): Promise<void> {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await screenshot(page, `${name}-${colorScheme}`);
+  }
+}
+
+/** The desktop in Korean and Light, then Dark, chosen in Settings › General as the operator does, each captured. */
+async function looks(page: Page, name: string): Promise<void> {
+  for (const theme of ["light", "dark"] as const) {
+    await page.locator("[data-open-settings]").click();
+    await page.locator('[data-settings-tab="general"]').click();
+    if ((await page.locator("html").getAttribute("lang")) !== "ko") {
+      await page.locator("[data-interface-language]").click();
+      await page.locator('[data-language-option="ko"]').click();
+      await expect(page.locator("html")).toHaveAttribute("lang", "ko");
+    }
+    await page.locator(`[data-theme-option="${theme}"]`).click();
+    await expect(page.locator("[data-theme-choice]")).toHaveAttribute("data-theme-choice", theme);
+    await page.locator("[data-settings-close]").click();
+    await screenshot(page, `${name}-${theme}`);
   }
 }
 
@@ -69,7 +87,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     const conversation = page.locator(`[data-pane-conversation="${pane}"]`);
     const mine = conversation.locator('[data-desk-thread-line="user"] [data-desk-thread-words]').filter({ hasText: SHORT });
     await expect(mine.locator("a")).toHaveText(ADDRESSES);
-    await themed(page, "my-links-conversation");
+    await looks(page, "my-links-conversation");
     await mine.getByText(WATCH).click();
     await expect(page.locator("[data-workspace-screen] [data-browser-address]").filter({ hasText: bare(WATCH) })).toHaveCount(1);
 
@@ -79,7 +97,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     const post = room.locator("[data-desk-thread-row='1'] [data-desk-thread-text]");
     await expect(post.locator("a")).toHaveText(ADDRESSES);
     await expect(post).toHaveText(WORDS, { useInnerText: true });
-    await themed(page, "my-links-room");
+    await looks(page, "my-links-room");
     const display = page.locator("[data-browser-address]");
     await post.getByText(SHORT).click();
     await expect(display).toHaveText(bare(SHORT));
@@ -93,7 +111,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     const side = page.locator('[data-desk-find-scope="side"]');
     const opening = side.locator("[data-desk-thread-first] a");
     await expect(opening).toHaveText(ADDRESSES);
-    await themed(page, "my-links-thread");
+    await looks(page, "my-links-thread");
     await opening.filter({ hasText: READ }).click();
     await expect(display.filter({ hasText: bare(READ) })).toHaveCount(1);
     await page.keyboard.press("Escape");
