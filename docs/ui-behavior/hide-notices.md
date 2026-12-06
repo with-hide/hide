@@ -13,6 +13,7 @@ Notices one after another, with nothing between, fold into one line in the same 
 A press unfolds each notice's line under it inside that box, and a press again folds them; one notice alone is just its line.
 The agent's answer after a notice heads its own message, under its own face and name.
 The same part draws it beside Desk, in a pane's conversation and on the phone, at the phone's reading size there (`size="phone"`), where each press reaches a finger's height.
+A letter a Hide Bot thread sent stays that bot's message under its face and name on the phone as on the desktop: the phone reads the thread's bot from the bots and thread rows it already holds (`phoneBots` in `web/src/mobile/messages.tsx`), and a thread outside those rows is no one's, as the desktop draws a thread it cannot place; the phone is sent no card, so it knows no bot that handed the session its task.
 
 ## Why
 
@@ -22,4 +23,4 @@ The bot's face stays on what a bot really sent: the task a Hide Bot thread hande
 
 ## Check
 
-`web/src/components/conversation/rows.test.ts` (`Hide's own notices`) holds the fold rule, `web/src/components/conversation/parts.test.tsx` the line, the box and the fold's press, `web/src/components/desk/thread-panel.test.tsx` that no notice stands in a message, and `web/e2e/hide-notice-log-line.spec.ts` the desktop's pane conversation and the phone's at 402 points drawing it alike.
+`web/src/components/conversation/rows.test.ts` (`Hide's own notices`) holds the fold rule, `web/src/components/conversation/parts.test.tsx` the line, the box and the fold's press, `web/src/components/desk/thread-panel.test.tsx` that no notice stands in a message, `web/src/mobile/conversation.test.ts` that the phone writes a bot thread's letter as that bot's, and `web/e2e/hide-notice-log-line.spec.ts` the desktop's pane conversation and the phone's at 402 points drawing it alike, with a bot thread's letter under its bot's face on both.

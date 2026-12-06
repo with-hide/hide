@@ -10,6 +10,7 @@ import { agentIn, showTabOf, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { startLoopbackRelay } from "./loopback-relay";
 import { startHided, type Daemon } from "./hided-fixture";
+import { deskStore, threadOf } from "./hide-bot-stack";
 import { claudeProjects } from "./pane-fixture";
 import { pairPhone, phoneRow } from "./phone-pair";
 import { enterWorkspace, screenshot } from "./wire";
@@ -18,6 +19,32 @@ import { enterWorkspace, screenshot } from "./wire";
 const PHONE = { width: 402, height: 874 };
 /** `--size-touch-target`. */
 const TOUCH = 44;
+/** The bot thread whose letter the session gets, in the room of 리뷰 봇, a bot of the operator's. */
+const THREAD = 12;
+const BOT = "리뷰 봇";
+const BOT_LETTER = "봇 스레드가 보낸 편지: 테스트도 봐 줘";
+
+/** Hide Bot on, with 리뷰 봇 and its thread 12, written as the core keeps them. */
+function seedBotThread(stateDir: string) {
+  const desk = path.join(stateDir, "desk");
+  fs.mkdirSync(path.join(desk, "threads"), { recursive: true });
+  fs.writeFileSync(path.join(desk, "desk.json"), deskStore());
+  const bot = (id: string, name: string, at: number) => ({ id, name, agent: "claude", selection: { agent: "claude", model: null, effort: null }, memory: false, at_ms: at });
+  fs.writeFileSync(path.join(desk, "bots.json"), JSON.stringify({ schema_version: 1, next_id: 2, bots: [bot("hide", "Hide", 1), bot("b1", BOT, 2)] }));
+  const { line, body } = threadOf(THREAD, "로그인 테스트 봐 줘", "세션에 편지를 보냈어요.", [], []);
+  fs.writeFileSync(path.join(desk, "threads", "index.json"), JSON.stringify({ schema_version: 1, next_number: THREAD + 1, lines: [{ ...(line as object), bot: "b1" }] }));
+  fs.writeFileSync(path.join(desk, "threads", `${THREAD}.json`), JSON.stringify(body));
+}
+
+/** The bot's letter stands in that bot's message, under its face and name, on whichever screen draws it (verify F1). */
+async function checkBotLetter(conversation: Locator, writer: "data-desk-message" | "data-phone-writer") {
+  const message = conversation.locator(`[${writer}="bot"]`).filter({ hasText: BOT_LETTER });
+  await expect(message).toHaveCount(1);
+  await expect(message.locator("[data-desk-message-head] b")).toHaveText(BOT);
+  await expect(message.locator("[data-bot-face]")).toHaveCount(1);
+  await expect(message.locator('[data-bot-face="hide"]')).toHaveCount(0);
+  await expect(conversation.locator("[data-conversation-notices]").filter({ hasText: BOT_LETTER })).toHaveCount(0);
+}
 
 /**
  * The first agent's Claude session as Claude Code records it, each record a minute after the one before: the operator's
@@ -40,6 +67,9 @@ function records(): object[] {
     rung("요청: release-check 기다림 끝"),
     rung("보고: CI passed on feat/login-expiry"),
     said("세 가지 다 확인했어요. 릴리스 점검을 시작할게요."),
+    // A letter a bot's thread sent: that bot's message on both screens, never Hide's log line and never 누군가.
+    record({ type: "user", message: { role: "user", content: `Hide letter letter-12 from hide:thread:${THREAD} (hide) [request]\n${BOT_LETTER}\nFull letter: hide letter show letter-12\n` } }),
+    said("리뷰 봇이 말한 테스트도 볼게요."),
     record({ type: "system", subtype: "turn_duration", isSidechain: false, isMeta: false }),
   ];
 }
@@ -66,7 +96,7 @@ type Words = { one: string; run: string };
 
 /** One notice, then three folded; a press on the run's line unfolds it in its box, and its whole run reads in order. */
 async function checkNotices(conversation: Locator, words: Words, press: (target: Locator) => Promise<void>) {
-  await expect(conversation.getByText("세 가지 다 확인했어요")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the Claude session file
+  await expect(conversation.getByText("리뷰 봇이 말한 테스트도 볼게요")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the Claude Code session file
   const folded = await noticesOf(conversation);
   expect(folded).toEqual({
     boxes: [
@@ -140,11 +170,13 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
   let context: BrowserContext | null = null;
   try {
     daemon = await startHided(fixture, "hide-notice-log-line", undefined, relay.env);
+    daemon = await daemon.restart(seedBotThread);
     const pane = fixture.panes[0]!;
     fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", "fixture-one.jsonl"), records().map((record) => `${JSON.stringify(record)}\n`).join(""));
     await withControl(daemon, (control) => control.until((rest) => agentIn(rest, pane)?.session_id === "fixture-one" || undefined, "the first agent's session"));
 
     // The desktop: the pane's conversation.
+    await page.goto("about:blank");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     await withControl(daemon, (control) => showTabOf(control, pane));
@@ -152,6 +184,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     const desktop = page.locator(`[data-pane-conversation="${pane}"] [data-desk-thread-conversation]`);
     await checkNotices(desktop, { one: "Hide Progress", run: "3 Hide notices" }, (target) => target.click());
     await checkBoxWidth(desktop, desktop.locator("[data-desk-message]").first(), page.viewportSize()!.width);
+    await checkBotLetter(desktop, "data-desk-message");
     await desktopShots(page, desktop, "hide-notice-desktop-unfolded");
     // A press again folds it.
     await desktop.locator('[data-conversation-notices="3"] [data-notices-head] button').click();
@@ -165,6 +198,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     const conversation = phone.locator("[data-phone-conversation]");
     await checkNotices(conversation, { one: "Hide 진행", run: "Hide 알림 3개" }, (target) => target.tap());
     await checkBoxWidth(conversation, conversation.locator("[data-phone-writer]").first(), PHONE.width);
+    await checkBotLetter(conversation, "data-phone-writer");
     for (const press of await conversation.locator("[data-conversation-notices] button").all()) {
       expect((await press.boundingBox())!.height, `${await press.getAttribute("aria-label")} is a finger's height`).toBeGreaterThanOrEqual(TOUCH - 0.5);
     }
