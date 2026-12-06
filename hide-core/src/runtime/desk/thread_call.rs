@@ -28,7 +28,6 @@ pub(super) struct Kept {
     files: Vec<DeskAttachment>,
 }
 
-
 /// The threads `text` names as `@thread(<n> <title>)`, as a reply's words
 /// write them for the screen to draw as chips (`textMentions` in
 /// `web/src/desk.ts`): the number that opens the brackets, ended by a space
