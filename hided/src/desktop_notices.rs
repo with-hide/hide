@@ -481,6 +481,24 @@ impl DesktopNotices {
         self.route(ring, at, |_, _| true)
     }
 
+    /// Takes a ring that stays on this machine to its windows, or nowhere
+    /// when this computer is not the place: no phone and no other computer
+    /// is told of it.
+    pub fn route_here(&self, ring: &Ring, at: Instant) -> Placed {
+        let here = {
+            let use_state = self.computer_use.lock().expect("computer use");
+            let here = use_state.places(self.wanted(), at).first() == Some(&Place::Here);
+            self.update_rest(&use_state, at);
+            here
+        };
+        if here {
+            self.frame(std::slice::from_ref(&ring.notice), &[]);
+            Placed::Here
+        } else {
+            Placed::Nowhere
+        }
+    }
+
     pub fn route(
         &self,
         ring: &Ring,

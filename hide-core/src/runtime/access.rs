@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::Runtime;
 use super::desk::DeskPosts;
 use crate::access::{Access, Call, Ended, Invite, Mode, Standing, Stored};
+use crate::agent_state::tally::scope::ConnectionRequestLine;
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
     AccessConnectionSnapshot, AccessInviteSnapshot, AccessPendingSnapshot, AccessSnapshot,
@@ -447,6 +448,33 @@ impl Runtime {
                     .ok_or(crate::access::BOT_UNKNOWN)
             }
         }
+    }
+
+    /// The connection requests that wait, each its own Needs You line on
+    /// this machine's scope (PRD external-connections B21).
+    pub(super) fn publish_connection_requests(&mut self) -> bool {
+        let lines: Vec<ConnectionRequestLine> = self
+            .access
+            .state
+            .pending()
+            .iter()
+            .map(|pending| ConnectionRequestLine {
+                id: pending.id.clone(),
+                line: pending.line.clone(),
+                name: pending.name.clone(),
+                // A bot's name, or its id while Hide Bot's rooms are unread.
+                bot: pending
+                    .mode
+                    .bot()
+                    .map(|id| self.desk_bot_name(id).unwrap_or_else(|| id.to_owned())),
+                since_unix_ms: pending.requested_ms,
+            })
+            .collect();
+        let mut by_device = std::collections::BTreeMap::new();
+        if !lines.is_empty() {
+            by_device.insert(self.node.as_str().to_owned(), lines);
+        }
+        self.agent_scope_cache.note_connection_requests(by_device) && self.refresh_agent_scopes()
     }
 
     pub(super) fn access_event(&mut self, event: AccessEvent) -> bool {

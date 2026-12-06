@@ -24,6 +24,15 @@ export function connectionBot(mode: AccessMode): string | null {
   return mode.kind === "bot" ? mode.bot : null;
 }
 
+/** A waiting request as its 내 차례 row and its notices name it: who asks, and what for (PRD external-connections B21, B22). */
+export function connectionWords(t: Translate, request: { name: string; bot?: string | null }): { title: string; arrived: string; line: string } {
+  return {
+    title: t("externalTools.ask.title", { name: request.name }),
+    arrived: t("externalTools.ask.arrived", { name: request.name }),
+    line: request.bot ? t("externalTools.ask.bot", { bot: request.bot }) : t("externalTools.pending.full"),
+  };
+}
+
 /**
  * A request's line under its name (B20): what it asks for, a bot connection
  * naming its bot and that a bot can do anything in Hide, a full connection

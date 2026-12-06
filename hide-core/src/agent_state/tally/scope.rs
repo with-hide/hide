@@ -5,6 +5,23 @@ use crate::model::{MarkCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// One connection request that waits for the operator (PRD
+/// external-connections B21): the line the sidebar's 내 차례 draws and the
+/// one notice reads, so neither joins the `access` section.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ConnectionRequestLine {
+    /// The request an approval or a refusal names; a newer request of the
+    /// name replaces it.
+    pub id: String,
+    /// The line it stands on, which the newer request keeps.
+    pub line: String,
+    pub name: String,
+    /// The bot it asks to talk with, by name; absent for a full connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    pub since_unix_ms: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct GroupCounts {
     pub needs_you: usize,
@@ -43,6 +60,8 @@ pub struct OwnGroups {
     /// A Hide Bot thread's finished reply not read yet, a result to read as
     /// a session's finished turn is (mission-132 bot-reads).
     pub desk_reads: AgentGroup,
+    /// A connection request that waits for the operator's approval.
+    pub connection_requests: AgentGroup,
 }
 
 pub const OWN_GROUPS: OwnGroups = OwnGroups {
@@ -51,6 +70,7 @@ pub const OWN_GROUPS: OwnGroups = OwnGroups {
     automation_looks: AgentGroup::Done,
     desk_asks: AgentGroup::NeedsYou,
     desk_reads: AgentGroup::Done,
+    connection_requests: AgentGroup::NeedsYou,
 };
 
 impl Default for OwnGroups {
@@ -206,6 +226,12 @@ pub struct Scope {
     /// turn is (mission-132 bot-reads); never in Needs You nor pushed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desk_reads: Vec<u64>,
+    /// The connection requests waiting for the operator, each its own Needs
+    /// You line on the scope of the core's machine, oldest first, counted in
+    /// `overview_needs_you` and `groups.needs_you` as `desk_asks` are; no
+    /// phone reads it (PRD external-connections B21).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connection_requests: Vec<ConnectionRequestLine>,
     /// The group each of the lists above stands in, which its lines are
     /// counted in and drawn in.
     pub own_groups: OwnGroups,
@@ -699,6 +725,8 @@ pub(crate) struct Cache {
     /// read, on the machine that runs Hide Bot.
     desk_asks: BTreeMap<String, Vec<u64>>,
     desk_reads: BTreeMap<String, Vec<u64>>,
+    /// The connection requests that wait, on the core's machine.
+    connection_requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
 }
 
 #[derive(Default)]
@@ -1365,6 +1393,19 @@ impl Cache {
         true
     }
 
+    /// Takes the connection requests that wait, by the core's machine, laid
+    /// as `note_desk_asks` lays threads; true when they moved.
+    pub(crate) fn note_connection_requests(
+        &mut self,
+        requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
+    ) -> bool {
+        if self.connection_requests == requests {
+            return false;
+        }
+        self.connection_requests = requests;
+        true
+    }
+
     fn apply(&self, snapshot: &mut crate::model::Snapshot) -> bool {
         let mut overall = self.output.overall.clone();
         for asks in self.mission_asks.values() {
@@ -1381,6 +1422,9 @@ impl Cache {
         }
         for reads in self.desk_reads.values() {
             with_desk_reads(&mut overall, reads);
+        }
+        for requests in self.connection_requests.values() {
+            with_connection_requests(&mut overall, requests);
         }
         let mut changed = false;
         overall.needs_you_lines = 0;
@@ -1405,6 +1449,9 @@ impl Cache {
             }
             if let Some(reads) = self.desk_reads.get(&device.id) {
                 with_desk_reads(&mut next, reads);
+            }
+            if let Some(requests) = self.connection_requests.get(&device.id) {
+                with_connection_requests(&mut next, requests);
             }
             next.needs_you_lines = next
                 .raised
@@ -1491,6 +1538,13 @@ fn with_desk_reads(scope: &mut Scope, reads: &[u64]) {
     scope.desk_reads.extend(reads.iter().copied());
 }
 
+/// Counts the connection requests that wait with the agents that are Needs
+/// You, as a Hide Bot thread's ask is counted.
+fn with_connection_requests(scope: &mut Scope, requests: &[ConnectionRequestLine]) {
+    count_own(scope, OWN_GROUPS.connection_requests, requests.len());
+    scope.connection_requests.extend(requests.iter().cloned());
+}
+
 /// Counts `lines` own lines in `group`, the Overview's Needs You with the
 /// group's when it is Needs You.
 fn count_own(scope: &mut Scope, group: AgentGroup, lines: usize) {
@@ -1515,6 +1569,7 @@ impl Scope {
             (groups.automation_looks, self.automation_looks.len()),
             (groups.desk_asks, self.desk_asks.len()),
             (groups.desk_reads, self.desk_reads.len()),
+            (groups.connection_requests, self.connection_requests.len()),
         ]
         .into_iter()
         .filter(|(own, _)| *own == group)
@@ -1565,15 +1620,25 @@ mod own_group_tests {
         with_automation_looks(&mut scope, &["once".into(), "again".into()]);
         with_desk_asks(&mut scope, &[7]);
         with_desk_reads(&mut scope, &[8]);
+        with_connection_requests(
+            &mut scope,
+            &[ConnectionRequestLine {
+                id: "r".into(),
+                line: "r".into(),
+                name: "claude-code".into(),
+                bot: None,
+                since_unix_ms: 1,
+            }],
+        );
         assert_eq!(
             (
                 scope.groups.needs_you,
                 scope.groups.done,
                 scope.overview_needs_you
             ),
-            (3, 3, 3)
+            (4, 3, 4)
         );
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 3);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 4);
         assert_eq!(scope.own_lines_in(AgentGroup::Done), 3);
         let wire = serde_json::to_value(&scope).unwrap();
         assert_eq!(
@@ -1581,10 +1646,10 @@ mod own_group_tests {
             serde_json::json!({
                 "mission_asks": "needs_you", "automation_asks": "needs_you",
                 "automation_looks": "done", "desk_asks": "needs_you",
-                "desk_reads": "done",
+                "desk_reads": "done", "connection_requests": "needs_you",
             })
         );
         scope.own_groups.automation_looks = AgentGroup::NeedsYou;
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 5);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 6);
     }
 }

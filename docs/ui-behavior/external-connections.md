@@ -19,6 +19,7 @@ While Hide Bot is off, a second line says bot connections wait for it, `봇 연�
 Each request a program put up itself (`hide bot request`) is one row on the warning tint: the letter face it will get, its name, `→` and the bot's face and name for a bot connection or the `전체 연결` pill for a full one, and one line in the warning colour that says what it asks for, `강의준비 봇과 대화하려고 해요. 봇은 Hide에서 모든 일을 할 수 있어요` or `나처럼 모든 명령을 쓰려고 해요`, then when it asked (D-28).
 The row offers `거절` and `승인` and nothing to choose: the program said what it wants, and the operator only answers.
 A request the operator pressed that changed before the answer reached the core says `요청이 바뀌었어요` (B23, `pressOutcome`): on the new request a program put up under the same name, or where the requests stand when the request was gone and the approval made nothing.
+While a request waits it also stands as one line of the desktop's 내 차례, whose press opens this page, and its arrival is one notice in the corner ([A connection request](workspace.md#a-connection-request)).
 
 `전체 연결` lists the full connections and the codes made for one, with `＋ 전체 연결 만들기` at its head.
 Each row is the letter face, the name, and one line, `에이전트 N · 미션 N · <when> 사용`, each piece kept whole when the line wraps.

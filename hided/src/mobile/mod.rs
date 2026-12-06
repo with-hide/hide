@@ -3125,7 +3125,7 @@ fn notice_pass(
     use crate::desktop_notices::{DesktopNotices, MAX_COMPUTERS, Placed};
     use crate::notifier::record_withdrawn;
     let mut judged = Judged {
-        lines: list.len(),
+        lines: list.phone_len(),
         ..Judged::default()
     };
     let peer_notices = desktop.peer_notices();
@@ -3169,6 +3169,11 @@ fn notice_pass(
         .as_ref()
         .is_some_and(|pass| !pass.withdrawn.is_empty() || !pass.rings.is_empty());
     for ring in pass.into_iter().flat_map(|pass| pass.rings) {
+        if ring.notice.kind.stays_here() {
+            let placed = desktop.route_here(&ring, at);
+            record_ring(notifier, &mut judged, ring, &placed, false, false);
+            continue;
+        }
         let placed = desktop.route(&ring, at, |tag, peer| {
             notifier.can_deliver(tag, &Recipient::Peer(peer.to_owned()), MAX_COMPUTERS)
         });
@@ -4011,6 +4016,53 @@ mod tests {
                 (usize::from(phones), here),
                 "{label}: a new line rings in one place"
             );
+        }
+    }
+
+    /// PRD external-connections B21, B22: a connection request is told to
+    /// this machine's windows alone. No phone is rung for it, not even one
+    /// that is rung beside the computer, nor one counts it.
+    #[test]
+    fn a_connection_request_never_reaches_a_phone() {
+        let request = hide_core::agent_state::push::OwnAsks::read(
+            &json!({"navigator": {"agent_scope": {"connection_requests": [
+                {"id": "r1", "line": "r1", "name": "claude-code", "since_unix_ms": 1},
+            ]}}}),
+            None,
+        );
+        let lists = [hide_core::agent_state::push::OwnAsks::default(), request].map(|own| {
+            hide_core::agent_state::push::TurnList::of(
+                &projected("working", "none"),
+                &PhoneBots::default(),
+                &own,
+            )
+        });
+        for in_use in [true, false] {
+            let mut notices = notifier();
+            let desktop = DesktopNotices::new();
+            desktop.set(1, true);
+            desktop.activity(1, in_use);
+            let mut frames = desktop.subscribe();
+            let at = std::time::Instant::now();
+            let mut pass = |list, at| {
+                notice_pass(
+                    &mut notices,
+                    Some(PushMode::Always),
+                    &desktop,
+                    list,
+                    true,
+                    at,
+                    now_ms(),
+                )
+            };
+            assert!(pass(&lists[0], at).is_none(), "the first read only seeds");
+            assert!(pass(&lists[1], at).is_none());
+            assert!(
+                pass(&lists[1], at + crate::notifier::SETTLE).is_none(),
+                "in use {in_use}: no phone is rung"
+            );
+            let told = frames.try_recv().is_ok();
+            assert_eq!(told, in_use, "in use {in_use}: the windows are told");
         }
     }
 

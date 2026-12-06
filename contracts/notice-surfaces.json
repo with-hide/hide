@@ -438,6 +438,23 @@
       }
     },
     {
+      "kind": "connection_request",
+      "says": "A connection request waits for the operator's approval",
+      "shows": {
+        "sidebar": "needs_you",
+        "tasks": "needs_you",
+        "row_mark": null,
+        "bot_tile": null,
+        "automation_count": null,
+        "missions": null,
+        "phone": null,
+        "phone_tab": null,
+        "push": "counted",
+        "app_badge": "counted",
+        "device_tile": "needs_you"
+      }
+    },
+    {
       "kind": "peer_agent_turn",
       "says": "A paired machine's agent session waits on the operator",
       "shows": {
