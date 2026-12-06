@@ -719,8 +719,16 @@ fn an_agent_open_desks_desk_has_no_room_for_is_refused_and_opens_when_asked_agai
     );
 }
 
+/// What the core refuses of Desk's open: a diff, an action that needs a
+/// checkout, a missing file, a path only a machine that is not connected
+/// holds, and, as the core's backstop, a path outside every project. hided
+/// hands a path outside every machine's projects to the window's grant
+/// before it reaches the core (`outside_target`), so the core sees one only
+/// when no window took it, and a path never reads as a project's by its
+/// first letters.
 #[test]
-fn desk_is_refused_a_diff_another_action_a_path_outside_every_project_and_a_missing_file() {
+fn the_core_refuses_desks_diff_a_checkout_action_a_missing_file_a_disconnected_machines_path_and_one_no_grant_took()
+ {
     let (mut runtime, other, _) = desk_runtime_with_other("own-desk-agent-refused");
     let file = other.join("a.rs");
     std::fs::write(&file, "a\n").expect("fixture");
@@ -763,6 +771,16 @@ fn desk_is_refused_a_diff_another_action_a_path_outside_every_project_and_a_miss
     assert_eq!(
         reason(agent_open(&mut runtime, "missing", &other.join("gone.md"))),
         "file_missing"
+    );
+    device_status(&mut runtime, "disconnected");
+    assert_eq!(
+        reason(agent_open(
+            &mut runtime,
+            "device",
+            Path::new(&format!("{DEVICE_ROOT}/notes.md"))
+        )),
+        "host_unavailable",
+        "a device's project path is that device's, not this machine's outside file"
     );
     assert!(desk_views(&mut runtime).is_empty(), "nothing refused opens");
 }
@@ -883,10 +901,10 @@ fn a_page_desks_agent_opens_goes_in_front_of_desks_desk_as_its_open_to_look_at()
     );
 }
 
-/// A page is checked as Desk's file is: an HTML file outside every project,
-/// a file that is not HTML, a missing one and an address no page may hold
-/// open nothing, and a page's own new target, a window gateway's, is no
-/// open of Desk's.
+/// A page is checked as Desk's file is: an HTML file outside every project
+/// no window's grant took (the core's backstop), a file that is not HTML, a
+/// missing one and an address no page may hold open nothing, and a page's
+/// own new target, a window gateway's, is no open of Desk's.
 #[test]
 fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_and_a_pages_own_target()
  {
@@ -980,6 +998,187 @@ fn desks_agent_is_refused_a_page_outside_every_project_a_file_that_is_not_html_a
         Some(0)
     );
     assert_eq!(runtime.snapshot.status.last_error, None);
+}
+
+/// A file outside every project is the core's machine's, granted by the
+/// window there as a pane agent's outside file is: Desk's agent's open puts
+/// the grant in front of its thread's desk as the bot's open to look at,
+/// answered as a page when it is HTML, and the same request id answers the
+/// same open. The window is told to keep the grant, its page is held while
+/// hidden, a grant the window lost takes its tab, and Desk's store keeps none.
+#[test]
+fn an_outside_file_desks_agent_opens_is_its_grant_in_front_of_its_threads_desk() {
+    use crate::view_layout::{DisplayKind, ExternalKind};
+    const PAGE: &str = "0123456789abcdef0123456789abcdef";
+    const IMAGE: &str = "fedcba9876543210fedcba9876543210";
+    let (mut runtime, _, _) = desk_runtime_with_other("own-desk-agent-outside");
+    let desk = runtime.front_desk_key();
+    let outside = |grant: &str, name: &str, kind| Action::OpenExternal {
+        grant: grant.to_owned(),
+        name: name.to_owned(),
+        kind,
+    };
+
+    let page = desk_action(
+        &mut runtime,
+        "o-1",
+        outside(PAGE, "mockup.html", ExternalKind::Html),
+    )
+    .expect("Desk opens an outside HTML file");
+    assert_eq!(page.context, desk_context(), "it answers as Desk");
+    let shown = runtime
+        .desk_views()
+        .and_then(|layout| layout.display(&page.view_id))
+        .cloned()
+        .expect("the tab");
+    assert_eq!(
+        (
+            shown.kind,
+            shown.external.as_ref().map(|file| file.grant.as_str()),
+            page.load
+        ),
+        (DisplayKind::External, Some(PAGE), Some(shown.load)),
+        "the answer names the page and its load"
+    );
+    assert_eq!(desk_front(&runtime), page.view_id);
+    assert!(
+        shown
+            .opener
+            .as_ref()
+            .is_some_and(|opener| runtime.is_desk_opener(opener)),
+        "it is the bot's open"
+    );
+    assert!(
+        unseen(&runtime, &desk, &page.view_id),
+        "waiting to be looked at"
+    );
+    assert_eq!(
+        desk_action(
+            &mut runtime,
+            "o-1",
+            outside(PAGE, "mockup.html", ExternalKind::Html)
+        )
+        .expect("answered again"),
+        page,
+        "the same request answers the same open"
+    );
+
+    let image = desk_action(
+        &mut runtime,
+        "o-2",
+        outside(IMAGE, "shot.png", ExternalKind::Image),
+    )
+    .expect("Desk opens an outside image");
+    assert_eq!(image.load, None, "a file's answer names no page");
+
+    desk_views(&mut runtime);
+    let mut grants = runtime.snapshot.external_grants.clone();
+    grants.sort();
+    assert_eq!(grants, [PAGE, IMAGE], "the window keeps both grants");
+    let held: Vec<_> = runtime
+        .snapshot
+        .browser_views
+        .iter()
+        .filter(|row| {
+            (row.device_id.as_str(), row.path.as_str()) == (desk.0.as_str(), desk.1.as_str())
+        })
+        .map(|row| (row.view_id.as_str(), row.url.as_deref()))
+        .collect();
+    assert_eq!(
+        held,
+        [(page.view_id.as_str(), None)],
+        "the page is held with no address, and an image is no page"
+    );
+
+    let stored = crate::desk::encode_for_test(runtime.desk_stored_for_test());
+    let stored = String::from_utf8(stored).expect("JSON");
+    assert!(
+        !stored.contains(PAGE) && !stored.contains(IMAGE) && !stored.contains("mockup.html"),
+        "{stored}"
+    );
+
+    let outside_grants = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .desk_stored_for_test()
+            .thread_views
+            .iter()
+            .flat_map(|desk| desk.views.displays())
+            .filter_map(|display| display.external.as_ref().map(|file| file.grant.clone()))
+            .collect()
+    };
+    assert!(runtime.dispatch_json(&explorer_event(
+        "external_grants",
+        serde_json::json!({"live": [IMAGE]}),
+    )));
+    assert_eq!(
+        outside_grants(&runtime),
+        [IMAGE],
+        "a lost grant takes its tab"
+    );
+
+    // Desk switched off tells the window of no desk's tab, so they go.
+    runtime.dispatch_json(&explorer_event(
+        "desk_settings_set",
+        serde_json::json!({"enabled": false}),
+    ));
+    assert!(outside_grants(&runtime).is_empty(), "off lets them go");
+    runtime.sync_workspace_view();
+    assert!(runtime.snapshot.external_grants.is_empty());
+}
+
+/// An outside file pressed in a bot's room, which this window granted, opens
+/// on that thread's desk by its grant, as one pressed in a Workspace opens
+/// there: its receipt names the tab, and the same grant pressed again brings
+/// that tab in front rather than a second.
+#[test]
+fn an_outside_file_pressed_in_a_bots_room_opens_on_its_threads_desk_by_its_grant() {
+    use crate::view_layout::DisplayKind;
+    const GRANT: &str = "0123456789abcdef0123456789abcdef";
+    let (mut runtime, _, _) = desk_runtime_with_other("own-desk-room-outside");
+    let thread = runtime.test_thread();
+    let press = |runtime: &mut Runtime, request_id: &str| {
+        runtime.dispatch_json(&explorer_event(
+            "desk_view_open",
+            serde_json::json!({
+                "kind": "outside",
+                "grant": GRANT,
+                "name": "mockup.html",
+                "file_kind": "html",
+                "request_id": request_id,
+                "thread": thread,
+            }),
+        ));
+    };
+    let outside_tabs = |runtime: &Runtime| {
+        runtime
+            .desk_views()
+            .expect("Desk's desk")
+            .displays()
+            .filter(|display| display.kind == DisplayKind::External)
+            .count()
+    };
+
+    press(&mut runtime, "r-1");
+    let receipt = open_receipt(&runtime, "r-1").expect("a receipt");
+    assert!(receipt.ok, "{receipt:?}");
+    let display = receipt.display_id.expect("the tab");
+    let shown = runtime
+        .desk_views()
+        .and_then(|layout| layout.display(&display))
+        .cloned()
+        .expect("on the thread's desk");
+    assert_eq!(
+        shown.external.map(|file| file.grant),
+        Some(GRANT.to_owned())
+    );
+    assert_eq!(desk_front(&runtime), display);
+
+    press(&mut runtime, "r-2");
+    assert_eq!(
+        open_receipt(&runtime, "r-2").and_then(|receipt| receipt.display_id),
+        Some(display)
+    );
+    assert_eq!(outside_tabs(&runtime), 1, "one tab per grant");
 }
 
 #[test]

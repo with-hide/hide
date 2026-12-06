@@ -1764,11 +1764,24 @@ struct File {
 }
 
 fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
+    let mut stored = stored.clone();
+    leave_out_outside_files(&mut stored);
     serde_json::to_vec(&File {
         schema_version: SCHEMA_VERSION,
-        stored: stored.clone(),
+        stored,
     })
     .map_err(|error| format!("could not be encoded: {error}"))
+}
+
+/// Takes every outside file's tab off Desk's desks, as a Workspace's stored
+/// Views leave them out (`workspace_views::save`): its grant lives in the
+/// desktop host that made it, and a stored one has none behind it. Answers
+/// how many went.
+fn leave_out_outside_files(stored: &mut Stored) -> usize {
+    std::iter::once(&mut stored.views)
+        .chain(stored.thread_views.iter_mut().map(|desk| &mut desk.views))
+        .map(|layout| layout.remove_external(|_| false))
+        .sum()
 }
 
 /// Leaves out of a stored Desk, read as JSON, what names an agent this build
@@ -1836,6 +1849,14 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         ));
     }
     let mut stored = file.stored;
+    let outside = leave_out_outside_files(&mut stored);
+    if outside > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk_store.outside_files_left_out",
+            "views": outside,
+        }));
+    }
     // A notice this build no longer makes is never shown again.
     stored.conversation.items.retain(|item| {
         !matches!(
