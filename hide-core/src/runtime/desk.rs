@@ -3290,6 +3290,13 @@ impl Runtime {
                     held.host.state = Some(DeskHostState::Starting);
                 }
             }
+            SeatReport::MemoryGiven(given) => {
+                // Recorded by the thread a pane's receipts go to, as a hook's
+                // session-start index is (B25); nothing on screen moves.
+                let device = self.node.as_str().to_owned();
+                self.record_memory_receipts(&device, vec![given]);
+                return false;
+            }
             SeatReport::Bound { grant, .. } => {
                 // The process's identity acts from its bind, so the hooks
                 // its session start runs are answered (D-06, ADR 0068).
