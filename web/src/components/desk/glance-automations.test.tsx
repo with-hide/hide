@@ -67,3 +67,54 @@ it("holds 편집, 지금 실행, 멈춤 or 다시 켜기 and 삭제 in a row's �
   await press(document.querySelector("[data-desk-glance-automation-more]")!);
   expect(items()).toEqual(["Edit", "Run now", "Turn on again", "Delete"]);
 });
+
+// Operator 2026-12-06 (Doop `YGr_N3Z_iL` A, `tpdLtpGW1w`): the part's name carries the automation icon once and no row
+// repeats it; a once automation not yet run is a booking, `Scheduled` by its name and its date under it; one whose time
+// was taken folds behind `Ended n` at the part's foot and opens dimmed with its result's mark, when it ran and its thread;
+// a run still going stays with the others.
+const HOUR = 3_600_000;
+const ran = (started: number, thread: number) => ({ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: started, ended_at_unix_ms: started + 60_000, state: "succeeded", attempt: 1, opened: false, resumable: false, thread: { number: thread, state: "done" } });
+
+it("names the part once with the automation icon, books a once automation not yet run and folds the ones already run behind `Ended n`", async () => {
+  const now = Date.now();
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  yesterday.setHours(12, 0, 0, 0);
+  const once = (date: string) => ({ kind: "once", date, time: "15:00" }) as Automation["schedule"];
+  await render(
+    <GlanceAutomations
+      automations={[
+        automation({ id: "ended", name: "Release notes", schedule: once("2026-12-05"), reads_as: once("2026-12-05"), records: [ran(yesterday.getTime(), 57)] as Automation["records"] }),
+        automation({ id: "daily", next_run_at_unix_ms: now + HOUR }),
+        automation({ id: "booked", name: "Pre-release checklist", schedule: once("2099-12-08"), reads_as: once("2099-12-08"), next_run_at_unix_ms: now + 48 * HOUR }),
+        automation({ id: "going", name: "Running once", schedule: once("2026-12-06"), reads_as: once("2026-12-06"), running: true }),
+      ]}
+      desk={null}
+      onOpen={vi.fn()}
+      onNew={vi.fn()}
+      onAction={vi.fn()}
+    />,
+  );
+  const head = document.querySelector("[data-desk-glance-part='automations'] h3")!;
+  expect(head.querySelector(".lucide-repeat")).not.toBeNull();
+  expect(head.querySelector("[data-desk-glance-count]")?.textContent).toBe("4");
+  const rows = () => [...document.querySelectorAll<HTMLElement>("[data-desk-glance-automation]")];
+  // No row draws the kind's icon; the ended one is behind `Ended 1`, the running once automation stays up.
+  expect(document.querySelector("[data-desk-glance-automation] .lucide-repeat")).toBeNull();
+  expect(rows().map((row) => row.dataset.deskGlanceAutomation)).toEqual(["daily", "booked", "going"]);
+  const booked = document.querySelector<HTMLElement>("[data-desk-glance-automation='booked']")!;
+  expect(booked.dataset.deskGlanceAutomationOnce).toBe("booked");
+  expect(booked.querySelector("[data-desk-glance-automation-booked]")?.textContent).toBe("Scheduled");
+  expect(booked.textContent).toContain("Once · Tue 12-08 15:00");
+  expect(document.querySelector("[data-desk-glance-automation='daily'] [data-desk-glance-automation-booked]")).toBeNull();
+  const more = document.querySelector<HTMLElement>("[data-desk-glance-more='automations']")!;
+  expect(more.textContent).toBe("Ended 1");
+  await act(async () => more.click());
+  expect(rows().map((row) => row.dataset.deskGlanceAutomation)).toEqual(["daily", "booked", "going", "ended"]);
+  const ended = document.querySelector<HTMLElement>("[data-desk-glance-automation='ended']")!;
+  expect(ended.dataset.deskGlanceAutomationOnce).toBe("ended");
+  expect(ended.className).toContain("opacity-(--opacity-dimmed)");
+  expect(ended.querySelector("[data-desk-glance-slot] .lucide-check")).not.toBeNull();
+  expect(ended.textContent).toContain("Once · #57");
+  expect(ended.textContent).toContain("Yesterday 12:00");
+});
