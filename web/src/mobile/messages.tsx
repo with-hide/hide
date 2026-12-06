@@ -15,7 +15,7 @@ import { NewSessionLine } from "../components/conversation/new-session-line";
 import { QuestionLineView } from "../components/conversation/question-line";
 import { RailEnd, RailItem, RailLetter, RailProgress, RailRun } from "../components/conversation/rail";
 import { MessageAside, ThreadMessage } from "../components/conversation/thread-message";
-import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type RowPlace } from "../components/conversation/writers";
+import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type RowPlace, type SessionBots } from "../components/conversation/writers";
 import { BackgroundEndLine } from "../components/conversation/tool-lines";
 import { SessionChip } from "../components/desk/session-chip";
 import { conversationRows, conversationTurns, type ConversationRow, type UserLine } from "../components/conversation/rows";
@@ -23,7 +23,7 @@ import { HideNotices } from "../components/conversation/hide-notice";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { renderMarkdown } from "./markdown";
-import { MESSAGE_CHARS, messageUpdates, type AgentKey, type Conversation, type ConversationMessage, type PhoneAgent, type PhoneThreadUpdate } from "./protocol";
+import { MESSAGE_CHARS, messageUpdates, type AgentKey, type Conversation, type ConversationMessage, type PhoneAgent, type PhoneBot, type PhoneThreadRow, type PhoneThreadUpdate } from "./protocol";
 import { SentFiles } from "./Attachments";
 import type { NamedFile } from "./sentReplies";
 import type { SentFile } from "./uploads";
@@ -101,12 +101,27 @@ export function phoneDrawsNothing(row: ConversationRow, files: ShownFiles): bool
 }
 
 /**
- * The rows the phone draws, each with its message and rail by the desktop's rule (`conversationMessages`): the phone
- * knows no bot that handed the session its task, so its first words are the operator's.
+ * The bots a session's conversation on the phone can name, from the bots and thread rows the phone already holds
+ * (mission-135 hide-notice, verify F1): a letter from a thread it lists is that thread's bot's message, under its face
+ * and name, as on the desktop; one from a thread outside its rows is no one's, as the desktop draws a thread it cannot
+ * place. The phone is sent no card, so it knows no bot that handed the session its task.
  */
-export function phoneMessages(rows: readonly ConversationRow[], files: ShownFiles): { rows: ConversationRow[]; places: RowPlace[] } {
+export function phoneBots(held: { bots: readonly PhoneBot[]; rows: readonly PhoneThreadRow[] } | null): SessionBots {
+  if (!held) return NO_BOTS;
+  return {
+    handed: null,
+    ofThread: (thread) => {
+      const row = held.rows.find((one) => one.number === thread);
+      const bot = row ? held.bots.find((one) => one.id === row.bot) : undefined;
+      return bot ? { id: bot.id, name: bot.name, default: bot.default, look: bot.look, photo: null } : null;
+    },
+  };
+}
+
+/** The rows the phone draws, each with its message and rail by the desktop's rule (`conversationMessages`), with the bots it can name (`phoneBots`). */
+export function phoneMessages(rows: readonly ConversationRow[], files: ShownFiles, bots: SessionBots = NO_BOTS): { rows: ConversationRow[]; places: RowPlace[] } {
   const drawn = rows.filter((row) => !phoneDrawsNothing(row, files));
-  return { rows: drawn, places: conversationMessages(drawn, NO_BOTS) };
+  return { rows: drawn, places: conversationMessages(drawn, bots) };
 }
 
 /** The agent's words in the phone's Markdown, at the desktop conversation's reading size unless a rail step sets its own. */
