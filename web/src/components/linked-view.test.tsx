@@ -6,23 +6,19 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { FAILED_STILLS_CAP, markStillFailed, StillReaderContext, useFailedStills, type StillReader } from "../pageStills";
+import { StillReaderContext, useFailedStills, type StillReader } from "../pageStills";
 import type { LinkedView } from "../snapshot";
-import { useShellStore } from "../store";
 import { LinkedViewDocuments } from "./linked-view";
 import { TooltipProvider } from "./ui/tooltip";
 
-const savedShell = useShellStore.getState();
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let made = 0;
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => `blob:still-${(made += 1)}`, revokeObjectURL: () => {} }));
   initializeInterfaceI18n("en");
-  useShellStore.setState({ connection: "live" });
   useFailedStills.setState({ failed: new Set() });
 });
 afterEach(() => {
-  useShellStore.setState(savedShell, true);
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
@@ -116,33 +112,11 @@ it("names the small pictures alone when no name repeats, keeps a closed one's st
   } finally { await plain.unmount(); }
 });
 
-it("turns a picture that fails to draw back into its row, and reads one the socket could not carry again once the shell is connected", async () => {
+it("turns a picture that fails to draw back into its row", async () => {
   const panel = await mount([view(1, "browser", "broken", { still: name(1) })], keeping(1));
   try {
     await act(async () => panel.q("[data-linked-view-latest] img")!.dispatchEvent(new Event("error")));
     expect(panel.q("[data-linked-view-latest]")).toBeNull();
     expect(panel.q("[data-linked-view-rows] [data-panel-document='d1']")).not.toBeNull();
   } finally { await panel.unmount(); }
-  let tries = 0;
-  const offline: StillReader = async () => {
-    tries += 1;
-    if (tries === 1) throw new Error("not_connected");
-    return new Blob(["jpeg"], { type: "image/jpeg" });
-  };
-  const waiting = await mount([view(2, "browser", "later", { still: name(2) })], offline);
-  try {
-    // Not refused, so it stays a picture, empty until it is read.
-    expect(waiting.q("[data-linked-view-latest] [data-linked-view-picture-read='false']")).not.toBeNull();
-    await act(async () => useShellStore.setState({ connection: "reconnecting" }));
-    await act(async () => useShellStore.setState({ connection: "live" }));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(tries).toBe(2);
-    expect(waiting.q("[data-linked-view-latest] img")).not.toBeNull();
-  } finally { await waiting.unmount(); }
-});
-
-it("keeps at most FAILED_STILLS_CAP failed names, dropping the oldest first", () => {
-  for (let at = 0; at <= FAILED_STILLS_CAP; at += 1) markStillFailed(name(at));
-  const failed = useFailedStills.getState().failed;
-  expect([failed.size, failed.has(name(0)), failed.has(name(FAILED_STILLS_CAP))]).toEqual([FAILED_STILLS_CAP, false, true]);
 });

@@ -13575,6 +13575,172 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
     assert_eq!(rows(&mut runtime)[1], (label, false, page.clone()));
 }
 
+/// A page a node's worker opened is pictured each time it draws (mission-136):
+/// its window's report of the load settling asks one picture, a report that
+/// changes nothing asks none, a reload asks again, and a file asks none. The
+/// row carries the newest picture's name, which replaces the earlier one,
+/// still after the page closed; the kept names are the links' alone.
+#[test]
+fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after_it_closes() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    runtime.workspace_views =
+        Some(WorkspaceViewStore::open(dir.path().join("views.json"), Default::default()).0);
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Spike"}),
+    )
+    .unwrap();
+    without_gate(&mut runtime);
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let worker = crate::runtime::delivery::tests::observed(&runtime, "recipient").actor;
+    register(
+        &mut runtime,
+        crate::coordination::AgentRecord {
+            id: "agent-2".into(),
+            name: Some("agent-2".into()),
+            machine: crate::node::TEST_NODE.into(),
+            host_scope: crate::node::TEST_NODE.into(),
+            native_machine: crate::node::TEST_NODE.into(),
+            session: "agent-2-session".into(),
+            instance: worker.pane_id.clone(),
+            pane: worker.pane_id.clone(),
+            parent: Some("agent-1".into()),
+            origin: None,
+            project: None,
+            actor: worker,
+            ended: false,
+            terminal_id: None,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        },
+    );
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "cause", "patch": {"status": "working", "agent_id": "agent-2"}}),
+    )
+    .unwrap();
+    let key = (crate::node::TEST_NODE.to_owned(), PROJECT.to_owned());
+    let page = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/made", 7);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    runtime.link_mission_view(&key, &page, "recipient", 10);
+    let notes = project_view(&mut runtime, "/checkouts/fixture/notes.md");
+    runtime.link_mission_view(&key, &notes, "recipient", 20);
+    let report = |runtime: &mut Runtime, loading: bool, failure: Option<&str>| {
+        let payload = serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": page, "url": "https://example.test/made", "title": "Made",
+            "load": 7, "loading": loading, "failure": failure,
+        }))
+        .unwrap();
+        runtime.record_browser_state(payload)
+    };
+    let asks = |runtime: &mut Runtime| runtime.take_still_work(u64::MAX).asks;
+    // Not drawn yet: a page still loading or failed asks nothing.
+    report(&mut runtime, true, None);
+    report(&mut runtime, false, Some("refused"));
+    assert!(asks(&mut runtime).is_empty());
+    // Its first load settles: one picture is asked, and the report announces it.
+    report(&mut runtime, true, None);
+    assert!(report(&mut runtime, false, None));
+    let first = asks(&mut runtime);
+    assert_eq!(first.len(), 1);
+    assert_eq!(
+        (first[0].node.as_str(), first[0].display_id.as_str()),
+        ("cause", page.as_str())
+    );
+    // The same drawn page reported again asks nothing.
+    report(&mut runtime, false, None);
+    assert!(asks(&mut runtime).is_empty());
+    runtime
+        .keep_page_still(&first[0], "a0000000000000000000000000000001", 100)
+        .unwrap();
+    // A reload draws it again: another picture, which replaces the first.
+    report(&mut runtime, true, None);
+    report(&mut runtime, false, None);
+    let second = asks(&mut runtime);
+    assert_eq!(second.len(), 1);
+    runtime
+        .keep_page_still(&second[0], "a0000000000000000000000000000002", 200)
+        .unwrap();
+    // The worker opening the same drawn page again pictures it at once.
+    runtime.link_mission_view(&key, &page, "recipient", 30);
+    assert_eq!(asks(&mut runtime).len(), 1);
+    assert_eq!(
+        runtime.keep_page_still(&second[0], "../outside", 300),
+        Err("still_name_invalid")
+    );
+    // Until the book is read no name is known, so a sweep deletes nothing.
+    assert_eq!(runtime.take_still_work(0).names, None);
+    runtime.missions.store = Some(crate::mission_store::MissionStore::new(dir.path()));
+    let kept = runtime.take_still_work(0).names.unwrap();
+    assert_eq!(
+        kept.into_iter().collect::<Vec<_>>(),
+        ["a0000000000000000000000000000002"]
+    );
+
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "node", "node": "cause", "patch": {"status": "done"}}),
+    )
+    .unwrap();
+    let rows = |runtime: &mut Runtime| {
+        runtime.refresh_missions();
+        runtime.snapshot.missions.items[0]
+            .nodes
+            .iter()
+            .find(|node| node.key == "cause")
+            .unwrap()
+            .views
+            .iter()
+            .map(|row| (row.kind, row.closed, row.still.clone()))
+            .collect::<Vec<_>>()
+    };
+    let picture = Some("a0000000000000000000000000000002".to_owned());
+    // Opened again, the page is its node's newest document and keeps its
+    // picture.
+    assert_eq!(
+        rows(&mut runtime),
+        [
+            (crate::view_layout::DisplayKind::File, false, None),
+            (
+                crate::view_layout::DisplayKind::Browser,
+                false,
+                picture.clone()
+            ),
+        ]
+    );
+    // Closed, the page's row keeps its picture.
+    runtime
+        .change_front_layout(&key, |layout, _| Ok(((), layout.remove(&page).is_some())))
+        .unwrap();
+    assert_eq!(
+        rows(&mut runtime)[1],
+        (crate::view_layout::DisplayKind::Browser, true, picture)
+    );
+    // A mission gone takes its pictures' names with it, which the worker's
+    // sweep then deletes.
+    runtime.missions.book.missions.clear();
+    runtime.save_missions();
+    assert_eq!(runtime.take_still_work(0).names, Some(Default::default()));
+    drop(runtime.missions.store.take());
+}
+
 /// A decision with nothing linked asks the Conductor for something to look
 /// at once per question (`자료 요청`): a second press, or a press on a
 /// question the Conductor has since changed, sends nothing.
