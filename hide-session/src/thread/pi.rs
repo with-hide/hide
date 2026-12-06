@@ -99,18 +99,34 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     }
 }
 
-/// Where a reply says its turn was cut short: Pi and omp end the reply the
-/// operator stopped with `stopReason` `aborted`, and one the provider failed
-/// with `error`, its text in `errorMessage`. Neither records a usage limit
-/// as its own kind, so a limit reads as the error it is written as; Pi 1.0.4
+/// Where a reply says its turn was cut short. Pi marks a turn the operator
+/// stopped with `stopReason` `aborted`, and one the provider failed with
+/// `error`, its text in `errorMessage`; Pi records no usage limit as its own
+/// kind, so its limit reads as the error it is written as, and Pi 1.0.4
 /// writes a stop during a call as `error` too ("This operation was
-/// aborted"), and is read as it wrote it. A reply Pi retried has more of the
-/// agent's after it, which a screen reads as a turn that went on.
+/// aborted"), read as it wrote it. omp 18.7.0 also writes `errorId`, whose
+/// flags say why, and a reply that has one is read by them alone: the
+/// operator's interrupt is the stop, a usage limit the limit, its own silent
+/// abort (a step it ended itself, `__omp.silent_abort__`) and any other abort
+/// no turn's end, and any other error the error. A reply Pi retried has more
+/// of the agent's after it, which a screen reads as a turn that went on.
 fn reply_end(message: &Value, id: Option<&str>, thread: &mut Thread) {
-    let cut = match message["stopReason"].as_str() {
-        Some("aborted") => TurnCut::Interrupted,
-        Some("error") => TurnCut::Error,
-        _ => return,
+    // omp's `errorId` flags, as its 18.7.0 error classes number them.
+    const OMP_USAGE_LIMIT: u64 = 1 << 19;
+    const OMP_SILENT_ABORT: u64 = 1 << 25;
+    const OMP_USER_INTERRUPT: u64 = 1 << 26;
+    let stop = message["stopReason"].as_str();
+    let cut = match message["errorId"].as_u64() {
+        Some(flags) if flags & OMP_SILENT_ABORT != 0 => return,
+        Some(flags) if flags & OMP_USER_INTERRUPT != 0 => TurnCut::Interrupted,
+        Some(flags) if flags & OMP_USAGE_LIMIT != 0 => TurnCut::Limit,
+        Some(_) if stop == Some("error") => TurnCut::Error,
+        Some(_) => return,
+        None => match stop {
+            Some("aborted") => TurnCut::Interrupted,
+            Some("error") => TurnCut::Error,
+            _ => return,
+        },
     };
     let record = id.map_or_else(|| message["timestamp"].to_string(), str::to_owned);
     thread.turn_cut(cut, &record);

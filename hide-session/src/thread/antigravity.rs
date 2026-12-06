@@ -84,11 +84,15 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
 }
 
 /// Where agy says a turn ended short (agy 1.5.25): the response the operator
-/// stopped is written with `status` `CANCELED`, and one the provider failed
-/// with `ERROR` and its `error`, after the retries its `ERROR_MESSAGE` steps
-/// note. Its `created_at` is when the step began, and nothing says when it
-/// was cut, so the cut carries no time. agy records no usage limit as its
-/// own kind: a limit reads as the error it is written as.
+/// stopped mid-text is written with `status` `CANCELED`, and a response the
+/// provider failed with `ERROR` and its `error`. The two `ERROR` responses in
+/// this Mac's history were each followed by an `ERROR_MESSAGE` retry notice
+/// and a response that went on, which a screen reads as a turn that went on;
+/// a failure agy gave up on was not seen, and may end on an `ERROR_MESSAGE`
+/// this reader does not read (docs/install/systems.md names the gap). Its
+/// `created_at` is when the step began, and nothing says when it was cut, so
+/// the cut carries no time. agy records no usage limit as its own kind: a
+/// limit reads as the error it is written as.
 fn response_end(record: &Value, id: Option<&str>, thread: &mut Thread) {
     let cut = match record["status"].as_str() {
         Some("CANCELED") => TurnCut::Interrupted,

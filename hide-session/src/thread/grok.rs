@@ -27,8 +27,11 @@ pub(super) const LINES: Lines = Lines {
 /// Where Grok says a turn ended short (`turn_completed`, Grok 1.0.104):
 /// `stop_reason` `cancelled` for the operator's stop (Ctrl+C), `rate_limit`
 /// for a limit, and any other end that carries an `error` for a failed turn;
-/// a turn that finished (`end_turn`) is no cut.
-fn turn_completed(update: &Value, thread: &mut Thread) {
+/// a turn that finished (`end_turn`) is no cut. Its time is the record's own
+/// milliseconds (`_meta.agentTimestampMs`) where it writes them, not the
+/// whole second of its `timestamp`. The error arm is read from Grok's
+/// embedded docs and history, never caused here.
+fn turn_completed(update: &Value, meta: &Value, thread: &mut Thread) {
     let cut = match update["stop_reason"].as_str() {
         Some("cancelled") => TurnCut::Interrupted,
         Some("rate_limit") => TurnCut::Limit,
@@ -39,6 +42,9 @@ fn turn_completed(update: &Value, thread: &mut Thread) {
         || thread.at_ms().unwrap_or_default().to_string(),
         str::to_owned,
     );
+    if let Some(at) = meta["agentTimestampMs"].as_u64() {
+        thread.at(Some(at));
+    }
     thread.turn_cut(cut, &record);
 }
 
@@ -48,7 +54,7 @@ fn record(record: &Value, thread: &mut Thread) {
         if update["sessionUpdate"] == "retry_state" {
             thread.skip("program_notice");
         } else if update["sessionUpdate"] == "turn_completed" {
-            turn_completed(update, thread);
+            turn_completed(update, &record["params"]["_meta"], thread);
         } else {
             background(update, thread);
         }
