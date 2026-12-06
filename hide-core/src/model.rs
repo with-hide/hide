@@ -1151,12 +1151,11 @@ pub struct HideAiSnapshot {
 /// names it and keeps none of it: every connection's work is the operator's
 /// (PRD external-connections D-12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ToolWorkSnapshot {
-    /// The tool's connection, by id (`AccessConnectionSnapshot::id`): a new
-    /// connection of the same name is another id, and takes none of this
-    /// work (D-40).
+pub struct ConnectionStarter {
+    /// The connection, by id (`AccessConnectionSnapshot::id`): a new
+    /// connection of the same name is another id (D-40).
     pub connection: String,
-    /// The name the tool connected with, which the pane head writes.
+    /// The name the connection had, which the rows write.
     pub name: String,
 }
 
@@ -2891,7 +2890,7 @@ pub struct SidebarAgentSnapshot {
     /// for every other agent (`botStarter` in
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<ToolWorkSnapshot>,
+    pub tool: Option<ConnectionStarter>,
     /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
     /// D-33): a session the thread started under itself, or one delegated
     /// below it, unless it or a session above it conducts a mission (D-39).

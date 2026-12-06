@@ -54,15 +54,14 @@ pub struct MissionView {
     /// (with-hide/hide#3465), so the Conductor reads both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub planned_title: Option<String>,
-    /// The external tool whose agent conducts the mission (PRD
-    /// hide-external-control B30, D-15, D-36): while the tool keeps it
-    /// (`owns`) it is listed, asks and is counted in the tool's cell only,
-    /// never on the operator's mission screen, in their counts or notices;
-    /// once the tool lets go it is the operator's, and its row and map head
-    /// still name the tool as where the work came from. Absent for the
-    /// operator's and Hide AI's missions (B37).
+    /// The full connection whose agent conducts the mission (PRD
+    /// hide-external-control B30, D-15; external-connections D-12): the
+    /// mission is the operator's from the start, listed, counted and asking
+    /// as theirs, and its row and map head name the connection as where the
+    /// work came from, after a disconnect too. Absent for the operator's and
+    /// Hide AI's missions (B37).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<crate::model::ToolWorkSnapshot>,
+    pub tool: Option<crate::model::ConnectionStarter>,
     pub workspace_id: String,
     pub project: String,
     pub checkout_path: String,
@@ -1094,7 +1093,7 @@ struct ViewsMadeFrom {
     /// Per mission in book order: the external tool its Conductor works
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
-    tools: Vec<Option<crate::model::ToolWorkSnapshot>>,
+    tools: Vec<Option<crate::model::ConnectionStarter>>,
     /// The start whose run holds the start line, which counts under its
     /// mission's cap as admission counts it (`coordination::running`); the
     /// line announces when it moves (`executor::StartLine`).
