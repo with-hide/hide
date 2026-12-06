@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::Lines;
 use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
-    Origin, Outcome, Part, Step, Thread,
+    Origin, Outcome, Part, Step, Thread, TurnCut,
 };
 
 pub(super) const LINES: Lines = Lines {
@@ -24,11 +24,30 @@ pub(super) const LINES: Lines = Lines {
     may_start_page: |_| true,
 };
 
+/// Where Grok says a turn ended short (`turn_completed`, Grok 1.0.104):
+/// `stop_reason` `cancelled` for the operator's stop (Ctrl+C), `rate_limit`
+/// for a limit, and any other end that carries an `error` for a failed turn;
+/// a turn that finished (`end_turn`) is no cut.
+fn turn_completed(update: &Value, thread: &mut Thread) {
+    let cut = match update["stop_reason"].as_str() {
+        Some("cancelled") => TurnCut::Interrupted,
+        Some("rate_limit") => TurnCut::Limit,
+        _ if update["error"].is_object() => TurnCut::Error,
+        _ => return,
+    };
+    let record = update["prompt_id"]
+        .as_str()
+        .map_or_else(|| thread.at_ms().unwrap_or_default().to_string(), str::to_owned);
+    thread.turn_cut(cut, &record);
+}
+
 fn record(record: &Value, thread: &mut Thread) {
     let update = &record["params"]["update"];
     if record["method"] == "_x.ai/session/update" {
         if update["sessionUpdate"] == "retry_state" {
             thread.skip("program_notice");
+        } else if update["sessionUpdate"] == "turn_completed" {
+            turn_completed(update, thread);
         } else {
             background(update, thread);
         }
