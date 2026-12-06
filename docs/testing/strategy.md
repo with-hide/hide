@@ -99,6 +99,7 @@ Keep one representative journey per user-visible flow; when a long spec carries 
   Every web unit test file runs in a new Node process, and on a Windows runner the first ones read the Node binary from the slow system disk a few kilobytes at a time while their first test's limit ran.
   `web/e2e/unit-node-binary.ts` reads the binary once, in vitest's own process before any worker starts, which moves that cold read out of the tests.
   It is a mitigation: whether the cold read caused the 12 to 18 s first-test stalls of with-hide/hide-private#354 is not confirmed.
+  The iOS tests start WebKit's processes once (`WebKitStart` in `mobile/ios/App/HideShell/Tests/HideShellTests/`) before the first web view test's limit runs: in the new simulator each build creates, that start took 11 to 13 s of the test's 20 s, and 22 s once while the build machine ran other work.
   A phone test file imports the whole phone app, and its first import transforms the app's module graph: that file pays it in a hook of its own, `importAppFirst` in `web/src/mobile/appImport.ts`, whose budget guards against a hang and does not bound the import's speed.
   The hook it replaced ran under vitest's 10 s default for a hook and ran past it on a Windows runner.
 - A barrier on what the page sent is not a barrier on what the daemon accepted.
