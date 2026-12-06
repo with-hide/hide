@@ -7,6 +7,7 @@
 
 import { ArrowUpRightIcon, FolderIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { textMentions } from "../../desk";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -174,7 +175,11 @@ function namedThreads(page: DeskThreadPage): number[] {
     }
   };
   take(page.head.mentions);
-  for (const item of page.items) if (item.kind === "user") take(item.mentions);
+  for (const item of page.items) {
+    if (item.kind === "user") take(item.mentions);
+    // A reply names threads in its words alone (`@thread(<n> <title>)`, mission-132).
+    else if (item.kind === "reply") take(textMentions(item.text, []));
+  }
   for (const message of page.queued) take(message.mentions);
   return [...named];
 }

@@ -66,7 +66,7 @@ const NO_MENTIONS: readonly DeskMention[] = [];
 export type MentionPress = (mention: DeskMention) => (() => void) | undefined;
 
 /**
- * Words that may name sessions and projects the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
+ * Words that may name sessions, projects and threads the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
  * drawn as its chip whether or not the line came with its list of mentions (`textMentions`), and one an agent quoted as
  * code too (`unquotedMentions`): a letter's body, the operator's post.
  */
@@ -81,10 +81,11 @@ export function MarkedText({ text, mentions = NO_MENTIONS, pressOf, found = null
  * operator words take, a session's and a Hide Bot thread's alike.
  */
 export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressOf }: { words: string; mentions?: readonly DeskMention[]; mark?: MarkdownMark | null; pressOf?: MentionPress }) {
+  const here = useHere();
   let at = 0;
   return (
     <>
-      {mentionParts(words, textMentions(words, mentions), markedMention).map((part, index) => {
+      {mentionParts(words, textMentions(words, mentions, here), markedMention).map((part, index) => {
         if (typeof part !== "string") {
           at += markedMention(part).length;
           return <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />;
@@ -95,6 +96,11 @@ export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressO
       })}
     </>
   );
+}
+
+/** This window's machine, whose threads a pane's thread reference names as a chip (`textMentions`). */
+function useHere(): string {
+  return useShellStore((s) => localDeviceId(s.rest));
 }
 
 /** Plain words with the stretch `mark` covers lit, as a find lights its term (`MarkedWords`); a stretch outside them lights nothing. */
@@ -131,8 +137,9 @@ export function foundMark(text: string, term: string): MarkdownMark | null {
 export function useMentionChips(text: string, mentions: readonly DeskMention[], pressOf?: MentionPress): { text: string; chips: MarkdownChip[] } {
   const bridge = useSessionChipBridge();
   const shown = useMemo(() => unquotedMentions(text), [text]);
+  const here = useHere();
   // Kept while the words name the same mentions, so a live answer's chunk that names none anew rebuilds no chip.
-  const found = useSameList(textMentions(shown, mentions), markedMention);
+  const found = useSameList(textMentions(shown, mentions, here), markedMention);
   const chips = useMemo(() => found.map((mention) => ({ token: markedMention(mention), node: bridge(<DeskMentionChip mention={mention} onPress={pressOf?.(mention)} />) })), [found, pressOf, bridge]);
   return { text: shown, chips };
 }
@@ -147,9 +154,9 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
   const { t } = useInterfaceTranslation();
   const gone = useContext(GoneThreads);
   if (mention.kind === "thread") {
-    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, its number and title; one the core no longer keeps is dimmed and opens nothing.
+    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, `#n` and its title; one the core no longer keeps is dimmed and opens nothing.
     const lead = <HideBotFace className="size-(--size-icon-sm)" />;
-    const name = `${mention.id} ${mention.name}`;
+    const name = mention.name ? `#${mention.id} ${mention.name}` : `#${mention.id}`;
     return onPress && !gone.has(Number(mention.id))
       ? <MentionChip kind="thread" name={name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
       : <span className={cn(gone.has(Number(mention.id)) && "opacity-(--opacity-secondary)")} title={gone.has(Number(mention.id)) ? t("desk.mention.threadGone") : undefined} data-desk-thread-chip-gone={gone.has(Number(mention.id)) ? "true" : undefined}><MentionChip kind="thread" name={name} lead={lead} /></span>;
@@ -756,7 +763,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} owl={false} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       ) : null;

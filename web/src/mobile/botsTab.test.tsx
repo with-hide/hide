@@ -573,6 +573,26 @@ it("opens the phone's mission page from a mission a reply names", async () => {
   }
 });
 
+// Mission-132 thread-chips: a thread a bot's reply names in its words is the thread's chip, which opens it while the
+// phone holds its row; one the phone holds no row of stays its words.
+it("opens a thread a reply names from its chip, and keeps one it holds no row of as words", async () => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    await serve({ ...BOTS, rows: [row(12), row(25, { bot: "notes", title: "사례집", state: "done", mark: "done" })] });
+    await click("[data-phone-bot-ask] button");
+    const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "이어갈 만한 건 @thread(25 사례집) 그리고 @thread(99 옛 스레드)예요.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [] };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, reply] } });
+    expect(q("[data-phone-bot-item=reply]")!.textContent).not.toContain("@thread(");
+    expect(q("button[data-phone-bot-thread='25']")!.textContent).toBe("#25 사례집");
+    expect(q("[data-phone-bot-thread='99']")!.tagName).toBe("SPAN");
+    expect(q("[data-phone-bot-thread='99']")!.textContent).toBe("#99 옛 스레드");
+    await click("button[data-phone-bot-thread='25']");
+    expect(store.usePhone.getState()).toMatchObject({ botOpen: "notes", threadOpen: 25 });
+  } finally {
+    await unmount();
+  }
+});
+
 // PRD Hide Bot 2 B35: Settings opens from the button at the top of every list, and its back arrow returns to that list.
 it("opens Settings from the top of every list and goes back to that list", async () => {
   const { q, all, serve, click, store, unmount } = await connect();

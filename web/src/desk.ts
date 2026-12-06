@@ -26,8 +26,12 @@ export type DeskNoticeKind = DeskNotice;
 /** What an asking job waits on, each said with its own verb (B20): a question, a terminal's permission, a mission's decision, a plan to review, a call that stopped. */
 export type DeskAsk = DeskAskKind;
 
-/** A mention as a chip draws it: the wire's, and for a session its status and agent, so its chip reads as a session does everywhere. */
-export type DeskMention = WireMention & { mark?: RowMark | null; agent_kind?: string | null };
+/**
+ * A mention as a chip draws it: the wire's, and for a session its status and agent, so its chip reads as a session does
+ * everywhere; `spelt`, for a thread read from the reference a pane was given (`threadReference`), is how the words spell
+ * it in place of `@thread(<n> <title>)`.
+ */
+export type DeskMention = WireMention & { mark?: RowMark | null; agent_kind?: string | null; spelt?: string };
 
 /** A session a reply names, as its chip draws it: the token is its pane, as the reply's text spells it. */
 export function chipMention(chip: DeskSessionChip): DeskMention {
@@ -857,8 +861,8 @@ export function deskPhase(step: DeskStepKind | null | undefined, text: string | 
 /** A mission mention as a Desk answer's text holds it. */
 export const markedMission = (mission: DeskMissionMention) => `@mission(${mission.id} ${mission.title})`;
 
-/** A mention as a Desk message's text holds it. */
-export const markedMention = (mention: DeskMention) => `@${mention.kind}(${mention.id} ${mention.name})`;
+/** A mention as a Desk message's text holds it, or as the words it was read from spell it (`spelt`). */
+export const markedMention = (mention: DeskMention) => mention.spelt ?? `@${mention.kind}(${mention.id} ${mention.name})`;
 
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
@@ -886,30 +890,48 @@ function markedName(kind: string, inside: string): string {
   return space < 0 ? inside : inside.slice(space + 1);
 }
 
-/** A code span holding one session's or project's mention and nothing else, as an agent quotes the token it was taught. */
-const QUOTED_MENTION = /`(@(?:session|project)\([^)`\n]*\))`/g;
+/** A code span holding one session's, project's or thread's mention and nothing else, as an agent quotes the token it was taught. */
+const QUOTED_MENTION = /`(@(?:session|project|thread)\([^)`\n]*\))`/g;
 
-/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``) unquoted, so it is drawn as its chip. */
+/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``, `` `@thread(<n> <title>)` ``) unquoted, so it is drawn as its chip. */
 export function unquotedMentions(text: string): string {
   return text.replace(QUOTED_MENTION, "$1");
 }
 
 /**
- * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
- * session or project token its words hold, read from the token alone (`markedName`), so words that came with no list
- * of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a session
- * Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04).
+ * A Hide Bot thread's reference as a pane is given it (`threadReference`, `@<bot> #<n> <title> (thread <n>, device
+ * <id>)`): the number its name says, the title after it, the number and the device its address says.
  */
-export function textMentions(text: string, own: readonly DeskMention[]): DeskMention[] {
+const THREAD_REFERENCE = /@[^@\n]*?#(\d+)(?: ([^\n]*?))? \(thread (\d+), device ([^\s()]+)\)/g;
+
+/**
+ * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
+ * session, project or thread token its words hold, read from the token alone (`markedName`), so words that came with
+ * no list of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a
+ * session Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04). A thread's
+ * reference (`THREAD_REFERENCE`) is its chip too when its device is `here`, this window's machine, whose core keeps
+ * that number; one of another device keeps its words, since the same number there is another thread (mission-132).
+ */
+export function textMentions(text: string, own: readonly DeskMention[], here: string | null = null): DeskMention[] {
   const seen = new Set(own.map(markedMention));
   const found = [...own];
   for (const match of text.matchAll(MARKED)) {
     const [token, kind, inside] = [match[0], match[1]!, match[2]!];
     // A mission's and an automation's chips are drawn from the reply's own lists (`DeskReply`).
-    if ((kind !== "session" && kind !== "project") || seen.has(token)) continue;
+    if ((kind !== "session" && kind !== "project" && kind !== "thread") || seen.has(token)) continue;
     seen.add(token);
     const name = markedName(kind, inside);
-    found.push({ kind, id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+    const id = name === inside ? inside : inside.slice(0, inside.length - name.length - 1);
+    // A thread is named by its number; other words in its brackets are not one.
+    if (kind === "thread" && !/^\d+$/.test(id)) continue;
+    found.push({ kind, id, name });
+  }
+  if (!here) return found;
+  for (const match of text.matchAll(THREAD_REFERENCE)) {
+    const [spelt, named, title, number, device] = [match[0], match[1]!, match[2] ?? "", match[3]!, match[4]!];
+    if (named !== number || device !== here || seen.has(spelt)) continue;
+    seen.add(spelt);
+    found.push({ kind: "thread", id: number, name: title, spelt });
   }
   return found;
 }
