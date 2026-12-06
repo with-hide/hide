@@ -260,9 +260,9 @@ it("keeps each computer's mission chip on its rows in 모든 기기, from that c
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 200)] }], rowMissions: [conducted("mission-mini", "Driver upgrade")] });
   const own = container.querySelector<HTMLElement>(`[data-phone-gathered="${MAC.room}|mac|mac-ask"]`)!;
   const other = container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|mac|mac-ask"]`)!;
-  expect([...own.querySelectorAll("[data-session-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-one"]);
+  expect([...own.querySelectorAll("[data-session-row-head] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-one"]);
   expect(own.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("Checkout cleanup");
-  expect([...other.querySelectorAll("[data-session-row-foot] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-mini"]);
+  expect([...other.querySelectorAll("[data-session-row-head] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-mini"]);
   expect(other.querySelector("[data-phone-agent]")!.getAttribute("aria-label")).toContain("Driver upgrade");
 });
 

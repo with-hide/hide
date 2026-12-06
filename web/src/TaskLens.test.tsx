@@ -763,8 +763,10 @@ function decidedBy(pane: string, tool: AgentRow["tool"] | null = null) {
 it("keeps the operator's colour on a Conductor row's mission chip outside a tool's cell", async () => {
   const agents = [row("ask", { demand: "question" }, { group: "needs_you", line: "Which order?" })];
   const { container } = await render({ ...snapshot(agents, [card("ask", "needs_you", "hide-main")]), missions: { items: [decidedBy("ask")], failed: null } } as unknown as SnapshotRest, agents);
-  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-mission-chip="mission-tool"]');
+  // It stands on the row's first line, before the time (operator decision 2026-12-06).
+  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-session-row-head] [data-mission-chip="mission-tool"]');
   expect([chip?.dataset.missionChipTurn, chip?.dataset.missionChipTone]).toEqual(["decision", "hold"]);
+  expect(container.querySelector('[data-task-row="ask"] [data-session-row-foot] [data-mission-chip]')).toBeNull();
 });
 
 it("draws a tool's cell as the tool's turn, 작업 중 and 끝남, never in the warning colour, names a task on another device and none by the tool, and says when it holds nothing (PRD hide-external-control B40, B42, B45)", async () => {
