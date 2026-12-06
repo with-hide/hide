@@ -1,11 +1,13 @@
-// The phone's bot tab (PRD Hide Bot 2 B35-B37, B40; Doop P1, P2, P4, P5): the
-// bots as tiles with their dots, a bot's room with its threads oldest first
-// under their day and a box for a new post, and the bot rows of 내 차례 on
-// the agents tab. No `+` and no count on this tab (D-38): bots are made on the
-// desktop, and a question is counted in 내 차례 only. Everything drawn is the
-// core's (`bots` frame); the words are the desktop's.
+// The phone's bots (PRD Hide Bot 2 B35-B37, B40; Doop P1, P2, P4, P5): the
+// 에이전트 tab's bot section, the bots as tiles with their dots above the agent
+// rows as the desktop sidebar's bots stand above its task list (mission-131,
+// operator decision 2026-12-06), a bot's room with its threads oldest first
+// under their day and a box for a new post, and the bot rows of 내 차례. No `+`
+// (D-38): bots are made on the desktop, and a question is counted in 내 차례
+// only. Everything drawn is the core's (`bots` frame); the words are the
+// desktop's.
 
-import { goBack } from "./connection";
+import { goBack, openAddress } from "./connection";
 import { mentionWords } from "../desk";
 import { Fragment, useEffect, useRef } from "react";
 import { AgentMark } from "../AgentMark";
@@ -24,70 +26,80 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskAskLine } from "../ownAsks";
 import { BotFace } from "./BotFace";
-import { BotThread } from "./BotThread";
 import { BotBoxComposer } from "./BotBox";
-import type { BotFaceOf } from "./gather";
+import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag } from "./parts";
 import { readOlderRows, refreshRoomRows } from "./botThreads";
-import { HostPicker } from "./HostPicker";
+import { botLink } from "./hosts";
 import { ConnectionLine } from "./OfflineText";
-import { PageHead, ScreenHead } from "./layout";
-import { useDeviceLine, type GatheredStage } from "./Gathered";
+import { PageHead, SectionHead } from "./layout";
+import type { Presence } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
-import { hostedPhone } from "./relayRuntime";
 import { closeBot, openBot, openThread, usePhone } from "./store";
-import { SettingsButton, TabBar } from "./TabBar";
 
-/** The bot tab's place: the tiles, a bot's room, or a thread's page in it. */
-export function BotsTab({ hosted, gathered }: { hosted?: boolean; gathered?: GatheredStage } = {}) {
-  const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
-  const thread = usePhone((s) => s.threadOpen);
-  if (bot && thread !== null) return <BotThread bot={bot} thread={thread} />;
-  if (bot) return <BotRoom bot={bot} />;
-  return <BotsScreen hosted={hosted} gathered={gathered} />;
+/** A bot's tile in the section, with the computer it runs on; `here` is the computer this page is open on. */
+export type BotTileItem = { host: GatheredHost | null; here: boolean; bot: BotTileOf };
+
+/**
+ * The tiles of the 에이전트 tab's bot section: the open computer's bots, then, on 모든 기기 (`gathered`), every other computer's whose
+ * `bots` frame came, each computer's in its own order and the computers in the order the phone keeps them (mission-131).
+ */
+export function botTileItems(here: readonly PhoneBot[] | undefined, gathered?: { hosts: readonly GatheredHost[]; activeRoom: string; presence: Readonly<Record<string, Presence>> }): BotTileItem[] {
+  const own = botTilesOf(here ?? []);
+  if (!gathered) return own.map((bot) => ({ host: null, here: true, bot }));
+  return gathered.hosts.flatMap((host): BotTileItem[] => {
+    if (host.room === gathered.activeRoom) return own.map((bot) => ({ host, here: true, bot }));
+    const presence = gathered.presence[host.room];
+    return presence?.revoked ? [] : (presence?.bots ?? []).map((bot) => ({ host, here: false, bot }));
+  });
 }
 
-/** The tiles (Doop P1): each bot's face and name, a green dot while a reply is unread, an orange one while its question waits. */
-export function BotsScreen({ hosted = hostedPhone(), gathered }: { hosted?: boolean; gathered?: GatheredStage }) {
+/**
+ * The 에이전트 tab's bot section (mission-131, Doop `폰 에이전트 탭 = 봇 + 에이전트` ②): `봇 N` as the list's own section heads read,
+ * then each bot's tile, a press opening its room, another computer's on that computer as its rows open there. While the section
+ * holds bots of two computers or more each tile carries its computer's letters under its name (`computerChip`, the rows' rule);
+ * with none, no section, so a computer with Hide Bot off or from before it shows the agent rows alone.
+ */
+export function BotSection({ tiles, dim }: { tiles: readonly BotTileItem[]; dim: boolean }) {
   const { t } = useInterfaceTranslation();
-  const macName = usePhone((s) => s.macName);
-  const bots = usePhone((s) => s.bots);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  const dim = unreachable && !connected;
-  const list = bots?.bots ?? [];
-  // With two computers or more the tab's head is the other tabs': its name, then the `모든 기기 ▾` line (mission-131).
-  const { line: deviceLine } = useDeviceLine(hosted, gathered);
+  const unreadable = usePhone((s) => s.bots?.unreadable === true);
+  if (tiles.length === 0) return null;
+  const chip = computerChip(tiles.flatMap(({ host }) => (host ? [{ host }] : [])));
   return (
-    <main className="flex min-h-full flex-col" data-phone-bots={list.length}>
-      <ScreenHead
-        title={deviceLine ? t("mobile.tab.bots") : hosted ? <HostPicker name={macName} /> : macName || t("mobile.mac")}
-        line={deviceLine ?? (list.length > 0 ? t("mobile.bots.count", { count: list.length }) : null)}
-        action={<SettingsButton />}
-      />
-      <ConnectionLine dim={dim} waiting={bots === null} />
-      {bots?.unreadable ? <p role="status" className="px-xl py-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
-      <ul className={cn("grid flex-1 grid-cols-3 content-start gap-x-md gap-y-xl px-xl pt-xl", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {list.map((bot) => <BotTile key={bot.id} bot={bot} />)}
+    <section className={cn("px-xl pt-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-bot-section={tiles.length}>
+      <SectionHead title={t("mobile.bots.title")} count={tiles.length} />
+      {unreadable ? <p role="status" className="pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
+      <ul className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-x-md gap-y-lg pt-xs">
+        {tiles.map(({ host, here, bot }) => {
+          const computer = host ? chip(host) : undefined;
+          return (
+            <BotTile
+              key={`${host?.room ?? ""}|${bot.id}`}
+              bot={bot}
+              computer={computer}
+              room={host && !here ? host.room : undefined}
+              onOpen={() => (host && !here ? openAddress(botLink(host, bot.id)) : openBot(bot.id))}
+            />
+          );
+        })}
       </ul>
-      <TabBar active="bots" />
-    </main>
+    </section>
   );
 }
 
-function BotTile({ bot }: { bot: PhoneBot }) {
+/** A bot's tile (Doop P1): its face with a green dot while a reply is unread, an orange one while its question waits, its name, and its computer's letters while the section mixes computers. */
+function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: string | undefined; room: string | undefined; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const dot = bot.turn ? "turn" : bot.unread ? "unread" : null;
+  const name = dot === "turn" ? t("mobile.bots.turn", { name: bot.name }) : dot === "unread" ? t("mobile.bots.unread", { name: bot.name }) : t("mobile.bots.open", { name: bot.name });
   return (
-    <li className="relative flex min-w-0 flex-col items-center gap-md" data-phone-bot={bot.id} data-phone-bot-dot={dot ?? undefined}>
-      <RowOverlayButton
-        aria-label={dot === "turn" ? t("mobile.bots.turn", { name: bot.name }) : dot === "unread" ? t("mobile.bots.unread", { name: bot.name }) : t("mobile.bots.open", { name: bot.name })}
-        hover={false}
-        className="rounded-xl active:bg-accent"
-        onClick={() => openBot(bot.id)}
-      />
+    <li className="relative flex min-w-0 flex-col items-center gap-sm" data-phone-bot={bot.id} data-phone-bot-host={room} data-phone-bot-dot={dot ?? undefined}>
+      <RowOverlayButton aria-label={computer ? `${name}, ${computer}` : name} hover={false} className="rounded-xl active:bg-accent" onClick={onOpen} />
       <BotFaceWithDot face={<BotFace bot={bot} size="tile" />} badge={dot ? { dot } : null} className="pointer-events-none" />
-      <span className="pointer-events-none line-clamp-2 max-w-full break-keep text-center text-micro font-medium text-foreground wrap-anywhere">{bot.name}</span>
+      <span className="pointer-events-none flex max-w-full flex-col items-center gap-xxs">
+        <span className="line-clamp-2 max-w-full break-keep text-center text-micro font-medium text-foreground wrap-anywhere">{bot.name}</span>
+        {computer ? <DeviceTag label={computer} computer /> : null}
+      </span>
     </li>
   );
 }
@@ -102,7 +114,7 @@ function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly 
 const ROOM_REFRESH_RETRY_MS = 350;
 
 /** A bot's room (Doop P2, P4): its face, name and counts at the top, its threads oldest first, and a box for a new post. */
-function BotRoom({ bot }: { bot: PhoneBot }) {
+export function BotRoom({ bot }: { bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
   const frameRows = usePhone((s) => s.bots?.rows);
   const older = usePhone((s) => (s.botRoomOlder?.bot === bot.id ? s.botRoomOlder : null));
@@ -254,7 +266,7 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
 }
 
 /**
- * The bot rows of 내 차례 on the agents tab (Doop P5, B37): one row per thread that asks, its bot's face and name and what it
+ * The bot rows of 내 차례 (Doop P5, B37): one row per thread that asks, its bot's face and name and what it
  * asks, the thread's first post as its title; a press opens the thread with its card in sight. A session the bot started
  * has no row of its own here (B20).
  */
