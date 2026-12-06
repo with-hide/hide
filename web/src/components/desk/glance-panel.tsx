@@ -107,7 +107,7 @@ export function GlancePanel({ week, projects, start = null, automations, connect
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.fold")} data-desk-glance-fold="true" onClick={onFold}><PanelRightIcon /></Button>
         </Hint>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto px-lg pb-xl pt-lg">
+      <div className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg">
         {/* The week line's row lights past its words, which stand on the parts' names. */}
         <div className="-mx-xs">{week}</div>
         <Part head={<PartHead icon={<FolderIcon />} label={projects.rows.length > 0 ? <CountedName phrase={(options) => t("desk.glance.projects", options)} count={projects.rows.length} /> : t("desk.glance.projectsNone")} />} label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">
