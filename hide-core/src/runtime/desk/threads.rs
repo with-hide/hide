@@ -2353,6 +2353,7 @@ mod tests {
             bot: None,
             intent: None,
             opener: Default::default(),
+            head_item: None,
             at_ms: 0,
             last_at_ms: 0,
             agent: Some(AdapterId::CLAUDE),

@@ -266,7 +266,9 @@ impl Runtime {
                     .desk
                     .threads
                     .by_intent(intent, send.author.connection())?;
-                let item = self.desk.threads.body(thread).map(|body| body.head.item);
+                // From the index line, which is always in memory: the thread's
+                // body may have left it, and a retry reads none under the lock.
+                let item = self.desk.threads.line(thread)?.head_item;
                 Some(DeskThreadSent { thread, item })
             }
             Some(thread) => {
