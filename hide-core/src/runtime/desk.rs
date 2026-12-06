@@ -573,9 +573,6 @@ pub(super) struct CommandsCheckPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct SettingsPayload {
     enabled: Option<bool>,
-    /// `null` clears it; absent leaves it.
-    #[serde(default, deserialize_with = "present")]
-    default_agent: Option<Option<AdapterId>>,
     location: Option<DeskLocation>,
     cap: Option<u8>,
     /// How many threads run at once (D-07).
@@ -583,12 +580,6 @@ pub(super) struct SettingsPayload {
     threads_cap: Option<u8>,
     /// The choice under Desk's box (D-92).
     permission: Option<DeskPermission>,
-}
-
-fn present<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<AdapterId>>, D::Error> {
-    Option::<AdapterId>::deserialize(deserializer).map(Some)
 }
 
 impl DeskEvent {
@@ -2778,7 +2769,6 @@ impl Runtime {
     pub(super) fn set_desk_enabled(&mut self, enabled: bool) -> bool {
         self.desk_event(DeskEvent::SettingsSet(SettingsPayload {
             enabled: Some(enabled),
-            default_agent: None,
             location: None,
             cap: None,
             threads_cap: None,
@@ -2792,14 +2782,6 @@ impl Runtime {
         if let Some(enabled) = payload.enabled {
             settings.enabled = enabled;
         }
-        let own = self
-            .desk
-            .bots
-            .list
-            .get(DEFAULT_BOT)
-            .and_then(|hide| hide.agent);
-        let named = payload.default_agent.filter(|agent| *agent != own);
-        let settings = &mut self.desk.stored.settings;
         if let Some(location) = payload.location {
             settings.location = location;
         }
@@ -2818,18 +2800,6 @@ impl Runtime {
         // The next request is answered from it; a waiting card stays.
         if let Some(permission) = payload.permission {
             settings.permission = permission;
-        }
-        // The default agent is the default bot's own, and the model and
-        // effort picked for the agent before are no longer its; its copy in
-        // `desk.json` is written once the record is on disk (B8).
-        if let Some(agent) = named
-            && let Some(hide) = self.desk.bots.list.get_mut(DEFAULT_BOT)
-        {
-            hide.agent = agent;
-            hide.model = None;
-            hide.effort = None;
-            self.desk_bots_save();
-            self.desk.bots.files.want_copy();
         }
         if self.desk.stored.selection.agent.is_none() {
             self.desk.stored.selection.agent = self.desk_bot_own(DEFAULT_BOT).agent;
@@ -6657,14 +6627,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
-        event(
-            &mut runtime,
-            "desk_settings_set",
-            json!({"default_agent": "codex"}),
-        );
+        runtime
+            .desk_bot_edit(serde_json::from_value(json!({"id": "hide", "agent": "codex"})).unwrap())
+            .unwrap();
         assert_eq!(runtime.desk.stored.selection.agent, Some(AdapterId::CODEX));
-        // The default agent is the default bot's own; its copy in
-        // `desk.json` is the bot files worker's (B8).
+        // The default agent is the default bot's own, chosen in its ⚙; its
+        // copy in `desk.json` is the bot files worker's (B8).
         assert_eq!(runtime.desk_bot_own("hide").agent, Some(AdapterId::CODEX));
         assert!(
             received

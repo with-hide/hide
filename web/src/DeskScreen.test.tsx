@@ -2521,7 +2521,22 @@ describe("Hide Bot's room", () => {
       expect(document.body.querySelector("[data-desk-settings]")).not.toBeNull();
       expect(document.body.textContent).not.toContain("Permissions");
       await press("[data-desk-use]");
-      expect(sent("desk_settings_set")).toEqual([{ enabled: false, default_agent: "claude", location: "worktree", cap: 8, threads_cap: 8 }]);
+      expect(sent("desk_settings_set")).toEqual([{ enabled: false, location: "worktree", cap: 8, threads_cap: 8 }]);
+    });
+
+    it("draws no first-agent row and no Hide Bot heading in Settings › 봇: the Hide bot's agent is its ⚙'s, and a change here never names one (mission-135)", async () => {
+      const actions = createActions((event) => { events.push(event); return true; });
+      await act(async () => {
+        useShellStore.setState({ connection: "live", rest, desk: desk() });
+        root.render(<TooltipProvider><DeskSettingsPage actions={actions} /></TooltipProvider>);
+      });
+      const body = document.body.querySelector("[data-desk-settings-body]");
+      expect(body).not.toBeNull();
+      expect(body?.querySelector("h3")).toBeNull();
+      expect(document.body.textContent).not.toContain("First agent");
+      expect(document.body.querySelector('[aria-label="First agent"]')).toBeNull();
+      await press('[data-desk-settings-location="checkout"] button');
+      expect(sent("desk_settings_set")).toEqual([{ enabled: true, location: "checkout", cap: 8, threads_cap: 8 }]);
     });
   });
 

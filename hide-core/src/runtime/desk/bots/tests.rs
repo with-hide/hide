@@ -368,7 +368,7 @@ fn a_post_goes_on_the_box_s_pick_and_the_box_returns_to_the_bot_s_own() {
     );
 }
 
-/// B8, B30: the first start of many bots keeps the agent, model and effort
+/// B8, B30, mission-135: the first start of many bots keeps the agent, model and effort
 /// an older Hide's box last picked as the default bot's own, together, and
 /// copies the agent to `desk.json` for an older Hide; a post's one-off pick
 /// after it never becomes them, and with no default agent at all the bot
@@ -420,14 +420,22 @@ fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick
         "and stays so"
     );
 
-    // Settings' default agent moves the three together, and its copy.
+    // Settings › 봇 names no agent (mission-135): a `default_agent` there,
+    // as an older window sent, moves nothing; the bot's ⚙ moves the three
+    // together, and its copy.
     {
         let mut guard = runtime.lock().unwrap();
-        assert!(event(
+        event(
             &mut guard,
             "desk_settings_set",
-            json!({"default_agent": "claude"})
-        ));
+            json!({"default_agent": "claude"}),
+        );
+        assert_eq!(guard.desk_bot_own("hide"), own);
+        call(
+            &mut guard,
+            json!({"bot_edit": {"id": "hide", "agent": "claude"}}),
+        )
+        .unwrap();
         assert_eq!(
             guard.desk_bot_own("hide"),
             agent_only(Some(AdapterId::CLAUDE))
@@ -438,11 +446,11 @@ fn the_first_start_keeps_the_old_pick_as_the_default_bot_s_own_and_a_post_s_pick
     // in the box and never becomes its own, across a start too.
     {
         let mut guard = runtime.lock().unwrap();
-        assert!(event(
+        call(
             &mut guard,
-            "desk_settings_set",
-            json!({"default_agent": null})
-        ));
+            json!({"bot_edit": {"id": "hide", "agent": null}}),
+        )
+        .unwrap();
         assert!(event(
             &mut guard,
             "desk_select",
@@ -579,11 +587,11 @@ fn a_late_default_agent_copy_keeps_the_newer_bundle_on_restart() {
     let root = tempfile::tempdir().unwrap();
     let (runtime, _received) = started(root.path());
     let runtime = shared(runtime);
-    assert!(event(
+    call(
         &mut runtime.lock().unwrap(),
-        "desk_settings_set",
-        json!({"default_agent": "claude"})
-    ));
+        json!({"bot_edit": {"id": "hide", "agent": "claude"}}),
+    )
+    .unwrap();
     copied(&runtime, Some(AdapterId::CLAUDE));
     let desk = hide_kit::layout::desk_store(&state(root.path()));
     let bots = hide_kit::layout::desk_bots_store(&state(root.path()));

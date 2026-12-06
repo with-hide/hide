@@ -1,6 +1,4 @@
-import type { DeskAgent, DeskAgentId, DeskLocation, DeskSettings } from "../../desk";
-import { agentPickable } from "../../desk";
-import { AgentMark } from "../../AgentMark";
+import type { DeskLocation, DeskSettings } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { useShellStore } from "../../store";
 import { Group, Row } from "../settings-rows";
@@ -20,7 +18,7 @@ const CAP_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8];
  * switched off in Settings › Agents is not offered. How Desk answers its
  * agent's requests is chosen under Desk's box, not here (D-92).
  */
-export function DeskSettingsTab({ settings, agents, onChange }: { settings: DeskSettings; agents: readonly DeskAgent[]; onChange: (settings: DeskSettings) => void }) {
+export function DeskSettingsTab({ settings, onChange }: { settings: DeskSettings; onChange: (settings: DeskSettings) => void }) {
   const { t } = useInterfaceTranslation();
   // While Hide Bot is off its automations rest, said once under the switch (PRD bot-automation D-17).
   const resting = useShellStore((s) => (s.automations?.items ?? []).filter((automation) => automation.bot !== undefined).length);
@@ -41,17 +39,7 @@ export function DeskSettingsTab({ settings, agents, onChange }: { settings: Desk
       </Group>
       {/* Off dims the rest and takes it out of reach; the values stay stored, as Hide AI's do. */}
       <div inert={!settings.enabled} className={settings.enabled ? undefined : "opacity-(--opacity-dimmed)"} data-desk-settings-body="true">
-        <Group title={t("desk.settings.title")} note={t("desk.settings.accounts")}>
-          <Row label={t("desk.settings.defaultAgent")} detail={<span className="text-caption text-muted-foreground">{t("desk.settings.defaultAgentDetail")}</span>}>
-            <Select value={settings.default_agent ?? undefined} onValueChange={(value) => onChange({ ...settings, default_agent: value as DeskAgentId })}>
-              <SelectTrigger size="sm" aria-label={t("desk.settings.defaultAgent")}><SelectValue placeholder={t("desk.settings.defaultAgentNone")} /></SelectTrigger>
-              <SelectContent>
-                {agents.filter(agentPickable).map((agent) => (
-                  <SelectItem key={agent.id} value={agent.id}><AgentMark kind={agent.id} />{agent.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
+        <Group note={t("desk.settings.accounts")}>
           <Row label={t("desk.settings.location")} detail={(
             <RadioGroup value={settings.location} onValueChange={(value) => onChange({ ...settings, location: value as DeskLocation })} aria-label={t("desk.settings.location")} className="gap-xs">
               {LOCATIONS.map((location) => (

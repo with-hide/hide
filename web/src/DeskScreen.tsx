@@ -105,7 +105,7 @@ const shelfPlace = (pane: string | undefined): DetailPlace => (pane ? { pane } :
 export function DeskSettingsPage({ actions }: { actions: Actions }) {
   const desk = useShellStore((s) => s.desk);
   if (!desk) return null;
-  return <DeskSettingsTab settings={desk.settings} agents={desk.agents} onChange={(settings) => actions.deskSettings(settings)} />;
+  return <DeskSettingsTab settings={desk.settings} onChange={(settings) => actions.deskSettings(settings)} />;
 }
 
 /** A conversation this close to its end follows what arrives. */
