@@ -42,7 +42,7 @@ pub fn instructions_digest() -> String {
 /// told older ones.
 pub const INSTRUCTIONS_REPLACED: &str = "Hide Bot's instructions changed since this conversation began. These replace every instruction of Hide Bot's you were given before:";
 
-/// Where the operator's Settings › Labs › Desk put each task's work (PRD Desk
+/// Where the operator's Settings › Bots put each task's work (PRD Desk
 /// B19).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Placement {
