@@ -19,7 +19,7 @@ import { SubagentLine, SubagentMoreLine, subagentsOf } from "../components/subag
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import { agentProductName } from "../agentAdapters";
-import { detailLine, lineText, markWords, rowDimmed } from "../agentRow";
+import { QUIET_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
 import { SessionRowBody } from "../components/session-row";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -195,7 +195,7 @@ function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; 
   );
 }
 
-const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: "text-subtle-foreground" } as const;
+const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
 
 /** The open missions this agent conducts (a step's worker gets none, as on the desktop) and the pull requests that name it. */
 function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2]): AgentLinks {
@@ -413,24 +413,38 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
       className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
       onClick={open}
     >
-      <AgentRowBody
-        agent={agent}
-        links={links}
-        elapsed={elapsed}
-        detail={
-          /* A person's turn says what it waits on; its Done is on the row's own computer. */
-          turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : agentDetail(t, agent)
-        }
-        foot={
-          <>
-            {computer ? <DeviceTag label={computer} computer /> : null}
-            <PlaceParts agent={agent} project />
-          </>
-        }
-      />
+      <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} turn={turn} computer={computer} />
     </RowButton>
   );
 }
+
+/**
+ * A gathered agent row's face from its values alone: the marks, the title and its time, what it asks or did, and its computer's
+ * letters before its project. The gathered list draws it inside its press; a scene that shows the phone (What's new) draws it
+ * with no links and no press.
+ */
+export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, turn, computer }: { agent: PhoneAgent; links?: AgentLinks; elapsed: string | null; turn: string | null; computer: string | undefined }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <AgentRowBody
+      agent={agent}
+      links={links}
+      elapsed={elapsed}
+      detail={
+        /* A person's turn says what it waits on; its Done is on the row's own computer. */
+        turn ? <span className="min-w-0 flex-1 truncate text-warning" data-phone-line="human_turn">{turn}</span> : agentDetail(t, agent)
+      }
+      foot={
+        <>
+          {computer ? <DeviceTag label={computer} computer /> : null}
+          <PlaceParts agent={agent} project />
+        </>
+      }
+    />
+  );
+}
+
+const NO_LINKS: AgentLinks = { missions: [], prs: [] };
 
 function GatheredSleepingRow({ session, item, computer }: { session: PhoneSleepingSession; item: GatheredRow; computer: string | undefined }) {
   const { t } = useInterfaceTranslation();

@@ -44,9 +44,10 @@ export type ComposerMenuSource = {
   projects: boolean;
   /**
    * Hide Bot's two boxes list the threads of their bot too, whose face they wear (PRD hide-bot-threads D-14, B19; Hide
-   * Bot 2 B15, D-18); a session's box lists none.
+   * Bot 2 B15, D-18); a session's box lists every bot's its mentions hold (`all`), each in its own bot's face, whose
+   * pick it types as the thread's reference (`sessionMentions` keeps them for a pane of this machine, mission-132).
    */
-  threads?: DeskBotFaceOf & { id: string } | null;
+  threads?: (DeskBotFaceOf & { id: string }) | "all" | null;
   /** The files of the session's project that match what follows `@`, listed above the sessions. */
   files?: readonly MentionFile[];
   onCommand: (at: { query: string }, command: DeskCommand) => void;
@@ -86,7 +87,8 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   const at = mentionAt(text, caret);
   const entered = source.projects && menu.entered !== null ? mentions?.projects.find((project) => project.id === menu.entered) ?? null : null;
   const found = at && mentions ? mentionTree(mentions, at.query, menu.folds) : null;
-  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: source.threads ? found.threads.filter((thread) => rowBot(thread) === source.threads?.id) : [] } : found;
+  const listed = source.threads ?? null;
+  const tree = found ? { ...found, projects: source.projects ? found.projects : [], threads: listed === "all" ? found.threads : listed ? found.threads.filter((thread) => rowBot(thread) === listed.id) : [] } : found;
   const shownFiles = at && !source.projects ? files : [];
   const enteredSessions = entered && mentions ? mentions.sessions.filter((session) => entered.sessions.includes(session.id)) : [];
   // With nothing after `@`, each group shows its first rows and `더 보기 n`, which opens it in place, so a long list of
@@ -270,7 +272,7 @@ export function useComposerMenus(source: ComposerMenuSource): ComposerMenus {
   ) : menuOpen && at && shownTree ? (
     <DeskMentionMenu
       tree={shownTree}
-      threadFace={source.threads ?? null}
+      threadFace={source.threads === "all" ? null : (source.threads ?? null)}
       files={fileRows.rows}
       more={more}
       onMore={openGroup}

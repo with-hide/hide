@@ -63,8 +63,9 @@ const NODE_HOME: &str = "HIDE_HOLDER_TEST_NODE_HOME";
 const NODE_STATE: &str = "HIDE_HOLDER_TEST_NODE_STATE";
 const NODE_READY: &str = "HIDE_HOLDER_TEST_NODE_READY";
 
-/// The panes the killed node starts: one more than a node attaches, one
-/// that prints while no node is there, and one that ends then.
+/// The panes the killed node starts: as many shells as a node attaches,
+/// one that prints while no node is there, and one that ends then, so the
+/// next node finds one more running than it could attach.
 const SHELLS: usize = hide_node_link::terminal::MAX_ATTACHED_PANES;
 const PRINTS: &str = "a-print";
 const ENDS: &str = "a-end";
@@ -1099,12 +1100,16 @@ pub fn node_role() {
 }
 
 /// B5 and B7: a node killed outright leaves its holders running; the next
-/// node finds them by their records, attaches the first 64 by name at the
-/// screen each holds now (output while no node was there included), keeps
-/// the 65th running unattached, and reports the pane that ended meanwhile
-/// with its recorded reason. The programs are the processes they were.
+/// node finds them by their records, follows every one and attaches only
+/// the panes whose screens are asked for. One asked before the node said
+/// which holders run, as the core asks for the panes of its saved layout,
+/// attaches once its holder is found, though more run than the attach cap
+/// holds; one asked later draws the screen its holder kept, output while
+/// no node was there included. The rest run on unattached, the pane that
+/// ended meanwhile is reported with its recorded reason, and the programs
+/// are the processes they were.
 #[test]
-fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
+fn a_node_killed_outright_finds_its_holders_again_and_attaches_only_the_panes_asked_for() {
     let folder = Folder::new();
     let ready = folder.home.path().join("node-ready");
     let pids = folder.home.path().join("pids");
@@ -1153,16 +1158,19 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
     let next = Node::start(folder.home.path(), &folder.state);
     let told = Arc::new(Told::default());
     next.holders().watch_facts(told.sink());
+    // The last pane by name: a node that attached every pane it found would
+    // have filled the attach cap before reaching it.
+    let asked = format!("p{:02}", SHELLS - 1);
+    next.service.control(TerminalControl::Attach {
+        pane: asked.clone(),
+        size: None,
+        manual: false,
+    });
     let recovered = next.holders().recover(next.owner(), &next.service);
     assert!(recovered.complete, "{recovered:?}");
     let mut expected: Vec<String> = panes.iter().filter(|pane| *pane != ENDS).cloned().collect();
     expected.sort();
-    let kept = expected.split_off(hide_node_link::terminal::MAX_ATTACHED_PANES);
-    assert_eq!(recovered.attached, expected);
-    assert_eq!(recovered.kept, kept);
-    // The pane past the attach cap, whose screen nobody holds, is followed
-    // as the others are.
-    told.wait(&kept[0], "its facts", |_| true);
+    assert_eq!(recovered.running, expected);
     assert_eq!(
         recovered.ended,
         vec![(ENDS.to_owned(), Some(EndReason::ProgramExited))]
@@ -1171,21 +1179,23 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
     assert_eq!(ended.exit_category.as_deref(), Some("program_exited"));
     assert_eq!(next.reports.states(ENDS), ["ended"], "reported once");
 
-    for pane in &recovered.attached {
-        next.screens.first_full(pane);
-    }
+    next.screens.first_full(&asked);
     let recover_took = recovered_at.elapsed();
-    next.screens.wait_full(PRINTS, WHILE_AWAY);
-    for pane in &kept {
-        let limited = next.reports.wait_state(pane, "unavailable");
-        assert_eq!(limited.exit_category.as_deref(), Some("attach_limit"));
-        assert!(!next.screens.drew(pane), "{pane} past the cap was attached");
-        let (holder, _) = before[pane];
+    for pane in &expected {
+        told.wait(pane, "its facts", |_| true);
+    }
+    for pane in expected.iter().filter(|pane| **pane != asked) {
         assert!(
-            holder.unwrap().judge() == Liveness::Runs,
-            "{pane} past the cap stopped running"
+            !next.screens.drew(pane),
+            "{pane} was attached though no screen asked for it"
         );
     }
+    next.service.control(TerminalControl::Attach {
+        pane: PRINTS.to_owned(),
+        size: None,
+        manual: false,
+    });
+    next.screens.wait_full(PRINTS, WHILE_AWAY);
     for pane in panes.iter().filter(|pane| *pane != ENDS) {
         let record = folder.record(pane);
         assert_eq!(
@@ -1196,7 +1206,7 @@ fn a_node_killed_outright_finds_its_holders_again_and_attaches_sixty_four() {
         assert!(record.holder.unwrap().judge() == Liveness::Runs);
     }
     println!(
-        "{} panes: started and attached in {:?}, found again and 64 drawn in {:?}",
+        "{} panes: started and attached in {:?}, found again and the asked pane drawn in {:?}",
         panes.len(),
         start_took,
         recover_took
@@ -1233,7 +1243,7 @@ fn a_holder_whose_record_was_deleted_runs_on_until_its_shell_ends() {
     let recovered = next.holders().recover(next.owner(), &next.service);
     assert!(recovered.complete, "{recovered:?}");
     assert!(
-        recovered.attached.is_empty() && recovered.ended.is_empty(),
+        recovered.running.is_empty() && recovered.ended.is_empty(),
         "the next node knows nothing of the pane: {recovered:?}"
     );
     assert!(
@@ -1369,7 +1379,12 @@ fn a_node_works_a_holder_of_the_oldest_version_it_supports() {
     let told = Arc::new(Told::default());
     node.holders().watch_facts(told.sink());
     let recovered = node.holders().recover(node.owner(), &node.service);
-    assert_eq!(recovered.attached, vec!["f1".to_owned()], "{recovered:?}");
+    assert_eq!(recovered.running, vec!["f1".to_owned()], "{recovered:?}");
+    node.service.control(TerminalControl::Attach {
+        pane: "f1".to_owned(),
+        size: None,
+        manual: false,
+    });
     node.screens.wait_full("f1", fixture_v1::SCREEN_TEXT);
     // A version 1 holder built before watches refuses the watch opening,
     // the one opening a node tries that such a holder does not know, and
@@ -1584,7 +1599,7 @@ fn a_holder_older_than_the_oldest_supported_is_reported_and_left_running() {
         vec!["o1".to_owned()],
         "{recovered:?}"
     );
-    assert!(recovered.attached.is_empty());
+    assert!(recovered.running.is_empty());
     let reported = node.reports.wait_state("o1", "unsupported");
     assert_eq!(
         reported.exit_category.as_deref(),

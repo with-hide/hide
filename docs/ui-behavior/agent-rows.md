@@ -44,7 +44,7 @@ No outside connection keeps work of its own (PRD external-connections D-12): wha
 `docs/status-model.md`, Work an external tool keeps, owns the mark; this section owns what the screen draws.
 
 An agent a full connection started says who started it (mission-87 c3).
-Its logo wears the connection's owl as a corner badge, where Hide AI's owl sits on an agent Hide AI started, in 내 차례, the sidebar's rows, the pane head and the Agent tab; with logos hidden the owl stands alone in the logo's place.
+Its logo wears, as a corner badge, the animal face the connection's name gives (`botLook`), where Hide AI's owl sits on an agent Hide AI started, in 내 차례, the sidebar's rows, the pane head and the Agent tab; with logos hidden the face stands alone in the logo's place.
 Its hint and accessible name end with `<name>(봇)이 띄움` (`Started by <name> (bot)`).
 The connection's name is drawn as muted words where the project stands on the row's third line in the sidebar's rows and the Overview's `나를 기다리는 것` card and graph node (`ToolLabel`), and leads the line under the title on the Overview's card and node, `nightly · 어느 순서로 할까요` (`ToolLed`); a mission its agent conducts names it on the mission screen's row and its map head (`ToolMark`).
 Once the connection is disconnected the name stays, as where the work came from.

@@ -17,7 +17,7 @@ import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { BotFaceWithDot } from "../components/bot-mark";
 import { AuthorFace, AuthorName, namedAuthor } from "../components/desk/post-author";
-import { ClockWords } from "../components/desk/thread-clock";
+import { AgoWords } from "../components/desk/thread-clock";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
@@ -244,7 +244,7 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
             {hasReplies ? (
               <span className="flex shrink-0 items-center gap-xxs">
                 <span className="font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
-                {replyAt != null ? <><span aria-hidden="true">·</span><ClockWords at={replyAt} /></> : null}
+                {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
               </span>
             ) : null}
             {line ? <span className="min-w-0 truncate">{line}</span> : null}
@@ -262,8 +262,7 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
 }
 
 /**
- * The bot rows of 내 차례 (Doop P5, B37): one row per thread that asks, its bot's face and name and what it
- * asks, the thread's first post as its title; a press opens the thread with its card in sight. A session the bot started
+ * The bot rows of 내 차례 (Doop P5, B37): one row per thread that asks, its bot's face and what it asks, the thread's first post as its title; a press opens the thread with its card in sight. A session the bot started
  * has no row of its own here (B20).
  */
 /** `computer` is the gathered view's: the name of the computer these bots run on, drawn under each line. */
@@ -289,7 +288,7 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
     <li className="relative" data-phone-bot-ask={ask.id}>
       <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
       {/* The desktop's 내 차례 line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
-          title and time, what it asks, and where a session's project stands the bot's name, after the computer's letters. */}
+          title and time, what it asks, and in the gathered view the computer's letters; no line names the bot, whose face says it. */}
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
@@ -299,12 +298,7 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
           detail={<span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
-          foot={
-            <>
-              {computer ? <DeviceTag label={computer} computer /> : null}
-              <span className="min-w-0 shrink truncate text-muted-foreground">{bot.name}</span>
-            </>
-          }
+          foot={computer ? <DeviceTag label={computer} computer /> : null}
         />
       </div>
     </li>

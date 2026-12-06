@@ -346,7 +346,8 @@ export function DevicesTab({ actions }: { actions: Actions }) {
 }
 
 /** One of Add device's three choices: its icon, its name and how it connects, the whole card one press. */
-function AddChoice({ icon, title, line, onPick, ...data }: { icon: LucideIcon; title: string; line: string; onPick: () => void } & Record<`data-${string}`, string>) {
+/** One of Add device's three choices: its tile, its name and one line; the What's new devices scene draws the same three. */
+export function AddChoice({ icon, title, line, onPick, ...data }: { icon: LucideIcon; title: string; line: string; onPick: () => void } & Record<`data-${string}`, string>) {
   return (
     <RowButton className="h-full flex-col items-start gap-md rounded-md border border-border px-md py-md" onClick={onPick} {...data}>
       <DeviceTile icon={icon} />

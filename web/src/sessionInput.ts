@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import { useEffect, useRef } from "react";
 import { agentAdapter } from "./agentAdapters";
 import { modelLabel, type ModelCatalog } from "./agentPicker";
-import { referenceLands, referenceText } from "./agentReference";
+import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
 import type { DeskChoice, DeskMentions, SessionThreadSection, SnapshotRest } from "./snapshot";
@@ -30,6 +30,8 @@ export function sessionMentions(section: DeskMentions | null, rest: SnapshotRest
   return {
     sessions: kept.map((session) => (session.parent !== null && !ids.has(session.parent) ? { ...session, parent: null } : session)),
     projects: section.projects,
+    // This machine's Hide Bot threads, in a pane of this machine alone (`threadsLand`, mission-132).
+    ...(section.threads && threadsLand(rest, paneId) ? { threads: section.threads } : {}),
   };
 }
 

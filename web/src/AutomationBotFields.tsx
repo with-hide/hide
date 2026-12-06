@@ -35,9 +35,11 @@ function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | nu
   return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : desk.selection;
 }
 
-export function BotRunnerFields({ desk, bot, folders, change, field }: {
+export function BotRunnerFields({ desk, bot, fixed = false, folders, change, field }: {
   desk: DeskSection;
   bot: BotFields;
+  /** The bot is fixed (a bot's own new-automation dialog), drawn by the form as 실행할 것, so no bot is picked here. */
+  fixed?: boolean;
   /** This machine's projects a post may go to. */
   folders: readonly Workspace[];
   change: (bot: BotFields) => void;
@@ -54,8 +56,8 @@ export function BotRunnerFields({ desk, bot, folders, change, field }: {
   const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.path === bot.project) ?? null), [bot.project, folders]);
   return (
     <>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_max-content] items-start gap-sm">
-        <div className="flex min-w-0 flex-col gap-xs">
+      <div className={cn("grid min-w-0 items-start gap-sm", fixed ? "grid-cols-[max-content]" : "grid-cols-[minmax(0,1fr)_max-content]")}>
+        {fixed ? null : <div className="flex min-w-0 flex-col gap-xs">
           <span className="text-caption text-muted-foreground">{t("automationScreen.form.bot")}</span>
           <Select value={bot.id ?? ""} onValueChange={(id) => change({ id, pick: null, project: null })}>
             <SelectTrigger aria-label={t("automationScreen.form.bot")} className="w-full min-w-0" data-automation-field="bot">
@@ -70,7 +72,7 @@ export function BotRunnerFields({ desk, bot, folders, change, field }: {
             </SelectContent>
           </Select>
           {field("bot")}
-        </div>
+        </div>}
         <div className="flex min-w-0 flex-col gap-xs">
           <span className="flex items-center gap-xs text-caption text-muted-foreground">
             {t("automationScreen.form.botAgent")}

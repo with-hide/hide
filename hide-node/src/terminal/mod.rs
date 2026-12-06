@@ -564,6 +564,32 @@ impl Service {
         }
     }
 
+    /// A node's start found `pane`'s holder running. The pane attaches now
+    /// only if its screen was already asked for: the core reads its saved
+    /// layout before the node has said which holders run, so the panes it
+    /// shows may have asked first and been refused, and those attach at once
+    /// rather than on their retry clock. A pane nobody asked for stays
+    /// unattached until a screen shows it or input needs it, so the panes on
+    /// screen never wait behind the attach cap for panes no one looks at.
+    pub(crate) fn holder_found(&self, pane: &str) {
+        self.shared.run(|inner, shared| {
+            let asked = inner
+                .panes
+                .get(pane)
+                .is_some_and(|entry| !matches!(entry.lifecycle.state, "idle" | "released"));
+            if asked {
+                inner.control(
+                    shared,
+                    TerminalControl::Attach {
+                        pane: pane.to_owned(),
+                        size: None,
+                        manual: false,
+                    },
+                );
+            }
+        });
+    }
+
     /// A new holder runs `pane` in place of the one that ran it: the pane's
     /// input state starts afresh for it, and in the same step the pane is
     /// attached again under a new generation, as an operator's Reconnect

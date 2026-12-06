@@ -10,13 +10,14 @@ import { Hint } from "./ui/tooltip";
  *    other chip, so a project never pushes the title out, and the title is cut first, the chips and the time never.
  * 2. `detail`: the question while the row asks the operator, the result while it waits to be read, nothing
  *    otherwise (`detailLine` in `agentRow.ts` decides it from the core's line).
- * 3. `foot`: where the session belongs, its project, or a bot thread's bot, or the tool or automation that
- *    owns it, and then its chips (branch, device, the View to look at). Inside the project tree the
+ * 3. `foot`: where the session belongs, its project, or the tool or automation that owns it, and then its
+ *    chips (branch, device, the View to look at); a bot thread's row names no bot there, its face says it. Inside the project tree the
  *    rows above already say the project, so it is left out there and the row is indented instead.
  *
- * Each line under the title is drawn only when it has something, and both start under the title. The row
- * around the body owns the press, the hover and the tree; the body owns the row's height, its padding of
- * `--spacing-xxs` above and below, so a list of one-line rows holds as many as it did before the third line.
+ * Each line under the title is drawn only when it has something, and both start under the title, line two in the
+ * muted grey of line three unless it asks for the eye (`QUIET_LINE_TONE`, `agentRow.ts`). The row around the body
+ * owns the press, the hover and the tree; the body owns the row's height, its padding of `--spacing-xs` above and
+ * below, so rows stand 8 apart and a three-line row never reads as one block with the next (operator decision 2026-12-06).
  *
  * `row` is the sidebar's shape, its marks and title on one line height.
  * `menu` is the same inside a menu's item, which pads itself.
@@ -71,7 +72,7 @@ export type SessionRowSize = "row" | "menu" | "record" | "phone";
 /** Each size's classes for the row's parts; the lines, their order and what decides them are the same in every size. */
 const SIZE: Record<SessionRowSize, { body: string; mark: string; head: string; detail: string; foot: string }> = {
   row: {
-    body: "gap-xs py-xxs",
+    body: "gap-xs py-xs",
     mark: "min-h-(--size-sidebar-line) items-center gap-xs",
     head: "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs",
     detail: "text-caption leading-(--size-sidebar-line-detail)",

@@ -12,6 +12,7 @@
 
 import { useMemo } from "react";
 import type { Actions } from "../actions";
+import { QUIET_LINE_TONE } from "../agentRow";
 import { deviceScope } from "../agentScope";
 import { BotFace, HideBotFace } from "./bot-mark";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -29,7 +30,7 @@ import { previewText, threadRow, threadToLook } from "../deskThreads";
 import { laneCards } from "../desk";
 import type { DeskBot, DeskOutput, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
-import { RowPlace, SessionRowBody } from "./session-row";
+import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
@@ -88,7 +89,8 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
   const label = t("deskBots.row.menu");
   const items = () => (row ? threadRowMenu(row, t) : []);
   const select = (action: ThreadRowAction) => (row ? menu.select(row, action) : undefined);
-  // A thread is a session whose parent is the bot: its row is a session's, its question on line two and its bot's name where a project stands.
+  // A thread is a session whose parent is the bot: its row is a session's, its question on line two and no third line,
+  // since the bot's face says which bot (operator 2026-12-06).
   const question = deskAskLine(ask, t);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
@@ -120,8 +122,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           {/* The projects tree ends every row in the fold slot; a 태스크 row ends in its time. */}
           {task ? null : <FoldLane />}
         </>}
-        detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? "text-subtle-foreground" : "text-warning")} data-desk-ask-line="true">{question}</span>}
-        foot={<RowPlace data-desk-ask-bot={bot?.id ?? "hide"}>{bot ? bot.name : t("desk.name")}</RowPlace>}
+        detail={<span aria-hidden="true" className={cn("pointer-events-none min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-desk-ask-line="true">{question}</span>}
       />
       {number !== null ? <Keycap number={number} /> : null}
     </li>
@@ -157,8 +158,8 @@ function useThreadLook(thread: number): { look: LookAt; output: DeskOutput; proj
  * A Hide Bot thread's finished reply no window has read, its line to read (mission-132 bot-reads): a session whose
  * parent is its bot, drawn as a session's finished turn is, on the same row body. The done mark beside its bot's face,
  * `#N` and its first post with the time its reply came, the reply's one line (Hide AI's summary of it, else its first
- * line), and its bot's name with the 볼 것 chip of a View it opened that the operator has not looked at, which opens
- * that View at once on the thread's desk. A press opens its replies, which reads it, and the line leaves; a
+ * line), and the 볼 것 chip of a View it opened that the operator has not looked at, which opens that View at once on
+ * the thread's desk; no line names the bot, whose face says it (operator 2026-12-06). A press opens its replies, which reads it, and the line leaves; a
  * right-click opens the thread's one menu, whose `읽음으로 표시` is its 무시하기.
  */
 export function SidebarDeskReadRow({ read, inset, actions, className, motionKey, task = false, number = null, ...data }: { read: DeskRead; inset: string; actions: Actions; className?: string; motionKey?: string; task?: boolean; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
@@ -206,10 +207,7 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
           {task ? null : <FoldLane />}
         </>}
         detail={reply ? <span aria-hidden="true" className="pointer-events-none min-w-0 truncate text-foreground" data-desk-read-line="true">{reply}</span> : null}
-        foot={<>
-          <RowPlace data-desk-read-bot={bot?.id ?? "hide"}>{place}</RowPlace>
-          {look ? <LookChip look={look.look} onOpen={() => actions.openThreadOutput(read.thread, look.output, look.project)} /> : null}
-        </>}
+        foot={look ? <LookChip look={look.look} onOpen={() => actions.openThreadOutput(read.thread, look.output, look.project)} /> : null}
       />
       {number !== null ? <Keycap number={number} /> : null}
     </li>

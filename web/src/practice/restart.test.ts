@@ -31,9 +31,9 @@ import { CHAPTERS } from "./chapters";
 import { installStandInHost, NOW, removeStandInHost, stage, type StageInput } from "./stage";
 import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
-import { LINK } from "./worlds/connect";
+import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
-import { MADE_BOT } from "./worlds/hide-bots";
+import { INVEST } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
 import { PRACTICE_COPY, type CoreEvent, type PracticeWorld } from "./world";
@@ -108,13 +108,11 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "gitlab/open": [event("pr_open", { workspace_id: "shop-api", pr_number: MR_NUMBER })],
   "conversation/open": [event("session_thread_open", { pane_id: CONVERSATION_PANE })],
   "conversation/back": [event("session_thread_close")],
-  "connect/connect": [event("pairing_join", { link: LINK, request_id: "practice-join" })],
-  "connect/same": [event("pairing_compare", { same: true })],
+  "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
   "automation/make": [event("automation_call", { call: { call: "add", name: "Morning briefing", task: "Summarize last night's merges", schedule: { kind: "daily", time: "08:00" }, agent: { kind: "claude" } } })],
   "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "own" } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
-  "hide-bots/make": [event("desk_thread_call", { call: { bot_create: { name: "Release", intent: "practice-make" } } })],
-  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: MADE_BOT, text: "What is left before the release?", mentions: [] } } })],
+  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
   "attachments/attach": [event("practice_phone_attach")],
