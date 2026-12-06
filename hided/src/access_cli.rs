@@ -436,12 +436,17 @@ fn put_up(env: &Env, name: &str, asks: &Asks) -> Result<Value, Refusal> {
         }
         kept => kept?,
     };
+    // The key the core ended, with the file it was in: it stays until the
+    // core has taken the new request, so a request it refuses (`bot_unknown`,
+    // `bot_off`, the limit) leaves the home the answer that names why the
+    // old key ended, not no key at all.
+    let mut ended_key = None;
     if let Some(key) = kept {
-        let file = key.kept;
+        let (file, old) = (key.kept, key.key.clone());
         match settle(env, &folder, key) {
-            // A key the core ended stays until this command, which asks anew
-            // with a new key; until then each command answers why it ended.
-            Err(refusal) if ended(&refusal.code) => remove_key(&folder, name, file),
+            // Each command answers why it ended, until this one asks anew
+            // with a new key.
+            Err(refusal) if ended(&refusal.code) => ended_key = Some((file, old)),
             answer => return answer,
         }
     }
@@ -460,16 +465,29 @@ fn put_up(env: &Env, name: &str, asks: &Asks) -> Result<Value, Refusal> {
             full,
         },
     );
+    // The new key took a request's place; an ended request's file was that
+    // place and is replaced, an ended key's file goes once the request is up.
+    let refused = |folder: &Path| match &ended_key {
+        Some((Kept::Requested, old)) => {
+            let _ = write_key(folder, name, old, Kept::Requested);
+        }
+        _ => remove_key(folder, name, Kept::Requested),
+    };
     match answer {
-        Ok(value) if value["state"] == "pending" => Ok(waiting(value, name)),
+        Ok(value) if value["state"] == "pending" => {
+            if let Some((file @ Kept::Connected, _)) = ended_key {
+                remove_key(&folder, name, file);
+            }
+            Ok(waiting(value, name))
+        }
         // A new key is never connected or unknown to the core it was just
         // put up with.
         Ok(_) => {
-            remove_key(&folder, name, Kept::Requested);
+            refused(&folder);
             Err(Refusal::new("access_unavailable"))
         }
         Err(refusal) => {
-            remove_key(&folder, name, Kept::Requested);
+            refused(&folder);
             Err(refusal)
         }
     }

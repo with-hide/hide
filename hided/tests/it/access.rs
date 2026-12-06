@@ -643,6 +643,24 @@ async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_d
         refused.run(args).refused("access_refused");
     }
     assert!(refused.key_file("refused", "request").exists());
+    // A new request the core refuses (a bot it does not know) keeps the
+    // ended key, so the next command still says why it ended.
+    let unknown_bot = |tool: &Tool, name: &str| {
+        tool.run(&[
+            "access",
+            "request",
+            "--name",
+            name,
+            "--bot",
+            "no-such-bot",
+            "--no-wait",
+            "--json",
+        ])
+    };
+    let bad = unknown_bot(&refused, "refused");
+    assert!(!bad.ok, "{}", bad.out);
+    assert!(refused.key_file("refused", "request").exists());
+    refused.run(&["ps"]).refused("access_refused");
     assert_ne!(refused.put_up("refused"), first, "a new request");
 
     // B13: disconnected, its next command is refused as such.
@@ -652,6 +670,13 @@ async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_d
     assert!(revoked.request_until_answered("revoked").await.ok);
     window.send("access_revoke", json!({"id": id})).await;
     revoked.until_refused(&["inbox"], "access_revoked").await;
+    // The ended key of an approved connection stays when its new request is
+    // refused, and stays beside nothing else.
+    let bad = unknown_bot(&revoked, "revoked");
+    assert!(!bad.ok, "{}", bad.out);
+    assert!(revoked.key_file("revoked", "key").exists());
+    assert!(!revoked.key_file("revoked", "request").exists());
+    revoked.run(&["inbox"]).refused("access_revoked");
 
     // B14: the tool leaves on its own; its key goes and so does its row.
     let leaving = Tool::new(root.path(), "leaving-home");

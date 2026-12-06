@@ -61,6 +61,10 @@ pub const USE_INTERVAL_MS: u64 = 60_000;
 /// The store's size at most: sixteen connections and [`MAX_ENDED`] short
 /// records of ended ones.
 pub(crate) const READ_CAP: u64 = 256 * 1024;
+/// An [`Ended`] reason is part of the schema: `Stored::ended` holds the typed
+/// reason, so a build that does not know one fails the whole decode and
+/// starts with no connection. A new reason therefore needs a new schema
+/// version, which an older build refuses by its number, not by that failure.
 /// Schema 3 replaced a connection's mode, own work or the whole Hide, with
 /// its kind, a bot or full (PRD external-connections D-35): an older build
 /// refuses the newer schema and starts with no tool connected, so a bot
@@ -259,6 +263,8 @@ impl fmt::Debug for Invite {
 }
 
 /// Why a key no longer reaches a request or a connection.
+/// A new reason needs a bump of `SCHEMA_VERSION`, since an older build fails
+/// to read a reason it does not know.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ended {

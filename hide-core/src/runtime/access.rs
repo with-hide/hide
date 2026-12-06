@@ -199,7 +199,10 @@ impl Runtime {
 
     /// The list changed: saved off the lock, and the section made again.
     /// Every step that ends a request or a connection saves, so the file
-    /// keeps why it ended through a restart ([`Stored::ended`]).
+    /// keeps why it ended through a restart ([`Stored::ended`]), but a
+    /// waiting request's own `Leave`: it removes the tool's key file, so no
+    /// tool is left to read the record, and the record goes out with the
+    /// next save.
     fn access_changed(&mut self, save: bool) {
         if save && let Some(store) = &self.access.store {
             store.save(self.access.state.stored());
@@ -418,6 +421,7 @@ impl Runtime {
                 Standing::Pending { id, .. } => {
                     self.access.state.refuse(&id).map_err(str::to_owned)?;
                     self.note_access("access.left", Some(&id), None, Some("pending"));
+                    // No save: its tool removed the key file with this call.
                     self.access_changed(false);
                     Ok(json!({"state": "left", "id": id}))
                 }
