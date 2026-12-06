@@ -121,7 +121,7 @@ test("a page opened by a file path is that file's tile in the conversation, open
     // Desk's session panel draws the same tile; its View closed, the press opens the file as its page on Desk's desk, as a
     // terminal's click on it does.
     await page.locator("[data-open-settings]").click();
-    await page.locator('[data-settings-tab="labs"]').click();
+    await page.locator('[data-settings-tab="bots"]').click();
     const use = page.locator("[data-desk-use]");
     if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
     await expect(use).toHaveAttribute("data-desk-use", "true");
