@@ -63,7 +63,10 @@ impl Runtime {
         key: Option<&str>,
     ) -> Result<Option<String>, String> {
         let named = key
-            .map(|key| self.desk_bot_named(key).ok_or("desk_bot_unknown"))
+            // One code for a bot this machine has not, whichever command
+            // names it: the one `hide bot request --bot` answers (review of
+            // cli, m6).
+            .map(|key| self.desk_bot_named(key).ok_or(crate::access::BOT_UNKNOWN))
             .transpose()?;
         match talker.and_then(|talker| talker.bot.as_ref()) {
             Some(own) if named.as_ref().is_some_and(|named| named != own) => {
@@ -122,15 +125,28 @@ impl Runtime {
         if line.ask.as_ref().is_some_and(|ask| !line.folds(ask.item)) {
             return Some(DeskWaitEnd::Question);
         }
-        // A newer reply ends it whenever no turn of the thread is under way
-        // and none of its messages waits for the seat, read off the facts
-        // themselves and not off the state, which puts a question first: a
-        // reply Hide AI reads as a question, or a session the thread
-        // started that asks, is still the answer the wait was for (B8,
-        // review round 1 S1).
-        let newer = line
-            .last_reply
-            .is_some_and(|reply| after.is_none_or(|after| reply > after));
+        // A reply placed after the item read through ends it whenever no
+        // turn of the thread is under way and none of its messages waits
+        // for the seat, read off the facts themselves and not off the
+        // state, which puts a question first: a reply Hide AI reads as a
+        // question, or a session the thread started that asks, is still the
+        // answer the wait was for (B8, review round 1 S1). Placed after, not
+        // numbered past: an item still waiting in the line has no reply
+        // after it yet, whatever an earlier turn answers meanwhile (verify
+        // round 5, F4; `ThreadBody::placed_after`).
+        let newer = match after {
+            None => line.last_reply.is_some(),
+            Some(after) => self
+                .desk
+                .threads
+                .body(thread)
+                .and_then(|body| body.placed_after(after))
+                .is_some_and(|placed| {
+                    placed
+                        .iter()
+                        .any(|item| matches!(item, DeskItem::Reply { .. }))
+                }),
+        };
         let moving = Facts {
             asks: false,
             spawned_asking: false,
@@ -302,6 +318,29 @@ mod tests {
             .iter()
             .map(|row| row["number"].as_u64().unwrap())
             .collect()
+    }
+
+    /// A reply placed last in thread `thread`, as a turn's answer lands:
+    /// the item placed before it, which a wait read through, and the
+    /// reply's own number.
+    fn place_reply(runtime: &mut Runtime, thread: u64) -> (u64, u64) {
+        let body = runtime.desk.threads.body_mut(thread).unwrap();
+        let before = body
+            .conversation
+            .items
+            .last()
+            .map(DeskItem::id)
+            .expect("an item");
+        let id = body.conversation.next_id();
+        body.conversation.push(
+            serde_json::from_value(json!({"kind": "reply", "id": id, "agent": "claude",
+                "text": "merged", "at_ms": id, "state": "done", "thought_ms": null,
+                "steps": {"sessions": 0, "files": 0, "letters": 0, "starts": 0, "other": 0},
+                "mentions": [], "missions": []}))
+            .unwrap(),
+        );
+        runtime.desk.threads.line_mut(thread).unwrap().last_reply = Some(id);
+        (before, id)
     }
 
     fn hermes(id: &str) -> DeskThreadOpener {
@@ -600,10 +639,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         let runtime = &mut bot.runtime;
+        let (before, reply) = place_reply(runtime, 1);
         let line = runtime.desk.threads.line_mut(1).unwrap();
-        line.last_reply = Some(40);
         line.verdict = Some(ThreadVerdict {
-            reply: 40,
+            reply,
             line: "Merge it now?".into(),
             question: true,
         });
@@ -617,10 +656,10 @@ mod tests {
             crate::model::DeskThreadState::Asking
         );
         assert_eq!(
-            runtime.desk_wait_end(1, Some(30)),
+            runtime.desk_wait_end(1, Some(before)),
             Some(DeskWaitEnd::Replied)
         );
-        assert_eq!(runtime.desk_wait_end(1, Some(40)), None);
+        assert_eq!(runtime.desk_wait_end(1, Some(reply)), None);
     }
 
     /// B8, review round 1 S1: while the thread's turn runs, or a message
@@ -751,9 +790,9 @@ mod tests {
                 .filter_map(|item| item["text"].as_str().map(str::to_owned))
                 .collect()
         };
-        // What came after it was taken, the turn it waited behind's words
-        // too, and not the reply itself, which stands after them.
-        assert_eq!(read(&bot.runtime, 1, item), ["working", "done"]);
+        // What is placed after it: its own turn's reply, not the words the
+        // turn it waited behind said meanwhile, which stand before it.
+        assert_eq!(read(&bot.runtime, 1, item), ["done"]);
 
         // The post went to its own seat, or waits for one; either way it is
         // the number it was answered with, and so is its retry.
@@ -765,6 +804,133 @@ mod tests {
         assert_eq!(talk(&mut bot.runtime, &tool, post).unwrap()["item"], head);
     }
 
+    /// Verify round 5 F4, letter-59046, PRD external-connections B8, D-31:
+    /// a thread whose waiting message stands after a reply numbered past it
+    /// is read on, page by page from the last item each page gave, by where
+    /// items stand, to its end with every item once, whatever a page's
+    /// bytes cut; read on from a message still waiting in the line, it has
+    /// nothing after it yet, and a wait on it does not end on a reply placed
+    /// before it; an item the thread does not hold is refused.
+    #[test]
+    fn reading_on_page_by_page_misses_no_message_that_waited() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let tool = bot_connection(&mut runtime, "hide");
+        let thread = runtime.test_new_thread();
+        let item = |value: Value| -> DeskItem { serde_json::from_value(value).unwrap() };
+        let user = |id: u64, text: String| {
+            item(json!({"kind": "user", "id": id, "text": text, "at_ms": id, "mentions": []}))
+        };
+        let reply = |id: u64, text: String| {
+            item(
+                json!({"kind": "reply", "id": id, "agent": "claude", "text": text,
+                "at_ms": id, "state": "done", "thought_ms": null,
+                "steps": {"sessions": 0, "files": 0, "letters": 0, "starts": 0, "other": 0},
+                "mentions": [], "missions": []}),
+            )
+        };
+        let body = runtime.desk.threads.body_mut(thread).unwrap();
+        // Message 2 waited behind the turn whose reply took 3, and went
+        // after it; the reply alone fills a page.
+        for placed in [
+            user(1, "first".into()),
+            reply(3, "r".repeat(60_000)),
+            user(2, "u".repeat(10_007)),
+            reply(4, "last".into()),
+        ] {
+            body.conversation.push(placed);
+        }
+        let mut read: Vec<u64> = Vec::new();
+        let mut after = 1;
+        loop {
+            let page = command(
+                &runtime,
+                &tool,
+                json!({"read": {"thread": thread, "before": null, "after": after, "wait": false}}),
+            )
+            .unwrap();
+            let numbers: Vec<u64> = page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_u64().unwrap())
+                .collect();
+            assert!(!numbers.is_empty(), "{page}");
+            read.extend(numbers.iter().copied());
+            after = *numbers.last().unwrap();
+            if page["newer"] != true {
+                break;
+            }
+        }
+        assert_eq!(read, [3, 2, 4]);
+
+        // Message 5 waits in the line; reply 6 is an earlier turn's.
+        let body = runtime.desk.threads.body_mut(thread).unwrap();
+        body.queued.push(
+            serde_json::from_value(json!({"id": 5, "text": "later", "at_ms": 5,
+            "mentions": []}))
+            .unwrap(),
+        );
+        body.conversation.push(reply(6, "an earlier turn's".into()));
+        runtime.desk.threads.line_mut(thread).unwrap().last_reply = Some(6);
+        let page = command(
+            &runtime,
+            &tool,
+            json!({"read": {"thread": thread, "before": null, "after": 5, "wait": false}}),
+        )
+        .unwrap();
+        assert_eq!(page["items"], json!([]), "{page}");
+        assert_ne!(page["newer"], true, "{page}");
+        assert_eq!(runtime.desk_wait_end(thread, Some(5)), None);
+        assert_eq!(
+            runtime.desk_wait_end(thread, Some(4)),
+            Some(DeskWaitEnd::Replied)
+        );
+        for gone in [7, 0] {
+            for wait in [false, true] {
+                assert_eq!(
+                    command(
+                        &runtime,
+                        &tool,
+                        json!({"read": {"thread": thread, "before": null, "after": gone, "wait": wait}}),
+                    ),
+                    Err("item_not_found".into())
+                );
+            }
+        }
+    }
+
+    /// Review of cli, m6: a bot this machine has not is refused with the
+    /// one code `hide bot request --bot` answers, whichever command names
+    /// it.
+    #[test]
+    fn a_bot_this_machine_has_not_is_refused_with_one_code_on_every_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let (requested, _) = runtime.access_call(Call::Request {
+            name: "Nightly".into(),
+            key_sha256: key_hash("key-of-nightly"),
+            program: None,
+            id: "00000000000000b3".into(),
+            mode: Some(Mode::Bot { bot: "nope".into() }),
+        });
+        assert_eq!(requested.unwrap_err(), crate::access::BOT_UNKNOWN);
+        let full = connect(&mut runtime, "00000000000000f1", "Full", Mode::Full);
+        assert_eq!(
+            command(
+                &runtime,
+                &full,
+                json!({"list": {"limit": null, "bot": "nope"}})
+            )
+            .unwrap_err(),
+            crate::access::BOT_UNKNOWN
+        );
+        assert_eq!(
+            talk(&mut runtime, &full, json!({"text": "hi", "bot": "nope"})).unwrap_err(),
+            crate::access::BOT_UNKNOWN
+        );
+    }
+
     /// D-31, B8: a wait ends when its thread stops, whatever it read
     /// through, and when its bot is being deleted.
     #[test]
@@ -772,12 +938,11 @@ mod tests {
         use crate::desk::thread_store::ThreadStopped;
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let line = bot.runtime.desk.threads.line_mut(1).unwrap();
-        line.last_reply = Some(40);
-        assert_eq!(bot.runtime.desk_wait_end(1, Some(40)), None);
+        let (_, reply) = place_reply(&mut bot.runtime, 1);
+        assert_eq!(bot.runtime.desk_wait_end(1, Some(reply)), None);
         bot.runtime.desk.threads.line_mut(1).unwrap().stopped = Some(ThreadStopped::Failed);
         assert_eq!(
-            bot.runtime.desk_wait_end(1, Some(40)),
+            bot.runtime.desk_wait_end(1, Some(reply)),
             Some(DeskWaitEnd::Stopped)
         );
 
@@ -805,8 +970,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         let tool = bot_connection(&mut bot.runtime, "hide");
-        bot.runtime.desk.threads.line_mut(1).unwrap().last_reply = Some(40);
-        let last = Some(40);
+        let (_, reply) = place_reply(&mut bot.runtime, 1);
+        let last = Some(reply);
         assert_eq!(
             bot.runtime.desk_wait_end(1, None),
             Some(DeskWaitEnd::Replied)

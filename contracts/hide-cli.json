@@ -4914,7 +4914,7 @@
             "bot_request_expired": "The request was dropped; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
             "bot_revoked": "The operator disconnected this tool; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
             "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
-            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>; for anything else ask the operator for a full connection",
+            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, see where it stands with hide bot status and end it with hide bot leave; for anything else ask the operator for a full connection",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
             "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
             "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
@@ -13435,7 +13435,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5f8724d46fbf433c7e453c59821b676836474d8c9c4db1c96f8d95c4d2b446e4",
+    "digest": "sha256:c981b04a27024c6f12daf41d3daff9447f9c78ed1311879bfe6de102ab9fad84",
     "envelopes": {
         "access": {
             "answer": "value",
