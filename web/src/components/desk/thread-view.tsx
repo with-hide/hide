@@ -33,6 +33,7 @@ import { NewSessionLine } from "../conversation/new-session-line";
 import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
+import { TurnEndLine } from "../conversation/turn-end-line";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns, rowEstimate, runKeys, type ConversationRow, type HideLine, type ToolLine } from "../conversation/rows";
 import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } from "../conversation/image-preview";
 import { useSentPictures } from "../../sentPictures";
@@ -180,8 +181,6 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
   const pictures = useMemo(() => messagePictures(files, line.images, t("desk.thread.image")), [files, line.images, t]);
   const openPicture = useOpenPicture();
   const openAt = openPicture ? (at: number) => openPicture(pictures.images, at) : undefined;
-  // Whatever an agent records when its turn was cut short is one quiet word, never the operator's bubble (D-75).
-  if (line.origin === "interrupted") return <p className="text-micro text-muted-foreground" data-desk-thread-line="interrupted">{t("desk.thread.interrupted")}</p>;
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {shown ? (
@@ -247,6 +246,12 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       );
     case "compaction":
       return <CompactionLine />;
+    case "turn_end":
+      return (
+        <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} open={row.open} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
+          {row.steps.map((line) => <WorkLine key={line.kind === "tool" ? line.at : line.id} line={line} actions={actions} />)}
+        </TurnEndLine>
+      );
     case "foot":
       return foot(row.live);
   }
@@ -258,7 +263,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
  * it, and the words after it keep their own head.
  */
 function drawsNothing(row: ConversationRow): boolean {
-  if (row.kind !== "user" || row.line.origin === "interrupted") return false;
+  if (row.kind !== "user") return false;
   const sent = sentWords(row.line.text);
   return !sent.words && sent.files.length === 0 && !row.line.images.some((block) => threadImageSource(block) !== null);
 }
@@ -269,7 +274,7 @@ const COPY_ONLY: readonly PostAction[] = ["copy"];
 
 /** The words a message's `글 복사` puts on the clipboard: the operator's as they read them, the agent's as written. */
 function copiedWords(row: ConversationRow): string | null {
-  if (row.kind === "user") return row.line.origin === "interrupted" ? null : sentWords(row.line.text).words || null;
+  if (row.kind === "user") return sentWords(row.line.text).words || null;
   return row.kind === "text" || row.kind === "progress" ? row.line.text : null;
 }
 
@@ -697,7 +702,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   // A fold of a run, a letter or a background end the conversation no longer holds (its page let go) is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" ? [item.line.at] : []))]));
+    const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = (ask: AskLine) => {

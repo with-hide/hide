@@ -33,6 +33,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `background:${row.line.end.kind}:${row.line.end.result}${row.open ? ":open" : ""}`;
       case "compaction":
         return `compaction:${row.line.atMs ?? "-"}`;
+      case "turn_end":
+        return `turn_end:${row.line.reason}:${row.workedMs ?? "-"}:${row.steps.map((line) => line.id).join(",")}${row.open ? ":open" : ""}`;
       default:
         return row.kind;
     }
@@ -41,6 +43,34 @@ function shape(rows: readonly ConversationRow[]): string[] {
 
 const rowsOf = (updates: AcpSessionUpdate[], parts: Record<string, ThreadHidePart> = {}, options: Partial<Parameters<typeof conversationRows>[1]> = {}) =>
   conversationRows(conversationTurns(threadLines(updates, parts)), { working: false, open: new Set(), handed: false, foot: false, ...options });
+
+const sent = (words: string, atMs: number): AcpSessionUpdate => ({ sessionUpdate: "user_message_chunk", messageId: words, content: { type: "text", text: words }, _meta: { hide: { at_ms: atMs } } });
+const cut = (id: string, reason: "interrupted" | "error" | "limit", atMs?: number): AcpSessionUpdate => ({ sessionUpdate: "tool_call_update", toolCallId: `turn_end:${id}`, _meta: { hide: { ...(atMs === undefined ? {} : { at_ms: atMs }), turn_end: { reason } } } });
+
+describe("a turn's end (operator 2026-12-06)", () => {
+  it("stands once at the end of its turn, with how long the turn ran and the turn's steps it unfolds, and not where the agent went on", () => {
+    const updates = [
+      sent("PR 정리해 줘", 1_000),
+      run("c1", "gh pr list"),
+      say("agent_message_chunk", "PR 목록을 읽고 있어요"),
+      cut("t1", "limit", 241_000),
+      // A refusal the agent retried in the same turn is no end: it went on after it.
+      sent("다시", 300_000),
+      cut("t2", "error", 302_000),
+      say("agent_message_chunk", "다 했어요"),
+      // An end whose record says no time says no time.
+      sent("또", 400_000),
+      cut("t3", "interrupted"),
+    ];
+    expect(shape(rowsOf(updates))).toEqual([
+      "user:PR 정리해 줘", "run:c1", "text:PR 목록을 읽고 있어요", "turn_end:limit:240000:c1",
+      "user:다시", "text:다 했어요",
+      "user:또", "turn_end:interrupted:-:",
+    ]);
+    const key = rowsOf(updates).find((row) => row.kind === "turn_end")!.key;
+    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))[3]).toBe("turn_end:limit:240000:c1:open");
+  });
+});
 
 describe("a conversation's rows (mockup v3 section 2)", () => {
   it("shows words before a new tool on the rail, followed by the closing reply", () => {

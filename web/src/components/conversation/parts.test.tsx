@@ -135,7 +135,8 @@ it("draws a session's end as its mark, the session, how it ended and when, red o
   const lines = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
   expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "cut", "cut", "exited"]);
   expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
-  expect(lines[1]?.textContent).toBe("•fix-loginTurn cut off");
+  // The operator's stop reads as a turn's end line says it (operator 2026-12-06).
+  expect(lines[1]?.textContent).toBe("•fix-loginInterrupted");
   expect(lines[2]?.textContent).toBe("•deployTurn cut off · error");
   expect(lines[3]?.textContent).toBe("■fix-loginExited");
   const tones = lines.map((line) => line.querySelector("[aria-hidden].text-center")?.className ?? "");

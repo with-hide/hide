@@ -366,7 +366,7 @@ export type AcpContentBlock =
  */
 export type AcpMeta = {
   hide?: {
-    origin?: "letter" | "interrupted";
+    origin?: "letter";
     from?: string;
     kind?: string;
     summary?: string;
@@ -379,6 +379,8 @@ export type AcpMeta = {
     background_start?: BackgroundStart;
     /** Where the agent compacted its conversation (`Thread::compacted`), on a `tool_call_update` of its own. */
     compaction?: true;
+    /** Where a turn was cut short and why (`Thread::turn_cut`), on a `tool_call_update` of its own. */
+    turn_end?: { reason: TurnEndReason };
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
   };
@@ -484,6 +486,9 @@ export type ThreadHidePart = (
   target: string;
 };
 
+/** Why a turn was cut short, in the core's words for a session's end (`SessionEndKind`): the operator's stop, an error, a usage limit. */
+export type TurnEndReason = "interrupted" | "error" | "limit";
+
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
   /**
@@ -491,7 +496,7 @@ export type ThreadLine =
    * `letterKind` is the kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null; progress?: boolean }
   | { kind: "thought"; id: string; message: string | null; text: string }
@@ -524,7 +529,12 @@ export type ThreadLine =
    * Where the agent compacted its conversation, at the place its record says: a divider between messages, the messages
    * before it kept as they were. `atMs` is when its record was written, when the record says.
    */
-  | { kind: "compaction"; id: string; at: string; atMs: number | null };
+  | { kind: "compaction"; id: string; at: string; atMs: number | null }
+  /**
+   * Where a turn was cut short (operator 2026-12-06): the operator stopped it, or an error or the usage limit refused it,
+   * as the agent recorded it. `atMs` is when its record says the turn ended, `null` where it says nothing of it (agy).
+   */
+  | { kind: "turn_end"; id: string; at: string; reason: TurnEndReason; atMs: number | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -719,6 +729,12 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         // A compaction is an update of no call: a screen that does not know the mark finds no call for it and draws nothing.
         if (update._meta?.hide?.compaction) {
           lines.push({ kind: "compaction", id: update.toolCallId, at: id, atMs: update._meta.hide.at_ms ?? null });
+          return;
+        }
+        // A turn's cut is an update of no call too, so a screen that does not know the mark draws nothing for it.
+        const cut = update._meta?.hide?.turn_end;
+        if (cut) {
+          lines.push({ kind: "turn_end", id: update.toolCallId, at: id, reason: cut.reason, atMs: update._meta?.hide?.at_ms ?? null });
           return;
         }
         const start = update._meta?.hide?.background_start;

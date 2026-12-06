@@ -1253,11 +1253,14 @@ function namedBy(updates: readonly PhoneThreadUpdate[], held: Conversation): Pic
 
 /**
  * A computer before the thread sends words alone: its messages as the thread's updates, so the phone draws them with the same
- * rule and parts, an interruption as one, an operator's images and named files as their pieces.
+ * rule and parts, an interruption as the turn's end, an operator's images and named files as their pieces.
  */
 export function messageUpdates(messages: readonly ConversationMessage[]): PhoneThreadUpdate[] {
   return messages.flatMap((message): PhoneThreadUpdate[] => {
-    const meta = { hide: { at_ms: message.at_ms, ...(message.who === "stopped" ? { origin: "interrupted" as const } : {}) } };
+    if (message.who === "stopped") {
+      return [{ id: message.id, update: { sessionUpdate: "tool_call_update", toolCallId: `turn_end:m${message.id}`, _meta: { hide: { at_ms: message.at_ms, turn_end: { reason: "interrupted" } } } } }];
+    }
+    const meta = { hide: { at_ms: message.at_ms } };
     const text = message.truncated ? `${message.text}…` : message.text;
     const kind = message.who === "agent" ? "agent_message_chunk" : "user_message_chunk";
     const messageId = `m${message.id}`;

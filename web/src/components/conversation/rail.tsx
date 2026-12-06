@@ -96,6 +96,7 @@ export function onRail(row: ConversationRow): boolean {
     case "views":
     case "question":
     case "compaction":
+    case "turn_end":
     case "foot":
       return false;
   }
