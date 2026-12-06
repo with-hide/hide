@@ -50,7 +50,7 @@ import { DemoBar } from "./Demo";
 import { GatheredList, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { readPhoneStill } from "./stills";
+import { phoneStillSource } from "./stills";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -75,7 +75,7 @@ export function App() {
 function Shared({ children }: { children: ReactNode }) {
   return (
     <TooltipProvider>
-      <StillReaderContext.Provider value={readPhoneStill}>{children}</StillReaderContext.Provider>
+      <StillReaderContext.Provider value={phoneStillSource}>{children}</StillReaderContext.Provider>
     </TooltipProvider>
   );
 }

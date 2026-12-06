@@ -9,6 +9,7 @@
 // connected; an answer that is not a picture rejects with a plain error, and its step then draws no small frame.
 
 import { BytesUnsent } from "../fileBytes";
+import type { StillSource } from "../pageStills";
 import { addChunk, assemblyImage, beginAssembly, type Assembly } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { usePhone } from "./store";
@@ -124,3 +125,11 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
       return false;
   }
 }
+
+/** Whether the phone's link to its computer is up, which a picture can be read over. */
+function usePhoneLive(): boolean {
+  return usePhone((state) => state.connected);
+}
+
+/** The phone's source of kept pictures for the desktop's parts (`StillReaderContext`): its reader over the phone link and that link's state. */
+export const phoneStillSource: StillSource = { read: readPhoneStill, useLive: usePhoneLive };
