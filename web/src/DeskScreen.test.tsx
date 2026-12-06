@@ -162,12 +162,14 @@ describe("Hide Bot's room", () => {
     body = null;
     rev = 1;
     sendAnswer = () => ({ ok: true, value: { thread: 1 } });
+    stopAnswer = () => ({ ok: true, value: { back: null } });
     threadCalls.made.length = 0;
     threadCalls.answer = (call) => {
       const one = call as DeskThreadCall;
       if ("read" in one) return { ok: true, value: pageOf(body ?? thread(), rev) };
       if ("send" in one) return sendAnswer();
       if ("list" in one) return { ok: true, value: { rows: [], more: false } };
+      if ("stop" in one) return stopAnswer();
       return { ok: false, code: "thread_not_found" };
     };
     container = document.createElement("div");
@@ -191,6 +193,10 @@ describe("Hide Bot's room", () => {
   let body: Thread | null;
   let rev: number;
   let sendAnswer: () => unknown;
+  /** What the core answers ■: the message it gave back, none by default. */
+  let stopAnswer: () => unknown = () => ({ ok: true, value: { back: null } });
+  /** The ■ presses the window called, each its thread. */
+  const stops = () => threadCalls.made.flatMap((call) => ("stop" in (call as DeskThreadCall) ? [(call as Extract<DeskThreadCall, { stop: unknown }>).stop] : []));
   /** Lets the window's calls take their answers and draw them. */
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 
@@ -2186,25 +2192,25 @@ describe("Hide Bot's room", () => {
     try {
       await esc();
       await esc(replyBox());
-      expect([useUiStore.getState().deskRoom.thread, sent("desk_stop")]).toEqual([1, []]);
+      expect([useUiStore.getState().deskRoom.thread, stops()]).toEqual([1, []]);
       await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "답을 쓰는 중" }) }));
       // An Escape that ends an input method's composition is the input method's, wherever ■ could be reached from.
       for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
         await act(async () => { replyBox().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...composing })); });
       }
-      expect(sent("desk_stop")).toEqual([]);
+      expect(stops()).toEqual([]);
       const closeMenu = vi.fn();
       const pop = useUiStore.getState().pushEscape(closeMenu);
       await esc();
-      expect([closeMenu.mock.calls.length, sent("desk_stop")]).toEqual([1, []]);
+      expect([closeMenu.mock.calls.length, stops()]).toEqual([1, []]);
       await act(async () => pop());
       await esc(replyBox());
       await esc();
-      expect(sent("desk_stop")).toEqual([{ thread: 1 }, { thread: 1 }]);
+      expect(stops()).toEqual([{ thread: 1 }, { thread: 1 }]);
       const waits: DeskItem = { kind: "approval", id: 7, card: "command", command: "npm run build", folder: "~/repo/web", reason: null, state: "waiting", options: [{ id: "allow-once", kind: "allow_once", name: "Yes" }], chosen: null, refusal: null };
       await show(desk(), thread([waits]));
       await esc();
-      expect([useUiStore.getState().deskRoom.thread, sent("desk_stop").length]).toEqual([1, 2]);
+      expect([useUiStore.getState().deskRoom.thread, stops().length]).toEqual([1, 2]);
     } finally {
       remove();
     }
@@ -2289,12 +2295,37 @@ describe("Hide Bot's room", () => {
       expect(replyDraft()).toEqual({ text: "", mentions: [] });
     });
 
+    // Mission-135: ■ right after a send gives the post back when the bot had done nothing yet, as `취소` gives back a
+    // waiting post; the core decides it and the window only writes what came back.
+    it("gives the post ■ stopped back to the thread's box, before the words written since, with its files", async () => {
+      const file = { name: "a.png", bytes: 1, path: "/desk/a.png" };
+      stopAnswer = () => ({ ok: true, value: { back: { text: "고쳐 줘", mentions: [], kept: [file] } } });
+      await render(desk(), undefined, thread());
+      await writing();
+      await act(async () => useUiStore.getState().setDeskThreadDraft(1, { text: "그리고", mentions: [] }));
+      await press(`${OPEN} [data-desk-composer-stop]`);
+      await settle();
+      expect(stops()).toEqual([{ thread: 1 }]);
+      expect(replyDraft()).toEqual({ text: "고쳐 줘\n그리고", mentions: [] });
+      expect(document.body.querySelector(`${OPEN} [data-desk-attachment-remove='a.png']`)).not.toBeNull();
+    });
+
+    it("leaves the thread's box as it was when ■ stopped a bot that had begun", async () => {
+      await render(desk(), undefined, thread());
+      await writing();
+      await act(async () => useUiStore.getState().setDeskThreadDraft(1, { text: "그리고", mentions: [] }));
+      await press(`${OPEN} [data-desk-composer-stop]`);
+      await settle();
+      expect([stops(), replyDraft()]).toEqual([[{ thread: 1 }], { text: "그리고", mentions: [] }]);
+      expect(useUiStore.getState().deskKept[1]).toBeUndefined();
+    });
+
     it("stops with ■ as a session's line does: 멈춤 offers 모두 지우기, 이어 보내기 and each message's 보내기 once the thread rests (B31)", async () => {
       const two = [waiting(5, "하나"), waiting(6, "둘")];
       await render(desk(), undefined, thread([], { queued: two }));
       await writing();
       await press(`${OPEN} [data-desk-composer-stop]`);
-      expect(sent("desk_stop")).toEqual([{ thread: 1 }]);
+      expect(stops()).toEqual([{ thread: 1 }]);
       // The core paused the line; the thread still answers, so a message's 보내기 waits.
       await show(desk(), thread([], { queued: two, paused: true }));
       expect(document.body.querySelector("[data-queue-group='paused']")?.textContent).toContain("Paused · 2");

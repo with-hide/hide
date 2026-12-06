@@ -2410,6 +2410,9 @@ pub enum DeskThreadCall {
     Read(DeskThreadRead),
     List(DeskThreadListCall),
     Cancel(DeskThreadCancel),
+    /// ■ on a thread's turn, answered with the message it gives back to the
+    /// box when the agent had done nothing yet (mission-135).
+    Stop(DeskThreadStop),
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
@@ -2598,6 +2601,23 @@ pub struct DeskThreadListCall {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadCancel {
     pub thread: u64,
+}
+
+/// ■ on a thread's turn under way: it stops with its cards, and the
+/// messages waiting behind it stop with it (PRD desk-queue D-10).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadStop {
+    pub thread: u64,
+}
+
+/// What ■ gave back: the operator's message that began the turn when the
+/// agent had done nothing yet, its files held as a cancelled post's, while
+/// the message stays in the thread as sent; none otherwise, or when no
+/// turn was under way.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeskThreadStopped {
+    pub back: Option<DeskThreadCancelled>,
 }
 
 /// A thread deleted from its row's right-click (`스레드 지우기…`).

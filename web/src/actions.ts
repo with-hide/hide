@@ -1,4 +1,5 @@
 import { checkoutAtRoot } from "./snapshot";
+import { callDeskThreads } from "./deskThreadCall";
 import { projectCheckout, projectPlace } from "./projects";
 import type { PhoneAsk } from "./mobile/protocol";
 import { deviceConnected, readsHere } from "./devices";
@@ -3196,9 +3197,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: `desk_queued_${action}`, payload: id === undefined ? { thread } : { thread, id } });
     },
 
-    /** ■ in a thread's box: ends that thread's answer and nothing it started (B7, PRD hide-bot-threads B33). */
+    /**
+     * ■ in a thread's box or on its row: ends that thread's answer and nothing it started (B7, PRD hide-bot-threads
+     * B33). When the core gives the message back, the bot having done nothing yet (mission-135), its words stand in the
+     * thread's box before any typed since, and its files are held there as a taken-back post's are.
+     */
     deskStop(thread: number) {
-      dispatch({ schema_version: 2, kind: "desk_stop", payload: { thread } });
+      void callDeskThreads({ stop: { thread } }).then((answer) => {
+        if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread stop: ${answer.code}`);
+        const back = answer.value.back;
+        if (!back) return;
+        const box = useUiStore.getState();
+        const now = box.deskThreadDrafts[thread];
+        box.setDeskThreadDraft(thread, !now || now.text.trim() === "" ? { text: back.text, mentions: back.mentions } : { text: `${back.text}\n${now.text}`, mentions: [...back.mentions, ...now.mentions] });
+        box.setDeskKept(thread, [...back.kept, ...(box.deskKept[thread] ?? [])]);
+      });
     },
 
     /**

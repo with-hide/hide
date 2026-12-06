@@ -59,7 +59,7 @@ use crate::model::{
     DESK_CAP_MAX, DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
     DeskApprovalState, DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem,
     DeskLiveSnapshot, DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission,
-    DeskQueuedMessage, DeskReplyState, DeskSnapshot, SessionEnd,
+    DeskQueuedMessage, DeskReplyState, DeskSnapshot, DeskThreadCancelled, SessionEnd,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
@@ -317,6 +317,9 @@ struct Turn {
     read: parent::Read,
     /// The files it opened for the operator, which its reply carries.
     files: Vec<crate::model::DeskReplyFile>,
+    /// ■ gave its message back to the box (`desk_stop`), so a second ■
+    /// before the turn ends gives nothing more.
+    given_back: bool,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -358,7 +361,6 @@ pub(crate) struct DeskBodyRead {
 /// What the shell asked (`desk_*`).
 #[derive(Debug)]
 pub(super) enum DeskEvent {
-    Stop(ThreadPayload),
     Approval(ApprovalPayload),
     /// `다시 시작` on a thread, which also frees the threads held by the
     /// same agent's sign-in (B35).
@@ -590,8 +592,7 @@ fn present<'de, D: serde::Deserializer<'de>>(
 }
 
 impl DeskEvent {
-    pub(super) const KINDS: [&'static str; 22] = [
-        "desk_stop",
+    pub(super) const KINDS: [&'static str; 21] = [
         "desk_approval",
         "desk_restart",
         "desk_select",
@@ -627,7 +628,6 @@ impl DeskEvent {
             parse(payload)
         }
         Some(match kind {
-            "desk_stop" => Self::Stop(thread(payload)?),
             "desk_approval" => Self::Approval(parse(payload)?),
             "desk_restart" => Self::Restart(thread(payload)?),
             "desk_select" => Self::Select(parse(payload)?),
@@ -839,9 +839,6 @@ impl Runtime {
         );
         // A thread's change moves its row; the old room follows the newest.
         let changed = match event {
-            DeskEvent::Stop(payload) => self
-                .desk_event_thread(payload.thread)
-                .is_some_and(|thread| self.desk_stop(thread)),
             DeskEvent::Approval(payload) => match self.desk_event_thread(payload.thread) {
                 Some(thread) => self.desk_answer(thread, payload),
                 None => refused("approval_unknown"),
@@ -2143,6 +2140,7 @@ impl Runtime {
             kind,
             read,
             files: Vec::new(),
+            given_back: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -2182,16 +2180,24 @@ impl Runtime {
 
     /// ■ on thread `thread`: its turn stops, its cards close as cancelled,
     /// and the messages waiting behind it stop with it (PRD desk-queue
-    /// D-10).
-    fn desk_stop(&mut self, thread: u64) -> bool {
-        let Some(seat) = self.desk.seats.of(thread) else {
-            return false;
-        };
-        let Some(held) = self.desk.seats.get_mut(seat) else {
-            return false;
-        };
-        if held.turn.is_none() {
-            return false;
+    /// D-10). None when no turn was under way; else the operator's message
+    /// that began it when the agent had done nothing yet (mission-135): its
+    /// words, chips and files, the files held for the box as a taken-back
+    /// post's are, while the message stays in the thread as sent.
+    pub(super) fn desk_stop(&mut self, thread: u64) -> Option<Option<DeskThreadCancelled>> {
+        let seat = self.desk.seats.of(thread)?;
+        let held = self.desk.seats.get_mut(seat)?;
+        let turn = held.turn.as_mut()?;
+        // Nothing done: no words, no call or other line, no file opened and
+        // no card asked, and not given back by an earlier ■.
+        let idle = !turn.given_back
+            && turn.answer.written() == 0
+            && turn.lines.lines.is_empty()
+            && turn.files.is_empty()
+            && held.approvals.is_empty();
+        let message = turn.message.filter(|_| idle);
+        if message.is_some() {
+            turn.given_back = true;
         }
         // The operator stopped the turn: a plain refusal it ended on is
         // not told, since the agent is not to go on.
@@ -2221,7 +2227,41 @@ impl Runtime {
             line.paused = true;
         }
         self.desk.threads.changed(thread);
-        true
+        let back = message.and_then(|message| self.desk_operator_message(thread, message));
+        if let Some(back) = &back {
+            self.desk_hold_files(back.kept.clone());
+        }
+        Some(back)
+    }
+
+    /// The operator's own message `message` of thread `thread`, its first
+    /// post or a reply, as the box writes it; none for an automation's or
+    /// an outside connection's.
+    fn desk_operator_message(&self, thread: u64, message: u64) -> Option<DeskThreadCancelled> {
+        let line = self.desk.threads.line(thread)?;
+        let body = self.desk.threads.body(thread)?;
+        if body.head.item == message {
+            return line.opener.is_operator().then(|| DeskThreadCancelled {
+                text: body.head.text.clone(),
+                mentions: body.head.mentions.clone(),
+                kept: body.head.attachments.clone(),
+            });
+        }
+        body.conversation.items.iter().find_map(|item| match item {
+            DeskItem::User {
+                id,
+                text,
+                mentions,
+                attachments,
+                author,
+                ..
+            } if *id == message && author.is_operator() => Some(DeskThreadCancelled {
+                text: text.clone(),
+                mentions: mentions.clone(),
+                kept: attachments.clone(),
+            }),
+            _ => None,
+        })
     }
 
     /// The operator's answer to a card of thread `thread` (D-92): the
@@ -4317,6 +4357,7 @@ impl Runtime {
             kind: hide_desk::commands::Kind::Message,
             read: parent::Read::default(),
             files: Vec::new(),
+            given_back: false,
         });
     }
 
@@ -4689,6 +4730,19 @@ mod tests {
 
     pub(super) fn event(runtime: &mut Runtime, kind: &str, payload: serde_json::Value) -> bool {
         runtime.desk_event(DeskEvent::decode(kind, payload).expect(kind))
+    }
+
+    /// ■ in thread `thread`'s box, the newest thread's when none, as a
+    /// window calls it: what it gave back to the box, null for nothing; a
+    /// press that stopped no turn fails the test.
+    pub(super) fn stop(runtime: &mut Runtime, thread: Option<u64>) -> serde_json::Value {
+        let thread = thread.unwrap_or_else(|| runtime.test_thread());
+        let call = serde_json::from_value(json!({"stop": {"thread": thread}})).expect("a stop");
+        let (value, changed, _) = runtime
+            .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
+            .expect("a stop");
+        assert!(changed, "no turn was under way");
+        value["back"].clone()
     }
 
     /// A window's `send` call: a post without `thread`, a reply with it;
@@ -6091,7 +6145,7 @@ mod tests {
             "desk_approval",
             json!({"id": id, "option": "reject-once"})
         ));
-        assert!(event(&mut runtime, "desk_stop", json!({})));
+        stop(&mut runtime, None);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag,
             outcome: TurnOutcome::Cancelled,
@@ -7230,7 +7284,7 @@ mod tests {
 
         // ■ stops the turn and pauses the line behind it (PRD desk-queue
         // D-10, B31): nothing goes when the stopped turn ends.
-        assert!(event(&mut runtime, "desk_stop", json!({})));
+        stop(&mut runtime, None);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: one.tag,
             outcome: TurnOutcome::Cancelled,
