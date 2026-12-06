@@ -375,15 +375,16 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
  * failure in the failed colour. A sign-in notice carries the command to run,
  * copyable; the words the operator sent stay in the composer. A failed turn
  * names the agent's own reason in plain words when it gave one and the reply
- * above did not already say it (`reason`); once a newer turn ran or a message waits
- * (`settled`) its `다시 시도` is gone, since the answer to it was given; the
- * notice that stopped a held line (`restartable`) offers `다시 시작`, which frees it.
+ * above did not already say it (`reason`); once it is answered (`settled`,
+ * `noticeSettled`) its action is gone and a `받는 중` no longer pulses, reading as
+ * plain grey words; the notice that stopped a held line (`restartable`) offers
+ * `다시 시작`, which frees it.
  */
 export function DeskNotice({ item, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; reason?: string | null; settled?: boolean; restartable?: boolean; onAction: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
   const { t } = useInterfaceTranslation();
   const turn = item.notice === "turn_failed";
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
-  const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? "animate-pulse text-muted-foreground" : "text-subtle-foreground";
+  const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? cn("text-muted-foreground", !settled && "animate-pulse") : "text-subtle-foreground";
   const failed = turn || item.notice === "install_failed";
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
   const action = settled ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
@@ -585,6 +586,19 @@ export type DeskChatActions = DeskJobCardActions & {
 };
 
 const noFile = () => undefined;
+
+/**
+ * Whether a notice is answered, one rule for every kind: a later item of the
+ * thread speaks after it (the operator's message, the agent's reply, or a newer
+ * notice that says where things stand now), or, for a failed turn, a message
+ * already waits to go. A settled notice offers no action and no longer moves
+ * (S1: a `받는 중` and a `받지 못했어요 · 다시 받기` above the answer a
+ * successful `다시 받기` brought).
+ */
+export function noticeSettled(items: readonly DeskItem[], index: number, waiting: boolean): boolean {
+  if (waiting && items[index]?.kind === "notice" && items[index].notice === "turn_failed") return true;
+  return items.slice(index + 1).some((later) => later.kind === "user" || later.kind === "reply" || later.kind === "notice");
+}
 
 function replyBefore(items: readonly DeskItem[], index: number): string | null {
   const before = items[index - 1];
@@ -943,7 +957,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       case "approval":
         return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />;
       case "notice":
-        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={(queued.length > 0 && item.notice === "turn_failed") || items.slice(index + 1).some((later) => later.kind === "user")} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
       case "handed": {
         const letter = sentLetter(item);
         return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} onMention={actions.onMention} link={link} />;
