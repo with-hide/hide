@@ -496,7 +496,6 @@ fn key_of(file: &hide_core::DeskReplyFile, stamp: &hide_node_link::bytes::FileSt
 /// What a refusal of a connection's talk says to do next.
 pub fn next_action(code: &str) -> &'static str {
     match code {
-        "desk_bot_unknown" => "Run hide bot list for the bots this connection talks with",
         "file_unreadable" => {
             "Give the path of a file on this machine that this account can read, or send without it"
         }

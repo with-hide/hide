@@ -1084,6 +1084,25 @@ pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, S
 }
 
 impl ThreadBody {
+    /// The items placed after item `item`, in the order they stand: the one
+    /// rule every read on from an item follows, a page, a wait's end and a
+    /// screen's merge of its pages (PRD external-connections B8). A message
+    /// keeps the number it was taken with, so a number names an item and
+    /// never says where it stands. One still waiting in the line has nothing
+    /// after it yet; none when the thread holds no such item, never there or
+    /// cut by the conversation's cap.
+    pub(crate) fn placed_after(&self, item: u64) -> Option<&[DeskItem]> {
+        let items = &self.conversation.items;
+        match items.iter().position(|placed| placed.id() == item) {
+            Some(at) => Some(&items[at + 1..]),
+            None => self
+                .queued
+                .iter()
+                .any(|message| message.id == item)
+                .then_some(&[][..]),
+        }
+    }
+
     /// The message `author` sent with retry key `intent`, by its item id
     /// now: waiting in the line or in the conversation (PRD
     /// external-connections B10).
