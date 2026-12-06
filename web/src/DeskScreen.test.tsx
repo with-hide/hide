@@ -245,7 +245,8 @@ describe("Hide Bot's room", () => {
     const preview = { kind: "text", text: "done" } as const;
     const row = () => document.body.querySelector("[data-desk-thread-row='1']")!;
     const bar = () => row().querySelector("[data-desk-thread-bar]")!;
-    await render(desk(), undefined, thread([answered, followup], { state: "thinking", row: { replies: 2, last_at_unix_ms: followup.at_ms, last_reply_at_unix_ms: answered.at_ms, preview } }));
+    // At rest after a follow-up (while its turn ran, the bar said the working line instead).
+    await render(desk(), undefined, thread([answered, followup], { state: "done", row: { replies: 2, last_at_unix_ms: followup.at_ms, last_reply_at_unix_ms: answered.at_ms, preview } }));
     expect(row().querySelector("[data-desk-thread-replies]")?.getAttribute("data-desk-thread-replies")).toBe("2");
     const face = bar().querySelector('[data-bot-face-with-dot="reply"]')!;
     expect(face.querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
@@ -266,7 +267,7 @@ describe("Hide Bot's room", () => {
     expect(bar().querySelector("time")).not.toBeNull();
     await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2, last_reply_at_unix_ms: answered.at_ms } }));
     expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
-    expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
+    expect(bar().querySelector("[data-working-line]")?.getAttribute("data-working-line")).toBe("waiting");
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
@@ -341,14 +342,14 @@ describe("Hide Bot's room", () => {
     expect(drawn()).toEqual(["turn", null]);
     plain();
 
-    // A stopped thread says so in red on its bar; a waiting post with no reply yet keeps its words and its place.
+    // A stopped thread says so in red on its bar; a waiting post with no reply yet says its place in the working line.
     await show(desk(), thread([answered], { state: "stopped", row: { preview, mark: "quiet" } }));
     expect(row().querySelector("[data-desk-thread-stopped]")?.textContent).toBe("Stopped");
     expect(row().querySelector("[data-desk-thread-stopped]")?.className).toContain("text-destructive");
     await show(desk(), thread([], { state: "waiting", row: { preview: null, mark: "waiting", wait: 2 } }));
-    expect(row().querySelector("[data-desk-thread-preview]")?.getAttribute("data-desk-thread-preview")).toBe("state");
+    expect(row().querySelector("[data-desk-thread-bar] [data-working-line]")?.textContent).toBe("2 in line");
     expect(drawn()).toEqual(["waiting", null]);
-    expect(row().querySelector("[data-desk-thread-preview]")?.textContent).toMatch(/2/);
+    expect(row().querySelector("[data-desk-thread-preview]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-stopped]")).toBeNull();
   });
 
@@ -1683,6 +1684,31 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-hide-part='view'] [data-desk-output='view-9'] [data-desk-tile-open]");
     // The card lists it: the core opens the same file on Desk's desk and marks the session's View seen.
     expect(lastOpen()).toEqual({ kind: "output", thread: null, device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
+  });
+
+  // Operator 2026-12-05, mission-132: while a thread works, its reply bar in the room says what its conversation says at
+  // its foot, the same line from the same facts, counted from the send; at rest the bar is its replies again.
+  it("puts the conversation's working line on the room's reply bar while the thread's turn runs, and its replies back after", async () => {
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([answered], { state: "waiting", row: { wait: 2, waiting_since_unix_ms: Date.now() - 4_000, mark: "waiting" } }));
+    await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
+    const bar = () => document.body.querySelector("[data-desk-thread-row='1'] [data-desk-thread-bar]")!;
+    const said = () => bar().querySelector("[data-working-line]");
+    // Waiting for a seat: its place in line, timed from when it began to wait; the bar's own wait word does not repeat it.
+    expect(said()?.getAttribute("data-working-line")).toBe("waiting");
+    expect(said()?.textContent).toMatch(/^2 in line·\ds$/);
+    expect(bar().querySelector("[data-desk-thread-preview='state']")).toBeNull();
+    // Its turn runs a command: the running turn's step and the time from the send, in place of `답글 n` and the line.
+    await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "", step: "other", sent_at_ms: Date.now() - 7_000 }) }));
+    await show(desk(), thread([answered], { state: "thinking", row: { mark: "going" } }));
+    expect(said()?.getAttribute("data-working-line")).toBe("other");
+    expect(said()?.textContent).toContain("Running a command");
+    expect(bar().querySelector("[data-desk-thread-replies]")).toBeNull();
+    // The turn ended: the bar is its replies again.
+    await act(async () => useShellStore.setState({ deskLive: null }));
+    await show(desk(), thread([answered], { state: "done", row: { mark: "quiet" } }));
+    expect(said()).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
   });
 
   it("keeps one working line from the send to the turn's end, saying its step, and drops it while an approval waits (feedback 1 c3)", async () => {

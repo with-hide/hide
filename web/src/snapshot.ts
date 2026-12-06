@@ -4090,8 +4090,10 @@ export type DeskThreadRow = {
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
+  /** Since when it waits for a seat, before a turn starts: what the room's working line counts from; absent from an older core. */
+  waiting_since_unix_ms?: number | null;
   unread: boolean;
-  /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
+  /** Its state as the sidebar's status mark draws a task row's (D-30), its one dot: a finished reply not read is `done`. */
   mark: RowMark;
   /** A `turn` drawn dimmed: its ask has left Needs You (a read question Hide AI read). */
   mark_read: boolean;

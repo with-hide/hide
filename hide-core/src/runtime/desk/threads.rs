@@ -1307,6 +1307,9 @@ impl Runtime {
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)
                 .flatten(),
+            waiting_since_unix_ms: (state == DeskThreadState::Waiting)
+                .then_some(line.line_since_ms)
+                .flatten(),
             unread: line.unread(),
             mark: thread_mark(state, line.unread()),
             mark_read: state == DeskThreadState::Asking
