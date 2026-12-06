@@ -60,7 +60,7 @@ fn a_recovered_node_preserves_rules_until_an_explicit_decision_and_can_remove_th
     next.holders().watch_facts(told.sink());
     let recovered = next.holders().recover(next.owner(), &next.service);
     assert!(recovered.complete);
-    assert_eq!(recovered.attached, ["progress", "title"]);
+    assert_eq!(recovered.running, ["progress", "title"]);
     for ((pane, region), before) in panes.into_iter().zip(before) {
         told.wait(
             pane,
