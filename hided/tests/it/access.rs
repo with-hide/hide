@@ -354,6 +354,21 @@ impl Tool {
         InAPane { child, record }
     }
 
+    /// Runs `args` until the command is refused, as a script does once the
+    /// operator answered in the window, and asserts the refusal is `code`.
+    pub(crate) async fn until_refused(&self, args: &[&str], code: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let ran = self.run(args);
+            if !ran.ok {
+                ran.refused(code);
+                return;
+            }
+            assert!(Instant::now() < deadline, "not refused: {}", ran.out);
+            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the window's answer reached the core; the tool's next command reads it
+        }
+    }
+
     pub(crate) fn key_file(&self, name: &str, extension: &str) -> PathBuf {
         hide_kit::layout::access_keys(&self.home).join(format!("{name}.{extension}"))
     }
@@ -618,14 +633,18 @@ async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_d
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
 
-    // B7: refused, the next request says so and drops the key; the one after
-    // asks anew.
+    // B7: refused, every command after says so and keeps the key (d3), and
+    // the next request asks anew with a new key.
     let refused = Tool::new(root.path(), "refused-home");
     let first = refused.put_up("refused");
     window.send("access_refuse", json!({"id": first})).await;
-    let answer = refused.request_until_answered("refused").await;
-    answer.refused("access_refused");
-    assert!(!refused.key_file("refused", "request").exists());
+    refused
+        .until_refused(&["access", "status", "--json"], "access_refused")
+        .await;
+    for args in [&["ps"][..], &["inbox"], &["access", "status", "--json"]] {
+        refused.run(args).refused("access_refused");
+    }
+    assert!(refused.key_file("refused", "request").exists());
     assert_ne!(refused.put_up("refused"), first, "a new request");
 
     // B13: disconnected, its next command is refused as such.
@@ -634,16 +653,7 @@ async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_d
     window.send("access_approve", json!({"id": id})).await;
     assert!(revoked.request_until_answered("revoked").await.ok);
     window.send("access_revoke", json!({"id": id})).await;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let ran = revoked.run(&["inbox"]);
-        if !ran.ok {
-            ran.refused("access_revoked");
-            break;
-        }
-        assert!(Instant::now() < deadline, "still connected: {}", ran.out);
-        tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the window's disconnect reached the core; the tool's next command reads it
-    }
+    revoked.until_refused(&["inbox"], "access_revoked").await;
 
     // B14: the tool leaves on its own; its key goes and so does its row.
     let leaving = Tool::new(root.path(), "leaving-home");
@@ -788,10 +798,14 @@ async fn a_request_waits_for_its_answer_and_a_later_command_picks_up_the_key() {
                 assert!(ran.ok, "{}", ran.out);
                 assert_eq!(ran.json()["value"]["state"], state, "{}", ran.out);
                 assert!(tool.key_file(name, "key").exists());
+                assert!(!tool.key_file(name, "request").exists());
             }
-            None => ran.refused("access_refused"),
+            // The refused key stays, so the next command says so too (d3).
+            None => {
+                ran.refused("access_refused");
+                assert!(tool.key_file(name, "request").exists());
+            }
         }
-        assert!(!tool.key_file(name, "request").exists());
     }
 
     let later = Tool::new(root.path(), "later-home");
@@ -957,9 +971,11 @@ pub(crate) async fn approved(
 /// build wrote loads with the connection of the whole Hide (schema 1's Act,
 /// schema 2's `all`) as a full connection, which runs on with no new
 /// approval, and the one that was neither (schema 1's View only, schema 2's
-/// own space) ended: its next command and request are refused with the
-/// reason that asks it to request again, the request drops its key, and the
-/// next one puts it up for the operator.
+/// own space) ended: every command it sends, before and after a restart,
+/// is refused with the reason that asks it to request again, whether its
+/// home keeps the key or, as 1.3.2 leaves an approval its status read, the
+/// request (the final e2e's S11, d3), and its request puts it up for the
+/// operator with a new key.
 // The daemon runs on this test's runtime while a fake tool's `hide` blocks
 // a thread of it, so it needs threads of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -996,29 +1012,49 @@ async fn an_earlier_builds_whole_hide_tool_runs_as_full_and_its_other_tool_asks_
             object.insert(key.into(), value);
         }
         std::fs::write(&store, serde_json::to_vec(&saved).unwrap()).unwrap();
+        if schema == 2 {
+            std::fs::rename(
+                other.key_file("other", "key"),
+                other.key_file("other", "request"),
+            )
+            .unwrap();
+        }
 
-        let running = hided::start_daemon(env).await.unwrap();
+        let running = hided::start_daemon(env.clone()).await.unwrap();
         let status = acting.run(&["access", "status", "--json"]);
         assert!(status.ok, "schema {schema}: {}", status.out);
         assert_eq!(status.json()["value"]["mode"], full, "{}", status.out);
         assert!(acting.run(&["ps", "--json"]).ok, "schema {schema}");
 
-        other.run(&["ps", "--json"]).refused("access_reapprove");
-        // As for a refused tool (B7): the next request says so and drops
-        // the key, and the one after asks the operator anew.
-        other
-            .run(&[
-                "access",
-                "request",
-                "--name",
-                "other",
-                "--full",
-                "--no-wait",
-                "--json",
-            ])
-            .refused("access_reapprove");
-        assert!(!other.key_file("other", "key").exists(), "schema {schema}");
+        let every = [
+            &["ps", "--json"][..],
+            &["inbox"],
+            &["bot", "list", "--json"],
+            &["access", "status", "--json"],
+        ];
+        for args in every {
+            other.run(args).refused("access_reapprove");
+        }
+        // Another tool's request saves the list as schema 3, which keeps
+        // the end through the restart after it.
+        Tool::new(root.path(), "third").put_up("third");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let saved: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+            if saved["schema_version"] == 3 {
+                assert_eq!(saved["ended"][0]["ended"], "reapprove", "{saved}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "never saved: {saved}");
+            tokio::time::sleep(Duration::from_millis(100)).await; // wait-ok: the core saves the list off its lock
+        }
+        drop(running);
+        let running = hided::start_daemon(env).await.unwrap();
+        for args in every {
+            other.run(args).refused("access_reapprove");
+        }
         other.put_up("other");
+        assert!(!other.key_file("other", "key").exists(), "schema {schema}");
         running.stop();
     }
 }

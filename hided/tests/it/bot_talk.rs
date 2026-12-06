@@ -227,6 +227,65 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
     running.stop();
 }
 
+/// The final e2e's d3 (B29): a deleted bot's connection answers
+/// `bot_deleted` to its first, second and third command, and to each after
+/// a restart, until it requests again with a new key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deleted_bots_connection_answers_bot_deleted_to_every_command_until_it_requests_again() {
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    let store = hide_kit::layout::desk_store(&env.state_dir);
+    hide_platform::fs::private::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, older_conversation().to_string()).unwrap();
+    let running = hided::start_daemon(env.clone()).await.unwrap();
+    let mut window = Window::open(&running).await;
+    let made = window
+        .ask(
+            "desk_thread_call",
+            json!({"request_id": "made", "call": {"bot_create": {"name": "아침 정리", "agent": "claude"}}}),
+            "desk_thread_result",
+        )
+        .await;
+    assert_eq!(made["payload"]["value"], json!({"bot": "b1"}), "{made}");
+    let (tool, _) = approved(
+        root.path(),
+        &mut window,
+        "morning",
+        json!({"kind": "bot", "bot": "b1"}),
+    )
+    .await;
+    let listed = tool.run(&["thread", "list", "--json"]);
+    assert!(listed.ok, "{}", listed.out);
+
+    let deleted = window
+        .ask(
+            "desk_thread_call",
+            json!({"request_id": "gone", "call": {"bot_delete": {"id": "b1"}}}),
+            "desk_thread_result",
+        )
+        .await;
+    assert_eq!(deleted["payload"]["ok"], true, "{deleted}");
+    let every = [
+        &["thread", "list", "--json"][..],
+        &["thread", "read", "1", "--json"],
+        &["bot", "status", "--json"],
+    ];
+    for args in every {
+        tool.run(args).refused("access_bot_deleted");
+    }
+    drop(window);
+    // Dropped, not only stopped: the drop saves the core's state and lets go
+    // of the state folder's lock, as a daemon's exit does.
+    drop(running);
+    let running = hided::start_daemon(env).await.unwrap();
+    for args in every {
+        tool.run(args).refused("access_bot_deleted");
+    }
+    tool.put_up_asking("morning", &["--bot", "hide"]);
+    assert!(!tool.key_file("morning", "key").exists());
+    running.stop();
+}
+
 /// The key a connection's home keeps for `name`.
 fn key_of(tool: &crate::access::Tool, name: &str) -> String {
     let kept: Value =
