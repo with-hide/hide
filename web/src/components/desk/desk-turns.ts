@@ -5,7 +5,7 @@
 // that came while a turn ran stands where it came in that turn, the rest where the record holds them.
 
 import type { DeskCompaction, DeskItem, DeskMention, DeskMissionMention, DeskSessionRef, DeskTurnLine, ThreadLine } from "../../desk";
-import type { DeskAutomationMention } from "../../snapshot";
+import type { DeskAutomationMention, DeskReplyEnd } from "../../snapshot";
 import { answeredLine, chipMention, handedSession, letterKindOf, lineIdOf, threadLines, type AcpSessionUpdate, type AcpToolCallFields } from "../../desk";
 import { markdownSyntax } from "../../markdownSyntax";
 import { conversationRows, conversationTurns, cutShort, type AgentLine, type ConversationRow } from "../conversation/rows";
@@ -28,8 +28,8 @@ export type DeskTurnSource = {
   automations?: readonly DeskAutomationMention[];
   live: boolean;
   stopped: boolean;
-  /** How long a stopped turn worked, from the post it answered to its stop, where both are known. */
-  workedMs?: number | null;
+  /** Why a stopped reply ended and how long it worked, as the core wrote it; its end line stands only with it. */
+  end?: DeskReplyEnd | null;
 };
 
 /** What a segment's rows need beyond the rule's: the turn they come from and the items its part and letter rows stand for. */
@@ -49,24 +49,12 @@ export type DeskRow =
   | { key: string; kind: "segment"; segment: DeskSegment }
   /** A turn with no words or calls, its finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
-  /** Where the operator stopped a turn: one end line, no one's, that unfolds the turn's steps (operator 2026-12-06). */
+  /** Where a turn was stopped or its program ended: one end line, no one's, that unfolds the turn's steps (operator 2026-12-06). */
   | { key: string; kind: "turn_end"; source: DeskTurnSource; steps: ThreadLine[] }
   /** A turn whose lines a cap took all of: its gray line says so with nothing to open. */
   | { key: string; kind: "cut"; source: DeskTurnSource }
   /** Where the agent compacted during a turn: no one's line between the turn's messages, which it splits. */
   | { key: string; kind: "compaction"; source: DeskTurnSource };
-
-/**
- * How long a bot's stopped reply at `index` worked: from the post it answered, the nearest of mine before it or else the
- * thread's own post above the list (`postedAt`), to when it stopped; null for any other item. The desktop and the phone
- * both ask this, each with its own items.
- */
-export function stoppedWorkedMs(items: readonly { kind: string; at_ms?: number; state?: string }[], index: number, postedAt: number | null): number | null {
-  const item = items[index];
-  if (item?.kind !== "reply" || item.state !== "stopped" || item.at_ms === undefined) return null;
-  const sent = items.slice(0, index).findLast((one) => one.kind === "user")?.at_ms ?? postedAt;
-  return sent === null || sent === undefined ? null : Math.max(0, item.at_ms - sent);
-}
 
 /** The item a part or a letter row stands for, by the line (a session Desk started) or the letter's peer (one it sent). */
 export type DeskRowItems = WeakMap<object, DeskItem>;
@@ -248,7 +236,7 @@ function turnPieces(source: DeskTurnSource, byId: ReadonlyMap<number, DeskItem>,
  * it, and the turn being written last, its last segment carrying the working foot while `working`. `open` holds the runs
  * and letters the operator unfolded.
  */
-export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, { open, working, postedAt = null }: { open: ReadonlySet<string>; working: boolean; postedAt?: number | null }): { rows: DeskRow[]; items: DeskRowItems } {
+export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, { open, working }: { open: ReadonlySet<string>; working: boolean }): { rows: DeskRow[]; items: DeskRowItems } {
   // An answered line kept before 2026-12-04 whose keys only moved the highlight says nothing, so it is no row.
   const items = all.filter((item) => item.kind !== "answered" || answeredLine(item) !== null);
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -258,8 +246,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     const next = items[index + 1];
     // A stopped reply the failed turn's notice follows says it stopped once, in the notice.
     const failed = next?.kind === "notice" && next.notice === "turn_failed";
-    const workedMs = stoppedWorkedMs(items, index, postedAt);
-    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed, workedMs });
+    sources.set(item.id, { key: `r${item.id}`, text: item.text, lines: item.lines ?? [], cut: item.lines_cut ?? 0, compactions: item.compactions ?? [], thoughtMs: item.thought_ms, mentions: replyMentions(item), missions: item.missions, automations: item.automations, live: false, stopped: item.state === "stopped" && !failed, end: item.end ?? null });
   });
   const turns = [...sources.values(), ...(live ? [live] : [])];
   const placed = placedIds(turns);
@@ -298,7 +285,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
       segment.lastWords = lastWords;
     }
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
-    if (source.stopped && !source.live) {
+    if (source.end && !source.live) {
       const steps = pieces.flatMap((piece) => (Array.isArray(piece) ? piece.filter((line) => line.kind === "tool" || line.kind === "thought" || line.kind === "plan") : []));
       rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source, steps });
     } else if (lastWords === null && !source.live && source.lines.length === 0) rows.push({ key: `${source.key}~end`, kind: "end", source });

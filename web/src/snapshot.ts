@@ -3553,6 +3553,9 @@ export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileR
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };
 
+/** How a bot's stopped reply ended (`contracts/snapshot-wire-enums.json`: `session_end`) and how long its turn worked. */
+export type DeskReplyEnd = { reason: "interrupted" | "error" | "limit" | "exited"; worked_ms: number };
+
 /** One line of the Desk conversation. A message's text holds a mention as `@session(<id> <name>)` or `@project(<path> <name>)`. */
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
@@ -3562,9 +3565,10 @@ export type DeskItem =
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
    * `lines_cut` how many of its oldest lines a cap dropped; `compactions` where its agent compacted, beside the lines
    * (`DeskCompaction`), absent when none; `mentions` are the sessions its text names as
-   * `@session(<pane> <name>)`.
+   * `@session(<pane> <name>)`; `end` why a `stopped` reply ended short and how long it worked, the turn's end line,
+   * absent on one that finished, failed (its notice says it), was cut at a size cap, or was kept before it.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
   | { kind: "profile"; id: number; name: string | null }

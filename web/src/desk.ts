@@ -366,7 +366,8 @@ export type AcpContentBlock =
  */
 export type AcpMeta = {
   hide?: {
-    origin?: "letter";
+    /** `interrupted`: an older computer's or device's mark for a turn the operator stopped, read as that turn's end. */
+    origin?: "letter" | "interrupted";
     from?: string;
     kind?: string;
     summary?: string;
@@ -487,7 +488,8 @@ export type ThreadHidePart = (
 };
 
 /** Why a turn was cut short, in the core's words for a session's end (`SessionEndKind`): the operator's stop, an error, a usage limit. */
-export type TurnEndReason = "interrupted" | "error" | "limit";
+/** A session's end words for a turn cut short; `exited` only on a bot reply whose program ended under it. */
+export type TurnEndReason = "interrupted" | "error" | "limit" | "exited";
 
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
@@ -659,6 +661,12 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     switch (update.sessionUpdate) {
       case "user_message_chunk": {
         const hide = update._meta?.hide;
+        // A computer or a device from before the end mark sends the stop as the agent's own words marked
+        // `interrupted`: it is the same turn's end, never the operator's message.
+        if (hide?.origin === "interrupted") {
+          lines.push({ kind: "turn_end", id: `turn_end:${id}`, at: id, reason: "interrupted", atMs: hide.at_ms ?? null });
+          return;
+        }
         const origin = hide?.origin ?? "operator";
         const from = hide?.from ?? undefined;
         if (last?.kind === "user" && last.origin === origin && last.message === message && last.from === from) {

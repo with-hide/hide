@@ -10,7 +10,6 @@
 import { goBack } from "./connection";
 import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { TurnEndLine } from "../components/conversation/turn-end-line";
-import { stoppedWorkedMs } from "../components/desk/desk-turns";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -183,10 +182,10 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
           {olderFailed ? <p className="text-caption text-warning" data-phone-bot-earlier-failed="true">{t("mobile.bots.earlierFailed")}</p> : null}
         </div>
       ) : null}
-      {items.map((item, index) => (
+      {items.map((item) => (
         <Fragment key={item.id}>
           {progress.get(item.id)?.map(({ reply, lines }) => <ReplyProgress key={reply.id} item={reply} lines={lines} />)}
-          <Item item={item} bot={bot} thread={thread} workedMs={stoppedWorkedMs(items, index, page.head.at_unix_ms)} />
+          <Item item={item} bot={bot} thread={thread} />
         </Fragment>
       ))}
       {page.queued.map((queued) => (
@@ -270,13 +269,13 @@ function MissionName({ id, title }: { id: string; title: string }) {
   );
 }
 
-function Item({ item, bot, thread, workedMs }: { item: PhoneItem; bot: PhoneBot; thread: number; workedMs: number | null }) {
+function Item({ item, bot, thread }: { item: PhoneItem; bot: PhoneBot; thread: number }) {
   const { t, i18n } = useInterfaceTranslation();
   switch (item.kind) {
     case "user":
       return <Mine text={item.text} truncated={item.truncated === true} files={item.files} at={item.at_ms} />;
     case "reply":
-      return <Reply item={item} language={i18n.language} t={t} workedMs={workedMs} />;
+      return <Reply item={item} language={i18n.language} t={t} />;
     case "letter":
     case "handed":
       return (
@@ -361,7 +360,7 @@ function ReplyProgress({ item, lines }: { item: BotReply; lines: readonly string
   );
 }
 
-function Reply({ item, language, t, workedMs }: { item: BotReply; language: string; t: T; workedMs: number | null }) {
+function Reply({ item, language, t }: { item: BotReply; language: string; t: T }) {
   const truncated = item.truncated || item.progress_cut;
   const commandFinished = item.command_finished ?? (item.state === "done" && !truncated && !item.progress?.length);
   const stopped = item.state === "stopped";
@@ -371,8 +370,8 @@ function Reply({ item, language, t, workedMs }: { item: BotReply; language: stri
       {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts: replyParts(item) })}</div> : commandFinished ? <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p> : null}
       {truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       <span className="text-caption text-muted-foreground">{clock(language, item.at_ms)}</span>
-      {/* Where the operator stopped the turn: the desktop's end line, with nothing to unfold, as the phone opens no run. */}
-      {stopped ? <TurnEndLine reason="interrupted" workedMs={workedMs} /> : null}
+      {/* Where the turn was stopped or its program ended: the desktop's end line, with nothing to unfold, as the phone opens no run. */}
+      {item.end ? <TurnEndLine reason={item.end.reason} workedMs={item.end.worked_ms} /> : null}
     </div>
   );
 }

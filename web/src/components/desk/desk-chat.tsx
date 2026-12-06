@@ -813,8 +813,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const liveAutomations = useSameList(live?.automations?.length ? live.automations : NO_REPLY_AUTOMATIONS, (automation) => `${automation.id} ${automation.name}`);
   const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, compactions: live.compactions ?? [], thoughtMs: null, mentions: liveMentions, missions: liveMissions, automations: liveAutomations, live: true, stopped: false } : null), [live, liveMentions, liveMissions, liveAutomations]);
   const footed = working !== null;
-  const postedAt = first?.at_ms ?? null;
-  const built = useMemo(() => deskRows(items, source, { open, working: footed, postedAt }), [items, source, open, footed, postedAt]);
+  const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
   const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
   // A reply's quote pressed: the quoted post's row comes into view and lights once (B14).
@@ -995,9 +994,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             );
           })
           : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
-          : row.kind === "turn_end" ? (
+          : row.kind === "turn_end" && row.source.end ? (
             <div className="px-lg py-sm">
-              <TurnEndLine reason="interrupted" workedMs={row.source.workedMs ?? null} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
+              <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
                 {row.steps.map((line) => (line.kind === "tool" ? <ToolLineView key={line.at} line={line} /> : line.kind === "thought" ? <ThoughtLineView key={line.id} text={line.text} /> : null))}
               </TurnEndLine>
             </div>
