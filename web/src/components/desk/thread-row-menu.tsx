@@ -6,9 +6,9 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { Actions } from "../../actions";
-import { rowBot } from "../../deskBots";
+import { rowBot, rowBotFace } from "../../deskBots";
 import { threadRowReference } from "../../agentReference";
-import { chipTitle } from "../../deskComposer";
+import { threadQuote } from "../../deskQuote";
 import { callDeskThreads } from "../../deskThreadCall";
 import { localDeviceId, type DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
@@ -19,7 +19,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useInterfaceTranslation } from "../../i18n/client";
 
 /** What a thread's menu offers. */
-export type ThreadRowAction = "open" | "read" | "unread" | "mention" | "reference" | "copy" | "stop" | "cancel" | "delete";
+export type ThreadRowAction = "open" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
 type ThreadMenuRow = Pick<DeskThreadRow, "number" | "bot" | "title" | "replies" | "running" | "state" | "unread" | "mark_read">
   & Partial<Pick<DeskThreadRow, "text" | "text_cut">>;
@@ -33,7 +33,7 @@ export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterf
     { id: "open", label: t("deskBots.row.open"), unavailable: null, shortcut: "↵" },
     { id: "read", label: t("deskBots.row.read"), unavailable: row.unread ? null : t("deskBots.row.readAlready") },
     { id: "unread", label: t("deskBots.row.unread"), unavailable: row.replies === 0 ? t("deskBots.row.unreadNone") : row.unread && !row.mark_read ? t("deskBots.row.unreadAlready") : null },
-    { id: "mention", label: t("deskBots.row.mention"), unavailable: null, separated: true },
+    { id: "quote", label: t("deskBots.row.quote"), unavailable: null, separated: true },
     // The words a session row's `이름·ID 복사` copies, in a thread's shape, which an agent reads with `hide thread read`.
     { id: "reference", label: t("panes.menu.copyReference"), unavailable: null },
     { id: "copy", label: t("deskBots.row.copy"), unavailable: null },
@@ -78,8 +78,8 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         return actions.deskThreadRead(row.number);
       case "unread":
         return actions.deskThreadUnread(row.number);
-      case "mention":
-        return actions.deskMentionInBox({ kind: "thread", id: String(row.number), name: chipTitle(row.title) });
+      case "quote":
+        return void quoteInRoom(actions, row);
       case "reference": {
         const state = useShellStore.getState();
         const device = localDeviceId(state.rest);
@@ -99,6 +99,18 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
   };
   const dialog = <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? false} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />;
   return { select, dialog };
+}
+
+/**
+ * `인용해 말하기` (mission-135): the thread's last reply, its first post when it has none, quoted over its bot room's
+ * new-post box as `인용해 답글` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
+ */
+async function quoteInRoom(actions: Actions, row: ThreadMenuRow): Promise<void> {
+  const page = await callDeskThreads({ read: { thread: row.number } });
+  if (!page.ok) return useShellStore.getState().noteDiagnostic(`desk thread quote: ${page.code}`);
+  const bot = rowBot(row);
+  useUiStore.getState().setDeskPostQuote(bot, threadQuote(row.number, page.value, rowBotFace(row, useShellStore.getState().desk).name));
+  actions.openDeskBot(bot);
 }
 
 /** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */
