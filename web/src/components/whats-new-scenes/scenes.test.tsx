@@ -68,6 +68,30 @@ describe("the devices scene", () => {
   });
 });
 
+describe("the connections scene", () => {
+  it("lands a bot connection's post in its bot's room, answered there, while a full connection starts agents and a mission across Hide", async () => {
+    const beats = [];
+    for (const at of [0, 2_000, 3_500, 5_000, SCENES.connections.stillAt]) {
+      const scene = await draw("connections", at);
+      const posts = scene.querySelector<HTMLElement>("[data-scene-posts]")!;
+      beats.push([
+        scene.dataset.sceneBeat,
+        posts.dataset.scenePosts,
+        posts.querySelector('[data-post-author="connection"]')?.textContent ?? null,
+        scene.querySelector<HTMLElement>("[data-scene-work]")!.dataset.sceneWork,
+        scene.querySelector('[data-access-mode="full"] [data-access-line]')!.textContent,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["rooms", "1", null, "0", "Used 18 hr. ago"],
+      ["posted", "1,2", "assistantExternal connection", "0", "Used 18 hr. ago"],
+      ["answered", "1,2", "assistantExternal connection", "0", "Used 18 hr. ago"],
+      ["work", "1,2", "assistantExternal connection", "1", "Agents 1 · Used Just now"],
+      ["work", "1,2", "assistantExternal connection", "3", "Agents 2 · Missions 1 · Used Just now"],
+    ]);
+  });
+});
+
 describe("the connect scene", () => {
   it("compares the two ways, presses 서버로 연결 on the SSH device, runs the switch's steps and ends connected as a server", async () => {
     const seen = [];

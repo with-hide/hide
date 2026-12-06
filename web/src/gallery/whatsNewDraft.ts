@@ -3,23 +3,23 @@
 // have yet, so a release's main features, its summary line and its scenes are
 // reviewed before the release writes them into `web/src/releases.json`. The
 // words are the draft of 1.4.0, the version after 1.3.2 (1.3.3 is skipped):
-// three main features, handing work to a Hide Bot (beta), the much improved
-// phone app and connecting devices (a phone pairs in the phone card, so the
-// devices card adds a server); a summary line; and the other changes and
-// fixes from main since v1.3.2, each one plain sentence, conversation mode's
-// among them (operator 2026-12-06: a row, not a card). Hide Bot's line does
-// not say where it is turned on yet;
-// that is written once mission-133 moves it to Settings › Bots, and its
-// external tool connections join the changes as one row then.
+// four main features, handing work to a Hide Bot (beta), connecting an
+// outside tool to one bot or to all of Hide (mission-133's bot and full
+// connections), the much improved phone app and connecting devices (a phone
+// pairs in the phone card, so the devices card adds a server); a summary
+// line; and the other changes and fixes from main since v1.3.2, each one
+// plain sentence, conversation mode's among them (operator 2026-12-06: a row,
+// not a card). Hide Bot is on from the start, so no line says where to turn
+// it on. The connections card has no Try it (operator 2026-12-06).
 
 export const DRAFT_ENTRY = {
   version: "1.4.0",
   date: "2026-12-06",
   summary: {
-    en: "Hand work to a bot (beta) · a much better phone app · simpler device connections",
-    ko: "봇에게 일 맡기기 (베타) · 크게 좋아진 폰 앱 · 쉬워진 기기 연결",
-    "zh-CN": "把工作交给机器人（测试版） · 大幅改进的手机应用 · 更简单的设备连接",
-    ja: "ボットに仕事を任せる（ベータ） · 大きく良くなったスマホアプリ · 簡単になったデバイス接続",
+    en: "Hand work to a bot (beta) · connect outside tools · a much better phone app · simpler device connections",
+    ko: "봇에게 일 맡기기 (베타) · 외부 도구 연결 · 크게 좋아진 폰 앱 · 쉬워진 기기 연결",
+    "zh-CN": "把工作交给机器人（测试版） · 连接外部工具 · 大幅改进的手机应用 · 更简单的设备连接",
+    ja: "ボットに仕事を任せる（ベータ） · 外部ツールの接続 · 大きく良くなったスマホアプリ · 簡単になったデバイス接続",
   },
   highlights: [
     {
@@ -32,6 +32,18 @@ export const DRAFT_ENTRY = {
         ko: { title: "일은 봇에게 맡겨 보세요 (베타)", line: "말로 맡기면 봇이 알맞은 에이전트로 세션과 미션을 띄우고 끝까지 챙겨요. 봇마다 기억이 따로 있어서, 어떤 에이전트로 돌려도 전에 배운 것을 기억해요." },
         "zh-CN": { title: "把工作交给机器人吧（测试版）", line: "用一句话交代，机器人就会用合适的智能体启动会话和任务，并跟进到底。每个机器人都有自己的记忆，无论用哪个智能体运行，都记得之前学到的东西。" },
         ja: { title: "仕事はボットに任せましょう（ベータ）", line: "言葉で頼めば、ボットが合ったエージェントでセッションとミッションを立ち上げ、最後まで見届けます。ボットごとに記憶があるので、どのエージェントで動かしても前に学んだことを覚えています。" },
+      },
+    },
+    {
+      drawing: "connections",
+      chapter: null,
+      settings: null,
+      measure: "hide_bot_connected",
+      text: {
+        en: { title: "Connect outside tools to a bot or to all of Hide", line: "A bot connection, made in a bot's overview, talks with that bot only. A full connection, made in Settings › External connections, runs every Hide command." },
+        ko: { title: "외부 도구를 봇이나 Hide 전체에 연결해요", line: "봇 연결은 봇 개요에서 만들고, 그 봇하고만 이야기해요. 전체 연결은 설정 › 외부 연결에서 만들고, Hide 명령을 모두 써요." },
+        "zh-CN": { title: "把外部工具连接到机器人或整个 Hide", line: "机器人连接在机器人的概览里创建，只和那个机器人对话。完全连接在 设置 › 外部连接 里创建，可以使用 Hide 的所有命令。" },
+        ja: { title: "外部ツールをボットや Hide 全体に接続できます", line: "ボット接続はボットの概要で作り、そのボットとだけ話します。フル接続は 設定 › 外部接続 で作り、Hide のコマンドをすべて使えます。" },
       },
     },
     {

@@ -9,6 +9,7 @@ import { AUTOMATION_LOOP_MS, AutomationScene } from "./automation";
 import { BOT_AUTOMATION_LOOP_MS, BOT_AUTOMATION_STILL_MS, BotAutomationScene } from "./bot-automation";
 import { BOTS_LOOP_MS, BOTS_STILL_MS, BotsScene } from "./bots";
 import { CONNECT_LOOP_MS, CONNECT_STILL_MS, ConnectScene } from "./connect";
+import { CONNECTIONS_LOOP_MS, CONNECTIONS_STILL_MS, ConnectionsScene } from "./connections";
 import { DEVICES_LOOP_MS, DEVICES_STILL_MS, DevicesScene } from "./devices";
 import { GITLAB_LOOP_MS, GITLAB_STILL_MS, GitlabScene } from "./gitlab";
 import { HIDE_BOTS_LOOP_MS, HIDE_BOTS_STILL_MS, HideBotsScene } from "./hide-bots";
@@ -25,6 +26,7 @@ export const SCENES = {
   "bot-automation": { Draw: BotAutomationScene, loopMs: BOT_AUTOMATION_LOOP_MS, stillAt: BOT_AUTOMATION_STILL_MS },
   bots: { Draw: BotsScene, loopMs: BOTS_LOOP_MS, stillAt: BOTS_STILL_MS },
   connect: { Draw: ConnectScene, loopMs: CONNECT_LOOP_MS, stillAt: CONNECT_STILL_MS },
+  connections: { Draw: ConnectionsScene, loopMs: CONNECTIONS_LOOP_MS, stillAt: CONNECTIONS_STILL_MS },
   devices: { Draw: DevicesScene, loopMs: DEVICES_LOOP_MS, stillAt: DEVICES_STILL_MS },
   gitlab: { Draw: GitlabScene, loopMs: GITLAB_LOOP_MS, stillAt: GITLAB_STILL_MS },
   "hide-bots": { Draw: HideBotsScene, loopMs: HIDE_BOTS_LOOP_MS, stillAt: HIDE_BOTS_STILL_MS },
