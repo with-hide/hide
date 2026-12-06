@@ -15,7 +15,7 @@ import { MissionPrMark } from "./components/mission-pr";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
-import { LinkedViewRow } from "./components/linked-view";
+import { LinkedViewDocuments } from "./components/linked-view";
 import { useInterfaceTranslation } from "./i18n/client";
 import { formatDateTime } from "./i18n/format";
 import { requireInterfaceLanguage } from "./i18n/locale";
@@ -389,7 +389,8 @@ function PlanPart({ plan, planned, folded, actions }: { plan: PlanView; planned:
 /**
  * What the node made (B31): a done node's conclusion, the Conductor's line or
  * else the first line of its worker's last report, and the documents its
- * worker left, each opening with one press (issue 2637); its earlier
+ * worker left, each opening with one press (issue 2637), the newest page's
+ * kept picture large and the pages before it small (`LinkedViewDocuments`); its earlier
  * pull requests with their states and the base its current one stacks on, the
  * CI line, its commit on main and a general node's verdict; its current pull
  * request and its branch are the head's. Nothing the record does not hold.
@@ -412,13 +413,9 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
   if (views.length > 0) {
     rows.push([
       t("mission.panel.documents"),
-      <ul key="documents" className="flex min-w-0 flex-col" data-panel-documents={views.length}>
-        {views.map((view) => (
-          <li key={`${view.device_id}:${view.checkout_path}:${view.display_id}`} className="min-w-0">
-            <LinkedViewRow view={view} by={false} onOpen={(linked) => actions.openLinkedView(mission.id, { node: node.key }, linked)} data={{ "data-panel-document": view.display_id }} />
-          </li>
-        ))}
-      </ul>,
+      <div key="documents" className="min-w-0" data-panel-documents={views.length}>
+        <LinkedViewDocuments views={views} onOpen={(linked) => actions.openLinkedView(mission.id, { node: node.key }, linked)} data={(view) => ({ "data-panel-document": view.display_id })} />
+      </div>,
     ]);
   }
   const outside = node.external && "pr" in node.external ? [{ number: node.external.pr, state: node.pr_state, url: node.pr_url, reference: node.outside?.reference ?? null }] : [];
