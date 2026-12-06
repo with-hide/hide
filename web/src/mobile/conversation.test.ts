@@ -31,6 +31,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `run:${JSON.stringify(runCounts(row.run.lines))}`;
       case "letter":
         return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
+      case "notices":
+        return `notices:${row.notices.map((notice) => `${notice.kind ?? "-"}:${notice.first}`).join("|")}${row.open ? ":open" : ""}`;
       case "end":
         return `end:${row.end.session.name}:${row.end.stopped ? row.end.reason ?? "stopped" : "done"}`;
       case "question":
@@ -83,11 +85,11 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     expect(shape(rowsOf(value, [peer], new Set([rows[0]!.key])))[0]).toBe("letter:received:reply:확인을 넣었어요:open");
   });
 
-  it("draws Hide's ring for a delegated session's end as that end, and as Hide's letter from a Mac that sends no end", () => {
+  it("draws Hide's ring for a delegated session's end as that end, and as Hide's notice from a Mac that sends no end", () => {
     const ring = (notice: { name: string; stopped: boolean; reason: string | null } | undefined) => at({ sessionUpdate: "user_message_chunk", messageId: "e", content: { type: "text", text: "🦉 Hide 진행: ✓ agent-two" }, _meta: { hide: { origin: "letter", from: "Hide", kind: "progress", summary: "✓ agent-two", ...(notice ? { notice } : {}) } } });
     expect(shape(rowsOf(conversation([ring({ name: "agent-two", stopped: false, reason: null }), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["end:agent-two:done", "text:반영했어요."]);
-    // A Mac from before the end's mark sends the ring's letter marks alone, which the phone draws as it did.
-    expect(shape(rowsOf(conversation([ring(undefined), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["letter:received:progress:✓ agent-two", "text:반영했어요."]);
+    // A Mac from before the end's mark sends the ring's letter marks alone: Hide's own notice, its log line.
+    expect(shape(rowsOf(conversation([ring(undefined), say("agent_message_chunk", "반영했어요.", "a1")])))).toEqual(["notices:progress:✓ agent-two", "text:반영했어요."]);
   });
 
   it("draws the agent's own question with the answer it got", () => {

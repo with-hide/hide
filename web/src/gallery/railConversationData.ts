@@ -57,3 +57,27 @@ export function railDeskThread(now: number): { updates: AcpSessionUpdate[]; part
   }));
   return { updates: conversation.updates.map(({ update }) => update), parts };
 }
+
+/**
+ * Hide's own notices in a conversation (mission-135 hide-notice), as the phone's wire sends them: one notice and the
+ * agent's answer to it, then three that came one after another with nothing between, and the agent's answer. Invented
+ * text, so a capture shows no session of the operator's.
+ */
+export function noticeConversation(now: number): Conversation {
+  const start = now - 12 * MINUTE;
+  let id = 0;
+  const push = (update: AcpSessionUpdate): PhoneThreadUpdate => ({ id: (id += 1), update });
+  const words = (who: "user_message_chunk" | "agent_message_chunk", text: string, seconds: number) => push({ sessionUpdate: who, content: { type: "text", text }, messageId: `m${id + 1}`, _meta: { hide: { at_ms: start + seconds * 1000 } } } as AcpSessionUpdate);
+  const notice = (kind: "progress" | "request" | "report", word: string, summary: string, seconds: number) => push({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `🦉 Hide ${word}: ${summary} · hide inbox` }, messageId: `n${id + 1}`, _meta: { hide: { origin: "letter", from: "Hide", kind, summary, at_ms: start + seconds * 1000 } } } as AcpSessionUpdate);
+  const updates: PhoneThreadUpdate[] = [
+    words("user_message_chunk", "로그인 고친 PR이 main에 들어가면 다음 단계 시작해 줘", 0),
+    words("agent_message_chunk", "네, PR이 들어가면 바로 이어서 할게요.", 20),
+    notice("progress", "진행", "PR #4120 is in main (mission login-fix \"로그인 만료 고치기\", node expiry-fix)", 4 * 60),
+    words("agent_message_chunk", "PR #4120이 main에 들어갔어요. 이제 폰 단계만 남았어요.", 4 * 60 + 15),
+    notice("progress", "진행", "PR #4121 is in main (node phone-login)", 8 * 60),
+    notice("request", "요청", "release-check 기다림 끝 · 다음 단계를 시작할 수 있어요", 9 * 60),
+    notice("report", "보고", "CI passed on feat/login-expiry, ready to merge", 10 * 60),
+    words("agent_message_chunk", "세 가지 다 확인했어요. 릴리스 점검을 시작할게요.", 10 * 60 + 20),
+  ];
+  return { messages: [], updates, parts: {}, sessions: {}, before: null };
+}
