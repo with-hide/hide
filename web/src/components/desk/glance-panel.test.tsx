@@ -78,7 +78,7 @@ it("stands the week line, projects, the bot's automations with its connections u
   const settings = vi.fn();
   await render(panel(botGlance({ files }, cards, "b2"), undefined, { settings }));
   const order = all("[data-test-week], [data-desk-glance-part], [data-desk-glance-automations-empty], [data-test-connections]").map((one) => one.dataset.deskGlancePart ?? Object.keys(one.dataset)[0]);
-  expect(order).toEqual(["testWeek", "projects", "bot", "automations", "deskGlanceAutomationsEmpty", "testConnections", "results", "missions", "files"]);
+  expect(order).toEqual(["testWeek", "projects", "bot", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
   expect(document.querySelector("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions'], [data-desk-glance-part='threads']")).toBeNull();
   // `⚙` stands in 개요's head (decision 7) and opens the bot's settings.
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance] [data-desk-glance-settings]")!.click());
