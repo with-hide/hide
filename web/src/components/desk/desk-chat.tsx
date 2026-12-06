@@ -1,5 +1,6 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
@@ -305,8 +306,17 @@ type DeskReplyWordsProps = {
   found?: string | null;
 };
 
-/** Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. */
-function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention, onMission, onAutomation, onFile, copy, found = null, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
+/**
+ * Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. Drawn again
+ * only when its words, chips or find change (`sameData`), not when the conversation around it is drawn again, and its
+ * handlers are read when pressed, so its chips and code blocks keep their roots (mission-132 bot-typing).
+ */
+const DeskReplyWords = memo(function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention: givenMention, onMission: givenMission, onAutomation: givenAutomation, onFile: givenFile, copy: givenCopy, found = null, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
+  const onMention = useSteady(givenMention);
+  const onMission = useSteady(givenMission);
+  const onAutomation = useSteady(givenAutomation);
+  const onFile = useSteady(givenFile);
+  const copy = useSteady(givenCopy);
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
   // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths are read under
@@ -334,7 +344,7 @@ function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, miss
   ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files]);
   const mark = useMemo(() => (found === null ? null : foundMark(named.text, found)), [found, named.text]);
   return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} mark={mark} />;
-}
+}, sameData);
 
 /** A reply's words; a finished command with no words shows that it finished. Where a turn stopped is its own end line (`TurnEndLine`). */
 export function DeskReply(words: DeskReplyWordsProps) {

@@ -10,7 +10,8 @@
 // right, so the row's words stay there to select and copy.
 
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { sameData, useSteady } from "../../steady";
 import { BotFace, BotFaceWithDot, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
@@ -254,6 +255,43 @@ function DayCaption({ at }: { at: number }) {
 /** A find's hit in a room: the post's thread, the term found, and which step brought it. */
 export type RoomFound = { thread: number; term: string; at: string };
 
+/**
+ * A post of the list with its right-click menu, drawn again only when its own data changes (`sameData`): a key in the
+ * box, or the room drawn again for another post, leaves it as it is (mission-132 bot-typing).
+ */
+const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCancel, onFilter, onAction, ...view }: {
+  row: DeskThreadRow;
+  selected: boolean;
+  jobs: Readonly<Record<string, DeskJob>>;
+  bot: DeskBotFaceOf | null;
+  /** The bot's working project, which the row's bar leaves unnamed. */
+  working: string | null;
+  grouped: boolean;
+  cancelFailed: boolean;
+  found: string | null;
+  onOpen: (thread: number) => void;
+  onCancel: (thread: number) => void;
+  onFilter?: (project: string) => void;
+  onAction?: (row: DeskThreadRow, action: ThreadRowAction) => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  const open = useSteady(onOpen)!;
+  const cancel = useSteady(onCancel)!;
+  const filter = useSteady(onFilter);
+  const act = useSteady(onAction);
+  const number = row.number;
+  const openThis = useCallback(() => open(number), [open, number]);
+  const cancelThis = useCallback(() => cancel(number), [cancel, number]);
+  const places = useMemo(() => rowProjectNames(row, working), [row, working]);
+  const drawn = <DeskThreadRowView {...view} row={row} places={places} onOpen={openThis} onCancel={cancelThis} onFilter={filter} />;
+  if (!act) return drawn;
+  return (
+    <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => act(row, action)} data-desk-thread-menu={String(number)}>
+      {drawn}
+    </EntryContextMenu>
+  );
+}, sameData);
+
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
@@ -315,16 +353,11 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         const fresh = index === firstUnread;
         // A post groups under the one before only when the same writer wrote both: the operator, or the same automation.
         const sameWriter = before !== null && writerOf(before) === writerOf(row);
-        const view = <DeskThreadRowView row={row} selected={open === row.number} jobs={jobs} bot={bot} places={rowProjectNames(row, working)} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={() => onOpen(row.number)} onCancel={() => onCancel(row.number)} onFilter={onFilter} />;
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
             {fresh ? <RuleLine align="start" tone="new" className="px-xl py-sm" data-desk-thread-new={String(unread)}>{t("desk.list.newPosts", { count: unread })}</RuleLine> : null}
-            {onAction ? (
-              <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => onAction(row, action)} data-desk-thread-menu={String(row.number)}>
-                {view}
-              </EntryContextMenu>
-            ) : view}
+            <ThreadListRow row={row} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
           </Fragment>
         );
       })}
