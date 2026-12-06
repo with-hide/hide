@@ -409,8 +409,9 @@ pub fn run(env: &Env, cli: &AccessCli) -> Result<(), String> {
 }
 
 /// A connection's talk with Hide Bot: the same core command and answer as
-/// `hide thread list|read` (B32). Only an outside connection posts, so a
-/// post or reply from an agent in a pane is refused before a file is read.
+/// `hide thread list|read` (B32). `hide bot` is the outside program's topic
+/// (`hided/AGENTS.md`, One name per thing): an agent in a pane reads with
+/// `hide thread` and is refused here before a file is read.
 fn talk(env: &Env, command: &DeskThreadCommand, json: bool) -> Result<(), String> {
     let refused = |refusal: Refusal| {
         crate::cli_answer::print(
@@ -418,11 +419,7 @@ fn talk(env: &Env, command: &DeskThreadCommand, json: bool) -> Result<(), String
         );
         Err(refusal.code)
     };
-    if matches!(
-        command,
-        DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. }
-    ) && let Err(refusal) = refuse_in_pane(env)
-    {
+    if let Err(refusal) = refuse_in_pane(env) {
         return refused(refusal);
     }
     let command = match absolute_files(command.clone()) {

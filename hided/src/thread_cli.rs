@@ -188,8 +188,11 @@ fn draw(command: &DeskThreadCommand, value: &Value, spelling: Spelling, now: u64
             let item = value["item"]
                 .as_u64()
                 .map_or_else(String::new, |item| format!(", item {item}"));
+            let after = value["item"]
+                .as_u64()
+                .map_or_else(String::new, |item| format!(" --after {item}"));
             format!(
-                "sent in thread #{}{item}; wait for its answer with hide bot read {} --wait\n",
+                "sent in thread #{}{item}; wait for its answer with hide bot read {}{after} --wait\n",
                 value["thread"], value["thread"]
             )
         }
@@ -303,8 +306,9 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
     let head = &page["head"];
     let _ = writeln!(
         text,
-        "\n{} · {}",
-        opener(&row).unwrap_or("operator"),
+        "\n[{}] {} · {}",
+        head["item"],
+        author(&row["opener"]),
         age(now, &head["at_unix_ms"])
     );
     words(
@@ -471,7 +475,8 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
                 });
             let _ = writeln!(
                 text,
-                "\nHide Bot asks the operator{about}: {}",
+                "\n[{}] Hide Bot asks the operator{about}: {}",
+                item["id"],
                 line(&item["question"])
             );
             let options: Vec<String> = item["choices"]
@@ -509,7 +514,8 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
         Some("approval") => {
             let _ = writeln!(
                 text,
-                "\nasked to run: {} · {}",
+                "\n[{}] asked to run: {} · {}",
+                item["id"],
                 line(&item["command"]),
                 line(&item["state"])
             );
@@ -632,7 +638,7 @@ mod tests {
     fn a_read_shows_the_first_post_then_the_replies_and_says_what_it_left_out() {
         let page = json!({
             "row": {"title": "로그인 폴더\n정리", "agent": "claude", "state": "done", "opener": operator()},
-            "head": {"text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
+            "head": {"item": 1, "text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
                 "mentions": [{"kind": "session", "id": "w1:p2", "name": "fix login"}],
                 "attachments": [{"name": "a.png", "bytes": 1, "path": "/desk/a.png"}]},
             "more": true,
@@ -648,7 +654,7 @@ mod tests {
         assert_eq!(
             draw_read(&page, 12, 0, Spelling::Thread),
             "#12 로그인 폴더 정리 · claude · done\n\
-             \noperator · just now\n@fix login 정리해 줘\nfiles: a.png\n\
+             \n[1] operator · just now\n@fix login 정리해 줘\nfiles: a.png\n\
              \nearlier replies left out; hide thread read 12 --before 7 reads them\n\
              \n[7] Hide Bot · just now\n정리했어요\n둘째 줄\n\
              \nsession login cleanup · working\n\
@@ -687,7 +693,7 @@ mod tests {
         let page = json!({
             "row": {"title": "notes", "agent": "claude", "state": "asking", "opener":
                 {"kind": "connection", "id": "c1", "name": "hermes"}},
-            "head": {"text": "정리해 줘", "at_unix_ms": 0, "mentions": [], "attachments": []},
+            "head": {"item": 1, "text": "정리해 줘", "at_unix_ms": 0, "mentions": [], "attachments": []},
             "more": true,
             "items": [
                 {"kind": "reply", "id": 4, "text": "여기요", "at_ms": 0, "files": [
@@ -705,7 +711,7 @@ mod tests {
         assert_eq!(
             draw_read(&page, 3, 0, Spelling::Bot),
             "#3 notes · claude · asking\n\
-             \nconnection · just now\n정리해 줘\n\
+             \n[1] connection hermes · just now\n정리해 줘\n\
              \nearlier replies left out; hide bot read 3 --before 4 reads them\n\
              \n[4] Hide Bot · just now\n여기요\nfile: /desk/notes.md\nfile big.bin: too_large\n\
              \n[5] connection hermes · just now\n고마워\n\
@@ -714,6 +720,20 @@ mod tests {
         assert_eq!(
             draw_read(&json!({"ended": "disconnected"}), 3, 0, Spelling::Bot),
             "wait ended: disconnected\n"
+        );
+        let card = json!({"kind": "approval", "id": 6, "command": "date", "state": "waiting"});
+        let mut drawn = String::new();
+        item_text(&mut drawn, &card, &[], 0);
+        assert_eq!(drawn, "\n[6] asked to run: date · waiting\n");
+        let reply = DeskThreadCommand::Reply {
+            thread: 3,
+            text: "응".into(),
+            files: vec![],
+            intent: Some("k".into()),
+        };
+        assert_eq!(
+            draw(&reply, &json!({"thread": 3, "item": 5}), Spelling::Bot, 0),
+            "sent in thread #3, item 5; wait for its answer with hide bot read 3 --after 5 --wait\n"
         );
     }
 

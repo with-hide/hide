@@ -81,9 +81,9 @@ Do not copy those contracts here.
   `hided`'s parser, `hide-session`'s thread reader and `hide-desk`'s step reader all read a command line through `hide_shell::retired::current`, and none keeps its own copy.
 - The contract only grows: the retired command stays an entry marked with the command it is now (`retired_for`), a retired option stays in its command's options, and a retired topic's envelope key stays, because a calling tool looks them up by the word it types and refuses a build where they are gone (`docs/delivery.md`).
   It has two exceptions. In format 2, main's `retired_words` row of `workspace info --hook`, a command kept under its own spelling, went with the command, which nothing called; no release's contract had the row.
-  `hide bot list` is the other, recorded once (PRD external-connections D-20, B33): it listed the connections and now lists Hide Bot's bots, so its entry lost the `access_list` answer and gained the `bot` argument and `--limit`.
+  `hide bot list` is the other, recorded once (PRD external-connections D-20, B33): it listed the connections and now lists Hide Bot's bots, so its entry, and the entry of its retired spelling `access list` written from the same table, lost the `access_list` answer and its refusals and gained the `bot` argument and `--limit`.
   The operator chose to give the word its new meaning rather than a new word, because `bot` now names Hide Bot's bots; the new answer (`desk_bots`, `{bots}`) has none of the old one's fields, so a script that read the connections fails at once instead of misreading, and the connections moved to `hide bot status --all` with the answer they had.
-  The change ships in one release with that PRD's other breaking changes (D-24); no other entry may change this way.
+  The change ships in one release with that PRD's other breaking changes (D-24), as does the document's `bot.modes`, which names a connection's kinds `bot` and `full` where it named the modes `own` and `all`; no other entry may change this way.
   `cli_contract.rs` writes those entries from the table, each right after the command it is now, and the table's rows as `retired_words`, so a rename changes no entry by hand.
   An argument's name or a value's type does not change outside a release that changes the contract's format.
 - A retired (command, word) is never used again for something else.

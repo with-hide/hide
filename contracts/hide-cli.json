@@ -1892,6 +1892,21 @@
             ],
             "type": "object"
         },
+        "desk_thread_list": {
+            "properties": {
+                "more": {
+                    "type": "object"
+                },
+                "threads": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "threads",
+                "more"
+            ],
+            "type": "object"
+        },
         "device_accepted": {
             "properties": {
                 "accepted": {
@@ -4872,8 +4887,8 @@
     "bot": {
         "choose": "HIDE_BOT",
         "modes": [
-            "own",
-            "all"
+            "bot",
+            "full"
         ],
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
@@ -4881,7 +4896,7 @@
             "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
-            "bot_from_pane": "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes",
+            "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
             "bot_in_flight": "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
@@ -7041,7 +7056,8 @@
         },
         {
             "answers": [
-                "desk_bots"
+                "desk_bots",
+                "desk_thread_list"
             ],
             "arguments": [
                 {
@@ -7070,6 +7086,7 @@
                 }
             ],
             "refusals": [
+                "bot_from_pane",
                 "bot_off",
                 "desk_bot_unknown",
                 "bot_talk_only"
@@ -7079,7 +7096,8 @@
         },
         {
             "answers": [
-                "desk_bots"
+                "desk_bots",
+                "desk_thread_list"
             ],
             "arguments": [
                 {
@@ -7108,6 +7126,7 @@
                 }
             ],
             "refusals": [
+                "bot_from_pane",
                 "bot_off",
                 "desk_bot_unknown",
                 "bot_talk_only"
@@ -7165,11 +7184,10 @@
             "refusals": [
                 "bot_from_pane",
                 "bot_off",
-                "bot_deleted",
                 "bot_talk_only",
-                "bot_approval_operator_only",
                 "bot_in_flight",
                 "desk_bot_unknown",
+                "message_size",
                 "file_unreadable",
                 "too_large",
                 "too_many_files"
@@ -7226,11 +7244,10 @@
             "refusals": [
                 "bot_from_pane",
                 "bot_off",
-                "bot_deleted",
                 "bot_talk_only",
-                "bot_approval_operator_only",
                 "bot_in_flight",
                 "desk_bot_unknown",
+                "message_size",
                 "file_unreadable",
                 "too_large",
                 "too_many_files"
@@ -7292,7 +7309,9 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
-                "desk_bot_unknown",
+                "thread_not_found",
+                "desk_queued_full",
+                "message_size",
                 "file_unreadable",
                 "too_large",
                 "too_many_files"
@@ -7353,7 +7372,9 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
-                "desk_bot_unknown",
+                "thread_not_found",
+                "desk_queued_full",
+                "message_size",
                 "file_unreadable",
                 "too_large",
                 "too_many_files"
@@ -7410,6 +7431,7 @@
                 }
             ],
             "refusals": [
+                "bot_from_pane",
                 "bot_off",
                 "bot_deleted",
                 "bot_talk_only",
@@ -7467,6 +7489,7 @@
                 }
             ],
             "refusals": [
+                "bot_from_pane",
                 "bot_off",
                 "bot_deleted",
                 "bot_talk_only",
@@ -13019,7 +13042,9 @@
             "rest": null
         },
         {
-            "answers": [],
+            "answers": [
+                "desk_thread_list"
+            ],
             "arguments": [],
             "command": "thread list",
             "options": [
@@ -13410,7 +13435,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:18c4fd4e172b36da0d5303f155b49f03391f54ce763aebdb6f7d0f38272aa45e",
+    "digest": "sha256:5f8724d46fbf433c7e453c59821b676836474d8c9c4db1c96f8d95c4d2b446e4",
     "envelopes": {
         "access": {
             "answer": "value",

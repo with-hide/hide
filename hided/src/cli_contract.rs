@@ -814,16 +814,32 @@ const THREAD_ARG: Arg = Arg {
     value_with: None,
 };
 
-/// What refuses a connection's post or reply on its own rule (PRD
-/// external-connections B6, B7, B13, B14, B17).
-const TALK_REFUSALS: &[&str] = &[
+/// What refuses a connection's new post on its own rule (PRD
+/// external-connections B6, B14, B17).
+const SEND_REFUSALS: &[&str] = &[
+    "access_from_pane",
+    "access_bot_off",
+    "access_bot_talk_only",
+    "access_in_flight",
+    "desk_bot_unknown",
+    "message_size",
+    "file_unreadable",
+    "too_large",
+    "too_many_files",
+];
+
+/// What refuses a connection's reply on its own rule (B7, B13, B14, B17,
+/// B29).
+const REPLY_REFUSALS: &[&str] = &[
     "access_from_pane",
     "access_bot_off",
     "access_bot_deleted",
     "access_bot_talk_only",
     "access_approval_operator_only",
     "access_in_flight",
-    "desk_bot_unknown",
+    "thread_not_found",
+    "desk_queued_full",
+    "message_size",
     "file_unreadable",
     "too_large",
     "too_many_files",
@@ -1401,8 +1417,14 @@ pub const COMMANDS: &[Spec] = &[
         needs_one_of: &[],
         options: &[optional("--limit", Unsigned32), switch("--json")],
         rest: None,
-        answers: &["desk_bots"],
-        refusals: &["access_bot_off", "desk_bot_unknown", "access_bot_talk_only"],
+        // The bots without a bot, the bot's threads with one.
+        answers: &["desk_bots", "desk_thread_list"],
+        refusals: &[
+            "access_from_pane",
+            "access_bot_off",
+            "desk_bot_unknown",
+            "access_bot_talk_only",
+        ],
     },
     Spec {
         words: &["bot", "send"],
@@ -1422,7 +1444,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
         rest: None,
         answers: &["desk_sent"],
-        refusals: TALK_REFUSALS,
+        refusals: SEND_REFUSALS,
     },
     Spec {
         words: &["bot", "reply"],
@@ -1437,7 +1459,7 @@ pub const COMMANDS: &[Spec] = &[
         ],
         rest: None,
         answers: &["desk_sent"],
-        refusals: TALK_REFUSALS,
+        refusals: REPLY_REFUSALS,
     },
     Spec {
         words: &["bot", "read"],
@@ -1459,6 +1481,7 @@ pub const COMMANDS: &[Spec] = &[
         rest: None,
         answers: &[],
         refusals: &[
+            "access_from_pane",
             "access_bot_off",
             "access_bot_deleted",
             "access_bot_talk_only",
@@ -3504,7 +3527,7 @@ pub const COMMANDS: &[Spec] = &[
         &["thread", "list"],
         &[],
         &[optional("--limit", Unsigned32), switch("--json")],
-        &[],
+        &["desk_thread_list"],
     ),
     spec(
         &["thread", "read"],
@@ -4148,12 +4171,13 @@ fn body() -> Value {
             "either": "either of the values listed under of",
         },
         "envelopes": envelopes(&retired::TABLE),
-        // A bot runs the commands above as its connection, in the mode the
-        // operator chose; any of them may answer one of these, with its
+        // A connection runs the commands above as itself, of the kind the
+        // operator approved (PRD external-connections D-10, `mode.kind` in
+        // its answers); any of them may answer one of these, with its
         // next_action (PRD hide-external-control B20-B23, mission-87).
         "bot": {
             "choose": crate::env::HIDE_BOT,
-            "modes": ["own", "all"],
+            "modes": ["bot", "full"],
             "refusals": crate::access::REFUSALS
                 .iter()
                 .map(|code| (
@@ -4370,6 +4394,9 @@ fn core_answers() -> Value {
     // The bots a connection talks with (B9), and where its post or reply
     // went (B6, B7, B10).
     map.insert("desk_bots".into(), shape(&["bots"]));
+    // A bot's threads, or every bot's, the newest first (`bot list <bot>`,
+    // `thread list`).
+    map.insert("desk_thread_list".into(), shape(&["threads", "more"]));
     map.insert("desk_sent".into(), shape(&["thread"]));
     map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(
