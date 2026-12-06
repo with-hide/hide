@@ -70,8 +70,9 @@ export function sceneProjects(glance: Pick<BotGlance, "missions">, parts: readon
  * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
  * mission-134, drawing `2MhprVVwTe`): its head with `⚙` (the bot's settings) and `▯|`, which folds the whole panel so
  * the room's list takes the room; then the bot's `최근 7일` line, its projects one row each, its automations, its external
- * connections, its missions with the ended ones behind `› 끝남 n`, and its files. Every part stands whether it lists
- * anything or not, its name after its kind's icon, and says one quiet line while it has nothing (operator 2026-12-06).
+ * connections, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
+ * with something to start (`＋`) stands with nothing and says one quiet line; the missions and files, which offer
+ * nothing to do while empty, stand only once they list something (operator 2026-12-06).
  */
 export function GlancePanel({ week, projects, start = null, automations, connections = null, glance, threadLabel, settings = null, onMission, onFile, onFold }: {
   /** The `최근 7일` line (`BotWeekLine`). */
@@ -117,18 +118,20 @@ export function GlancePanel({ week, projects, start = null, automations, connect
         </Part>
         {automations}
         {connections}
-        <Part head={<PartHead icon={<KindIcon kind="mission" />} label={missions.length > 0 ? <CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} /> : t("desk.glance.missionsNone")} />} label={missions.length > 0 ? t("desk.glance.missions", { count: missions.length }) : t("desk.glance.missionsNone")} kind="missions">
-          {missions.length === 0 ? <GlanceEmpty data-desk-glance-missions-empty="true">{t("desk.glance.missionsEmpty")}</GlanceEmpty> : null}
-          <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
-            {(card) => <MissionRow key={card.mission!.id} card={card} thread={card.thread == null ? null : threadLabel(card.thread)} onOpen={(mission) => onMission(card, mission)} />}
-          </Folded>
-        </Part>
-        <Part head={<PartHead icon={<FileIcon />} label={files.length > 0 ? <CountedName phrase={(options) => t("desk.glance.files", options)} count={files.length} /> : t("desk.glance.filesNone")} />} label={files.length > 0 ? t("desk.glance.files", { count: files.length }) : t("desk.glance.filesNone")} kind="files">
-          {files.length === 0 ? <GlanceEmpty data-desk-glance-files-empty="true">{t("desk.glance.filesEmpty")}</GlanceEmpty> : null}
-          <Capped rows={files} cap={GLANCE_FILE_ROWS} data="files">
-            {(file) => <FileRow key={`${file.device_id}:${file.checkout}:${file.id}`} file={file} names={names} onFile={onFile} />}
-          </Capped>
-        </Part>
+        {missions.length > 0 ? (
+          <Part head={<PartHead icon={<KindIcon kind="mission" />} label={<CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} />} />} label={t("desk.glance.missions", { count: missions.length })} kind="missions">
+            <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
+              {(card) => <MissionRow key={card.mission!.id} card={card} thread={card.thread == null ? null : threadLabel(card.thread)} onOpen={(mission) => onMission(card, mission)} />}
+            </Folded>
+          </Part>
+        ) : null}
+        {files.length > 0 ? (
+          <Part head={<PartHead icon={<FileIcon />} label={<CountedName phrase={(options) => t("desk.glance.files", options)} count={files.length} />} />} label={t("desk.glance.files", { count: files.length })} kind="files">
+            <Capped rows={files} cap={GLANCE_FILE_ROWS} data="files">
+              {(file) => <FileRow key={`${file.device_id}:${file.checkout}:${file.id}`} file={file} names={names} onFile={onFile} />}
+            </Capped>
+          </Part>
+        ) : null}
       </div>
     </section>
   );

@@ -88,18 +88,12 @@ it("stands the week line, projects, the bot's automations, its connections, miss
 it("draws no `⚙` on a core before many bots, which keeps no bot settings", async () => {
   await render(panel(botGlance({ files: [] }, [], "hide")));
   expect(document.querySelector("[data-desk-glance-settings]")).toBeNull();
-  // A bot with nothing gathered still has every part (decision 3; operator 2026-12-06): its automations' `＋`, and its
-  // missions and files named after their icons with one quiet line each, the line's words on the name's.
-  expect(parts()).toEqual(["projects", "automations", "missions", "files"]);
+  // A bot with nothing gathered keeps the parts with something to start, its automations' `＋` (decision 3), and has no
+  // missions or files part, which offer nothing to do while empty (operator 2026-12-06); the automations' quiet line
+  // stands on the name, past the icon's column.
+  expect(parts()).toEqual(["projects", "automations"]);
   expect(document.querySelector("[data-desk-glance-automation-new]")).not.toBeNull();
-  const head = (kind: string) => document.querySelector(`[data-desk-glance-part='${kind}'] > h3`)!;
-  expect([head("missions").textContent, head("files").textContent]).toEqual(["Missions", "Files"]);
-  expect(head("files").querySelector("[data-desk-glance-slot] .lucide-file")).not.toBeNull();
-  expect(document.querySelector("[data-desk-glance-missions-empty]")?.textContent).toBe("Missions this bot starts show here");
-  expect(document.querySelector("[data-desk-glance-files-empty]")?.textContent).toBe("Files this bot makes show here");
-  for (const line of all("[data-desk-glance-missions-empty], [data-desk-glance-files-empty], [data-desk-glance-automations-empty]")) {
-    expect(line.firstElementChild?.matches("[data-desk-glance-slot], span:empty")).toBe(true);
-  }
+  expect(document.querySelector("[data-desk-glance-automations-empty]")?.firstElementChild?.matches("span:empty")).toBe(true);
 });
 
 it("gathers the room's bot's missions and files, a Conductor as its mission's row, and opens the ended ones in place (B21, B50, B51)", async () => {

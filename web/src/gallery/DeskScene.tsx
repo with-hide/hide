@@ -73,7 +73,7 @@ export const DESK_SCENES = [
   { state: "s3", label: "3 카드 상태 모음 (B16-B24, B36-B39)" },
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
   { state: "glance", label: "개요: 최근 7일 한 줄, 프로젝트, 자동화, 외부 연결, 미션, 파일, 끝난 것과 나머지는 접힘" },
-  { state: "glance-empty", label: "개요: 모을 것이 없는 봇도 다섯 칸이 이름과 한 줄로 서고 흐린 최근 7일을 둠" },
+  { state: "glance-empty", label: "개요: 모을 것이 없는 봇도 자동화·외부 연결의 ＋와 한 줄, 흐린 최근 7일을 둠 (미션·파일은 없으면 숨김)" },
   { state: "glance-crumb", label: "개요: 세션 위 길 표시 ‹ 개요 ›" },
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
