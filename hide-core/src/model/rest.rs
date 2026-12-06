@@ -67,7 +67,7 @@ macro_rules! section {
     // snapshot makes one the section does not list a compile error, where
     // it used to be a value no window ever got: a field serde leaves out
     // while it is empty is missing from both sides of a comparison of keys
-    // (the external tools' cells, then the paired machines).
+    // (the paired machines).
     (whole $name:ident, $source:ident, $s:ident,
      { $($field:ident: $ty:ty => $value:expr),* $(,)? }) => {
         section!($name, $source, $s, { $($field: $ty => $value),* }, {});
@@ -147,7 +147,6 @@ section!(whole NavigatorSections, NavigatorSnapshot, s, {
     hide_ai_checkouts: Vec<HideAiCheckoutSnapshot> => s.hide_ai_checkouts,
     sleeping_sessions: Vec<crate::agent_sleep::SleepingSessionSnapshot> => s.sleeping_sessions,
     archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot> => s.archived_sessions,
-    tools: Vec<crate::agent_state::ToolCell> => s.tools,
 });
 
 section!(whole TerminalSections, TerminalSnapshot, s, {
