@@ -7,7 +7,8 @@
 // Bot (beta), the much improved phone app, conversation mode and connecting
 // devices (a phone pairs in the phone card, so the devices card adds a server); a
 // summary line; and the other changes and fixes from main since v1.3.2, each
-// one plain sentence. Hide Bot's line does not say where it is turned on yet;
+// one plain sentence. The conversation card has no Try it (operator
+// 2026-12-06). Hide Bot's line does not say where it is turned on yet;
 // that is written once mission-133 moves it to Settings › Bots, and its
 // external tool connections join the changes as one row then.
 
@@ -51,7 +52,8 @@ export const DRAFT_ENTRY = {
     },
     {
       drawing: "conversation",
-      chapter: "conversation",
+      // No Try it on this card (operator 2026-12-06): its practice chapter, conversation, stays in the practice list.
+      chapter: null,
       settings: null,
       measure: "hide_feature_used:pane_conversation",
       text: {
