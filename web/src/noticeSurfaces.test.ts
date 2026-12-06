@@ -123,7 +123,7 @@ const FIXTURES: Record<string, () => Fixture> = {
   bot_automation_no_post: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, look_run: 1, unseen: 1, records: [run(false, { state: "failed", reason: "desk_not_started" })] } as Partial<Automation>), { looks: ["item"] }),
   bot_automation_paused: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, paused: { reason: "bot_deleted", at_unix_ms: 1 } } as Partial<Automation>), { asks: ["item"] }),
   bot_thread_asks: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, true),
-  bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("quiet", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }], reads: [1] } as unknown as DeskThreadsSection, false, true),
+  bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("done", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }], reads: [1] } as unknown as DeskThreadsSection, false, true),
   bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
   bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false),
   // Off, the core names no ask and sends no bots frame; the section keeps the thread's row and its resting list.

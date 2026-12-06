@@ -123,8 +123,9 @@ fn row_4_a_session_asking_its_bot_wakes_the_bot_and_calls_no_one() {
     assert!(bot.asks().is_empty());
 }
 
-/// Row 5: the work done and its result left, the thread rests unread, and
-/// a result is not a question, so no one is called.
+/// Row 5: the work done and its result left, the thread rests unread with a
+/// session's finished turn to read as its one mark, and a result is not a
+/// question, so no one is called.
 #[test]
 fn row_5_a_result_left_rests_unread() {
     let root = tempfile::tempdir().unwrap();
@@ -135,7 +136,7 @@ fn row_5_a_result_left_rests_unread() {
     let row = thread_row(&runtime, thread);
     assert_eq!(
         (row.state, row.mark, row.unread),
-        (DeskThreadState::Done, RowMark::Quiet, true)
+        (DeskThreadState::Done, RowMark::Done, true)
     );
     assert!(needs_you(&runtime).is_empty());
 }

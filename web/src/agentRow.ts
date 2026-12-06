@@ -306,6 +306,32 @@ export function markWords(t: TFunction<"translation">, agent: Pick<AgentRow, "ma
   return [name, word, left, children, subagents].filter(Boolean).join(" · ");
 }
 
+/**
+ * A mark in the task list's own words, the group a row with it stands in there: 내 차례 for a turn not read, 작업 중
+ * for work in progress, 읽을 것 for a result to read, 쉬는 중 at rest or once its ask was read, and 잠듦 for one Hide put to
+ * sleep; none for a mark of unknown state. A Hide Bot thread's session list says its sessions' states this way
+ * (final.html ⑦, operator 2026-12-06), as short as the list's group heads.
+ */
+export function taskListWord(t: TFunction<"translation">, mark: RowMark | null, read: boolean): string | null {
+  switch (mark) {
+    case "turn":
+      return t(read ? "taskLens.state.resting" : "taskLens.group.needs_you");
+    case "going":
+    case "waiting":
+      return t("taskLens.group.working");
+    case "done":
+    case "unread":
+    case "look":
+      return t("taskLens.group.done");
+    case "quiet":
+      return t("taskLens.state.resting");
+    case "asleep":
+      return t("desk.job.sleeping");
+    default:
+      return null;
+  }
+}
+
 /** A delegated child's own request, which waits on its parent's answer (B24): its word, 막힘 or 질문, says what it waits on. */
 const ASKING_WORDS = new Set<AgentStatusCode>(["error", "question", "approval"]);
 
