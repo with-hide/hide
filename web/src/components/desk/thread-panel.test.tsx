@@ -2542,3 +2542,75 @@ it("draws a thread's reference and its token as the thread's chip, which opens i
   await act(async () => mine.querySelector<HTMLElement>('[data-mention-chip="thread"]')!.click());
   expect(actions.openDeskThread.mock.calls).toEqual([[18], [18]]);
 });
+
+describe("the running tray over the input box (Doop page 입력칸 위 · 도는 서브에이전트·백그라운드, candidate A)", () => {
+  // A shell call moved to the background, as the record writes it: the call, then the start the reader marks for it.
+  const backgrounded = (id: string, command: string, at: number) => [
+    { sessionUpdate: "tool_call", toolCallId: id, kind: "execute", title: command, status: "completed", rawInput: { command }, _meta: { hide: { at_ms: at } } },
+    { sessionUpdate: "tool_call_update", toolCallId: `bg:${id}`, _meta: { hide: { background_start: { kind: "command", call: id } } } },
+  ];
+  const runningRow = (subagents: AgentRow["subagent_rows"], background: number) => ({
+    ...claudeRow, subagents: subagents?.length || undefined, subagent_rows: subagents, turn: { phase: "working", left: { background, children: 0, subagents: subagents?.length ?? 0 } },
+  }) as AgentRow;
+  const explore = { id: "a1", kind: "Explore", task: "로그인 흐름 찾기", started_unix_ms: 3_000 };
+  const page = asked(answer("테스트를 뒤에서 돌릴게요.", 1_000), ...backgrounded("w1", "pnpm test --watch", 1_200), answer("탐색은 서브에이전트에게 맡길게요.", 2_500));
+
+  it("stands as one line in the box's tray while work runs, unfolds a row each oldest first, shares the tray under the questions, and goes once nothing runs", async () => {
+    const { container } = await mount(job, null, { asks: [{ id: "missed-1-0", text: "다크도 찍을지", at_unix_ms: 2_600 }] });
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow([explore], 1)] }));
+    const tray = container.querySelector<HTMLElement>("[data-desk-thread-asks]")!;
+    const line = tray.querySelector<HTMLElement>('[data-running-tray="folded"]')!;
+    expect(line.textContent).toContain("Running");
+    expect(line.querySelector("[data-running-counts]")?.textContent).toBe("Subagents 1 · Background 1");
+    expect(line.querySelector('[data-mark="going"]')).not.toBeNull();
+    // The question first, the running line under it, in the one tray.
+    const ask = tray.querySelector("[data-desk-thread-ask-row]")!;
+    expect(ask.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => line.click());
+    const rows = Array.from(tray.querySelectorAll<HTMLElement>("[data-running-row]"));
+    // Each row's words, its time aside (`data-running-age`).
+    const words = (row: HTMLElement) => Array.from(row.children).filter((one) => !one.hasAttribute("data-running-age")).map((one) => one.textContent).join("");
+    expect(rows.map((row) => [row.dataset.runningKind, words(row)])).toEqual([
+      ["background", "Backgroundpnpm test --watch"],
+      ["subagent", "SubagentExplore로그인 흐름 찾기"],
+    ]);
+    expect(tray.querySelector('[data-running-tray="open"]')?.textContent).toContain("Running 2");
+    // The core counting a second subagent it does not name closes the list as `n more`.
+    await act(async () => useShellStore.setState({ agents: [{ ...runningRow([explore], 1), subagents: 2 }] }));
+    expect(tray.querySelector('[data-running-more="subagent"]')?.textContent).toContain("1 more");
+    // Nothing runs: the line goes and the question stays alone in its tray.
+    await act(async () => useShellStore.setState({ agents: [runningRow(undefined, 0)] }));
+    expect(container.querySelector("[data-running-tray]")).toBeNull();
+    expect(container.querySelector("[data-desk-thread-ask-row]")).not.toBeNull();
+  });
+
+  it("stands alone in the tray with no question, and draws nothing for an agent whose row counts nothing", async () => {
+    const { container } = await mount();
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow(undefined, 1)] }));
+    expect(container.querySelector("[data-desk-thread-asks]")?.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Background 1");
+    // The record still says the call started background work, but the core counts none: nothing over the box.
+    await act(async () => useShellStore.setState({ agents: [claudeRow] }));
+    expect(container.querySelector("[data-desk-thread-asks]")).toBeNull();
+  });
+
+  it("brings where a row's work started to the middle, reads the pages before for one started further up, and leaves one with no start time plain", async () => {
+    const scrolled: string[] = [];
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
+    const { actions, container } = await mount();
+    const earlier = { id: "a0", kind: "Plan", task: "계획 세우기", started_unix_ms: 500 };
+    const untimed = { id: "a2", kind: "Review" };
+    await act(async () => useShellStore.setState({ sessionThread: section({ has_older: true, tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow([earlier, explore, untimed], 1)] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const press = (id: string) => act(async () => container.querySelector<HTMLElement>(`button[data-running-row="${id}"]`)!.click());
+    await press("w1");
+    expect(scrolled.at(-1)).toContain("테스트를 뒤에서 돌릴게요.");
+    await press("subagent:a1");
+    expect(scrolled.at(-1)).toContain("탐색은 서브에이전트에게 맡길게요.");
+    // Started before every message the pages read hold: the page before is read in to find it.
+    await press("subagent:a0");
+    expect(actions.readOlderThread).toHaveBeenCalledWith(4);
+    // A subagent the hook gave no start time has no place to go to: its row is words, not a press.
+    expect(container.querySelector('[data-running-row="subagent:a2"]')?.tagName).not.toBe("BUTTON");
+  });
+});

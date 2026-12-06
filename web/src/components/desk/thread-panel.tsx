@@ -397,6 +397,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         job={job}
         agent={kind ?? job?.agent_kind ?? null}
         running={working}
+        row={row ?? null}
         workingSince={workingSince}
         lines={screen.lines}
         reading={thread === null || screen.reading}
