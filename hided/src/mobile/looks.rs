@@ -46,7 +46,7 @@ use tokio::sync::{mpsc, watch};
 use super::Mobile;
 use super::html_look::{self, Place};
 use super::page_shot;
-use super::projection::AgentKey;
+use super::projection::{AgentKey, PhoneMissions};
 use crate::server;
 
 /// The most a text document sends: the first 1 MiB, then "the rest is on the
@@ -223,18 +223,64 @@ pub fn request(message: &Value) -> Result<Request<'_>, Malformed> {
     let request_id = message
         .get("request_id")
         .and_then(Value::as_str)
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 64
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        })
+        .filter(|id| valid_request_id(id))
         .unwrap_or("");
     Ok(Request {
         request_id,
         view_id,
     })
+}
+
+/// What a `still_open` may carry, and nothing else.
+const STILL_FIELDS: [&str; 3] = ["type", "request_id", "still"];
+
+/// A request for a kept picture of a done mission step (mission-136), by the
+/// name the phone's mission frame carries (`PhonePicture::still`).
+#[derive(Debug, Eq, PartialEq)]
+pub struct StillRequest<'a> {
+    pub request_id: &'a str,
+    pub still: &'a str,
+}
+
+/// Reads `still_open`: a request id and a picture's name, the core's shape
+/// of one (`valid_still_name`), so it never names a path.
+pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
+    let Some(fields) = message.as_object() else {
+        return Err(Malformed::Invalid);
+    };
+    if let Some(name) = fields.keys().find(|name| !STILL_FIELDS.contains(&name.as_str())) {
+        return Err(Malformed::Beyond(name.chars().take(32).collect()));
+    }
+    let still = message
+        .get("still")
+        .and_then(Value::as_str)
+        .filter(|name| hide_core::valid_still_name(name))
+        .ok_or(Malformed::Invalid)?;
+    let request_id = message
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_request_id(id))
+        .ok_or(Malformed::Invalid)?;
+    Ok(StillRequest { request_id, still })
+}
+
+/// Whether the phone's mission frame lists the picture `still` on a step:
+/// a phone reads only a picture it was shown, never one a name could guess.
+pub fn listed_still(missions: &PhoneMissions, still: &str) -> bool {
+    missions
+        .items
+        .iter()
+        .flat_map(|mission| &mission.nodes)
+        .flat_map(|node| &node.pictures)
+        .any(|picture| picture.still == still)
+}
+
+fn valid_request_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// A View the phone may ask about, found among the Views the core lists for
@@ -425,6 +471,63 @@ pub fn open(
     Transfer { task }
 }
 
+/// Starts sending the kept picture `still`, as `open` sends a View: the
+/// desktop's reader of the page stills folder (`PageStills::open`) under the
+/// image cap, then a `look_head` of mode `image` whose `view_id` is the
+/// picture's name, its chunks and a `look_end`; a picture no longer kept is
+/// a `look_result` `not_found`. It is the connection's one transfer, so it
+/// replaces a View in flight and the next `look_open` or `still_open`
+/// replaces it.
+pub fn open_still(
+    mobile: &Arc<Mobile>,
+    pace: &Arc<Pace>,
+    request_id: &str,
+    still: &str,
+    frames: mpsc::Sender<Value>,
+) -> Transfer {
+    pace.begin(request_id);
+    let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
+    let (id, still) = (request_id.to_owned(), still.to_owned());
+    let task = tokio::spawn(async move {
+        let opened = mobile.page_stills().open(&still);
+        match read_still(&id, &still, opened, IMAGE_CAP).await {
+            Ok(read) => send_read(&id, &still, "image", read, &frames, &pace).await,
+            Err(state) => {
+                let _ = frames.send(result(&id, &still, state)).await;
+            }
+        }
+    });
+    Transfer { task }
+}
+
+/// Reads the kept picture `still` that `opened` opened, through the frames
+/// the desktop's `file_bytes` read of it sends (`send_opened_file_bytes`),
+/// refused past `cap`. The error is the `look_result` state to answer.
+async fn read_still(
+    request_id: &str,
+    still: &str,
+    opened: server::OpenedFile,
+    cap: u64,
+) -> Result<Read, &'static str> {
+    let event = json!({
+        "schema_version": 2, "kind": "file_bytes",
+        "payload": {"request_id": request_id, "path": still, "still": true, "offset": 0, "length": cap},
+    });
+    let (sink, frames) = mpsc::channel::<Message>(2);
+    let reading = tokio::spawn(async move {
+        let mut sink = sink;
+        let _ = server::send_opened_file_bytes(&mut sink, &event, opened).await;
+    });
+    let outcome = collect(frames, still, cap, true).await;
+    reading.abort();
+    let (bytes, total) = outcome?;
+    Ok(Read {
+        bytes,
+        total,
+        page: None,
+    })
+}
+
 async fn send(
     mobile: &Arc<Mobile>,
     request_id: &str,
@@ -604,7 +707,7 @@ async fn read(
             "offset": 0, "length": cap,
         },
     });
-    let (sink, mut frames) = mpsc::channel::<Message>(2);
+    let (sink, frames) = mpsc::channel::<Message>(2);
     let (boundary, roots) = (mobile.boundary(), mobile.roots());
     let reading = if view.device_id == mobile.node().as_str() {
         let mut sink = sink;
@@ -618,6 +721,26 @@ async fn read(
                 server::stream_device_file_bytes(sink, core, boundary, roots, device, event).await;
         })
     };
+    let outcome = collect(frames, &view.display_id, cap, refuse_past_cap).await;
+    reading.abort();
+    let (bytes, total) = outcome?;
+    Ok(Read {
+        bytes,
+        total,
+        page: None,
+    })
+}
+
+/// Joins the frames a `file_bytes` reader sends into the bytes up to `cap`
+/// and the file's size, refused past `cap` when `refuse_past_cap`; `id`
+/// names what is read in the diagnostic of a refusal. The error is the
+/// `look_result` state to answer.
+async fn collect(
+    mut frames: mpsc::Receiver<Message>,
+    id: &str,
+    cap: u64,
+    refuse_past_cap: bool,
+) -> Result<(Vec<u8>, u64), &'static str> {
     let mut bytes = Vec::new();
     let mut total = 0_u64;
     let outcome = loop {
@@ -644,20 +767,14 @@ async fn read(
                 let reason = refusal_reason(&text);
                 hide_core::diagnostic!(json!({
                     "component": "mobile_phone", "kind": "look.read_refused",
-                    "view_id": view.display_id, "reason": reason,
+                    "view_id": id, "reason": reason,
                 }));
                 break Err(refusal_state(&reason));
             }
             _ => break Err("failed"),
         }
     };
-    reading.abort();
-    outcome?;
-    Ok(Read {
-        bytes,
-        total,
-        page: None,
-    })
+    outcome.map(|()| (bytes, total))
 }
 
 /// An HTML file with the files of its checkout that it names folded in
@@ -919,6 +1036,19 @@ async fn chunks(
         }
         _ => "text",
     };
+    send_read(request_id, id, mode, read, frames, pace).await;
+}
+
+/// Sends the head of mode `mode`, the chunks and the end of one read of
+/// `id` (a View's id, or a kept picture's name), paced by the phone.
+async fn send_read(
+    request_id: &str,
+    id: &str,
+    mode: &str,
+    read: Read,
+    frames: &mpsc::Sender<Value>,
+    pace: &Pace,
+) {
     let size = read.bytes.len();
     let mut head = json!({
         "type": "look_head", "request_id": request_id, "view_id": id, "mode": mode,
@@ -1697,6 +1827,102 @@ mod tests {
         ] {
             assert_eq!(page_reason(reason), told, "{reason}");
         }
+    }
+
+    /// mission-136 c1: a `still_open` names a request and a picture by the
+    /// core's shape of a name, and nothing a path could ride in; a phone may
+    /// read only a picture its mission frame lists on a step.
+    #[test]
+    fn a_still_request_names_a_listed_picture_and_nothing_a_path_could_ride_in() {
+        let name = "0123456789abcdef0123456789abcdef";
+        let ask = json!({"type": "still_open", "request_id": "s-1", "still": name});
+        assert_eq!(
+            still_request(&ask),
+            Ok(StillRequest {
+                request_id: "s-1",
+                still: name
+            })
+        );
+        for field in ["path", "root", "device_id"] {
+            let mut beyond = ask.clone();
+            beyond[field] = json!("/etc/passwd");
+            assert_eq!(
+                still_request(&beyond),
+                Err(Malformed::Beyond(field.to_owned()))
+            );
+        }
+        for still in ["../index.json", "0123456789ABCDEF0123456789ABCDEF", "abc"] {
+            let mut wrong = ask.clone();
+            wrong["still"] = json!(still);
+            assert_eq!(still_request(&wrong), Err(Malformed::Invalid), "{still}");
+        }
+        let mut no_id = ask.clone();
+        no_id.as_object_mut().unwrap().remove("request_id");
+        assert_eq!(still_request(&no_id), Err(Malformed::Invalid));
+
+        let rest = json!({
+            "navigator": {"agents": []},
+            "missions": {"items": [{
+                "id": "m1", "title": "mission", "device_id": "local", "status": "running",
+                "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude", "present": true, "takes_answers": true},
+                "created_at_unix_ms": 1,
+                "nodes": [{"key": "a", "title": "step", "kind": "change", "status": "done",
+                           "views": [{"label": "index.html", "still": name}]}],
+            }]},
+        });
+        let missions = PhoneMissions::project(
+            &rest,
+            "local",
+            &super::super::projection::project(&rest, "local"),
+        );
+        assert!(listed_still(&missions, name));
+        assert!(!listed_still(&missions, &"f".repeat(32)));
+        assert!(!listed_still(&PhoneMissions::default(), name));
+    }
+
+    /// mission-136 c1: a kept picture reaches the phone along a View's own
+    /// transfer, a `look_head` of mode `image` under the picture's name, its
+    /// chunks paced by the phone's `look_ack` and a `look_end`, read by the
+    /// desktop's reader of the page stills folder; a picture no longer kept
+    /// is answered `not_found`, which the phone draws as no picture.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_kept_picture_reaches_the_phone_paced_and_one_no_longer_kept_reads_not_found() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let folder = hide_kit::layout::page_stills_dir(&directory.path().join("state"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = "0123456789abcdef0123456789abcdef";
+        let jpeg: Vec<u8> = (0..CHUNK + 7).map(|at| (at % 251) as u8).collect();
+        std::fs::write(folder.join(format!("{name}.jpg")), &jpeg).unwrap();
+
+        let pace = Arc::new(Pace::default());
+        let (frames, mut sent) = mpsc::channel(64);
+        let _transfer = open_still(&mobile, &pace, "s-1", name, frames.clone());
+        let head = sent_next(&mut sent).await;
+        assert_eq!(
+            (&head["type"], &head["view_id"], &head["mode"], &head["chunks"], &head["truncated"]),
+            (&json!("look_head"), &json!(name), &json!("image"), &json!(2), &json!(false))
+        );
+        let mut joined = Vec::new();
+        loop {
+            let frame = sent_next(&mut sent).await;
+            if frame["type"] == "look_end" {
+                assert_eq!(frame["view_id"], name);
+                break;
+            }
+            assert_eq!(frame["request_id"], "s-1");
+            joined.extend(STANDARD.decode(frame["data"].as_str().unwrap()).unwrap());
+            pace.ack("s-1", frame["seq"].as_u64().unwrap());
+        }
+        assert_eq!(joined, jpeg);
+
+        let gone = "f".repeat(32);
+        let _transfer = open_still(&mobile, &pace, "s-2", &gone, frames);
+        assert_eq!(
+            sent_next(&mut sent).await,
+            json!({"type": "look_result", "request_id": "s-2", "view_id": gone, "state": "not_found"})
+        );
     }
 
     /// Doop 10: a file outside every checkout is read through the desktop

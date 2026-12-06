@@ -14,9 +14,11 @@
 //! open detail's waiting words (`queue`), register or
 //! report its push subscription, ask whether hided still answers (`ping`),
 //! and look at one View an agent of its open detail opened (`look_open`,
-//! `look_ack`, `look_seen`). Anything else is refused and recorded. It never
-//! receives a path, a setting or the core's snapshot, and a file only as the
-//! content of a View that is open now, asked for by its id (`looks.rs`); the
+//! `look_ack`, `look_seen`) or a kept picture of a done mission step its
+//! mission frame lists (`still_open`). Anything else is refused and recorded.
+//! It never receives a path, a setting or the core's snapshot, and a file
+//! only as the content of a View that is open now, asked for by its id, or
+//! as a listed picture, asked for by its name (`looks.rs`); the
 //! one setting is the interface language, which rides each `agents` frame so
 //! the phone speaks the language the operator chose.
 //!
@@ -1506,6 +1508,7 @@ async fn handle(
             None
         }
         "look_open" => look_open(mobile, phone_id, message, open, frames).await,
+        "still_open" => still_open(mobile, phone_id, message, open, frames),
         "look_ack" => {
             match (
                 message.get("request_id").and_then(Value::as_str),
@@ -1907,6 +1910,53 @@ async fn look_open(
         &open.pace,
         &request_id,
         view,
+        frames.clone(),
+    ));
+    None
+}
+
+/// `still_open`: starts sending a done step's kept picture, named as the
+/// phone's mission frame lists it (mission-136), along a View's transfer
+/// (`looks::open_still`); the next `look_open` or `still_open` replaces it.
+/// A request of another shape, from a phone no longer let in or for a name
+/// the frame does not list is recorded as `scope.refused` and answered
+/// `refused` under the name it gave.
+fn still_open(
+    mobile: &Arc<Mobile>,
+    phone_id: &str,
+    message: &Value,
+    open: &mut Open,
+    frames: &mpsc::Sender<Value>,
+) -> Option<Value> {
+    let refused = || {
+        Some(json!({
+            "type": "look_result", "request_id": message.get("request_id"),
+            "view_id": message.get("still"), "state": "refused",
+        }))
+    };
+    let request = match looks::still_request(message) {
+        Ok(request) => request,
+        Err(looks::Malformed::Beyond(field)) => {
+            refusal_logged("scope.refused", Some(phone_id), &format!("still_field:{field}"));
+            return refused();
+        }
+        Err(looks::Malformed::Invalid) => {
+            refusal_logged("scope.refused", Some(phone_id), "still_request");
+            return refused();
+        }
+    };
+    if mobile.still_admitted(phone_id).is_err() {
+        return refused();
+    }
+    if !looks::listed_still(&mobile.missions(), request.still) {
+        refusal_logged("scope.refused", Some(phone_id), "still_not_listed");
+        return refused();
+    }
+    open.look = Some(looks::open_still(
+        mobile,
+        &open.pace,
+        request.request_id,
+        request.still,
         frames.clone(),
     ));
     None
