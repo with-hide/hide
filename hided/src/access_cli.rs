@@ -610,7 +610,7 @@ fn request(env: &Env, name: &str, asks: &Asks, wait: bool) -> Result<Value, Refu
 fn wait_for_answer(env: &Env, name: &str, mut answer: Value) -> Result<Value, Refusal> {
     let folder = hide_kit::layout::access_keys(&env.home);
     eprintln!(
-        "Waiting up to {} minutes for the operator to approve {name} in Settings > Bots.",
+        "Waiting up to {} minutes for the operator to approve {name} in Settings > External connections.",
         ANSWER_WAIT.as_secs() / 60
     );
     let deadline = Instant::now() + ANSWER_WAIT;
@@ -868,7 +868,7 @@ fn ask(env: &Env, ask: AccessAsk) -> Result<Value, Refusal> {
 
 fn waiting(mut value: Value, name: &str) -> Value {
     value["next_action"] = json!(format!(
-        "Once the operator approves it in Settings > Bots, the next hide command runs as {name}; hide bot request --name {name} waits for the answer"
+        "Once the operator approves it in Settings > External connections, the next hide command runs as {name}; hide bot request --name {name} with the same --bot or --full, without --no-wait, waits for the answer"
     ));
     value
 }

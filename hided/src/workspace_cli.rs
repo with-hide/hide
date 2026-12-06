@@ -1762,6 +1762,35 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PRD external-connections D-31: a `read --wait` outlasts the daemon's
+    /// own end of the wait, which the exchange's ten seconds would cut (and
+    /// the closed socket end the wait with it); a post or reply is an
+    /// action with time to copy its files, and a plain read keeps the ten.
+    #[test]
+    fn a_threads_wait_outlasts_the_daemons_wait_and_a_plain_read_keeps_ten_seconds() {
+        let read = |wait| hide_core::DeskThreadCommand::Read {
+            thread: 1,
+            before: None,
+            device: None,
+            after: None,
+            wait,
+        };
+        let (action, waits) = thread_exchange(&read(true));
+        assert!(!action);
+        assert!(
+            waits > Duration::from_millis(hide_core::DESK_WAIT_MS),
+            "{waits:?}"
+        );
+        assert_eq!(thread_exchange(&read(false)), (false, TIMEOUT));
+        let reply = hide_core::DeskThreadCommand::Reply {
+            thread: 1,
+            text: "x".into(),
+            files: vec![],
+            intent: Some("k".into()),
+        };
+        assert_eq!(thread_exchange(&reply), (true, THREAD_SEND_TIMEOUT));
+    }
     use hide_agent_hooks::hook_request::install::{INSTALL_UNCONFIRMED, OTHER_INSTALL};
     use std::sync::{Arc, mpsc};
 
