@@ -12,6 +12,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { withMissionAsk } from "./gallery/MissionScene";
 import { clientI18n } from "./i18n/translator";
 import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
+import { notice, noticesOf } from "../test/notices";
 import { useShellStore } from "./store";
 import { TaskLens } from "./TaskLens";
 import { useUiStore } from "./ui";
@@ -762,7 +763,9 @@ function decidedBy(pane: string) {
 // Operator decision 2026-11-14: a Conductor row's chip keeps the operator's colour for a decision that waits.
 it("keeps the operator's colour on a Conductor row's mission chip", async () => {
   const agents = [row("ask", { demand: "question" }, { group: "needs_you", line: "Which order?" })];
-  const { container } = await render({ ...snapshot(agents, [card("ask", "needs_you", "hide-main")]), missions: { items: [decidedBy("ask")], failed: null } } as unknown as SnapshotRest, agents);
+  const base = snapshot(agents, [card("ask", "needs_you", "hide-main")]);
+  const listed = { ...base, navigator: { ...base.navigator!, notices: noticesOf([notice("mission_ask", { kind: "mission", device: "local", id: "mission-tool" }, "needs_you")]) } };
+  const { container } = await render({ ...listed, missions: { items: [decidedBy("ask")], failed: null } } as unknown as SnapshotRest, agents);
   // It stands on the row's first line, before the time (operator decision 2026-12-06).
   const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-session-row-head] [data-mission-chip="mission-tool"]');
   expect([chip?.dataset.missionChipTurn, chip?.dataset.missionChipTone]).toEqual(["decision", "hold"]);
@@ -800,27 +803,32 @@ function automation(id: string, records: AutomationRecord[], once = false): Auto
   return { id, name: `자동화 ${id}`, task: "할 일", schedule, reads_as: schedule, next_run_at_unix_ms: null, agent: { kind: "claude" }, folder: { path: `/auto/${id}`, default: true, worktree: false }, running: false, done: once, unseen: 0, records };
 }
 
+/** `rest` with the runs the core lists resting in 쉬는 중 (`navigator.notices`), as `[automation, run]`. */
+function resting(rest: SnapshotRest, runs: [string, number][]): SnapshotRest {
+  const items = runs.map(([id, run]) => notice("automation_rest", { kind: "automation", device: "local", id, run }, "seen"));
+  return { ...rest, navigator: { ...rest.navigator!, notices: noticesOf(items) } } as SnapshotRest;
+}
+
 /**
- * Operator decision 2026-11-26: an automation's run the operator looked at after it came to 내 차례 rests in 쉬는 중, the
- * newest one per automation, among the resting tasks by when it ended, and opens that run; a run that came to 내 차례 is
- * a once automation's or one whose agent opened something. A run not looked at yet, or an automation in 내 차례 again,
- * does not rest.
+ * Operator decision 2026-11-26: an automation's run the operator looked at after it came to 내 차례 rests in 쉬는 중
+ * among the resting tasks by when it ended, and opens that run. The core picks the run (`agent_state::notices`); an
+ * automation in 내 차례 again does not rest.
  */
-it("rests each automation's last run looked at after it came to 내 차례 in 쉬는 중, and opens that run", async () => {
+it("rests each automation's run the core lists in 쉬는 중, and opens that run", async () => {
   const runRow = row("fix-run", { hide_ai: { task: { kind: "automation", target: "fixci" }, home: "automations" } } as Partial<AgentRow>, { group: "needs_you" });
   const agents = [row("rest", { last_prompt_at_unix_ms: 2_000 }), runRow];
   const cards = [card("rest", "resting", "hide-main"), card("fix-run", "needs_you", "hide-main")];
   const section: AutomationsSection = {
     unseen: 1,
     items: [
-      // The newest run opened nothing, so the one before it, which did, is the one that rests.
+      // The core lists brief's run 2, the one that opened something, not its newest.
       automation("brief", [finishedRun(3, 5_000), finishedRun(2, 3_000, { has_results: true }), finishedRun(1, 500, { has_results: true })]),
       automation("migrate", [finishedRun(1, 1_000)], true),
       automation("triage", [finishedRun(4, 4_000, { seen: false, has_results: true })]),
       automation("fixci", [finishedRun(2, 6_000, { has_results: true })]),
     ],
   };
-  const { container } = await render(snapshot(agents, cards), agents);
+  const { container } = await render(resting(snapshot(agents, cards), [["brief", 2], ["migrate", 1], ["fixci", 2]]), agents);
   await act(async () => useShellStore.setState({ automations: section }));
   const fold = () => container.querySelector<HTMLElement>('[data-task-fold="rest"]')!;
   expect(fold().querySelector("button")?.textContent).toBe("쉬는 중 3");
@@ -834,33 +842,9 @@ it("rests each automation's last run looked at after it came to 내 차례 in �
   expect([useUiStore.getState().screen?.kind, useUiStore.getState().automations.selected, useUiStore.getState().automations.run]).toEqual(["automations", "brief", 2]);
 });
 
-// PRD bot-automation D-18, B14: a run that wrote its post is told in the bot alone; one with no post left nothing there.
-it("rests no bot automation's run that wrote its post, whether the automation still writes to a bot or not", async () => {
-  const posted = { ...finishedRun(2, 3_000), thread: { number: 23, bot: "hide", state: "done" as const } };
-  const toBot = (id: string, records: AutomationRecord[]): Automation => ({ ...automation(id, records, true), folder: undefined, bot: { id: "hide" } });
-  const toRepeat = (one: Automation): Automation => ({ ...one, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, done: false });
-  const agents = [row("rest")];
-  const { container } = await render(snapshot(agents, [card("rest", "resting", "hide-main")]), agents);
-  const section: AutomationsSection = {
-    unseen: 0,
-    items: [
-      // An older run by hand that wrote no post does not come back under the newer post.
-      toBot("posted", [posted, { ...finishedRun(1, 1_000), state: "failed" }]),
-      automation("moved", [posted], true),
-      // A repeating one moved to a bot: its post opened nothing, and the older agent run does not come back under it.
-      toRepeat(toBot("converted", [posted, finishedRun(1, 900, { has_results: true })])),
-      toBot("unposted", [{ ...finishedRun(1, 2_000), state: "failed" }]),
-      automation("plain", [finishedRun(1, 4_000)], true),
-    ],
-  };
-  await act(async () => useShellStore.setState({ automations: section }));
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-task-fold="rest"] button')!.click());
-  expect([...container.querySelectorAll("[data-automation-rest]")].map((element) => element.getAttribute("data-automation-rest"))).toEqual(["plain", "unposted"]);
-});
-
 it("rests an automation's run under the group outside projects in 프로젝트별", async () => {
   const agents = [row("rest")];
-  const { container } = await render(snapshot(agents, [card("rest", "resting", "hide-main")], "project"), agents);
+  const { container } = await render(resting(snapshot(agents, [card("rest", "resting", "hide-main")], "project"), [["brief", 2]]), agents);
   await act(async () => useShellStore.setState({ automations: { unseen: 0, items: [automation("brief", [finishedRun(2, 3_000, { has_results: true })])] } }));
   const outside = container.querySelector<HTMLElement>('[data-task-group=""]');
   expect(outside?.querySelector('[data-task-group-head="project"]')?.textContent).toBe("프로젝트 밖");

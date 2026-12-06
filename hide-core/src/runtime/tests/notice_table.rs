@@ -1056,3 +1056,135 @@ fn a_publish_lays_the_notice_list_once_and_the_tiles_count_what_the_scopes_count
         },
     );
 }
+
+/// PRD device-connect-iroh D-50, D-55, mission-135: a paired machine's tile
+/// counts what it told of its own work; this computer's tile counts its own
+/// items and its work on each connected paired machine; a paired machine
+/// that is not connected adds nothing to it.
+#[test]
+fn each_tile_counts_its_device_as_the_rail_says() {
+    use crate::agent_state::tally::scope::{GroupRows, RowRef};
+    let key = "ab".repeat(32);
+    let mut runtime = runtime();
+    let here = local(&runtime);
+    let mut mini = crate::workspace::local_device(&crate::node::test_node(), None, None);
+    mini.id = "mini".into();
+    mini.kind = "remote".into();
+    mini.peer_key = Some(key.clone());
+    // This computer's work that runs on the paired machine.
+    mini.agent_scope.group_rows = vec![GroupRows {
+        group: "needs_you".into(),
+        rows: vec![RowRef {
+            pane_id: "remote:mini:pane:1".into(),
+            occurrence: 0,
+        }],
+    }];
+    runtime.snapshot.navigator.devices.push(mini);
+    runtime.snapshot.navigator.peer_work = vec![crate::peer_work::PeerWork {
+        device_id: "mini".into(),
+        key,
+        told: crate::peer_work::Told {
+            needs_you: 4,
+            done: 2,
+            rows: Vec::new(),
+        },
+    }];
+    let tile = |runtime: &Runtime, device: &str| {
+        notices(runtime)
+            .tiles
+            .into_iter()
+            .find(|tile| tile.device == device)
+            .map(|tile| (tile.needs_you, tile.done))
+            .expect("one tile per device")
+    };
+    assert_eq!(tile(&runtime, "mini"), (4, 2));
+    assert_eq!(tile(&runtime, &here), (0, 0), "not connected, it adds nothing");
+    runtime.snapshot.status.remote = vec![RemoteStatusSnapshot {
+        target_id: "mini".into(),
+        state: "connected".into(),
+        unreachable_since_unix_ms: None,
+        message: None,
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: None,
+    }];
+    assert_eq!(tile(&runtime, &here), (1, 0));
+    assert_eq!(tile(&runtime, "mini"), (4, 2));
+}
+
+/// Ended runs in the order the book keeps them, oldest first: each its
+/// number, its end, whether it is seen, and `extra` over it.
+fn runs(list: &[(u64, u64, bool, Value)]) -> Value {
+    let runs = list
+        .iter()
+        .map(|(number, at, seen, extra)| {
+            let mut run = ended(*seen, extra.clone())[0].clone();
+            run["number"] = json!(number);
+            run["started_at_unix_ms"] = json!(at - 1);
+            run["ended_at_unix_ms"] = json!(at);
+            run
+        })
+        .collect();
+    Value::Array(runs)
+}
+
+/// Operator decision 2026-11-26 and PRD bot-automation D-18, B14: the list
+/// rests each automation's newest run the operator looked at after it came
+/// to Needs You (a once automation's by its end, another's by what its
+/// agent opened); a run told in a bot rests nothing, and the older runs
+/// under it do not come back.
+#[test]
+fn the_list_rests_each_automations_newest_run_looked_at_after_it_came_to_needs_you() {
+    // Its agent opened a file for the operator.
+    let results = json!({"results": [{
+        "display_id": "d1", "at_unix_ms": 1,
+        "kept": {"kind": "file", "label": "notes.md", "address": "/srv/notes/notes.md"},
+    }]});
+    let posted = json!({"thread": {"number": 23, "bot": "hide"}});
+    let failed = json!({"state": "failed", "reason": "desk_not_started"});
+    let mut converted = bot_automation(
+        "converted",
+        json!({"records": runs(&[(1, 900, true, results.clone()), (2, 3_000, true, posted.clone())]), "next_run_number": 3}),
+    );
+    converted["schedule"] = json!({"kind": "daily", "time": "09:00"});
+    let runtime = automations(vec![
+        // The newest run opened nothing, so the one before it, which did, rests.
+        automation(
+            "brief",
+            false,
+            json!({"records": runs(&[(1, 500, true, results.clone()), (2, 3_000, true, results.clone()), (3, 5_000, true, json!({}))]), "next_run_number": 4}),
+        ),
+        automation("migrate", true, json!({"records": runs(&[(1, 1_000, true, json!({}))]), "next_run_number": 2})),
+        // Not looked at yet.
+        automation("triage", false, json!({"records": runs(&[(4, 4_000, false, results.clone())]), "next_run_number": 5})),
+        // A run told in a bot, with an older one by hand that wrote no post.
+        bot_automation(
+            "posted",
+            json!({"records": runs(&[(1, 1_000, true, failed.clone()), (2, 3_000, true, posted.clone())]), "next_run_number": 3}),
+        ),
+        automation("moved", true, json!({"records": runs(&[(2, 3_000, true, posted)]), "next_run_number": 3})),
+        converted,
+        bot_automation("unposted", json!({"records": runs(&[(1, 2_000, true, failed)]), "next_run_number": 2})),
+    ]);
+    let mut rests: Vec<(String, Option<u64>)> = notices(&runtime)
+        .items
+        .into_iter()
+        .filter(|item| item.kind == NoticeKind::AutomationRest)
+        .map(|item| {
+            assert_eq!(item.group, AgentGroup::Seen);
+            match item.place {
+                NoticePlace::Automation { id, run, .. } => (id, run),
+                other => panic!("a rest at {other:?}"),
+            }
+        })
+        .collect();
+    rests.sort();
+    assert_eq!(
+        rests,
+        [
+            ("brief".to_owned(), Some(2)),
+            ("migrate".to_owned(), Some(1)),
+            ("unposted".to_owned(), Some(1)),
+        ]
+    );
+}

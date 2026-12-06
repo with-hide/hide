@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjects, rowLine, rowLineText, turnCount } from "./missionList";
+import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjects, rowLine, rowLineText } from "./missionList";
+import type { Notices } from "./notices";
 import { workerEscalation } from "./missions";
 import { missionHome } from "./devices";
 import type { AgentRow, Device, Mission, MissionNode } from "./snapshot";
@@ -68,12 +69,6 @@ describe("the group a mission stands in (B5) and the rail's number (D-08)", () =
     expect(group(mission("m", { status: "done", decision: "left over" }))).toBe("closed");
     expect(group(mission("m", { status: "cancelled" }))).toBe("closed");
   });
-
-  it("counts the missions in 내 차례, so the rail and the group never disagree", () => {
-    const entries = [mission("a", { decision: "?" }), mission("b"), mission("c", { status: "done", decision: "?" }), mission("d", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 1, pr_state: "pending", landing: { state: "left", action: "merge" } })], landing_order: ["x"] })].map((m) => missionEntry(m, () => null));
-    expect(turnCount(entries)).toBe(2);
-    expect(turnCount([])).toBe(0);
-  });
 });
 
 describe("the group a mission stands in, from the core's asks (mission-126 A1)", () => {
@@ -84,13 +79,11 @@ describe("the group a mission stands in, from the core's asks (mission-126 A1)",
   it("puts a merge wait whose core asks nothing in 머지 기다림, still drawing what is left to merge, and counts it nowhere", () => {
     const entry = missionEntry(mission("m", { ...waiting, asks: [] }), () => null);
     expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["merge_wait", 0, "landing"]);
-    expect(turnCount([entry])).toBe(0);
   });
 
   it("puts a merge the core asks of the operator in 내 차례 and counts it once", () => {
     const entry = missionEntry(mission("m", { ...waiting, asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] }), () => null);
     expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["turn", 1, "landing"]);
-    expect(turnCount([entry])).toBe(1);
   });
 
   it("puts a running mission whose core asks nothing in 진행 중 even with a decision it no longer asks", () => {
@@ -133,7 +126,6 @@ describe("a mission whose Conductor has not got its letters (hide-private issue 
     const held = mission("a", { conductor_letters: { count: 4, reason: "draft", since_unix_ms: 1 } });
     const entry = missionEntry(held, () => null);
     expect(entry.group).toBe("turn");
-    expect(turnCount([entry])).toBe(1);
     expect(missionPillKey(held, entry.turn[0] ?? null)).toBe("missionScreen.pill.letters");
     expect(rowLineText(rowLine(held, entry.turn[0] ?? null)!, t)).toBe("Letters waiting for the Conductor: 4 · unsent text in the Conductor's input: send or clear it");
     expect(group(mission("a", { conductor_letters: null }))).toBe("running");
@@ -160,5 +152,34 @@ describe("the turn pill words the operator's action (B6)", () => {
     expect(words("ja")).toEqual(["答える", "マージする", "合流する", "停止箇所を見る", "確認する", "手紙を読む", "確認する", "指揮を再開"]);
     expect(missionPillKey(mission("b", {}), null)).toBe("mission.pill.running");
     initializeInterfaceI18n("en");
+  });
+});
+
+// mission-135 desktop: whether a mission stands in 내 차례 is the core's notice list, the one the sidebar's 내 차례
+// draws, so a finished mission that still asks stands there (notice map hole 2) and a put-away one does not (hole 3).
+describe("the desktop's group, from the core's notice list", () => {
+  const asks: Mission["asks"] = [{ kind: "attention", node: "x", since_unix_ms: 5 }];
+  const raised = node("x", { status: "working", attention: { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 5, choices: ["leave", "drop"] } });
+  const listing = (...ids: string[]): Notices => ({
+    items: ids.map((id) => ({ kind: "mission_ask", place: { kind: "mission", device: "local", id }, group: "needs_you", alerts: { dot: true, count: true, push: true } })),
+    tiles: [],
+  });
+
+  it("stands a finished mission the list holds in 내 차례, leading with what it still asks", () => {
+    const entry = missionEntry(mission("m", { status: "done", closed_at_unix_ms: 9, nodes: [raised], asks }), () => null, listing("m"));
+    expect([entry.group, entry.turn.map((item) => item.kind), entry.lead?.kind]).toEqual(["turn", ["attention"], "attention"]);
+  });
+
+  it("leaves a mission the list does not hold, put away, out of 내 차례 with no ask on its row", () => {
+    const running = missionEntry(mission("m", { nodes: [raised], asks }), () => null, listing());
+    expect([running.group, running.turn, running.lead]).toEqual(["running", [], null]);
+    const finished = missionEntry(mission("m", { status: "done", closed_at_unix_ms: 9, nodes: [raised], asks }), () => null, listing());
+    expect([finished.group, finished.turn, finished.lead]).toEqual(["closed", [], null]);
+  });
+
+  it("keeps an answered decision on a row the list does not hold, saying it is on its way", () => {
+    const answered = mission("m", { decision: "Which?", question: { key: 1, node: null }, answer: { key: 1, text: "A", option: null, state: "waiting" }, asks: [] } as unknown as Partial<Mission>);
+    const entry = missionEntry(answered, () => null, listing());
+    expect([entry.group, entry.lead?.kind]).toEqual(["running", "decision"]);
   });
 });

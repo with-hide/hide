@@ -90,6 +90,7 @@ import { SidebarLensSwitch, TaskLens } from "./TaskLens";
 import { GuestCheckoutRows, GuestMachineGroups, GuestProjectRows, PeerWorkRows, useGuestInFront, usePeerRows } from "./GuestWorkRows";
 import { guestFoldInFront, NO_CHECKOUT_ROWS, type GuestLayout } from "./guestWork";
 import { SidebarPrs } from "./SidebarPrs";
+import { noticesOf } from "./notices";
 
 function engineRowLabel(state: string | null, t: TFunction<"translation">): string | null {
   if (state === "unconfigured" || state === "socket_missing") return t("sidebar.engineSocketMissing");
@@ -300,7 +301,8 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
   const folded = useShellStore((s) => s.desk?.lane.bots_folded ?? false);
   const room = useUiStore((s) => s.deskRoom.bot);
   const numbered = useUiStore((s) => s.hint === "bots");
-  const tiles = useMemo(() => botTiles(bots ?? [], threads), [bots, threads]);
+  const notices = useShellStore((s) => noticesOf(s.rest));
+  const tiles = useMemo(() => botTiles(bots ?? [], threads, notices), [bots, threads, notices]);
   const { t } = useInterfaceTranslation();
   if (!bots) return null;
   const ui = () => useUiStore.getState();
@@ -1652,7 +1654,7 @@ function NamedCollection({ checkout, deviceId, collection, first, inset, glyphCo
   const closed = useGroupFolds((state) => state.closed);
   const { group } = collection;
   const bot = isBotGroup(group);
-  const turn = useShellStore((s) => bot && botGroupTurn(group, s.deskThreads));
+  const turn = useShellStore((s) => bot && botGroupTurn(group, noticesOf(s.rest)));
   const resting = bot && !collection.segments.some((segment) => segment.rows.length > 0);
   const foldKey = groupFoldKey(deviceId, checkout.id, group.id) + (resting ? "\0resting" : "");
   // A resting bot group's key marks it opened; every other key marks its group folded.

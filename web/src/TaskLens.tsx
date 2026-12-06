@@ -22,7 +22,8 @@ import { RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { connectionOwnAsks, automationOwnAsks, automationRests, deskOwnAsks, deskRests, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { noticesOf } from "./notices";
 import { SidebarConnectionRow, useFrontConnectionAsks } from "./components/sidebar-connection-row";
 import { SidebarDeskAskRow, SidebarDeskReadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
@@ -152,7 +153,8 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const section = useShellStore((s) => s.automations);
   const threads = useShellStore((s) => s.deskThreads);
   const local = deviceId === localDeviceId(rest);
-  const rests = useMemo(() => (filter || !local ? [] : [...automationRests(section, deviceId), ...deskRests(threads, deviceId)]), [filter, local, section, threads, deviceId]);
+  const notices = useShellStore((s) => noticesOf(s.rest));
+  const rests = useMemo(() => (filter || !local ? [] : listedRests(notices, section, threads, deviceId)), [filter, local, notices, section, threads, deviceId]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests]);
   // A connected machine's own rows are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49).

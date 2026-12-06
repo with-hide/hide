@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OwnGroups, TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 import type { MissionAsk } from "./missions";
-import { automationOwnAsks, deskRests, missionOwnAsks, ownAskGroup, type AutomationLook, type OwnAsk } from "./ownAsks";
+import { automationOwnAsks, listedRests, missionOwnAsks, ownAskGroup, type AutomationLook, type OwnAsk } from "./ownAsks";
+import type { Notices } from "./notices";
 import type { AgentRow, DeskThreadsSection, Workspace } from "./snapshot";
 import { taskList } from "./taskList";
 
@@ -55,7 +56,8 @@ describe("a once automation's result", () => {
 // mission's ask that still stands in 내 차례, in no group's band and counted in no 내 차례 number.
 describe("a Hide Bot line read", () => {
   const ask = { id: "desk:10:22", thread: 10, bot: "b1", title: "인프런 강의", since_unix_ms: 7, ask: { kind: "question", line: "정해 주세요" } } as const;
-  const [rest] = deskRests({ resting: [ask] } as unknown as DeskThreadsSection, "local") as [OwnAsk];
+  const listed: Notices = { items: [{ kind: "bot_thread_read_question", place: { kind: "bot", device: "local", bot: "b1", thread: 10 }, group: "seen", alerts: { dot: true, count: false, push: false } }], tiles: [] };
+  const [rest] = listedRests(listed, null, { resting: [ask] } as unknown as DeskThreadsSection, "local") as [OwnAsk];
 
   it("rests in 쉬는 중 while a mission still asks in 내 차례", () => {
     expect(ownAskGroup(rest)).toBeNull();

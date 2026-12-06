@@ -25,6 +25,7 @@ import { askSubjectText } from "./askSubject";
 import { pullLabel } from "./codeHost";
 import { botTileDot, botTiles, botsOf, HIDE_FACE, rowBot } from "./deskBots";
 import type { DeskSection } from "./snapshot";
+import type { Notices } from "./notices";
 import { peerReasonKey, type PeerRow } from "./guestWork";
 
 /** The header an entry is drawn under: one per kind of thing; `label` is the catalog key the palette translates where it draws the header. */
@@ -493,9 +494,9 @@ export function automationEntries(section: AutomationsSection | null, language: 
   }));
 }
 
-export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection | null, t: TFunction<"translation">): SearchEntry[] {
+export function botSearchEntries(desk: DeskSection, threads: DeskThreadsSection | null, notices: Notices, t: TFunction<"translation">): SearchEntry[] {
   const bots: readonly NonNullable<SearchEntry["bot"]>[] = desk.bots === undefined ? [HIDE_FACE] : botsOf(desk);
-  const tiles = new Map(botTiles(bots, threads).map((tile) => [tile.bot.id, { bot: tile.bot, dot: botTileDot(tile) }]));
+  const tiles = new Map(botTiles(bots, threads, notices).map((tile) => [tile.bot.id, { bot: tile.bot, dot: botTileDot(tile) }]));
   const rooms: SearchEntry[] = [...tiles].map(([id, { bot, dot }]) => ({
     id: `bot:${id}`,
     kind: "bot",
