@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AutomationFace, BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
@@ -16,6 +16,7 @@ import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
 import type { CopyText } from "../human-turn-copy";
+import { KindIcon } from "../kind-mark";
 import { MentionChip } from "../mention-chip";
 import { MissionChipOf } from "../mission-chip";
 import { useShellStore } from "../../store";
@@ -1038,24 +1039,37 @@ export function foundIn(rows: readonly DeskRow[], hit: DeskFound): { list: strin
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
+/** The examples an empty room offers, each a kind of work a bot takes on: its mark, its words and the kind's line under them. */
+const EXAMPLES = [
+  { kind: "look", text: "desk.empty.look", line: "desk.empty.lookKind", mark: <SearchIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /> },
+  { kind: "fix", text: "desk.empty.fix", line: "desk.empty.fixKind", mark: <WrenchIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /> },
+  { kind: "automation", text: "desk.empty.automate", line: "desk.empty.automateKind", mark: <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /> },
+  { kind: "mission", text: "desk.empty.mission", line: "desk.empty.missionKind", mark: <KindIcon kind="mission" className="size-(--size-icon-sm)" /> },
+] as const satisfies readonly { kind: string; text: MessageKey; line: MessageKey; mark: ReactNode }[];
+
 /**
- * Hide Bot with no thread yet (D-68, B2; hide-bot-threads B5): what it does
- * in a line and three examples as plain rows a press posts. It counts no
- * session: a question stands in 내 차례, where it is pressed.
+ * A bot's room with no thread yet (D-68, B2; hide-bot-threads B5; mission-137
+ * drawing ②): the room's bot's face, what to hand it and what it does, centred,
+ * over four examples, one of each kind of work, two to a row and one where the
+ * column is narrow; a press posts the example's words. It counts no session:
+ * a question stands in 내 차례, where it is pressed.
  */
-export function DeskEmpty({ onExample }: { onExample: (text: string) => void }) {
+export function DeskEmpty({ bot, onExample }: { bot: DeskBotFaceOf | null; onExample: (text: string) => void }) {
   const { t } = useInterfaceTranslation();
-  const examples = [t("desk.empty.example1"), t("desk.empty.example2"), t("desk.empty.example3")];
   return (
-    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-1 flex-col justify-center gap-xs px-lg" data-desk-empty="true">
-      <h2 className="text-title font-semibold text-foreground">{t("desk.empty.title")}</h2>
-      <p className="whitespace-normal break-keep text-caption text-muted-foreground">{t("desk.empty.body")}</p>
-      <ul className="mt-sm flex w-full min-w-0 flex-col">
-        {examples.map((example) => (
-          <li key={example}>
-            <RowButton className="group/example rounded-md px-sm py-xs text-subhead text-subtle-foreground hover:text-foreground" data-desk-example="true" onClick={() => onExample(example)}>
-              <span className="min-w-0 flex-1 truncate">{example}</span>
-              <CornerDownLeftIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground opacity-0 group-hover/example:opacity-100 group-focus-visible/example:opacity-100" />
+    <div className="@container/empty mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-1 flex-col items-center justify-center px-lg text-center" data-desk-empty="true">
+      <BotFace bot={bot ?? HIDE_FACE} size="large" />
+      <h2 className="mt-md text-headline font-semibold text-foreground">{t("desk.empty.title")}</h2>
+      <p className="mt-xs whitespace-normal break-keep text-body text-muted-foreground">{t("desk.empty.body")}</p>
+      <ul className="mt-xl grid w-full min-w-0 grid-cols-1 gap-sm @lg/empty:grid-cols-2">
+        {EXAMPLES.map((example) => (
+          <li key={example.kind} className="flex min-w-0">
+            <RowButton className="items-start gap-sm rounded-md border border-border px-md py-sm text-body text-subtle-foreground hover:text-foreground" data-desk-example={example.kind} onClick={() => onExample(t(example.text))}>
+              <span className="flex h-lh shrink-0 items-center">{example.mark}</span>
+              <span className="flex min-w-0 flex-1 flex-col gap-xxs">
+                <span className="whitespace-normal break-keep" data-desk-example-words="true">{t(example.text)}</span>
+                <span className="text-micro text-muted-foreground">{t(example.line)}</span>
+              </span>
             </RowButton>
           </li>
         ))}

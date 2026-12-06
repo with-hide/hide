@@ -587,7 +587,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 failure={listFailure}
                 open={open}
                 jobs={byId}
-                empty={<DeskEmpty onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}
+                empty={<DeskEmpty bot={bot} onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}
                 filtered={filter !== null && rows.length === 0 && !empty ? { onClear: () => actions.deskBotFilter(botId, null) } : null}
                 onMore={() => loadOlder()}
                 found={roomHit && rows.some((row) => row.number === roomHit.thread) ? roomHit : null}
