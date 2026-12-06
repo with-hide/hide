@@ -199,6 +199,8 @@ impl Runtime {
     }
 
     /// The list changed: saved off the lock, and the section made again.
+    /// Every step that ends a request or a connection saves, so the file
+    /// keeps why it ended through a restart ([`Stored::ended`]).
     fn access_changed(&mut self, save: bool) {
         if save && let Some(store) = &self.access.store {
             store.save(self.access.state.stored());
@@ -264,7 +266,9 @@ impl Runtime {
                         match &requested.standing {
                             Standing::Pending { id, .. } if requested.put_up => {
                                 self.note_access("access.requested", Some(id), None, None);
-                                self.access_changed(false);
+                                // Saved for the request it may have ended (B9),
+                                // as every end is (d3).
+                                self.access_changed(true);
                             }
                             Standing::Connected(connection) => {
                                 self.note_access(
@@ -485,7 +489,7 @@ impl Runtime {
                 .access
                 .state
                 .refuse(id)
-                .map(|_| ("access.refused", id, None, false)),
+                .map(|_| ("access.refused", id, None, true)),
             AccessEvent::Revoke { id } => self
                 .access
                 .state
@@ -546,7 +550,7 @@ impl Runtime {
             self.access.state.invites().len(),
         );
         if before != after {
-            self.access_changed(!ended.is_empty());
+            self.access_changed(true);
         }
     }
 

@@ -25,7 +25,7 @@ import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMi
 import { AGENT_PR, FAILED_PR, READY_PR, phoneFeedback, phonePrs } from "./mobilePhonePrsData";
 import { ADD_HINT_MACHINES, PHONE_LOOK_SCENES, PHONE_MAC, PHONE_ROOM, gatheredWatch, phoneDevices, phoneGroups, phoneConversationDetail, phoneLeftoverDetail, phoneLookDetail, phoneLookGroups, seedPairedMac, type PhoneLookScene } from "./mobilePhoneSceneData";
 
-export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-agents" | "phone-gathered" | "phone-gathered-agents" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-bot-thread";
+export type PhoneSceneState = "phone-connecting" | "phone-add" | "phone-list" | "phone-agents" | "phone-agents-no-bots" | "phone-gathered" | "phone-gathered-agents" | "phone-add-hint" | "phone-list-cut" | "phone-devices" | "phone-settings" | "phone-settings-sheet" | "phone-missions" | "phone-missions-cut" | "phone-mission" | "phone-mission-views" | "phone-mission-presets" | PhonePrScene | PhoneLookScene | "phone-leftover" | "phone-conversation" | "phone-conversation-rail" | "phone-bot-thread";
 
 /** The pull request tab's own scenes: the list, a page, the merge confirmation and the hand-over sheet. */
 const PHONE_PR_SCENES = ["phone-prs", "phone-pr", "phone-pr-agent", "phone-pr-merge", "phone-pr-delegate"] as const;
@@ -56,8 +56,14 @@ const BOT_PAGE: PhoneThreadPage = {
   context: { used: 45_096, size: 1_000_000 },
 };
 
+/** This computer's bots in the 에이전트 tab's bot section: the default Hide bot and one with a reply not read. */
+const PHONE_BOTS: PhoneBot[] = [
+  { id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false },
+  { id: "review", name: "리뷰봇", default: false, look: { animal: "cat", color: "coral" }, agent: "codex", model: null, effort: null, unread: true, turn: false, counts: { asking: 0, active: 0 }, more: false },
+];
+
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
-export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-agents", "phone-gathered", "phone-gathered-agents", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-bot-thread"];
+export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-agents", "phone-agents-no-bots", "phone-gathered", "phone-gathered-agents", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-bot-thread"];
 
 /** The `-cut` states: a list hided cut to fit one relay message, with the line that counts what it left out. */
 const CUT = { agents: 37, missions: 3 };
@@ -69,7 +75,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
   // The gathered view's phone is paired with four computers besides this one (PRD device-connect-iroh B55, B62).
   const gatheredScene = state === "phone-gathered" || state === "phone-gathered-agents";
   // The list tab a list state shows (mission-131): 에이전트 for the `-agents` states, else 알림, the first screen.
-  const listTab = state === "phone-agents" || state === "phone-gathered-agents" ? "agents" : "attention";
+  const listTab = state === "phone-agents" || state === "phone-agents-no-bots" || state === "phone-gathered-agents" ? "agents" : "attention";
   const [ready] = useState(() => { seedPairedMac(gatheredScene); return true; });
   const devicesOpen = state === "phone-devices";
   const cut = state.endsWith("-cut");
@@ -93,6 +99,8 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       otherMachines: state === "phone-add-hint" ? ADD_HINT_MACHINES : [],
       detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language, state === "phone-conversation-rail") : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
+      // The 에이전트 tab's bot section (mission-131): this computer's bots, none while Hide Bot is off.
+      bots: state === "phone-agents-no-bots" ? null : { bots: PHONE_BOTS, rows: [], omitted: 0, asks: [], unreadable: false },
       tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : listTab,
       settingsOpen: state.startsWith("phone-settings"),
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets" }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,
@@ -106,7 +114,7 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
     });
     // The thread's row in the frame and its page already read at that row's revision, so the page reads nothing.
     if (state === "phone-bot-thread") {
-      patch({ tab: "bots", bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
+      patch({ tab: "agents", botOpen: PHONE_BOT.id, threadOpen: BOT_THREAD, bots: { bots: [PHONE_BOT], rows: [BOT_ROW], omitted: 0, asks: [], unreadable: false }, botPage: { thread: BOT_THREAD, page: BOT_PAGE, state: "ok", stale: false, older: [], olderMore: false, olderReading: false, olderFailed: false } });
     }
     // The feedback the core read for the hand-over, as the frame carries it.
     if (state === "phone-pr-delegate") patch({ prs: { ...prs, feedback: phoneFeedback("gallery-feedback") } });

@@ -1,13 +1,11 @@
 import type { Catalog, Catalogs } from "../schema";
 
-// The phone's bot tab (PRD Hide Bot 2 B35-B37, B40, B46, B49). A thread's
-// rows, its items and its card read in the desktop's words (`desk.ts`);
-// these are the phone's own. Bot names and thread words are the operator's
-// data.
+// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46, B49): the 에이전트
+// tab's bot section (mission-131) and a bot's room. A thread's rows, its items
+// and its card read in the desktop's words (`desk.ts`); these are the phone's
+// own. Bot names and thread words are the operator's data.
 export const mobileBotsEnglish = {
-  "mobile.tab.bots": "Bots",
-  "mobile.bots.count_one": "{{count}} bot",
-  "mobile.bots.count_other": "{{count}} bots",
+  "mobile.bots.title": "Bots",
   "mobile.bots.open": "Open {{name}}",
   "mobile.bots.unread": "{{name}} · new replies",
   "mobile.bots.turn": "{{name}} · waiting on you",
@@ -38,9 +36,7 @@ export const mobileBotsEnglish = {
 } as const;
 
 const ko = {
-  "mobile.tab.bots": "봇",
-  "mobile.bots.count_one": "봇 {{count}}개",
-  "mobile.bots.count_other": "봇 {{count}}개",
+  "mobile.bots.title": "봇",
   "mobile.bots.open": "{{name}} 열기",
   "mobile.bots.unread": "{{name}} · 새 답글",
   "mobile.bots.turn": "{{name}} · 내 차례",
@@ -71,9 +67,7 @@ const ko = {
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const zhCN = {
-  "mobile.tab.bots": "机器人",
-  "mobile.bots.count_one": "{{count}} 个机器人",
-  "mobile.bots.count_other": "{{count}} 个机器人",
+  "mobile.bots.title": "机器人",
   "mobile.bots.open": "打开 {{name}}",
   "mobile.bots.unread": "{{name}} · 新回复",
   "mobile.bots.turn": "{{name}} · 等你处理",
@@ -104,9 +98,7 @@ const zhCN = {
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const ja = {
-  "mobile.tab.bots": "ボット",
-  "mobile.bots.count_one": "ボット {{count}} 個",
-  "mobile.bots.count_other": "ボット {{count}} 個",
+  "mobile.bots.title": "ボット",
   "mobile.bots.open": "{{name}} を開く",
   "mobile.bots.unread": "{{name}} · 新しい返信",
   "mobile.bots.turn": "{{name}} · あなたの番",

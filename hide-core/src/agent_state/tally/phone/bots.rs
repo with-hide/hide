@@ -451,6 +451,7 @@ mod tests {
             running: 0,
             state: DeskThreadState::Done,
             wait: None,
+            waiting_since_unix_ms: None,
             unread: false,
             mark: RowMark::Quiet,
             mark_read: false,

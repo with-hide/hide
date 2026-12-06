@@ -16,7 +16,8 @@ use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
-    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
+    DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -162,6 +163,10 @@ pub enum PhoneItem {
         /// Present for a reply without closing words.
         #[serde(skip_serializing_if = "Option::is_none")]
         command_finished: Option<bool>,
+        /// Why a stopped reply ended and how long it worked, the end line
+        /// the phone draws under it (mission-132); none from a Mac before.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end: Option<DeskReplyEnd>,
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
@@ -332,6 +337,8 @@ enum ItemIn {
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
         lines_cut: u32,
+        #[serde(default)]
+        end: Option<DeskReplyEnd>,
     },
     Letter {
         id: u64,
@@ -658,6 +665,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             automations,
             lines,
             lines_cut,
+            end,
         } => {
             // As on desktop, a turn with visible work has an activity
             // line. Only a successful empty reply with no activity shows
@@ -698,6 +706,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 progress,
                 progress_cut: false,
                 command_finished,
+                end,
             }
         }
         ItemIn::Letter {
@@ -927,6 +936,25 @@ mod tests {
             .collect();
         assert_eq!(named, [None, Some(json!("Hermes")), None]);
         assert!(!wire.to_string().contains("00000000000000a7"));
+    }
+
+    /// A stopped reply reaches the phone with the end the core wrote, which
+    /// it draws as the desktop's end line; a reply without one carries none.
+    #[test]
+    fn a_stopped_replys_end_reaches_the_phone() {
+        let wire = page(json!([
+            {"kind": "reply", "id": 10, "agent": "claude", "text": "Reading", "at_ms": 10, "state": "stopped",
+                "end": {"reason": "interrupted", "worked_ms": 25000}},
+            {"kind": "reply", "id": 11, "agent": "claude", "text": "Kept before", "at_ms": 11, "state": "stopped"}
+        ]));
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let replies = wire["items"].as_array().unwrap();
+        let end = |id: u64| replies.iter().find(|item| item["id"] == id).unwrap()["end"].clone();
+        assert_eq!(
+            end(10),
+            json!({"reason": "interrupted", "worked_ms": 25000})
+        );
+        assert_eq!(end(11), Value::Null);
     }
 
     #[test]

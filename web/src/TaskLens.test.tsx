@@ -763,8 +763,10 @@ function decidedBy(pane: string) {
 it("keeps the operator's colour on a Conductor row's mission chip", async () => {
   const agents = [row("ask", { demand: "question" }, { group: "needs_you", line: "Which order?" })];
   const { container } = await render({ ...snapshot(agents, [card("ask", "needs_you", "hide-main")]), missions: { items: [decidedBy("ask")], failed: null } } as unknown as SnapshotRest, agents);
-  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-mission-chip="mission-tool"]');
+  // It stands on the row's first line, before the time (operator decision 2026-12-06).
+  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-session-row-head] [data-mission-chip="mission-tool"]');
   expect([chip?.dataset.missionChipTurn, chip?.dataset.missionChipTone]).toEqual(["decision", "hold"]);
+  expect(container.querySelector('[data-task-row="ask"] [data-session-row-foot] [data-mission-chip]')).toBeNull();
 });
 
 it("starts an automation run's lines under its title, past the mark that stands in its logo's place, and names the automation where the project stands", async () => {

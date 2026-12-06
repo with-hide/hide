@@ -59,7 +59,7 @@ use crate::model::{
     DESK_CAP_MAX, DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
     DeskApprovalState, DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem,
     DeskLiveSnapshot, DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission,
-    DeskQueuedMessage, DeskReplyState, DeskSnapshot,
+    DeskQueuedMessage, DeskReplyState, DeskSnapshot, SessionEnd,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};
@@ -1754,13 +1754,16 @@ impl Runtime {
                         .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
                         .map(|turn| (turn.agent, seat.profile.clone()))
                 });
-                self.finish_turn(seat, DeskReplyState::Done);
+                self.finish_turn(seat, DeskReplyState::Done, None);
                 if let Some((agent, profile)) = answered {
                     self.desk_signed_in(agent, profile.as_deref());
                 }
             }
-            TurnOutcome::Cancelled | TurnOutcome::Ended => {
-                self.finish_turn(seat, DeskReplyState::Stopped);
+            TurnOutcome::Cancelled => {
+                self.finish_turn(seat, DeskReplyState::Stopped, Some(SessionEnd::Interrupted));
+            }
+            TurnOutcome::Ended => {
+                self.finish_turn(seat, DeskReplyState::Stopped, Some(SessionEnd::Exited));
             }
             TurnOutcome::Failed(reason) => {
                 let turn = self
@@ -1769,7 +1772,8 @@ impl Runtime {
                     .get(seat)
                     .and_then(|seat| seat.turn.as_ref())
                     .map(|turn| (turn.thread, turn.agent));
-                self.finish_turn(seat, DeskReplyState::Stopped);
+                // Its notice says why it failed; the reply draws no end line.
+                self.finish_turn(seat, DeskReplyState::Stopped, None);
                 if let Some((thread, agent)) = turn {
                     self.push_notice(thread, DeskNotice::TurnFailed, Some(agent), reason);
                     if let Some(line) = self.desk.threads.line_mut(thread) {
@@ -2439,7 +2443,7 @@ impl Runtime {
         self.order(Order::Seat(seat, SeatOrder::End));
         self.close_approvals(seat);
         self.forget_refusal(seat);
-        self.finish_turn(seat, DeskReplyState::Stopped);
+        self.finish_turn(seat, DeskReplyState::Stopped, Some(SessionEnd::Exited));
         if let Some(held) = self.desk.seats.get_mut(seat) {
             held.release();
         }
@@ -2905,7 +2909,9 @@ impl Runtime {
     /// thoughts and items it came with in order. A command that ends
     /// as it should without a word still answers: its empty reply is the
     /// line that it finished, whichever agent ran it (letter-48464).
-    fn finish_turn(&mut self, seat: usize, state: DeskReplyState) {
+    /// `cut` is why a stopped turn ended, which its reply's end line says
+    /// with how long it worked; none for one that finished or failed.
+    fn finish_turn(&mut self, seat: usize, state: DeskReplyState, cut: Option<SessionEnd>) {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
@@ -2998,6 +3004,10 @@ impl Runtime {
                 thought_ms: turn
                     .first_text_at_ms
                     .map(|at| at.saturating_sub(turn.started_at_ms)),
+                end: cut.map(|reason| crate::model::DeskReplyEnd {
+                    reason,
+                    worked_ms: crate::links::now_ms().saturating_sub(turn.sent_at_ms),
+                }),
                 lines: std::sync::Arc::unwrap_or_clone(turn.lines.lines),
                 lines_cut: turn.lines.cut,
                 compactions: turn.lines.compactions,
@@ -4308,7 +4318,7 @@ impl Runtime {
     /// Seat 0's turn ends done: the files its newest reply carries.
     pub(in crate::runtime) fn test_turn_end(&mut self) -> Vec<crate::model::DeskReplyFile> {
         let thread = self.test_thread();
-        self.finish_turn(0, DeskReplyState::Done);
+        self.finish_turn(0, DeskReplyState::Done, None);
         self.desk
             .threads
             .body(thread)
@@ -5922,6 +5932,35 @@ mod tests {
             tag,
             text: text.into(),
         });
+    }
+
+    /// A stopped reply says why it ended and how long its turn worked, from
+    /// the core's own start of the turn, which its thread draws as the end
+    /// line: the operator's stop as `interrupted`, a process that ended under
+    /// it as `exited`; a turn that failed says so in its notice alone
+    /// (with-hide/hide#3676 review S3, O4).
+    #[test]
+    fn a_stopped_reply_records_why_it_ended_and_how_long_it_worked() {
+        for (outcome, reason) in [
+            (TurnOutcome::Cancelled, Some(SessionEnd::Interrupted)),
+            (TurnOutcome::Ended, Some(SessionEnd::Exited)),
+            (TurnOutcome::Failed(Some("rate limited".into())), None),
+            (TurnOutcome::Done, None),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let started = crate::links::now_ms();
+            let (mut runtime, _received, tag) = talking(root.path());
+            said(&mut runtime, tag, "Reading the logs.");
+            runtime.test_seat_report(SeatReport::TurnEnded { tag, outcome });
+            let elapsed = crate::links::now_ms() - started;
+            let end = items(&runtime).into_iter().find_map(|item| match item {
+                DeskItem::Reply { end, .. } => Some(end),
+                _ => None,
+            });
+            let end = end.expect("a reply");
+            assert_eq!(end.map(|end| end.reason), reason);
+            assert!(end.is_none_or(|end| end.worked_ms <= elapsed));
+        }
     }
 
     /// Claude Code wakes on its own when background work ends while Desk's

@@ -55,6 +55,9 @@ describe("the several-agents flow's script (UI_BEHAVIOR, Practice window)", () =
     const model = looking();
     expect(doneAt("finishes", model)).toBe(true);
     expect(row(model, REV).mark).toBe("look");
+    // Something to read in Unread, never Needs You (operator decision 2026-12-03).
+    expect(row(model, REV).group).toBe("done");
+    expect(cards(model).find((card) => card.root === REV)?.state).toBe("done");
     const look = row(model, REV).look!;
     expect(look.label).toBe("review-notes.md");
     // The row goes to the agent only and leaves the View unseen (operator decision 2026-11-23).

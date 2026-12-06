@@ -3,7 +3,7 @@ import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { createContext, useContext, useRef, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { cn } from "../../lib/utils";
 import { useLayerOpen, useReturnFocus } from "./layer";
-import { menuContent, menuItem, menuLabel, menuSeparator } from "./menu-styles";
+import { menuCheckRow, menuCheckSlot, menuContent, menuItem, menuLabel, menuSeparator, menuTrailing } from "./menu-styles";
 import { useFloatingSurface } from "./floating-surface";
 
 /** The open state and trigger of one Select, so its content hands the keyboard back through the shell's guard. */
@@ -100,10 +100,10 @@ function SelectItem({ className, children, description, trailing, ...props }: Co
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
-      className={cn(menuItem, "w-full pr-xl *:data-[slot=select-item-text]:flex *:data-[slot=select-item-text]:min-w-0 *:data-[slot=select-item-text]:items-center *:data-[slot=select-item-text]:gap-sm", className)}
+      className={cn(menuItem, menuCheckRow, "*:data-[slot=select-item-text]:flex *:data-[slot=select-item-text]:min-w-0 *:data-[slot=select-item-text]:items-center *:data-[slot=select-item-text]:gap-sm", className)}
       {...props}
     >
-      <span className="absolute right-sm flex size-(--size-icon) items-center justify-center">
+      <span className={menuCheckSlot}>
         <SelectPrimitive.ItemIndicator>
           <CheckIcon className="size-(--size-icon-sm)" />
         </SelectPrimitive.ItemIndicator>
@@ -113,7 +113,7 @@ function SelectItem({ className, children, description, trailing, ...props }: Co
         <>
           <SelectPrimitive.ItemText data-slot="select-item-text">{children}</SelectPrimitive.ItemText>
           {trailing === undefined ? null : (
-            <span className="ml-auto shrink-0 pl-md text-caption tabular-nums text-muted-foreground" data-slot="select-item-trailing">
+            <span className={menuTrailing} data-slot="select-item-trailing">
               {trailing}
             </span>
           )}

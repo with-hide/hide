@@ -2,15 +2,17 @@ import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { useState } from "react";
 import { deskAgentText } from "../../AutomationBotFields";
 import { ToneMark, useWords } from "../../automationMarks";
-import { onceTaken, recordText, scheduleText, whenText } from "../../automationWords";
+import { onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { AutomationRemoveDialog } from "../automation-remove-dialog";
 import { EntryDropdown, type MenuEntry } from "../entry-menu";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
+import { CountedName, Folded, GLANCE_ROW, GlanceSlot, PartHead } from "./glance-panel";
 
 // A bot's 개요 automations (PRD bot-automation B5, B6, Doop ③; mission-134
 // decision 3): drawn whether the bot has any or not, `자동화 N` with
@@ -20,8 +22,13 @@ import { RowOverlayButton } from "../ui/row-button";
 // take (`봇 설정대로` while it follows the bot), its newest marks and its
 // last thread; its press opens it on the automation screen, and its `⋯`
 // edits it, runs it now, pauses or resumes it, or deletes it after the
-// automation screen's own confirm. The automations are the core's
-// `automations` section.
+// automation screen's own confirm. The part's name carries the automation
+// icon once and no row repeats it (operator 2026-12-06, Doop `YGr_N3Z_iL` A).
+// A once automation reads as a booking, `예약` by its name, its time in the
+// name's ink and `한 번 · <date time>` under it; one whose time was taken
+// folds behind `› 끝남 n` at the part's foot as an ended mission does, dimmed
+// with its result's mark, when it ran and its thread (Doop `tpdLtpGW1w`).
+// The automations are the core's `automations` section.
 
 /** How many of the newest results a row draws as marks. */
 const MARKS = 5;
@@ -29,6 +36,11 @@ const MARKS = 5;
 /** The automations that write to bot `bot`, in the section's order. */
 export function botAutomations(items: readonly Automation[] | undefined, bot: string): Automation[] {
   return (items ?? []).filter((automation) => automation.bot?.id === bot);
+}
+
+/** A once automation whose one time was taken and whose run is over: it folds behind `› 끝남 n`. */
+function onceEnded(automation: Automation): boolean {
+  return onceTaken(automation) && !automation.running;
 }
 
 /** What a row's `⋯` does: the automation screen's own actions. */
@@ -45,16 +57,21 @@ export function GlanceAutomations({ automations, desk, onOpen, onNew, onAction }
   const { t } = useInterfaceTranslation();
   const label = automations.length > 0 ? t("desk.glance.automations", { count: automations.length }) : t("desk.glance.automationsNone");
   return (
-    <section aria-label={label} data-desk-glance-part="automations">
-      <h3 className="flex items-center gap-xs px-xs pb-xxs text-caption text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        <Button variant="text" size="inline" className="gap-xxs text-caption text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={onNew} data-desk-glance-automation-new="true">
-          <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-          {t("desk.glance.automationAdd")}
-        </Button>
-      </h3>
-      {automations.length === 0 ? <p className="px-xs pb-xxs text-caption text-muted-foreground" data-desk-glance-automations-empty="true">{t("desk.glance.automationEmpty")}</p> : null}
-      {automations.map((automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />)}
+    <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part="automations">
+      <PartHead
+        icon={<RepeatIcon />}
+        label={automations.length > 0 ? <CountedName phrase={(options) => t("desk.glance.automations", options)} count={automations.length} /> : label}
+        end={(
+          <Button variant="text" size="inline" className="gap-xxs text-caption font-normal text-subtle-foreground" aria-label={t("desk.glance.automationNew")} onClick={onNew} data-desk-glance-automation-new="true">
+            <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+            {t("desk.glance.automationAdd")}
+          </Button>
+        )}
+      />
+      {automations.length === 0 ? <p className="text-body text-muted-foreground" data-desk-glance-automations-empty="true">{t("desk.glance.automationEmpty")}</p> : null}
+      <Folded rows={automations} ended={onceEnded} more={(count) => t("desk.glance.ended", { count })} data="automations">
+        {(automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />}
+      </Folded>
     </section>
   );
 }
@@ -100,6 +117,13 @@ function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Aut
   // The newest run's thread, `마지막 #57`, which the row's press does not open: the automation does.
   const last = automation.records.flatMap((record) => (record.kind === "run" && record.thread ? [record.thread.number] : []))[0];
   const next = automation.paused ? null : automation.next_run_at_unix_ms;
+  const ended = onceEnded(automation);
+  // A once automation whose time is still ahead is a booking: `예약`, its time in the name's ink, and its date under it;
+  // one whose run is going now is neither booked nor ended.
+  const booked = automation.schedule.kind === "once" && !onceTaken(automation) ? automation.schedule : null;
+  // An ended one says when its run started and the thread it posted in.
+  const ran = ended ? automation.records.find((record) => record.kind === "run") ?? null : null;
+  const newest = ended ? automation.records[0] ?? null : null;
   const items: MenuEntry<AutomationRowAction>[] = [
     { id: "edit", label: t("automationScreen.edit"), unavailable: null },
     { id: "run", label: t("automationScreen.runNow"), unavailable: automation.running ? t("automationScreen.runGoing") : null },
@@ -107,14 +131,17 @@ function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Aut
     ...(onceTaken(automation) ? [] : [automation.paused ? { id: "resume" as const, label: t("automationScreen.resume"), unavailable: null } : { id: "pause" as const, label: t("automationScreen.pause"), unavailable: null }]),
     { id: "remove", label: t("automationScreen.remove"), unavailable: null, separated: true, destructive: true },
   ];
+  const time = ran && ran.kind === "run" ? ran.started_at_unix_ms : next;
   return (
-    <div className={cn("group/automation relative flex min-w-0 items-start gap-xs rounded-xs px-xs py-xs hover:bg-accent", automation.paused && "opacity-(--opacity-dimmed)")} data-desk-glance-automation={automation.id}>
+    <div className={cn("group/automation relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW, (automation.paused || ended) && "opacity-(--opacity-dimmed)")} data-desk-glance-automation={automation.id} data-desk-glance-automation-once={booked ? "booked" : ended ? "ended" : undefined}>
       <RowOverlayButton aria-label={automation.name} hover={false} onClick={() => onOpen(automation.id)} />
-      <span className="pointer-events-none relative flex h-(--size-sidebar-line) shrink-0 items-center"><RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span>
+      <GlanceSlot className="pointer-events-none relative h-(--size-sidebar-line)">{newest ? <ToneMark tone={recordText(newest, words.now, words.zone, words.language, t).tone} /> : null}</GlanceSlot>
       <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-xs">
-          <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{automation.name}</span>
-          {next != null ? <span className={cn("shrink-0 text-caption tabular-nums text-muted-foreground", menu ? "hidden" : "group-hover/automation:hidden group-focus-within/automation:hidden hoverless:hidden")}>{whenText(next, words.now, words.zone, words.language, t)}</span> : null}
+          <span className="min-w-0 truncate text-body font-semibold text-foreground">{automation.name}</span>
+          {booked ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-automation-booked="true">{t("automationScreen.glance.booked")}</Badge> : null}
+          <span className="min-w-0 flex-1" />
+          {time != null ? <span className={cn("shrink-0 text-caption tabular-nums", booked ? "text-foreground" : "text-muted-foreground", menu ? "hidden" : "group-hover/automation:hidden group-focus-within/automation:hidden hoverless:hidden")}>{whenText(time, words.now, words.zone, words.language, t)}</span> : null}
           <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/automation:flex group-focus-within/automation:flex hoverless:flex")}>
             <EntryDropdown
               label={t("desk.glance.automationMenu", { name: automation.name })}
@@ -127,14 +154,22 @@ function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Aut
           </span>
         </span>
         <span className="flex min-w-0 items-center gap-xxs text-caption text-subtle-foreground">
-          <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)} · {agent ?? t("automationScreen.detail.botOwn")}</span>
-          {runs.length > 0 ? (
-            <span aria-hidden="true" className="flex shrink-0 items-center">
-              <span className="px-xxs">·</span>
-              {[...runs].reverse().map((record, index) => <ToneMark key={index} tone={recordText(record, words.now, words.zone, words.language, t).tone} />)}
-            </span>
-          ) : null}
-          {last !== undefined ? <span className="shrink-0">· {t("desk.glance.automationLast", { thread: last })}</span> : null}
+          {booked ? (
+            <span className="min-w-0 truncate">{scheduleText(booked, words.language, t)} · {onceText(booked, words.language, t)}</span>
+          ) : ended ? (
+            <span className="min-w-0 truncate">{scheduleText(automation.schedule, words.language, t)}{last !== undefined ? ` · #${last}` : ""}</span>
+          ) : (
+            <>
+              <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)} · {agent ?? t("automationScreen.detail.botOwn")}</span>
+              {runs.length > 0 ? (
+                <span aria-hidden="true" className="flex shrink-0 items-center">
+                  <span className="px-xxs">·</span>
+                  {[...runs].reverse().map((record, index) => <ToneMark key={index} tone={recordText(record, words.now, words.zone, words.language, t).tone} />)}
+                </span>
+              ) : null}
+              {last !== undefined ? <span className="shrink-0">· {t("desk.glance.automationLast", { thread: last })}</span> : null}
+            </>
+          )}
         </span>
       </span>
       <AutomationRemoveDialog automation={automation} open={removing} onOpenChange={setRemoving} onConfirm={() => onAction(automation.id, "remove")} />

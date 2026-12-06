@@ -5,12 +5,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { clientI18n } from "../i18n/translator";
 import type { AgentRow } from "../snapshot";
 import { legacyAgentRow } from "../../test/legacyAgentRow";
+import { useShellStore } from "../store";
 import { SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./sidebar-agent-row";
 import { TooltipProvider } from "./ui/tooltip";
 
-// The sidebar's one session row (mission-132, final.html ②): three lines, the title and the time, then the
-// question in 내 차례 or the result in 읽을 것 and nothing otherwise, then the project and the chips; inside the
-// project tree the project is left out, since the rows above say it.
+// The sidebar's one session row (mission-132, final.html ②): three lines, the title, the mission chip and the
+// time, then the question in 내 차례 or the result in 읽을 것 and nothing otherwise, then the project and the
+// chips; inside the project tree the project is left out, since the rows above say it.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 afterEach(async () => {
   await clientI18n.changeLanguage("en");
@@ -30,7 +31,7 @@ const asking = () => {
   return { ...row, state: { ...row.state, ask: { verb: "answer" as const, what: "릴리스 페이지를 확인하고 릴리스를 시작하세요", more: 0 } } };
 };
 
-async function render(row: AgentRow, over: { place?: string | null; device?: string | null; tree?: SidebarTreeSlot | null; ask?: boolean } = {}) {
+async function render(row: AgentRow, over: { place?: string | null; device?: string | null; tree?: SidebarTreeSlot | null; ask?: boolean; onOpenMission?: (id: string) => void } = {}) {
   await clientI18n.changeLanguage("ko");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
@@ -38,7 +39,7 @@ async function render(row: AgentRow, over: { place?: string | null; device?: str
   const root = createRoot(container);
   await act(async () => root.render(
     <TooltipProvider><ul>
-      <SidebarAgentRow agent={row} device={over.device ?? null} place={over.place === undefined ? PLACE : over.place} depth={0} tree={over.tree ?? null} ask={over.ask ?? false} selected={false} onOpen={() => {}} onOpenPullRequest={() => {}} inset="0" menu={MENU} />
+      <SidebarAgentRow agent={row} device={over.device ?? null} place={over.place === undefined ? PLACE : over.place} depth={0} tree={over.tree ?? null} ask={over.ask ?? false} selected={false} onOpen={() => {}} onOpenPullRequest={() => {}} onOpenMission={over.onOpenMission} inset="0" menu={MENU} />
     </ul></TooltipProvider>,
   ));
   const lines = {
@@ -102,5 +103,28 @@ it("pads every row by the smallest spacing step above and below, through the one
     expect(container.querySelector("li")!.className).not.toMatch(/\bpy-xs\b/);
   } finally {
     await unmount();
+  }
+});
+
+// Operator decision 2026-12-06: a Conductor's mission chip stands on line one beside the time, as before the three lines,
+// in the tree and in a raised list alike; line three keeps the project and the other chips.
+it("draws a Conductor's mission chip on its first line, before the time, and leaves it off the third", async () => {
+  const saved = useShellStore.getState();
+  const mission = { id: "mission-15", title: "봇 베타", status: "running", device_id: "local", conductor: { pane_id: "lead", session: null }, nodes: [], closed_at_unix_ms: null };
+  useShellStore.setState({ rest: { missions: { items: [mission], failed: null } } as never });
+  const tree: SidebarTreeSlot = { place: { depth: 0, last: true, rails: [] }, open: null, onToggle: () => {}, fold: "0", popover: null };
+  try {
+    for (const over of [{}, { place: null, tree }]) {
+      const { lines, unmount } = await render(agent("lead", {}), { ...over, onOpenMission: () => {} });
+      try {
+        const head = [...lines.head!.querySelectorAll("[data-mission-chip], [data-agent-elapsed]")].map((part) => part.hasAttribute("data-mission-chip") ? "chip" : "time");
+        expect(head).toEqual(["chip", "time"]);
+        expect(lines.foot?.querySelector("[data-mission-chip]") ?? null).toBeNull();
+      } finally {
+        await unmount();
+      }
+    }
+  } finally {
+    useShellStore.setState(saved, true);
   }
 });

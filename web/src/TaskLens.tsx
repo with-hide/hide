@@ -18,7 +18,6 @@ import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { childrenOf } from "./components/agent-tree-popover";
 import { AgentPrMark } from "./components/pr-mark";
 import { MissionChip } from "./components/mission-chip";
-import { conductedBy } from "./missions";
 import { RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
@@ -556,6 +555,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
           </button>
           {rename.renaming && session ? <SessionNameField session={session} name={agent.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
           <AgentPrMark agent={agent} pulls={rowPulls(agent)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: project?.id ?? null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: agent.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
+          <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} />
           <TimeSlot agent={agent} since={waitedSince(entry)} record={record} menu={menu} revisit={{ on: starred(agent), disabled, actions }} />
         </>}
         detail={lines.detail}
@@ -582,8 +582,6 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
   const { t } = useInterfaceTranslation();
   const { row, project } = entry;
   const [root] = row.members;
-  // Whether the archived root conducted a mission, whose chip then stands on its third line.
-  const mission = useShellStore((s) => (root ? conductedBy(s.rest, { session: root.session }) !== null : false));
   // A row of a device that is gone keeps its record and its delete; resuming waits for the device (B13).
   const away = useShellStore((s) => row.device_id !== localDeviceId(s.rest) && !deviceConnected(s.rest, row.device_id));
   if (!root) return null;
@@ -624,14 +622,12 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
               {row.starred ? <RevisitStar /> : null}
             </button>
             {parts ? <PartsMark parts={parts} /> : null}
+            <MissionChip agent={{ session: root.session }} onOpen={(id) => actions.openMission(id)} />
             <RowTimeSlot since={row.archived_at_unix_ms} label={label} title={root.title} items={items} onSelect={select} menu={{ "data-archived-menu": row.id }} more={{ "data-archived-more": row.id }} />
           </>}
           // What its archive or its resume is doing, or how it failed, is the result it shows.
           detail={state ? <span className={cn("min-w-0 truncate", failed ? "text-destructive" : "text-subtle-foreground")} data-archived-line="">{state}</span> : null}
-          foot={showProject || mission ? <>
-            {showProject ? <RowPlace data-task-project={project?.id ?? row.project_root}>{project?.label ?? row.project_label}</RowPlace> : null}
-            <MissionChip agent={{ session: root.session }} onOpen={(id) => actions.openMission(id)} />
-          </> : null}
+          foot={showProject ? <RowPlace data-task-project={project?.id ?? row.project_root}>{project?.label ?? row.project_label}</RowPlace> : null}
         />
       </li>
     </EntryContextMenu>
@@ -710,14 +706,13 @@ function TimeSlot({ agent, since = agent.last_prompt_at_unix_ms, record, menu, r
  * question while the task asks (in 내 차례, and a read ask resting in 쉬는 중 in a resting row's grey), the
  * block's cause or what its home waits for, and the result while it is unread; nothing otherwise. Line three
  * is the project in 상태별, or the automation or tool the work is for in its place, then its chips: the
- * device of another device's task, the mission it conducts and the View it opened. A person's turn keeps its
- * Done under them (PRD ask-human B10, B19).
+ * device of another device's task and the View it opened; the mission it conducts stands on line one, before
+ * the time. A person's turn keeps its Done under them (PRD ask-human B10, B19).
  */
 function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions): { detail: ReactNode; foot: ReactNode; below: ReactNode } {
   const { t } = useInterfaceTranslation();
   const { agent, card, project } = entry;
   const names = useShellStore((s) => automationNames(s.automations));
-  const conducts = useShellStore((s) => conductedBy(s.rest, agent) !== null);
   // An automation run names its automation where a project would stand, its own folder being no project (PRD automations B15, B30).
   const origin = agent.hide_ai?.task?.kind === "automation" ? taskLine(t, agent.hide_ai.task, names) : null;
   const ask = card.state === "needs_you" ? agent.state.ask : null;
@@ -733,10 +728,9 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
       <RowLineText parts={parts} className={cn("min-w-0 flex-1", LINE_TONE[card.state] ?? "text-subtle-foreground")} title={partsTitle(parts)} />
       {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
     </span> : null;
-  const foot = place || entry.device || conducts || look ? <>
+  const foot = place || entry.device || look ? <>
     {place}
     {entry.device ? <DeviceChip label={entry.device} className="max-w-2/5" /> : null}
-    {conducts ? <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} /> : null}
     {look ? <LookChip look={look} onOpen={() => actions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
   return { detail, foot, below: human ? <HumanTurnDone turn={human} actions={actions} className="mt-xxs" /> : null };
