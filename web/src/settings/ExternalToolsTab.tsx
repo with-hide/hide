@@ -188,7 +188,7 @@ function Disconnect({ connection, actions }: { connection: AccessConnection; act
  * it started and its last use, the warning that its work stays the
  * operator's when it started any, and Disconnect.
  */
-export function FullRow({ connection, now, actions }: { connection: AccessConnection; now: number; actions: Actions | null }) {
+function FullRow({ connection, now, actions }: { connection: AccessConnection; now: number; actions: Actions | null }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   return (

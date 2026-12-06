@@ -69,26 +69,37 @@ describe("the devices scene", () => {
 });
 
 describe("the connections scene", () => {
-  it("lands a bot connection's post in its bot's room, answered there, while a full connection starts agents and a mission across Hide", async () => {
+  it("has a bot connection hand one bot work, read its question and answer it, then a full connection start a bot's work, an agent and a mission one after another", async () => {
     const beats = [];
-    for (const at of [0, 2_000, 3_500, 5_000, SCENES.connections.stillAt]) {
+    for (const at of [0, 1_200, 2_000, 3_400, 4_500, 5_000, 7_000, 8_700, SCENES.connections.stillAt]) {
       const scene = await draw("connections", at);
-      const posts = scene.querySelector<HTMLElement>("[data-scene-posts]")!;
       beats.push([
-        scene.dataset.sceneBeat,
-        posts.dataset.scenePosts,
-        posts.querySelector('[data-post-author="connection"]')?.textContent ?? null,
-        scene.querySelector<HTMLElement>("[data-scene-work]")!.dataset.sceneWork,
-        scene.querySelector('[data-access-mode="full"] [data-access-line]')!.textContent,
+        scene.dataset.sceneAct,
+        scene.querySelector("[data-scene-caption]")!.textContent,
+        scene.querySelector("[data-scene-wire-words]")?.textContent ?? null,
+        [...scene.querySelectorAll<SVGTextElement>("[data-scene-ai-line]")].map((line) => line.textContent),
+        scene.querySelector('[data-scene-agent="bot"]') !== null,
+        scene.querySelector<HTMLElement>("[data-scene-all]")?.dataset.sceneAll ?? null,
       ]);
     }
     expect(beats).toEqual([
-      ["rooms", "1", null, "0", "Used 18 hr. ago"],
-      ["posted", "1,2", "assistantExternal connection", "0", "Used 18 hr. ago"],
-      ["answered", "1,2", "assistantExternal connection", "0", "Used 18 hr. ago"],
-      ["work", "1,2", "assistantExternal connection", "1", "Agents 1 · Used Just now"],
-      ["work", "1,2", "assistantExternal connection", "3", "Agents 2 · Missions 1 · Used Just now"],
+      ["bot", "Bot connection · With this bot only", null, [], false, null],
+      ["bot", "Bot connection · With this bot only", "Hands over work", [], false, null],
+      ["bot", "Bot connection · With this bot only", "Hands over work", [], true, null],
+      ["bot", "Bot connection · With this bot only", "Which stocks first?", ["Which stocks first?"], true, null],
+      ["bot", "Bot connection · With this bot only", "Chips first", ["Which stocks first?", "Chips first"], true, null],
+      ["bot", "Bot connection · With this bot only", "Chips first", [], true, null],
+      ["full", "Full connection · All of Hide", "Hand it to Investing", [], false, "0"],
+      ["full", "Full connection · All of Hide", "Start an agent in web-app", [], false, "2"],
+      ["full", "Full connection · All of Hide", "Start a mission", [], false, "3"],
     ]);
+  });
+
+  it("puts the AI's answer on its own line under the question it read, never on top of it", async () => {
+    const scene = await draw("connections", 4_500);
+    const [question, answer] = [...scene.querySelectorAll<SVGTextElement>("[data-scene-ai-line]")];
+    expect([question!.dataset.sceneAiLine, answer!.dataset.sceneAiLine]).toEqual(["question", "answer"]);
+    expect(Number(answer!.getAttribute("y"))).toBeGreaterThan(Number(question!.getAttribute("y")));
   });
 });
 
@@ -116,25 +127,33 @@ describe("the connect scene", () => {
 });
 
 describe("the Hide Bot scene", () => {
-  it("switches the box to Codex, types and sends the operator's post, shows it in progress, then the session, 개요's report, the automation's 08:30 post and the ask with the tile's turn dot", async () => {
+  it("switches the box to Codex, types and sends the operator's post, shows it in progress, then the session, 개요's report, the clock reaching 08:30 with the automation's row ringing and its post, and the ask with the tile's turn dot", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 2_200, 3_700, 6_500, 7_700, 8_900, 10_100, SCENES["hide-bots"].stillAt]) {
+    for (const at of [0, 800, 1_800, 3_000, 4_600, 5_400, 6_300, 7_000, 8_800, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
       const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-thread-row="${number}"] [data-desk-thread-state]`)?.dataset.deskThreadState ?? null;
       const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="invest"]')?.dataset.sidebarBotDot ?? null;
-      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot]);
+      const clock = scene.querySelector<HTMLElement>("[data-scene-clock]")!.dataset.sceneClock;
+      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot, clock, scene.dataset.sceneRing]);
     }
     expect(beats).toEqual([
-      ["agent", "empty", null, null, "0", null],
-      ["agent", "empty", null, null, "0", null],
-      ["typing", "typing", null, null, "0", null],
-      ["posted", "empty", "thinking", null, "0", "working"],
-      ["started", "empty", "working", null, "0", "working"],
-      ["gathered", "empty", "working", null, "1", "working"],
-      ["automated", "empty", "working", "thinking", "1", "working"],
-      ["briefed", "empty", "working", "done", "1", "working"],
-      ["asks", "empty", "asking", "done", "1", "turn"],
+      ["agent", "empty", null, null, "0", null, "08:20", "off"],
+      ["agent", "empty", null, null, "0", null, "08:20", "off"],
+      ["typing", "typing", null, null, "0", null, "08:20", "off"],
+      ["posted", "empty", "thinking", null, "0", "working", "08:21", "off"],
+      ["started", "empty", "working", null, "0", "working", "08:25", "off"],
+      ["gathered", "empty", "working", null, "1", "working", "08:27", "off"],
+      ["due", "empty", "working", null, "1", "working", "08:30", "on"],
+      ["automated", "empty", "working", "thinking", "1", "working", "08:30", "on"],
+      ["briefed", "empty", "working", "done", "1", "working", "08:30", "off"],
+      ["asks", "empty", "asking", "done", "1", "turn", "08:30", "off"],
     ]);
+  });
+
+  it("lists the automation in 개요 with yesterday's post as its last, and once its post is answered names that post", async () => {
+    const lastOf = async (at: number) => (await draw("hide-bots", at)).querySelector('[data-desk-glance-automation="market-briefing"]')?.textContent?.match(/#\d+/)?.[0] ?? null;
+    expect(await lastOf(0)).toBe("#7");
+    expect(await lastOf(SCENES["hide-bots"].stillAt)).toBe("#10");
   });
 
   it("opens the box's agent menu on Claude Code, then the bar reads Codex and the post runs on it", async () => {
