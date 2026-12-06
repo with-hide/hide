@@ -1,5 +1,6 @@
-// What's new scene for a pane's conversation (1.3.0), beat by beat:
-//   terminal   the agent's own screen: the operator's line, the calls it ran
+// What's new scene for a pane's conversation (1.3.0; the rail's letter and the
+// question line 1.4.0), with a Codex session, beat by beat:
+//   terminal   Codex's own screen: the operator's line, the calls it ran
 //              and its reply as raw monospace, Markdown marks and all;
 //   turn       the pointer presses the round bubble in the pane's head
 //              (`MessageCircleMore`, ⌘J) and the same words turn into the
@@ -19,8 +20,10 @@
 //   picture    the pointer presses the thumbnail, it opens large over the
 //              pane as the conversation's picture viewer draws it, and closes.
 // The conversation is the pane's own (`ThreadView` over `threadLines`, the
-// composer's tray and sent files); the work is an example, never the
-// operator's, and nothing in it is pressed for real.
+// composer's tray and sent files, Codex's logo and name from `agentProductName`);
+// a pane's reply box shows no context meter, which only a Hide Bot thread's
+// does, so none is drawn. The work is an example, never the operator's, and
+// nothing in it is pressed for real.
 
 import { MessageCircleMoreIcon, XIcon } from "lucide-react";
 import { useMemo, useRef, type CSSProperties } from "react";
@@ -65,8 +68,9 @@ export const CONVERSATION_STILL_MS = 12_500;
 /** The commands the agent ran, as its screen names them: code, in no language. */
 const READ = "src/auth/session.ts";
 const TEST = "pnpm test auth";
-const READ_OUT = "Read 120 lines";
 const TEST_OUT = "Running in the background";
+/** How Codex's screen heads the files it read, its own word in every language. */
+const EXPLORED = "Explored";
 /** The files the operator attaches: a screenshot and a log, named as files are, in no language. */
 const PICTURE = "login.png";
 const LOG = "error.log";
@@ -86,6 +90,8 @@ const AGENT_SHOT = "shots/login-fixed.png";
  * (`20초 전`) and finds the answer it stands under, as a live question does.
  */
 const ANSWERED_AT = Date.now() - 40_000;
+/** The session's agent: Codex, whose logo and product name the conversation's own parts draw. */
+const AGENT = "codex";
 /** The review session the agent wrote to: a name, in no language. */
 const REVIEWER = "login-review";
 const LETTER = `hide letter send ${REVIEWER} --kind request`;
@@ -170,7 +176,7 @@ export function ConversationScene({ at }: SceneProps) {
     if (background) updates.push({ sessionUpdate: "tool_call", toolCallId: "bg:test", title: "", _meta: { hide: { background_end: { kind: "command", result: "ended", duration_ms: 15_000, description: tests, call: "test" } } } });
     // A composer's send: the files as the quoted paths it typed before the words, as the agent's record keeps them.
     if (sent) updates.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `"${SENT_DIR}/${STAGE}-0-${PICTURE}" "${SENT_DIR}/${STAGE}-1-${LOG}" ${answer}` } });
-    return threadLines(updates, { shot: AGENT_PART, letter: { kind: "letter", target: `letter:${REVIEWER}`, peer: { name: REVIEWER, mark: null, agent_kind: "claude", pane_id: null }, body: letter, letterKind: "request" } });
+    return threadLines(updates, { shot: AGENT_PART, letter: { kind: "letter", target: `letter:${REVIEWER}`, peer: { name: REVIEWER, mark: null, agent_kind: AGENT, pane_id: null }, body: letter, letterKind: "request" } });
   }, [prompt, reply, tests, answer, letter, background, sent]);
   // What it asks, once its tests have ended and until the answer is sent: one sentence Hide AI wrote that reads alone.
   const asks = useMemo(() => (background && !sent ? [{ id: "scene-ask", text: question, at_unix_ms: ANSWERED_AT + 20_000 }] : NO_ASKS), [background, sent, question]);
@@ -183,14 +189,14 @@ export function ConversationScene({ at }: SceneProps) {
       <style>{SCENE_CSS}</style>
       <header className="flex h-(--size-pane-header) shrink-0 items-center gap-sm border-b border-border bg-card px-sm text-caption">
         <StatusMark mark="turn" />
-        <AgentMark kind="claude" />
+        <AgentMark kind={AGENT} />
         <span className="min-w-0 flex-1 truncate">{t("whatsNewScene.conversation.title")}</span>
         <Button variant={open ? "tint" : "ghost"} size="icon-sm" aria-pressed={open} data-scene-toggle={open ? "on" : "off"}><MessageCircleMoreIcon /></Button>
       </header>
       <div className="relative min-h-0 flex-1">
         <Terminal turn={turn} prompt={prompt} reply={reply} />
         <div className="absolute inset-0 flex bg-background" style={{ opacity: turn, transform: `translateY(${(1 - turn) * 0.75}em)`, visibility: turn === 0 ? "hidden" : "visible" }} inert data-scene-conversation>
-          <ThreadView job={null} lines={lines} composer={{ value: typed(answer, at), tray: trayAt(at), onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} asks={asks} onAsk={noop} />
+          <ThreadView job={null} agent={AGENT} lines={lines} composer={{ value: typed(answer, at), tray: trayAt(at), onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} asks={asks} onAsk={noop} />
         </div>
         {shownPicture > 0 ? <LargePicture shown={shownPicture} /> : null}
       </div>
@@ -235,15 +241,16 @@ function Terminal({ turn, prompt, reply }: { turn: number; prompt: string; reply
       {/* A spacer growing by the turn's fraction of the free width carries the line from the left edge to the bubble's place at the right. */}
       <span className="flex min-w-0">
         <span style={{ flexGrow: turn }} />
-        <span className="truncate rounded-xs bg-secondary px-xs text-foreground">{`> ${prompt}`}</span>
+        <span className="truncate rounded-xs bg-secondary px-xs text-foreground">{`› ${prompt}`}</span>
       </span>
-      <span className="truncate" style={fold}><span className="text-success">⏺</span>{` Read(${READ})`}</span>
-      <span className="truncate" style={fold}>{`  ⎿  ${READ_OUT}`}</span>
-      <span className="truncate" style={fold}><span className="text-success">⏺</span>{` Bash(${TEST})`}</span>
-      <span className="truncate" style={fold}>{`  ⎿  ${TEST_OUT}`}</span>
-      <span className="truncate" style={fold}><span className="text-success">⏺</span>{` Bash(hide file open ${AGENT_SHOT})`}</span>
+      <span className="truncate" style={fold}><span className="text-success">•</span>{` ${EXPLORED}`}</span>
+      <span className="truncate whitespace-pre" style={fold}>{`  └ Read ${READ}`}</span>
+      <span className="truncate" style={fold}><span className="text-success">•</span>{` Ran ${TEST}`}</span>
+      <span className="truncate whitespace-pre" style={fold}>{`  └ ${TEST_OUT}`}</span>
+      <span className="truncate" style={fold}><span className="text-success">•</span>{` Ran hide file open ${AGENT_SHOT}`}</span>
+      <span className="truncate" style={fold}><span className="text-success">•</span>{` Ran ${LETTER}`}</span>
       <span className="flex flex-col text-foreground" style={{ transform: `translateY(${turn * 2.5}em)` }} data-scene-terminal-reply>
-        <span className="break-keep whitespace-pre-wrap">{`⏺ ${first ?? ""}`}</span>
+        <span className="break-keep whitespace-pre-wrap">{`• ${first ?? ""}`}</span>
         {rest.map((line, index) => <span key={index} className={cn("break-keep whitespace-pre-wrap pl-[2ch]")}>{line}</span>)}
       </span>
     </div>

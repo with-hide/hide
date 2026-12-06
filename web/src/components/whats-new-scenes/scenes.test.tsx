@@ -56,7 +56,7 @@ describe("the conversation scene", () => {
 describe("the devices scene", () => {
   it("lists every device as one row, presses 기기 추가 for its three choices, then 폰 for the one QR, and the phone joins the list", async () => {
     const beats = [];
-    for (const at of [0, SCENES.devices.stillAt, 5_500, 8_500]) {
+    for (const at of [0, SCENES.devices.stillAt, 6_500, 9_500]) {
       const scene = await draw("devices", at);
       beats.push([
         scene.dataset.sceneBeat,
