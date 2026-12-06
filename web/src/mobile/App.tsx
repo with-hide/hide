@@ -48,17 +48,22 @@ import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
 import { GatheredList, useDeviceLine, type GatheredStage } from "./Gathered";
+import { StillReaderContext } from "../pageStills";
+import { readPhoneStill } from "./stills";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
   useAppNotices(!demo);
-  if (!demo) return <Screens />;
+  // A kept picture is read from the computer over the phone link, by the desktop's parts (`pageStills.ts`).
+  if (!demo) return <StillReaderContext.Provider value={readPhoneStill}><Screens /></StillReaderContext.Provider>;
   // The bar sits over the screen the sample host draws, which scrolls beneath it as it does alone.
   return (
-    <div className="flex h-full flex-col">
-      <DemoBar />
-      <div className="min-h-0 flex-1 overflow-y-auto"><Screens /></div>
-    </div>
+    <StillReaderContext.Provider value={readPhoneStill}>
+      <div className="flex h-full flex-col">
+        <DemoBar />
+        <div className="min-h-0 flex-1 overflow-y-auto"><Screens /></div>
+      </div>
+    </StillReaderContext.Provider>
   );
 }
 

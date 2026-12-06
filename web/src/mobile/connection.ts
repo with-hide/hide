@@ -47,6 +47,7 @@ import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automation
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
+import { bindStills, onStillFrame, pumpStills, stillsInterrupted } from "./stills";
 import { appHost } from "./appHost";
 import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
@@ -251,6 +252,7 @@ export function send(message: PhoneMessage): boolean {
 }
 bindUploads(send);
 bindBotThreads(send, () => newRequestId());
+bindStills(send, () => newRequestId());
 
 function scheduleRetry(): void {
   if (stopped || retryTimer !== null) return;
@@ -352,11 +354,19 @@ function connect(): void {
       reopenDetail();
       reopenStartSheet();
       reopenPr();
+      pumpStills();
       return;
+    }
+    if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end" || frame.type === "look_result") {
+      const confirm = (requestId: string, seq: number) => void send({ type: "look_ack", request_id: requestId, seq });
+      // A kept picture's read is a View's read under the picture's name: its frames are the stills' own.
+      if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
       onLookTransfer(frame, (requestId, seq) => void send({ type: "look_ack", request_id: requestId, seq }));
       markLookSeen();
+      // A View's read that ended lets the pictures waiting behind it go.
+      if (frame.type === "look_end") pumpStills();
       return;
     }
     if (frame.type === "input_result") {
@@ -412,7 +422,10 @@ function connect(): void {
       return;
     }
     applyFrame(frame);
-    if (frame.type === "look_result" || frame.type === "look_changes") markLookSeen();
+    if (frame.type === "look_result" || frame.type === "look_changes") {
+      markLookSeen();
+      pumpStills();
+    }
     if (frame.type === "paired") {
       try { patch({ installHint: localStorage.getItem("hide.phone.installed-hint") !== "seen" }); }
       catch { storageFailed(); }
@@ -438,6 +451,7 @@ function settleLoss(ws: PhoneSocket, refused: boolean): void {
   const state = usePhone.getState();
   failPendingSleep();
   failLoadingLook();
+  stillsInterrupted();
   uploadsLost(null);
   refuseWaitingBotCalls();
   if (state.missionAnswer) patch({ missionAnswer: null, missionAnswerError: { mission: state.missionAnswer.mission, notice: missionAnswerFailure("offline") } });
@@ -551,7 +565,10 @@ export function closeDetail(): void {
   dropTransfer();
   dropFiles();
   patch({ detail: null, inputError: null, pendingInput: null });
+  // Closing ends the computer's transfer, a picture's too: it is asked again.
+  stillsInterrupted();
   send({ type: "close" });
+  pumpStills();
 }
 
 /** Opens one View full screen and asks hided for its content by id alone (B13, D-16). */
@@ -560,6 +577,8 @@ export function openLook(row: LookRow): void {
   if (!detail) return;
   const requestId = newRequestId();
   dropTransfer();
+  // The View's read replaces a picture's on the computer, which waits behind it.
+  stillsInterrupted();
   const sent = send({ type: "look_open", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: row.id });
   patch({ detail: { ...detail, look: { row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false } } });
 }
@@ -581,6 +600,7 @@ export function refreshLook(): void {
   const requestId = newRequestId();
   if (!send({ type: "look_open", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: look.row.id })) return;
   dropTransfer();
+  stillsInterrupted();
   patch({ detail: { ...detail, look: { ...look, requestId, refreshing: true } } });
 }
 
@@ -596,6 +616,7 @@ export function closeLook(): void {
   if (!detail?.look) return;
   dropTransfer();
   patch({ detail: { ...detail, look: null } });
+  pumpStills();
 }
 
 /** A read the lost socket cut off is a failed read, with 다시 (B23). */
