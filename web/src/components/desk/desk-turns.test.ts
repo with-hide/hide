@@ -150,6 +150,8 @@ describe("deskRows", () => {
     const post: DeskItem = { kind: "user", id: 1, text: "봐 줘", at_ms: 1_000, mentions: [] };
     expect(shape(deskRows([post, reply(2, "", [], { state: "stopped", at_ms: 4_000 })], null, closed).rows)).toEqual(["item:user", "turn_end:3000:0"]);
     expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { state: "stopped", at_ms: 61_000 })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:60000:1"]);
+    // A thread's first reply answers the thread's own post, which stands above the list.
+    expect(shape(deskRows([reply(2, "", [], { state: "stopped", at_ms: 9_000 })], null, { ...closed, postedAt: 2_000 }).rows)).toEqual(["turn_end:7000:0"]);
     // A reply the failed turn's notice follows says it stopped once, in the notice.
     const failed: DeskItem = { kind: "notice", id: 3, notice: "turn_failed", agent: "claude", detail: null };
     expect(shape(deskRows([post, reply(2, "", [], { state: "stopped" }), failed], null, closed).rows)).toEqual(["item:user", "end", "item:notice"]);

@@ -813,7 +813,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const liveAutomations = useSameList(live?.automations?.length ? live.automations : NO_REPLY_AUTOMATIONS, (automation) => `${automation.id} ${automation.name}`);
   const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, compactions: live.compactions ?? [], thoughtMs: null, mentions: liveMentions, missions: liveMissions, automations: liveAutomations, live: true, stopped: false } : null), [live, liveMentions, liveMissions, liveAutomations]);
   const footed = working !== null;
-  const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
+  const postedAt = first?.at_ms ?? null;
+  const built = useMemo(() => deskRows(items, source, { open, working: footed, postedAt }), [items, source, open, footed, postedAt]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
   const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
   // A reply's quote pressed: the quoted post's row comes into view and lights once (B14).

@@ -185,7 +185,7 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
       {items.map((item, index) => (
         <Fragment key={item.id}>
           {progress.get(item.id)?.map(({ reply, lines }) => <ReplyProgress key={reply.id} item={reply} lines={lines} />)}
-          <Item item={item} bot={bot} thread={thread} workedMs={stoppedAfter(items, index)} />
+          <Item item={item} bot={bot} thread={thread} workedMs={stoppedAfter(items, index, page.head.at_unix_ms)} />
         </Fragment>
       ))}
       {page.queued.map((queued) => (
@@ -269,12 +269,15 @@ function MissionName({ id, title }: { id: string; title: string }) {
   );
 }
 
-/** How long a stopped reply's turn worked: from the nearest post of mine before it to its stop, as the desktop says it. */
-function stoppedAfter(items: readonly PhoneItem[], index: number): number | null {
+/**
+ * How long a stopped reply's turn worked: from the nearest post of mine before it, or else the thread's own post above the
+ * list (`postedAt`), to its stop, as the desktop says it.
+ */
+function stoppedAfter(items: readonly PhoneItem[], index: number, postedAt: number | null): number | null {
   const item = items[index]!;
   if (item.kind !== "reply" || item.state !== "stopped") return null;
-  const post = items.slice(0, index).findLast((one) => one.kind === "user");
-  return post ? Math.max(0, item.at_ms - post.at_ms) : null;
+  const sent = items.slice(0, index).findLast((one) => one.kind === "user")?.at_ms ?? postedAt;
+  return sent === null ? null : Math.max(0, item.at_ms - sent);
 }
 
 function Item({ item, bot, thread, workedMs }: { item: PhoneItem; bot: PhoneBot; thread: number; workedMs: number | null }) {
