@@ -6,10 +6,13 @@ dist-tag for an npm row, Grok's `stable` channel pointer, omp's latest
 GitHub release, and agy's manifest of each system CI installs it on, whose
 file and sha512 the row records, as the pin does (contracts/README.md). A
 source that does not answer a version fails the whole table rather than
-leaving a row at its pin, which would read as measured.
+leaving a row at its pin, which would read as measured, and the failure
+names the source.
 """
 
+import http.client
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -18,7 +21,14 @@ import urllib.request
 from . import clis
 
 GROK_CHANNEL = "https://x.ai/cli/stable"
-OMP_LATEST = "https://api.github.com/repos/can1357/oh-my-pi/releases/latest"
+GITHUB_API = "https://api.github.com/"
+OMP_LATEST = f"{GITHUB_API}repos/can1357/oh-my-pi/releases/latest"
+# The token GitHub's API is asked with. The nightly passes its job's own, so
+# omp's read counts against that token rather than the anonymous limit of 60
+# an hour a hosted runner's address shares with every other job behind it
+# (nightly of 2026-12-04, #3662). Without one, as on an operator's machine,
+# GitHub is asked anonymously; no other source is ever sent it.
+GITHUB_TOKEN = "GH_TOKEN"
 # install.sh and install.ps1 ask the manifest of the machine's platform, by
 # the names `clis.AGY_SYSTEMS` gives the systems CI installs agy on.
 AGY_MANIFESTS = {system: f"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{name}.json"
@@ -31,9 +41,23 @@ class SourceError(Exception):
 
 
 def fetch(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "hide-agent-canary"})
-    with urllib.request.urlopen(request, timeout=60) as answer:
-        return answer.read().decode()
+    headers = {"User-Agent": "hide-agent-canary"}
+    token = os.environ.get(GITHUB_TOKEN)
+    if token and url.startswith(GITHUB_API):
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as answer:
+            return answer.read().decode()
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise SourceError(f"{url}: {error}") from error
+
+
+def fetch_json(read, url):
+    text = read(url)
+    try:
+        return json.loads(text)
+    except ValueError as error:
+        raise SourceError(f"{url} answered no JSON: {error}") from error
 
 
 def checked(kind, version):
@@ -63,7 +87,7 @@ def latest(kind, row, read=fetch, npm=npm_latest):
         pointer = read(GROK_CHANNEL).strip()
         return {"version": checked(kind, pointer.splitlines()[0] if pointer else "")}
     if installer == "omp":
-        return {"version": checked(kind, json.loads(read(OMP_LATEST)).get("tag_name"))}
+        return {"version": checked(kind, fetch_json(read, OMP_LATEST).get("tag_name"))}
     if installer == "agy":
         return agy_latest(kind, read)
     raise SourceError(f"{kind}: no latest source for the installer {installer!r}")
@@ -71,7 +95,7 @@ def latest(kind, row, read=fetch, npm=npm_latest):
 
 def agy_latest(kind, read):
     """agy's version and, for each system, the file and sha512 its manifest names."""
-    manifests = {system: json.loads(read(url)) for system, url in AGY_MANIFESTS.items()}
+    manifests = {system: fetch_json(read, url) for system, url in AGY_MANIFESTS.items()}
     versions = {checked(kind, manifest.get("version")) for manifest in manifests.values()}
     if len(versions) != 1:
         raise SourceError(f"{kind}: its manifests name more than one release: {sorted(versions)}")

@@ -313,6 +313,10 @@ jobs:
       - name: Read each agent CLI's latest release
         id: latest
         timeout-minutes: 3
+        # omp's release is read from GitHub's API with this job's token, not
+        # the anonymous limit the runner's address shares (latest.py).
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           versions=$(python3 scripts/agent-cli-latest.py "$RUNNER_TEMP/agent-clis.json")
           echo "::notice title=agent canary::latest releases $versions"
