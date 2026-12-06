@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, TerminalIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AgentRowMark } from "../../AgentRowMark";
 import { detailLine, lineParts, lineTone, markTone, sidebarLine } from "../../agentRow";
 import { botStarter } from "../../bots";
@@ -261,14 +261,20 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
       </RowButton>
     );
   }
-  const sessions = work.items.filter((item) => item.kind === "session");
-  const rest = work.items.filter((item) => item.kind !== "session");
-  const more = [
-    ...(unnamed.session > 0 ? [<SubagentLine key="session" row={{ id: "more:session", task: t("desk.running.more", { count: unnamed.session }) }} mark={<StatusMark mark="going" />} className="px-md" data-running-more="session" />] : []),
-    ...(unnamed.subagent > 0 ? [<SubagentMoreLine key="subagent" count={unnamed.subagent} listed={named("subagent")} className="px-md" />] : []),
-    ...(unnamed.background > 0 ? [<SubagentLine key="background" row={{ id: "more:background", task: t("desk.running.more", { count: unnamed.background }) }} mark={<BackgroundMark />} className="px-md" data-running-more="background" />] : []),
-  ];
   const row = (item: RunningItem) => <RunningRow item={item} lit={lit === item.id} onPress={item.kind === "session" ? () => onOpen(item) : canGo(item) ? () => onGo(item) : null} />;
+  // Each kind's rows, then the line for the ones it counts but does not name, so `외 N개` stays with its own kind.
+  const kindRows = (kind: RunningItem["kind"]) => work.items.filter((item) => item.kind === kind).map((item) => ({ key: item.id, more: null, node: row(item) }));
+  const moreRow = (kind: RunningItem["kind"], node: ReactNode) => (unnamed[kind] > 0 ? [{ key: `more:${kind}`, more: kind, node }] : []);
+  const sessions = [
+    ...kindRows("session"),
+    ...moreRow("session", <SubagentLine row={{ id: "more:session", task: t("desk.running.more", { count: unnamed.session }) }} mark={<StatusMark mark="going" />} className="px-md" />),
+  ];
+  const lines = [
+    ...kindRows("subagent"),
+    ...moreRow("subagent", <SubagentMoreLine count={unnamed.subagent} listed={named("subagent")} className="px-md" />),
+    ...kindRows("background"),
+    ...moreRow("background", <SubagentLine row={{ id: "more:background", task: t("desk.running.more", { count: unnamed.background }) }} mark={<BackgroundMark />} className="px-md" />),
+  ];
   return (
     <div className="flex min-w-0 flex-col" {...marks}>
       <div className="flex min-h-(--size-control-compact) min-w-0 items-center gap-xs pl-md pr-xs text-caption">
@@ -276,13 +282,12 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
         <FoldButton open onClick={() => setOpen(false)} label={t("paneTurn.fold")} data-running-tray-fold="true" />
       </div>
       <ol className={cn("min-w-0 overflow-y-auto", RUNNING_HEIGHT)} data-running-list={work.items.length}>
-        {sessions.map((item) => <li key={item.id} className="min-w-0"><TrayRule />{row(item)}</li>)}
-        {rest.length > 0 || more.length > 0 ? (
+        {sessions.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}><TrayRule />{one.node}</li>)}
+        {lines.length > 0 ? (
           <li className="min-w-0">
             <TrayRule />
             <ol className="min-w-0 py-xxs">
-              {rest.map((item) => <li key={item.id} className="min-w-0">{row(item)}</li>)}
-              {more.map((one) => <li key={one.key} className="min-w-0">{one}</li>)}
+              {lines.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}>{one.node}</li>)}
             </ol>
           </li>
         ) : null}

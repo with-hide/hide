@@ -2652,6 +2652,19 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
   });
 
+  // verify round 1: the ones a kind counts but does not name stay with that kind, so `외 N개` never reads as the next kind's.
+  it("closes each kind with its own n more, in the line's order of kinds", async () => {
+    const { container } = await mount(job, null);
+    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", mark: "going", lineage_parent_pane_id: "w1:p2",
+      state: { ...claudeRow.state, working: true, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+    const parent = { ...runningRow([explore, { id: "a2", kind: "Plan", task: "취소 흐름 정리", started_unix_ms: 3_500 }], 2), subagents: 3,
+      lineage_child_pane_ids: ["w1:p7"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 2, done: 0 } } as AgentRow;
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, child] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const order = Array.from(container.querySelectorAll<HTMLElement>("[data-running-row], li[data-running-more]"), (one) => one.dataset.runningRow ?? `more:${one.dataset.runningMore}`);
+    expect(order).toEqual(["session:w1:p7", "more:session", "subagent:a1", "subagent:a2", "more:subagent", "w1", "more:background"]);
+  });
+
   it("brings the operator's message to the middle for work the agent started before it wrote anything", async () => {
     const scrolled: string[] = [];
     vi.stubGlobal("CSS", { escape: (value: string) => value });
