@@ -178,6 +178,11 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
  * worker's kind and row, and the escalation the core raised for its worker. Nothing else of the core's node reaches the phone.
  */
 export type PhoneMissionNode = MissionNodeBrief & {
+  /**
+   * A done step's kept pictures, oldest first so the last is the newest (`PhonePicture`, mission-136): the row's small picture
+   * is the last and its count how many; absent for a step that kept none, and from a Mac before pictures, where the row is as before.
+   */
+  pictures?: PhonePicture[];
   /** The issues the step works on, as the map names them (`MissionIssue`); absent with none and from a Mac before them. */
   issues?: MissionIssue[];
   delivery: MissionDelivery | null;
@@ -255,6 +260,9 @@ export function missionsOnWire(items: readonly PhoneMissionOnWire[]): PhoneMissi
     ),
   }));
 }
+
+/** A done step's kept picture: the name the phone reads it by (`still_open`), which says no path, and its View's name. */
+export type PhonePicture = { still: string; label: string };
 
 /** A View linked to a mission's open decision (`PhoneDecisionView`). */
 export type PhoneDecisionView = { device_id: string; display_id: string; view: string; kind: string; label: string; unseen?: boolean; closed?: boolean; by: "conductor" | "worker"; pane_id?: string; reopens?: ViewReopen[] };
@@ -571,6 +579,8 @@ export type PhoneMessage =
   | { type: "look_ack"; request_id: string; seq: number }
   /** The View's content was shown: it is seen, here and on the desktop (D-15). */
   | { type: "look_seen"; device_id: string; pane_id: string; view_id: string }
+  /** A done step's kept picture by the name its mission frame lists (`stills.ts`), answered as a View's image read under that name. */
+  | { type: "still_open"; request_id: string; still: string }
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
   | { type: "wake_agent"; request_id: string; device_id: string; pane_id: string; fresh?: boolean }
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
