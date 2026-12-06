@@ -41,7 +41,7 @@ async function openSettings(page: Page, tab: "externalTools" | "bots") {
   await page.locator(`[data-settings-tab="${tab}"]`).click();
 }
 
-test("Settings › 외부 연결 answers a program's requests and disconnects what it approved", async ({ page }) => {
+test("the 외부 연결 settings page answers a program's requests and disconnects what it approved", async ({ page }) => {
   const stack = await start(page, "outside-settings");
   try {
     await openSettings(page, "externalTools");
@@ -138,14 +138,19 @@ test("a code past its ten minutes says so and gives a new one", async ({ page })
   }
 });
 
-test("Settings › 봇 holds Hide Bot's switch where Labs was, and the sidebar's bot head wears Beta", async ({ page }) => {
+test("the 봇 settings page holds Hide Bot's switch where Labs was, and the sidebar's bot head wears Beta", async ({ page }) => {
   const stack = await start(page, "outside-bots-page");
   try {
     // B45: a chip that presses nothing, with its meaning on hover and for a screen reader.
     const beta = page.locator("[data-sidebar-bots-beta]");
     await expect(beta).toContainText("Beta");
     await expect(beta.locator(".sr-only")).toHaveText("Beta: this may change or go away");
-    await page.locator("[data-sidebar-bots-fold]").click();
+    const fold = page.locator("[data-sidebar-bots-fold]");
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await beta.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await fold.click({ position: { x: 4, y: 4 } });
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
     await expect(beta).toBeVisible();
 
     // B43: Labs is gone and 봇 holds the switch, on from the start.

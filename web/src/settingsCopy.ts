@@ -167,7 +167,7 @@ export function itemLabel(item: SettingsCopyItem, t: Translate): string {
   return t(`settingsCopy.item.${item}`);
 }
 
-/** A list of names as one line: "화면, 미션, Labs". */
+/** A list of names as one line: "화면, 미션, 봇". */
 export function nameList(names: readonly string[], t: Translate): string {
   return names.join(t("settingsCopy.separator"));
 }

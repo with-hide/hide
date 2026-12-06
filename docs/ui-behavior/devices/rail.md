@@ -79,7 +79,7 @@ When this computer's app is older than that screen's page, the display says `Upd
 The count marks of a paired computer's tile come from the counts its core sends over the connection, which the letters work adds; until then its tile carries none.
 
 A right-click on the rail offers `기기 목록 숨기기`.
-While the rail is hidden the top row's device name becomes a `This Mac ⌄` menu that lists the devices (a check on the one in front), then, after a line, the bots in their own space with their faces and their grey number, `기기 추가…` and `기기 목록 표시`; while a bot's cell is in front the top row names the bot, `nightly 봇`.
+While the rail is hidden the top row's device name becomes a `This Mac ⌄` menu that lists the devices (a check on the one in front), then `기기 추가…` and `기기 목록 표시`.
 The View menu of the desktop app carries `Toggle device rail` (`toggle_device_rail`, no default chord, bindable in Settings › Shortcuts like the sidebar switch); a browser tab uses the `This Mac ⌄` menu.
 The hidden state is the core's `ui_state.device_rail_visible`, kept beside `left_sidebar_visible`, so it survives a restart.
 

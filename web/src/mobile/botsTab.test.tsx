@@ -703,7 +703,7 @@ it("names an automation's post by the automation in the room and the thread, and
     await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Made @automation(a1 Morning triage) for you.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [], automations: [{ id: "a1", name: "Morning triage" }] };
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
-    expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triage");
+    expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triageAutomation");
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
     await click("[data-phone-bot-automation=a1]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "automations", automationOpen: "a1" });

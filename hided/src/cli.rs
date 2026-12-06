@@ -264,12 +264,12 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
     })
 }
 
-/// What `hide bot --help` says of a bot before it points at the guide.
-const ACCESS_NOTE: &str = "A tool outside Hide's panes runs these on the machine where Hide's core runs; once the operator approves it as a bot, it runs Hide's commands as its connection: in its own space, only on the agents and missions it started, or Full, as the operator.";
+/// What `hide bot --help` says of a connection before it points at the guide.
+const ACCESS_NOTE: &str = "A program outside Hide's panes runs these on the machine where Hide's core runs; once connected it is either a bot connection, which talks to one Hide bot as a person in its room does, or a full connection, which runs Hide's commands as the operator, all but adding or removing a device.";
 
-/// Where `hide bot --help` sends a bot for what each mode may do; the
+/// Where `hide bot --help` sends a connection for what each kind may do; the
 /// guide holds `access_cli::USAGE` itself, so the pointer is added here.
-const ACCESS_GUIDE_POINTER: &str = "What a bot may do in each mode: hide guide, section Bots.";
+const ACCESS_GUIDE_POINTER: &str = "What each kind of connection may do: hide guide, section Bots.";
 
 /// The usage `hide <topic> <verb> … --help` prints: the one of the parser
 /// that reads the command, which for `agent profile` is not the `agent`

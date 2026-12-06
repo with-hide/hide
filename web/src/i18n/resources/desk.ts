@@ -2,7 +2,7 @@ import type { Catalog, Catalogs } from "../schema";
 
 // Desk (PRD session-docs-and-assistant, Desk 1차): the chat, its bar and
 // composer, the job and approval cards, the @ menu, the Threads list, a
-// thread, the outputs, the Desk lane and Settings › Labs › Desk. The Korean is the
+// thread, the outputs, the Desk lane and Settings › 봇. The Korean is the
 // PRD's own words.
 export const deskEnglish = {
   "desk.name": "Hide Bot",

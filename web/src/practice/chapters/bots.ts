@@ -1,4 +1,4 @@
-// Flow 8: bots. The learner makes a connection in Settings › 봇 by its name.
+// Flow 8: outside connections. The learner makes a full connection in Settings › 외부 연결 by its name.
 // The core answers with the sentence for the AI that will use it, carrying a
 // one-time code; the learner copies it and the connection waits for its AI,
 // which joins a few seconds later (staged: a practice screen cannot run an

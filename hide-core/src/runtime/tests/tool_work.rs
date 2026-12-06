@@ -5,7 +5,7 @@
 //! operator's and only names the connection (PRD external-connections D-12).
 
 use super::*;
-use crate::model::{DeclaredHumanTurn, HideAiSnapshot, ToolWorkSnapshot, UnseenViewFact};
+use crate::model::{ConnectionStarter, DeclaredHumanTurn, HideAiSnapshot, UnseenViewFact};
 
 /// Who started the row's agent.
 #[derive(Clone, Copy, Debug)]
@@ -124,8 +124,8 @@ fn row(owner: Owner, doing: Doing) -> SidebarAgentSnapshot {
     agent
 }
 
-fn tool() -> ToolWorkSnapshot {
-    ToolWorkSnapshot {
+fn tool() -> ConnectionStarter {
+    ConnectionStarter {
         connection: "c0ffee00c0ffee00".into(),
         name: "nightly".into(),
     }
@@ -526,7 +526,10 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
             .iter()
             .any(|row| row.pane_id == "subject");
         assert_eq!(sessions, !subject.unlisted, "one decision for every list");
-        (subject.tool.as_ref().map(|tool| tool.name.clone()), sessions)
+        (
+            subject.tool.as_ref().map(|tool| tool.name.clone()),
+            sessions,
+        )
     };
     let operators = (Some("nightly".to_owned()), true);
     assert_eq!(listed(&mut runtime), operators, "the operator's, naming it");

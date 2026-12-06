@@ -20,12 +20,12 @@ export function authorKey(author: PostAuthor): string {
   return `${author.kind}:${author.id}`;
 }
 
-/** The writer's face: a `message` face in a thread, a `tile` one on a phone row. */
-export function AuthorFace({ author, size = "message", className }: { author: PostAuthor; size?: "message" | "tile"; className?: string }) {
+/** The writer's face: a `message` face in a thread, a `tile` one on a phone row, a `row` one in a line of words. */
+export function AuthorFace({ author, size = "message", className }: { author: PostAuthor; size?: "message" | "tile" | "row"; className?: string }) {
   if (author?.kind === "connection") return <ConnectionFace name={author.name} size={size} className={className} />;
-  const tile = size === "tile" && "size-(--size-icon-button-standard)";
-  if (author?.kind === "automation") return <AutomationFace className={cn(tile, className)} />;
-  return <MyFace className={cn(tile, tile && "text-micro", className)} />;
+  const fixed = size === "tile" ? "size-(--size-icon-button-standard)" : size === "row" ? "size-(--size-icon)" : null;
+  if (author?.kind === "automation") return <AutomationFace className={cn(fixed, className)} />;
+  return <MyFace className={cn(fixed, fixed && "text-micro", className)} />;
 }
 
 /** The writer's name as it heads a post: `나`, or an automation's or a connection's name with the chip that says which. */

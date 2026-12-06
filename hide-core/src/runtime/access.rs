@@ -631,8 +631,8 @@ impl Runtime {
     pub(crate) fn tool_work_snapshot(
         &self,
         work: &crate::coordination::started::ToolWork,
-    ) -> crate::model::ToolWorkSnapshot {
-        crate::model::ToolWorkSnapshot {
+    ) -> crate::model::ConnectionStarter {
+        crate::model::ConnectionStarter {
             connection: work.connection.clone(),
             name: work.name.clone(),
         }
@@ -646,7 +646,7 @@ impl Runtime {
     pub(crate) fn mission_tool(
         &self,
         mission: &crate::missions::Mission,
-    ) -> Option<crate::model::ToolWorkSnapshot> {
+    ) -> Option<crate::model::ConnectionStarter> {
         self.conductor_tool(&mission.conductor)
             .map(|work| self.tool_work_snapshot(work))
     }
@@ -928,7 +928,7 @@ mod tests {
             );
         }
         // The starter a row and a mission carry names the connection.
-        let starter = serde_json::to_value(crate::model::ToolWorkSnapshot {
+        let starter = serde_json::to_value(crate::model::ConnectionStarter {
             connection: "00000000000000b1".into(),
             name: "bot-1".into(),
         })

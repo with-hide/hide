@@ -6,7 +6,8 @@
 An outside connection is a program or an AI outside Hide's panes that reaches Hide under a name (PRD external-connections).
 A bot connection talks to one Hide bot as a person in its room would; a full connection runs every command the operator can, but adding or removing a device.
 The core owns every connection, request and waiting code in its `access` section; every screen here draws that section, and every press is one `access_*` event or, for a code, one `access_call` (`web/src/accessCall.ts`).
-Only this machine's own window makes, approves, copies or disconnects (B38): another machine's view and the phone list the same connections under the same names and offer none of those presses.
+Only this machine's own window makes, approves, copies or disconnects (B38): another machine's view lists the same connections under the same names and offers none of those presses.
+The phone lists no connections yet; it names a connection only as the writer of its posts ([What each system supports](../install/systems.md#what-each-system-supports)).
 
 ## Settings › 외부 연결
 
@@ -61,8 +62,8 @@ The operator's post is `나` with the operator's face.
 An automation's is its name with the `자동화` chip and the repeat face.
 A connection's is the name it had when it wrote, with the `외부 연결` chip and its letter face, a dashed tile drawn in the automation's face slot; a later disconnect leaves the name as it was, and no connection's post ever reads `나`.
 Two posts of the same writer in a row join one message, and two writers never do.
-A question an outside connection answered names it at the end of its answered line.
-The phone draws the same: a row of the bots list leads with the writer's face and name, and a connection's post in a thread names it above the words, from the core's `connection` field on the row and on each post.
+A question an outside connection answered reads as the connection's words, its name and when, `답함 · "응 보내줘" · Hermes 13:14`, where the operator's answered line reads the question.
+The phone draws the same with the same parts: a row of the bots list leads with the writer's face and name, and an automation's or a connection's post in a thread names it above the words with its chip, from the core's `connection` field on the row and on each post.
 
 ## Approvals stay in Hide
 
@@ -78,7 +79,7 @@ Labs is gone: every way in that opened it opens 봇.
 ## The Beta chip
 
 The sidebar's bot head carries a `Beta` chip right after `봇`, grey words in a thin outline, the same word in every language (B45, D-44; beta-chip.html candidate A).
-It presses nothing, so the head still folds the section, and it stays while the section is folded.
+It sits inside the head, as beta-chip.html candidate A draws it, yet presses nothing: a press on the chip leaves the section as it is, a press on `봇` still folds it, and the chip stays while the section is folded.
 Hovered it says `베타: 바뀌거나 빠질 수 있어요`, and a screen reader hears that line in place of the word.
 The phone's bot tab and Settings › 봇 carry no chip.
 

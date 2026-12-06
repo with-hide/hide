@@ -103,7 +103,7 @@ function BetaChip({ onHover }: { onHover: (on: boolean) => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <Hint label={t("deskBots.beta.hint")}>
-      <Badge variant="outline" className="px-xxs font-normal text-muted-foreground" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} data-sidebar-bots-beta="true">
+      <Badge variant="outline" className="px-xxs font-normal text-muted-foreground" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} onClick={(event) => event.stopPropagation()} data-sidebar-bots-beta="true">
         <span aria-hidden="true">{t("deskBots.beta")}</span>
         <span className="sr-only">{t("deskBots.beta.hint")}</span>
       </Badge>

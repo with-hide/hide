@@ -3,7 +3,7 @@ import type { Catalogs } from "../../schema";
 const words = {
   "en": {
     "practice.hide-bots.title": "Make a bot of your own",
-    "practice.hide-bots.summary": "Make a second Hide Bot with its own room, post to it, and see what it gathered. Turn Hide Bot on in Settings › Labs.",
+    "practice.hide-bots.summary": "Make a second Hide Bot with its own room, post to it, and see what it gathered. Hide Bot is on from the start.",
     "practice.hide-bots.section.kick": "Your bots",
     "practice.hide-bots.section.title": "Bots live here",
     "practice.hide-bots.section.text": "Hide is the first bot. Each bot has its own room, its own posts and its own agent.",
@@ -38,7 +38,7 @@ const words = {
   },
   "ko": {
     "practice.hide-bots.title": "나만의 봇 만들기",
-    "practice.hide-bots.summary": "방이 따로 있는 Hide Bot을 하나 더 만들고, 글을 올리고, 봇이 모은 것을 봐요. 설정 › Labs에서 Hide Bot을 켜요.",
+    "practice.hide-bots.summary": "방이 따로 있는 Hide Bot을 하나 더 만들고, 글을 올리고, 봇이 모은 것을 봐요. Hide Bot은 처음부터 켜져 있어요.",
     "practice.hide-bots.section.kick": "내 봇들",
     "practice.hide-bots.section.title": "봇은 여기 있어요",
     "practice.hide-bots.section.text": "Hide가 첫 봇이에요. 봇마다 방, 글, 에이전트가 따로 있어요.",
@@ -73,7 +73,7 @@ const words = {
   },
   "zh-CN": {
     "practice.hide-bots.title": "创建自己的机器人",
-    "practice.hide-bots.summary": "再创建一个有独立房间的 Hide Bot，给它发帖，看看它汇集了什么。请先在 设置 › Labs 中打开 Hide Bot。",
+    "practice.hide-bots.summary": "再创建一个有独立房间的 Hide Bot，给它发帖，看看它汇集了什么。Hide Bot 默认开启。",
     "practice.hide-bots.section.kick": "你的机器人",
     "practice.hide-bots.section.title": "机器人在这里",
     "practice.hide-bots.section.text": "Hide 是第一个机器人。每个机器人都有自己的房间、帖子和智能体。",
@@ -108,7 +108,7 @@ const words = {
   },
   "ja": {
     "practice.hide-bots.title": "自分のボットを作る",
-    "practice.hide-bots.summary": "部屋が別にある Hide Bot をもう一つ作り、投稿して、ボットが集めたものを見ます。設定 › Labs で Hide Bot をオンにしてください。",
+    "practice.hide-bots.summary": "部屋が別にある Hide Bot をもう一つ作り、投稿して、ボットが集めたものを見ます。Hide Bot は最初からオンです。",
     "practice.hide-bots.section.kick": "あなたのボット",
     "practice.hide-bots.section.title": "ボットはここに",
     "practice.hide-bots.section.text": "Hide が最初のボットです。ボットごとに部屋、投稿、エージェントがあります。",
