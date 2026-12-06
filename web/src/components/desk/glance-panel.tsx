@@ -174,7 +174,7 @@ export function GlanceSlot({ className, children = null }: { className?: string;
 }
 
 /** A row of 개요: it lights a little past the part's name on both sides, its slot under the name's icon. */
-export const GLANCE_ROW = "-mx-sm gap-sm px-sm";
+export const GLANCE_ROW = "-mx-sm w-auto gap-sm px-sm";
 
 /** Where the count stands in a phrase, never a character of the words. */
 const COUNT_AT = "\uE000";
