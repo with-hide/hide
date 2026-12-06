@@ -7,13 +7,17 @@
 
 import type { Actions } from "../actions";
 import { DeskSettingsPage } from "../DeskScreen";
+import { botsOf } from "../deskBots";
 import { useInterfaceTranslation } from "../i18n/client";
+import { useShellStore } from "../store";
 
 export function BotsTab({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
+  // The bots by name, as the line names whose settings these are.
+  const names = useShellStore((s) => botsOf(s.desk).map((bot) => bot.name).join(", "));
   return (
     <div className="flex flex-col" data-settings-bots="true">
-      <p className="break-keep pb-sm text-body text-muted-foreground" data-settings-bots-lead="true">{t("desk.settings.lead")}</p>
+      <p className="break-keep pb-sm text-body text-muted-foreground" data-settings-bots-lead="true">{t("desk.settings.lead", { bots: names })}</p>
       <DeskSettingsPage actions={actions} />
     </div>
   );

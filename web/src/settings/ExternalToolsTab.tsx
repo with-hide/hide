@@ -270,28 +270,48 @@ export function InviteRow({ invite, botName, machine, actions, onShow, size = "s
     if (answer.ok) onShow(answer.value);
   };
   const glance = size === "glance";
-  return (
-    <div className={glance ? "flex min-w-0 items-start gap-xs px-xs py-xs" : "flex flex-wrap items-center gap-x-md gap-y-xs px-md py-sm"} data-access-invite={invite.id} data-access-invite-expired={String(expired)}>
-      <ConnectionFace name={invite.name} size={glance ? "row" : "tile"} className="opacity-(--opacity-dimmed)" />
-      <span className={glance ? "flex min-w-0 flex-1 flex-col" : "flex min-w-[min(100%,var(--size-settings-control-w))] flex-1 flex-col gap-xxs"}>
-        <span className={glance ? "truncate text-body font-semibold text-foreground" : "break-all text-subhead font-medium text-foreground"}>{glance ? t("externalTools.invites.waiting") : invite.name}</span>
-        <span className={glance ? "truncate text-caption text-subtle-foreground" : "text-body text-muted-foreground"} data-access-invite-line={invite.id}>
-          {glance ? `${invite.name} · ` : `${t("externalTools.invites.waiting")} · `}
-          {expired ? t("externalTools.invites.expired") : remaining ? t("externalTools.invites.left", { left: remaining.text }) : null}
-        </span>
-      </span>
-      <span className={glance ? "flex shrink-0 items-center gap-xs" : "ml-auto flex flex-wrap items-center justify-end gap-sm"}>
-        {expired ? (
-          <Button variant="text" size={glance ? "inline" : "sm"} className={glance ? "text-caption" : undefined} onClick={() => void renew()} data-access-invite-renew={invite.id}>{t("externalTools.invites.renew")}</Button>
-        ) : (
-          <Button variant="text" size={glance ? "inline" : "sm"} className={glance ? "text-caption" : undefined} onClick={() => void copy()} data-access-invite-copy={invite.id}>
-            {copied ? t("externalTools.sentence.copied") : t("externalTools.invites.copy")}
-          </Button>
-        )}
-        <Button variant="text" size={glance ? "inline" : "sm"} className={glance ? "text-caption text-destructive" : "text-destructive"} onClick={() => actions.cancelAccessInvite(invite.id)} data-access-invite-cancel={invite.id}>
-          {t("externalTools.invites.cancel")}
+  const left = expired ? t("externalTools.invites.expired") : remaining ? t("externalTools.invites.left", { left: remaining.text }) : null;
+  const buttonSize = glance ? "inline" : "sm";
+  const presses = (
+    <>
+      {expired ? (
+        <Button variant="text" size={buttonSize} className={glance ? "text-caption" : undefined} onClick={() => void renew()} data-access-invite-renew={invite.id}>{t("externalTools.invites.renew")}</Button>
+      ) : (
+        <Button variant="text" size={buttonSize} className={glance ? "text-caption" : undefined} onClick={() => void copy()} data-access-invite-copy={invite.id}>
+          {copied ? t("externalTools.sentence.copied") : t("externalTools.invites.copy")}
         </Button>
+      )}
+      {glance ? <span aria-hidden="true">·</span> : null}
+      <Button variant="text" size={buttonSize} className={glance ? "text-caption text-destructive" : "text-destructive"} onClick={() => actions.cancelAccessInvite(invite.id)} data-access-invite-cancel={invite.id}>
+        {t("externalTools.invites.cancel")}
+      </Button>
+    </>
+  );
+  // A bot's overview draws final3.html ①'s row: `연결 기다리는 중`, then the name, the time left and the presses on one line.
+  if (glance) {
+    return (
+      <div className="flex min-w-0 items-start gap-xs px-xs py-xs" data-access-invite={invite.id} data-access-invite-expired={String(expired)}>
+        <span className="flex h-(--size-sidebar-line) shrink-0 items-center"><ConnectionFace name={invite.name} size="row" className="opacity-(--opacity-dimmed)" /></span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-body font-semibold text-foreground">{t("externalTools.invites.waiting")}</span>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-xs text-caption text-subtle-foreground" data-access-invite-line={invite.id}>
+            <span className="min-w-0 truncate">{invite.name}</span>
+            {left ? <><span aria-hidden="true">·</span><span className="whitespace-nowrap">{left}</span></> : null}
+            <span aria-hidden="true">·</span>
+            {presses}
+          </span>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-md gap-y-xs px-md py-sm" data-access-invite={invite.id} data-access-invite-expired={String(expired)}>
+      <ConnectionFace name={invite.name} size="tile" className="opacity-(--opacity-dimmed)" />
+      <span className="flex min-w-[min(100%,var(--size-settings-control-w))] flex-1 flex-col gap-xxs">
+        <span className="break-all text-subhead font-medium text-foreground">{invite.name}</span>
+        <span className="text-body text-muted-foreground" data-access-invite-line={invite.id}>{t("externalTools.invites.waiting")}{left ? ` · ${left}` : ""}</span>
       </span>
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-sm">{presses}</span>
     </div>
   );
 }

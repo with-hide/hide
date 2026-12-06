@@ -36,12 +36,13 @@ export function requestLine(request: AccessPending, botName: string | null, nowM
 
 /**
  * A full connection's line under its name (B26), as the pieces the row joins
- * with ` · `: the agents and missions it started, and its last use.
+ * with ` · `: the agents and the missions it started, each only once there is
+ * one, and its last use.
  */
 export function fullConnectionLine(connection: AccessConnection, nowMs: number, t: Translate, language: InterfaceLanguage): string[] {
   return [
-    t("externalTools.agents", { agents: connection.agent_count }),
-    t("externalTools.missions", { missions: connection.mission_count }),
+    ...(connection.agent_count > 0 ? [t("externalTools.agents", { agents: connection.agent_count })] : []),
+    ...(connection.mission_count > 0 ? [t("externalTools.missions", { missions: connection.mission_count })] : []),
     t("externalTools.lastUsed", { when: agoText(connection.last_used_ms, nowMs, t, language) }),
   ];
 }
