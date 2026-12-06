@@ -1,7 +1,9 @@
 // What's new scene for Hide Bot (beta): a bot is for any work, here an
 // investing bot, and it takes work from the operator and on a schedule, one
-// readable step at a time. The room of 투자 is open beside Hide and 여행 계획
-// in the sidebar's bot tiles, an earlier post in it and its 개요 at the right.
+// readable step at a time. The room of 투자 is open beside Hide and 마케팅 in
+// the sidebar's bot tiles, an earlier post in it and its 개요 at the right; the
+// room reads like a chat, oldest first, each new post coming in at the bottom
+// and the ones above moving up.
 // The operator writes 이번 주 관심 종목 뉴스 정리해 줘 in the room's box and
 // sends it; the post's reply is in progress for about three seconds, then the
 // bot's reply says it started a session, and 개요 gathers the report file it
@@ -13,7 +15,7 @@
 // there); its words stay, and the box shows its agent bar without the
 // permission menu, so the words read whole at the picture's width. Drawn from
 // the room's own parts and words (`SidebarBots`, `DeskChatHead`,
-// `DeskThreadRowView`, `DeskComposer`, `GlancePanel`, `BotWeekLine`); the
+// `DeskThreadList`, `DeskComposer`, `GlancePanel`, `BotWeekLine`); the
 // bots, posts and work are examples with no real prices or names of stocks,
 // never the operator's.
 
@@ -27,7 +29,7 @@ import { BotWeekLine } from "../desk/bot-week";
 import { DeskAgentBar, DeskComposer } from "../desk/desk-composer";
 import { DeskChatHead } from "../desk/desk-room";
 import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
-import { DeskThreadRowView } from "../desk/desk-thread-list";
+import { DeskThreadList } from "../desk/desk-thread-list";
 import { SidebarBots } from "../sidebar-bots";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
@@ -62,8 +64,12 @@ const AUTOMATION = { kind: "automation" as const, id: "market-briefing", day: "2
 const NOTES: DeskThreadProject = { id: "invest-notes", label: "invest-notes", gone: false };
 /** The one agent the room's box offers, as the box's agent bar names it. */
 const AGENTS: DeskAgent[] = [{ id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] }];
-/** The reply bar's working line keeps its words and leaves out its owl, which another change takes off the bar. */
-const NO_OWL = `[data-whats-new-scene="hide-bots"] [data-working-owl] { display: none; }`;
+/**
+ * The reply bar's working line keeps its words and leaves out its owl, which another change takes off the bar; and a
+ * post coming into the room rises in at the bottom, as the list draws it.
+ */
+const ROOM_CSS = `[data-whats-new-scene="hide-bots"] [data-working-owl] { display: none; }
+[data-whats-new-scene="hide-bots"] [data-desk-thread-row] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }`;
 
 function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
   return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
@@ -101,7 +107,7 @@ function story(t: Translate) {
   const report: DeskGlanceFile = { id: "report", kind: "doc", label: name, thumb: null, seen: false, pr_state: null, device_id: null, checkout: null, path: name, url: null, pane_id: session.pane_id, thread: 9, bot: INVEST_ID, opened_at_unix_ms: null };
   return {
     hide: bot("hide", "Hide", { default: true }),
-    travel: bot("travel", t("whatsNewScene.hideBots.travel"), { look: { animal: "rabbit", color: "sage" }, look_picked: true }),
+    marketing: bot("marketing", t("whatsNewScene.hideBots.marketing"), { look: { animal: "otter", color: "coral" }, look_picked: true }),
     invest, session, report,
     oldPost: t("whatsNewScene.hideBots.oldPost"), oldReply: t("whatsNewScene.hideBots.oldReply"),
     autoName: t("whatsNewScene.hideBots.autoName"), autoPost: t("whatsNewScene.hideBots.autoPost"), autoReply: t("whatsNewScene.hideBots.autoReply"),
@@ -128,15 +134,16 @@ export function HideBotsScene({ at }: SceneProps) {
   const asks = at >= ASKS;
   const working = at >= SENT && !asks;
   const active = (working ? 1 : 0) + (at >= AUTOMATED && at < BRIEFED ? 1 : 0);
-  const tiles = [told.hide, told.invest, told.travel].map((one) => ({ bot: one, unread: false, turn: asks && one.id === INVEST_ID, working: working && one.id === INVEST_ID }));
+  const tiles = [told.hide, told.invest, told.marketing].map((one) => ({ bot: one, unread: false, turn: asks && one.id === INVEST_ID, working: working && one.id === INVEST_ID }));
   const glance = useMemo(() => botGlance({ files: at >= GATHERED ? [told.report] : [] }, [told.session], INVEST_ID), [at, told]);
   const threads = at >= AUTOMATED ? 3 : at >= SENT ? 2 : 1;
   const parts: DeskBotPart[] = [{ project: NOTES, start: false, threads, recent: [] }];
   const titles: Record<number, string> = { 8: told.oldPost, 9: told.post, 10: told.autoPost };
+  const rows = postsAt(at, told);
   const words = typed(told.post, at);
   return (
     <div className={cn("relative flex overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-bots" data-scene-beat={beatOf(at)} aria-hidden inert>
-      <style>{SCENE_CSS}{NO_OWL}</style>
+      <style>{SCENE_CSS}{ROOM_CSS}</style>
       {/* The sidebar's bots as one column of tiles, so the room beside it keeps a post's whole bar at the picture's width. */}
       <div className="flex w-(--size-bot-tile) shrink-0 flex-col border-r border-border bg-sidebar pt-sm">
         <SidebarBots tiles={tiles} selected={INVEST_ID} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
@@ -145,13 +152,10 @@ export function HideBotsScene({ at }: SceneProps) {
         <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
           <DeskChatHead bot={told.invest} counts={{ active, asking: asks ? 1 : 0 }} />
         </div>
-        <ol className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {postsAt(at, told).map((one) => (
-            <li key={one.number} className={one.number === 8 ? undefined : "wns-rise"} data-scene-post={one.number}>
-              <DeskThreadRowView row={one} selected={false} jobs={NO_JOBS} bot={told.invest} onOpen={noop} />
-            </li>
-          ))}
-        </ol>
+        {/* Held to the bottom as the room is: a new post comes in under the others, and those past the top move out of view. */}
+        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden" data-scene-posts={rows.map((one) => one.number).join(",")}>
+          <DeskThreadList rows={rows} more={false} open={null} jobs={NO_JOBS} bot={told.invest} empty={null} onMore={noop} onOpen={noop} onCancel={noop} />
+        </div>
         <div className="shrink-0 px-md pb-md" data-scene-box={words === "" ? "empty" : "typing"}>
           <DeskComposer value={words} draft={{ text: words, mentions: [] }} label={t("desk.composer.labelOf", { name: told.invest.name })} placeholder={t("desk.composer.placeholderOf", { name: told.invest.name })} onChange={noop} onSend={noop}>
             <DeskAgentBar agents={AGENTS} selection={SELECTION} onAgent={noop} onModel={noop} onEffort={noop} />
@@ -185,8 +189,8 @@ function typed(words: string, at: number): string {
 }
 
 /**
- * The room's posts at `at`, newest first: the automation's 08:30 post, worked on and answered; under it the
- * operator's post, in progress, at work, then asking; under that the earlier one, answered.
+ * The room's posts at `at`, oldest first as the room lists them: the earlier one, answered; then the operator's post,
+ * in progress, at work, then asking; then the automation's 08:30 post, worked on and answered.
  */
 function postsAt(at: number, told: Story): DeskThreadRow[] {
   const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } });
@@ -198,5 +202,5 @@ function postsAt(at: number, told: Story): DeskThreadRow[] {
     : at < STARTED ? row(9, told.post, NOW, {})
       : at < ASKS ? row(9, told.post, NOW, { state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
         : row(9, told.post, NOW, { state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
-  return [briefing, post, earlier].filter((one): one is DeskThreadRow => one !== null);
+  return [earlier, post, briefing].filter((one): one is DeskThreadRow => one !== null);
 }

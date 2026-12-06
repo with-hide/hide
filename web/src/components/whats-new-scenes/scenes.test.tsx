@@ -54,20 +54,26 @@ describe("the conversation scene", () => {
 });
 
 describe("the devices scene", () => {
-  it("lists every device as one row, presses 기기 추가 for its three choices, then 폰 for the one QR, and the phone joins the list", async () => {
+  it("lists every device as one row, presses 기기 추가 for its three choices, then SSH 서버, picks a Host that runs Hide, and it joins the list", async () => {
     const beats = [];
-    for (const at of [0, SCENES.devices.stillAt, 6_500, 9_500]) {
+    for (const at of [0, SCENES.devices.stillAt, 5_300, 6_600, 7_600, 9_000, 10_500]) {
       const scene = await draw("devices", at);
       beats.push([
         scene.dataset.sceneBeat,
-        scene.querySelectorAll('[data-device-section="computers"] [data-device-status], [data-device-section="computers"] [data-device-line]').length > 0,
         [...scene.querySelectorAll<HTMLElement>("[data-add-choice]")].map((choice) => choice.dataset.addChoice).join(","),
-        scene.querySelector("[data-mobile-qr]") !== null,
-        scene.querySelector('[data-device-section="phones"]') !== null,
+        scene.querySelector<HTMLElement>("[data-scene-card]")?.dataset.sceneCard ?? null,
+        scene.querySelector("[data-add-way-read]")?.textContent ?? null,
+        scene.querySelector<HTMLElement>("[data-scene-joined] [data-device-status]")?.dataset.deviceStatus ?? null,
       ]);
     }
     expect(beats).toEqual([
-      ["list", true, "", false, false], ["choose", true, "phone,ssh,hide", false, false], ["qr", true, "", true, false], ["paired", true, "", false, true],
+      ["list", "", null, null, null],
+      ["choose", "phone,ssh,hide", null, null, null],
+      ["hosts", "", "none", null, null],
+      ["hosts", "", "looking", null, null],
+      ["hosts", "", "read", "Linux · Hide is there → connects without installing anything", null],
+      ["hosts", "", "connecting", "Linux · Hide is there → connects without installing anything", null],
+      ["paired", "", null, null, "live"],
     ]);
   });
 });
@@ -125,12 +131,12 @@ describe("the Hide Bot scene", () => {
     expect(gathered.querySelector("[data-desk-glance-file]")?.textContent).toContain("watchlist-notes.md");
   });
 
-  it("writes the automation's post under its own name and outlined face with the 자동화 chip, above the operator's", async () => {
+  it("lists the room oldest first like a chat, the automation's post under its own name and outlined face below the operator's", async () => {
     const scene = await draw("hide-bots", SCENES["hide-bots"].stillAt);
     expect(scene.querySelector('[data-desk-thread-row="10"] [data-desk-thread-automation]')?.getAttribute("data-desk-thread-automation")).toBe("market-briefing");
     expect(scene.querySelector('[data-desk-thread-row="10"] [data-automation-face]')).not.toBeNull();
     expect(scene.querySelector('[data-desk-thread-row="9"] [data-desk-thread-automation]')).toBeNull();
-    expect([...scene.querySelectorAll<HTMLElement>("[data-scene-post]")].map((post) => post.dataset.scenePost)).toEqual(["10", "9", "8"]);
+    expect([...scene.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((post) => post.dataset.deskThreadRow)).toEqual(["8", "9", "10"]);
   });
 });
 

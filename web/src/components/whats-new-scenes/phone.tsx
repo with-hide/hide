@@ -6,8 +6,10 @@
 // leads with the bots and then the agents at work, and presses one: its
 // conversation opens under the page head, the operator's ask, then the
 // agent's thought and its calls on the thin activity rail, one at a time, and
-// its answer. Nothing is a screenshot, and the work is an example, never the
-// operator's.
+// its answer. The bots and the work are the same story as the Hide Bot card,
+// bigger jobs that are not code: 투자 and 마케팅, a launch post, a customer
+// survey, a newsletter, and the investing bot's watchlist news. Nothing is a
+// screenshot, and the work is an example, never the operator's.
 
 import { PlusIcon } from "lucide-react";
 import { useMemo, useRef } from "react";
@@ -56,7 +58,7 @@ type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
 function agent(pane: string, title: string, ago: number, part: Partial<PhoneAgent>): PhoneAgent {
   return {
     device_id: "local", pane_id: pane, root_pane_id: pane, group: "working", mark: "going", wait: null, descendants_working: 0,
-    agent_kind: "claude", title, place: null, project: "shop-app", device_label: null, changed_at_unix_ms: NOW - ago * MINUTE,
+    agent_kind: "claude", title, place: null, project: "marketing", device_label: null, changed_at_unix_ms: NOW - ago * MINUTE,
     line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false, ...part,
   };
 }
@@ -65,18 +67,19 @@ type Row = { agent: PhoneAgent; host: typeof MACBOOK; ago: number };
 
 /** The rows each list shows, in the reader's language: examples, never the operator's. */
 function story(t: Translate) {
-  const asking = agent("p1", t("whatsNewScene.phone.pay"), 2, { group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, line: { text: t("whatsNewScene.phone.payAsk"), mode: "request", tone: "warning" } });
-  const tests = agent("p2", t("whatsNewScene.phone.tests"), 6, { group: "done", mark: "done", status_code: "idle", emphasized: true, project: "api", line: { text: t("whatsNewScene.phone.testsDone"), mode: "news", tone: "news" } });
-  const docs = agent("p3", t("whatsNewScene.phone.docs"), 14, { group: "done", mark: "done", status_code: "idle", emphasized: true, project: "docs", line: { text: t("whatsNewScene.phone.docsDone"), mode: "news", tone: "news" } });
-  const login = agent("p4", t("whatsNewScene.phone.login"), 1, { emphasized: true, place: "shop-app · fix/login" });
-  const images = agent("p5", t("whatsNewScene.phone.images"), 4, {});
+  const asking = agent("p1", t("whatsNewScene.phone.launch"), 2, { group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, project: "marketing", line: { text: t("whatsNewScene.phone.launchAsk"), mode: "request", tone: "warning" } });
+  const survey = agent("p2", t("whatsNewScene.phone.survey"), 6, { group: "done", mark: "done", status_code: "idle", emphasized: true, project: "research", line: { text: t("whatsNewScene.phone.surveyDone"), mode: "news", tone: "news" } });
+  const newsletter = agent("p3", t("whatsNewScene.phone.newsletter"), 14, { group: "done", mark: "done", status_code: "idle", emphasized: true, project: "marketing", line: { text: t("whatsNewScene.phone.newsletterDone"), mode: "news", tone: "news" } });
+  const news = agent("p4", t("whatsNewScene.hideBots.session"), 1, { emphasized: true, project: "invest-notes" });
+  const ads = agent("p5", t("whatsNewScene.phone.ads"), 4, { project: "marketing" });
   const bots: PhoneBot[] = [
     { id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false },
-    { id: "bugs", name: t("whatsNewScene.hideBots.bugs"), default: false, look: { animal: "penguin", color: "teal" }, agent: "claude", model: null, effort: null, unread: true, turn: false, counts: { asking: 0, active: 1 }, more: false },
+    { id: "invest", name: t("whatsNewScene.hideBots.invest"), default: false, look: { animal: "fox", color: "mustard" }, agent: "claude", model: null, effort: null, unread: true, turn: false, counts: { asking: 0, active: 1 }, more: false },
+    { id: "marketing", name: t("whatsNewScene.hideBots.marketing"), default: false, look: { animal: "otter", color: "coral" }, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false },
   ];
-  const attention: [GroupId, Row[]][] = [["needs_you", [{ agent: asking, host: MACBOOK, ago: 2 }]], ["done", [{ agent: tests, host: MINI, ago: 6 }, { agent: docs, host: MACBOOK, ago: 14 }]]];
-  const agents: [GroupId, Row[]][] = [["working", [{ agent: login, host: MINI, ago: 1 }, { agent: images, host: MACBOOK, ago: 4 }]]];
-  return { login, bots, attention, agents };
+  const attention: [GroupId, Row[]][] = [["needs_you", [{ agent: asking, host: MACBOOK, ago: 2 }]], ["done", [{ agent: survey, host: MINI, ago: 6 }, { agent: newsletter, host: MACBOOK, ago: 14 }]]];
+  const agents: [GroupId, Row[]][] = [["working", [{ agent: news, host: MINI, ago: 1 }, { agent: ads, host: MACBOOK, ago: 4 }]]];
+  return { news, bots, attention, agents };
 }
 
 /** The opened conversation as a computer sends it: the operator's ask, the agent's thought, its calls and its answer, each with when it joins the rail. */
@@ -86,12 +89,12 @@ function conversation(t: Translate): { update: PhoneThreadUpdate; from: number }
   const one = (update: object, from: number) => ({ update: { id: (id += 1), update: update as AcpSessionUpdate }, from });
   const call = (toolCallId: string, kind: "read" | "edit" | "execute" | "search", title: string, seconds: number, from: number) => one({ sessionUpdate: "tool_call", toolCallId, kind, title, status: "completed", _meta: at(seconds) }, from);
   return [
-    one({ sessionUpdate: "user_message_chunk", content: { type: "text", text: t("whatsNewScene.phone.post") }, messageId: "m1", _meta: at(0) }, 0),
+    one({ sessionUpdate: "user_message_chunk", content: { type: "text", text: t("whatsNewScene.hideBots.post") }, messageId: "m1", _meta: at(0) }, 0),
     one({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: t("whatsNewScene.phone.thought") }, _meta: at(2) }, STEPS[0]),
-    call("c1", "search", "Grep expires_at", 6, STEPS[1]),
-    call("c2", "read", "Read auth.ts", 9, STEPS[2]),
-    call("c3", "edit", "Edit auth.ts", 30, STEPS[3]),
-    call("c4", "execute", "Bash", 41, STEPS[4]),
+    call("c1", "search", "Search watchlist news", 6, STEPS[1]),
+    call("c2", "read", "Read watchlist.md", 9, STEPS[2]),
+    call("c3", "search", "Search sector trends", 30, STEPS[3]),
+    call("c4", "edit", "Write watchlist-notes.md", 41, STEPS[4]),
     one({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: t("whatsNewScene.phone.answer") }, messageId: "m2", _meta: at(60) }, ANSWERED),
   ];
 }
@@ -152,7 +155,7 @@ export function PhoneScene({ at }: SceneProps) {
         {screen === "agents" ? list("agents", t("mobile.tab.agents"), <><BotSection tiles={botTileItems(told.bots)} dim={false} />{rows(told.agents)}</>) : null}
         {screen === "conversation" ? (
           <div className="wns-fade flex min-h-0 flex-1 flex-col" data-scene-screen="conversation">
-            <PageHead back={{ label: t("mobile.list"), onClick: noop, tag: "true" }} lead={<AgentLead agent={told.login} />} title={told.login.title} line={<PlaceParts agent={told.login} alone />} />
+            <PageHead back={{ label: t("mobile.list"), onClick: noop, tag: "true" }} lead={<AgentLead agent={told.news} />} title={told.news.title} line={<PlaceParts agent={told.news} alone />} />
             <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden pb-md">
               <PhoneMessages messages={NO_MESSAGES} updates={said.filter((one) => at >= one.from).map((one) => one.update)} agent="claude" className="gap-md px-lg" />
             </div>
