@@ -153,12 +153,14 @@ export function MyFace({ className }: { className?: string }) {
 }
 
 /**
- * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): the repeat mark on the
- * quiet tile `나` stands on, so the post reads as the automation's, not the operator's. Decorative: its name stands beside it.
+ * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): the repeat mark in the
+ * foreground colour on an outlined tile, where `나` stands on a filled one, so a scheduled post stands apart from the
+ * operator's at a glance (operator 2026-12-06). It takes no colour: the automation colour (`--automation-once`) says
+ * an automation runs once, and a room's post may come from a repeating one. Decorative: its name stands beside it.
  */
 export function AutomationFace({ className }: { className?: string }) {
   return (
-    <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-secondary text-subtle-foreground", className)}>
+    <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md border border-border text-foreground", className)}>
       <RepeatIcon className="size-(--size-icon)" />
     </span>
   );
