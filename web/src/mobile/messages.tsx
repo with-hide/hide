@@ -22,7 +22,7 @@ import { conversationRows, conversationTurns, type ConversationRow, type UserLin
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { renderMarkdown } from "./markdown";
-import { MESSAGE_CHARS, messageUpdates, type AgentKey, type Conversation, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { MESSAGE_CHARS, messageUpdates, type AgentKey, type Conversation, type ConversationMessage, type PhoneAgent, type PhoneThreadUpdate } from "./protocol";
 import { SentFiles } from "./Attachments";
 import type { NamedFile } from "./sentReplies";
 import type { SentFile } from "./uploads";
@@ -233,15 +233,17 @@ export function PhoneConversationRow({ agent, className, ...props }: PhoneRowPro
 }
 
 const NONE_OPEN: ReadonlySet<string> = new Set();
+const NO_UPDATES: readonly PhoneThreadUpdate[] = [];
 const noop = () => {};
 
 /**
  * A few messages as the phone's conversation draws them, for a scene that shows the phone (What's new, a practice
  * chapter): the same rows, messages and parts as a session's conversation, read from the words alone as a computer
- * before the thread sends them. `files` are the files each operator's message attached, by its place in `messages`;
- * each row takes `rowClassName`, so a scene can move a row in as it comes.
+ * before the thread sends them, or from `updates`, the thread a computer sends, whose calls stand on the activity rail.
+ * `files` are the files each operator's message attached, by its place in `messages`; each row takes `rowClassName`, so a
+ * scene can move a row in as it comes.
  */
-export function PhoneMessages({ messages, agent, files = [], className, rowClassName }: { messages: readonly ConversationMessage[]; agent: string | null; files?: readonly (readonly (SentFile | NamedFile)[] | undefined)[]; className?: string; rowClassName?: string }) {
+export function PhoneMessages({ messages, updates = NO_UPDATES, agent, files = [], className, rowClassName }: { messages: readonly ConversationMessage[]; updates?: readonly PhoneThreadUpdate[]; agent: string | null; files?: readonly (readonly (SentFile | NamedFile)[] | undefined)[]; className?: string; rowClassName?: string }) {
   const { t } = useInterfaceTranslation();
   const shown = useMemo<ShownFiles>(() => (message) => {
     const at = messages.findIndex((one) => one.who === "you" && one.text === message.text);
@@ -250,9 +252,9 @@ export function PhoneMessages({ messages, agent, files = [], className, rowClass
     return message.text.trim() ? { message } : null;
   }, [messages, files]);
   const { rows, places } = useMemo(() => {
-    const { lines } = phoneLines({ messages: [...messages], updates: [], parts: {}, sessions: {}, before: null }, []);
+    const { lines } = phoneLines({ messages: [...messages], updates: [...updates], parts: {}, sessions: {}, before: null }, []);
     return phoneMessages(conversationRows(conversationTurns(lines), { working: false, open: NONE_OPEN, handed: false, foot: false }), shown);
-  }, [messages, shown]);
+  }, [messages, updates, shown]);
   return (
     <ol aria-label={t("mobile.tab.conversation")} className={cn("flex flex-col", className)}>
       {rows.map((row, index) => (

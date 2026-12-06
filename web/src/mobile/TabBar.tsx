@@ -41,8 +41,12 @@ export function SettingsButton() {
 }
 
 export function TabBar({ active }: { active: PhoneTab }) {
+  return <TabBarView active={active} attention={useAttentionCount()} onTab={setTab} />;
+}
+
+/** The bar drawn from its values: the tab shown, the 알림 number and what a press does, for a scene that shows the phone (What's new). */
+export function TabBarView({ active, attention, onTab }: { active: PhoneTab; attention: number; onTab: (tab: PhoneTab) => void }) {
   const { t } = useInterfaceTranslation();
-  const attention = useAttentionCount();
   return (
     <nav aria-label={t("mobile.tabs")} className="phone-safe-bottom sticky bottom-0 mt-auto grid grid-flow-col auto-cols-fr border-t border-border bg-background" data-phone-tabs={active}>
       {PHONE_TABS.map(({ id, icon: Icon, label }) => {
@@ -57,7 +61,7 @@ export function TabBar({ active }: { active: PhoneTab }) {
             data-phone-tab={id}
             data-phone-tab-count={count > 0 ? String(count) : undefined}
             className={`h-auto min-h-(--size-touch-target) min-w-0 flex-col gap-xxs rounded-none px-xxs py-sm text-caption ${here ? "text-foreground" : "text-muted-foreground"}`}
-            onClick={() => setTab(id)}
+            onClick={() => onTab(id)}
           >
             <span className="relative">
               <Icon aria-hidden="true" className="size-(--size-icon-lg)" />

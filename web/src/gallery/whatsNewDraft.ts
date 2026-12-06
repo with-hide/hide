@@ -2,14 +2,25 @@
 // the window and the history drawn with a version the releases file does not
 // have yet, so a release's main features, its summary line and its scenes are
 // reviewed before the release writes them into `web/src/releases.json`. The
-// words are the draft of the version after 1.3.2, with many Hide Bots (PRD
-// Hide Bot 2) and bot automations (PRD bot-automation) as its main features; its changes and fixes are a few invented
-// rows, enough to draw their count and list.
+// words are the draft of 1.4.0, the version after 1.3.2 (1.3.3 is skipped):
+// four main features, handing work to a Hide Bot (beta), connecting an
+// outside tool to one bot or to all of Hide (mission-133's bot and full
+// connections), the much improved phone app and connecting devices (a phone
+// pairs in the phone card, so the devices card adds a server); a summary
+// line; and the other changes and fixes from main since v1.3.2, each one
+// plain sentence, conversation mode's among them (operator 2026-12-06: a row,
+// not a card). Hide Bot is on from the start, so no line says where to turn
+// it on. The connections card has no Try it (operator 2026-12-06).
 
 export const DRAFT_ENTRY = {
-  version: "1.3.3",
-  date: "2026-12-03",
-  summary: null,
+  version: "1.4.0",
+  date: "2026-12-06",
+  summary: {
+    en: "Hand work to a bot (beta) · connect outside tools · a much better phone app · simpler device connections",
+    ko: "봇에게 일 맡기기 (베타) · 외부 도구 연결 · 크게 좋아진 폰 앱 · 쉬워진 기기 연결",
+    "zh-CN": "把工作交给机器人（测试版） · 连接外部工具 · 大幅改进的手机应用 · 更简单的设备连接",
+    ja: "ボットに仕事を任せる（ベータ） · 外部ツールの接続 · 大きく良くなったスマホアプリ · 簡単になったデバイス接続",
+  },
   highlights: [
     {
       drawing: "hide-bots",
@@ -17,27 +28,58 @@ export const DRAFT_ENTRY = {
       settings: null,
       measure: "hide_desk_bot_created",
       text: {
-        en: { title: "Make as many Hide Bots as you need", line: "Press + beside Bots in the sidebar for a bot with its own room, face and agent. Its overview gathers the missions, sessions and files it started. Hide Bot is on; switch it in Settings › Bots." },
-        ko: { title: "Hide Bot을 필요한 만큼 만들어 쓰세요", line: "사이드바 봇 옆의 +로 방, 얼굴, 에이전트가 따로 있는 봇을 만들어요. 방마다 글이 따로 쌓이고, 개요에 그 봇이 띄운 미션, 세션, 파일이 모여요. 끄는 곳은 설정 › 봇이에요." },
-        "zh-CN": { title: "按需创建多个 Hide Bot", line: "点侧边栏机器人旁的 +，创建一个有独立房间、头像和智能体的机器人。每个房间的帖子各自保存，概览会汇集这个机器人启动的任务、会话和文件。开关在 设置 › 机器人。" },
-        ja: { title: "Hide Bot を必要なだけ作れます", line: "サイドバーのボットの横の + から、部屋、顔、エージェントが別々のボットを作れます。部屋ごとに投稿がたまり、概要にそのボットが始めたミッション、セッション、ファイルが集まります。切り替えは 設定 › ボット です。" },
+        en: { title: "Hand your work to a bot (beta)", line: "Tell it, or set a time, and the bot does the work and remembers." },
+        ko: { title: "일은 봇에게 맡겨 보세요 (베타)", line: "말로 맡기거나 시간을 정해 두면, 봇이 알아서 일하고 기억해요." },
+        "zh-CN": { title: "把工作交给机器人吧（测试版）", line: "说一句或定好时间，机器人就自己去做，还会记住。" },
+        ja: { title: "仕事はボットに任せましょう（ベータ）", line: "言葉で頼むか時間を決めておけば、ボットが自分で働いて覚えます。" },
       },
     },
     {
-      drawing: "bot-automation",
-      chapter: "automation",
+      drawing: "connections",
+      chapter: null,
       settings: null,
-      measure: "hide_automation_created",
+      measure: "hide_bot_connected",
       text: {
-        en: { title: "Let an automation post to a bot", line: "Pick Bot under Runs, and at its time the task goes up as a new post in that bot's room, where the bot answers it. A bot can make one when you ask. Hide Bot is on; switch it in Settings › Bots." },
-        ko: { title: "자동화가 봇 방에 글을 올려요", line: "자동화 폼의 실행할 것에서 봇을 고르면, 정한 시간에 할 일이 그 봇 방에 새 글로 올라가고 봇이 거기서 답해요. 봇에게 부탁해서 만들 수도 있어요. 끄는 곳은 설정 › 봇이에요." },
-        "zh-CN": { title: "让自动化给机器人发帖", line: "在自动化表单的“运行”中选择“机器人”，到了设定时间，任务会作为新帖子发到该机器人的房间，由机器人在那里回答。也可以请机器人帮你创建。开关在 设置 › 机器人。" },
-        ja: { title: "自動化がボットの部屋に投稿します", line: "自動化のフォームの「実行するもの」で「ボット」を選ぶと、決めた時間にタスクがそのボットの部屋に新しい投稿として書かれ、ボットがそこで答えます。ボットに頼んで作ってもらうこともできます。切り替えは 設定 › ボット です。" },
+        en: { title: "Connect outside tools to a bot or to all of Hide", line: "A bot connection talks with that bot only; a full connection uses all of Hide." },
+        ko: { title: "외부 도구를 봇이나 Hide 전체에 연결해요", line: "봇 연결은 그 봇하고만, 전체 연결은 Hide 전체를 써요." },
+        "zh-CN": { title: "把外部工具连接到机器人或整个 Hide", line: "机器人连接只和那个机器人对话，完全连接使用整个 Hide。" },
+        ja: { title: "外部ツールをボットや Hide 全体に接続できます", line: "ボット接続はそのボットとだけ、フル接続は Hide 全体を使います。" },
+      },
+    },
+    {
+      drawing: "phone",
+      chapter: null,
+      settings: null,
+      measure: "hide_feature_used:phone_answer",
+      links: [
+        { label: { en: "App Store", ko: "App Store", "zh-CN": "App Store", ja: "App Store" }, url: "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181" },
+        { label: { en: "Google Play", ko: "Google Play", "zh-CN": "Google Play", ja: "Google Play" }, url: "https://play.google.com/store/apps/details?id=me.grab.hide.android" },
+      ],
+      text: {
+        en: { title: "The phone app is much better", line: "The screens look new, one QR connects it, and many bugs are fixed." },
+        ko: { title: "폰 앱이 대폭 개선됐어요", line: "화면을 새로 다듬었고, QR 하나로 바로 연결돼요. 버그도 많이 고쳤어요." },
+        "zh-CN": { title: "手机应用大幅改进", line: "界面重新打磨，扫一个二维码就能直接连接。还修好了很多问题。" },
+        ja: { title: "スマホアプリが大きく良くなりました", line: "画面を新しく整え、QR ひとつですぐつながります。不具合もたくさん直しました。" },
+      },
+    },
+    {
+      drawing: "devices",
+      chapter: "connect",
+      settings: null,
+      measure: "hide_device_connected",
+      text: {
+        en: { title: "Connecting devices is easier", line: "Every device is one row, and adding one is a choice of three." },
+        ko: { title: "기기 연결이 쉬워졌어요", line: "기기마다 한 줄로 보이고, 추가는 셋 중 하나만 고르면 돼요." },
+        "zh-CN": { title: "连接设备更简单了", line: "每台设备一行，添加时三选一就好。" },
+        ja: { title: "デバイスの接続が簡単になりました", line: "デバイスは1台ずつ1行で、追加は3つから選ぶだけです。" },
       },
     },
   ],
   changes: [
-    { kind: "change", text: { en: "A thread's session tabs slide sideways instead of folding away.", ko: "스레드의 세션 탭이 접히지 않고 옆으로 밀려요.", "zh-CN": "讨论串的会话标签页会横向滑动，而不是折叠起来。", ja: "スレッドのセッションタブが折りたたまれず、横にスライドします。" } },
-    { kind: "fix", text: { en: "A session chip in a thread opens a quick look that goes back to the thread.", ko: "스레드 속 세션 칩이 스레드로 돌아올 수 있는 잠깐 보기로 열려요.", "zh-CN": "讨论串中的会话标签会以快速查看打开，可以返回讨论串。", ja: "スレッド内のセッションチップが、スレッドに戻れるクイックビューで開きます。" } },
+    { kind: "change", text: { en: "In conversation mode, what an agent did and its letters gather on one line beside its words, and a question is one sentence.", ko: "대화 모드에서 에이전트가 한 일과 편지가 말 옆 선 하나에 모이고, 질문은 한 문장으로 보여요.", "zh-CN": "在对话模式中，智能体做的事和信件汇集在话语旁的一条线上，提问只有一句话。", ja: "会話モードで、エージェントがしたことと手紙が言葉の横の1本の線にまとまり、質問は1文で表示されます。" } },
+    { kind: "fix", text: { en: "A link in a conversation opens just like a link in the terminal.", ko: "대화 속 링크가 터미널 링크와 똑같이 열려요.", "zh-CN": "对话中的链接和终端里的链接打开方式一样。", ja: "会話の中のリンクがターミナルのリンクと同じように開きます。" } },
+    { kind: "change", text: { en: "Search finds missions and automations from any screen.", ko: "검색이 어느 화면에서든 미션과 자동화까지 찾아요.", "zh-CN": "在任何画面都能搜索到任务和自动化。", ja: "検索がどの画面からでもミッションと自動化まで見つけます。" } },
+    { kind: "change", text: { en: "Rename a mission or its steps from its map.", ko: "미션 지도에서 미션과 단계의 이름을 바꿀 수 있어요.", "zh-CN": "可以在任务地图上重命名任务和步骤。", ja: "ミッションのマップで、ミッションとステップの名前を変えられます。" } },
+    { kind: "fix", text: { en: "When Hide restarts, an agent keeps its session and carries on.", ko: "Hide가 다시 켜져도 에이전트가 세션을 잃지 않고 이어서 일해요.", "zh-CN": "Hide 重新启动后，智能体也不会丢失会话，会接着工作。", ja: "Hide が再起動しても、エージェントはセッションを失わずに作業を続けます。" } },
   ],
 };

@@ -182,7 +182,9 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
 
   useLayoutEffect(() => {
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false, laneExpanded: false, stackFront: "view", automations: AUTOMATION_ENTRY, paneConversation: null, threadLease: null });
-  }, [chapter]);
+    // A chapter set in a bot's room opens there, as the bot's tile would; the store holds the world's Hide Bot by now.
+    if (chapter.world.room) actions.openDeskBot(chapter.world.room);
+  }, [chapter, actions]);
 
   // A pane keeps no scrollback, so a terminal a layout change re-created or
   // shrank comes back blank; whichever terminal shows blank gets its screen

@@ -131,4 +131,6 @@ export type PracticeWorld<M> = {
   desk?: (model: M, call: DeskThreadCall) => { model: M | null; answer: CallAnswer<unknown> };
   /** The phone beside the screen, for a chapter about the phone; a world without one draws none. */
   phone?: (model: M) => PracticePhoneScreen;
+  /** The bot whose room the chapter opens on, in a world that runs Hide Bot (`desk`); a world without one opens on the Workspace. */
+  room?: string;
 };
