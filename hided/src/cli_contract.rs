@@ -821,7 +821,7 @@ const SEND_REFUSALS: &[&str] = &[
     "access_bot_off",
     "access_bot_talk_only",
     "access_in_flight",
-    "desk_bot_unknown",
+    "access_bot_unknown",
     "message_size",
     "file_unreadable",
     "too_large",
@@ -1422,7 +1422,7 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "access_from_pane",
             "access_bot_off",
-            "desk_bot_unknown",
+            "access_bot_unknown",
             "access_bot_talk_only",
         ],
     },

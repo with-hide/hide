@@ -194,6 +194,13 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
     ] {
         own.run(args).refused(hide_core::access::BOT_TALK_ONLY);
     }
+    // One code for a bot this machine does not have (B19, B28).
+    full.run(&["bot", "list", "nosuch", "--json"])
+        .refused(hide_core::access::BOT_UNKNOWN);
+    full.run(&[
+        "bot", "send", "nosuch", "--body", "hi", "--intent", "k", "--json",
+    ])
+    .refused(hide_core::access::BOT_UNKNOWN);
     let connections = full.run(&["bot", "status", "--all", "--json"]);
     assert!(connections.ok, "{}", connections.out);
     let mut names: Vec<Value> = connections.json()["value"]["connections"]

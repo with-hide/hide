@@ -7088,7 +7088,7 @@
             "refusals": [
                 "bot_from_pane",
                 "bot_off",
-                "desk_bot_unknown",
+                "bot_unknown",
                 "bot_talk_only"
             ],
             "repeats_at_most": null,
@@ -7128,7 +7128,7 @@
             "refusals": [
                 "bot_from_pane",
                 "bot_off",
-                "desk_bot_unknown",
+                "bot_unknown",
                 "bot_talk_only"
             ],
             "repeats_at_most": null,
@@ -7186,7 +7186,7 @@
                 "bot_off",
                 "bot_talk_only",
                 "bot_in_flight",
-                "desk_bot_unknown",
+                "bot_unknown",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7246,7 +7246,7 @@
                 "bot_off",
                 "bot_talk_only",
                 "bot_in_flight",
-                "desk_bot_unknown",
+                "bot_unknown",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -13435,7 +13435,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:c981b04a27024c6f12daf41d3daff9447f9c78ed1311879bfe6de102ab9fad84",
+    "digest": "sha256:396ebcba611888d32bacfd15941ab2bd5925318ff1bc8fb5cf859175e0c02674",
     "envelopes": {
         "access": {
             "answer": "value",
