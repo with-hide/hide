@@ -25,7 +25,6 @@ import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
 import { ThreadAsks } from "./thread-asks";
-import { RunningTray } from "./running-tray";
 import type { AgentRow } from "../../snapshot";
 import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
@@ -871,7 +870,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-sm pb-sm">
           {composer.queue}
           <div className="flex min-w-0 flex-col">
-            {onAsk || work ? <ThreadAsks asks={onAsk ? asks : NO_ASKS} onGo={goTo} onSet={onAsk ?? noAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} running={work ? <RunningTray work={work} onGo={goTo} onOpen={openChild} canGo={canGo} lit={seek?.id ?? lit?.ask ?? null} /> : null} /> : null}
+            <ThreadAsks asks={onAsk ? asks : NO_ASKS} onGo={goTo} onSet={onAsk ?? noAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null } : null} />
             <div className="relative min-w-0">
               <DeskComposer
                 value={composer.value}

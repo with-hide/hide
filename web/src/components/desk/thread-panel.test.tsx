@@ -21,6 +21,8 @@ import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
 import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
+import { ThreadAsks } from "./thread-asks";
+import { runningWork } from "./running-work";
 import { forgetScrolls } from "../../conversationScroll";
 import { drawnRows, layOutConversation, scrollConversation, watchResizes } from "./thread-test-layout";
 import { clearPreviews } from "../../filePreview";
@@ -2573,14 +2575,33 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
       ["background", "pnpm test --watch"],
       ["subagent", "Explore · 로그인 흐름 찾기"],
     ]);
-    expect(tray.querySelector('[data-running-tray="open"]')?.textContent).toContain("Running 2");
+    expect(tray.querySelector('[data-running-tray="open"] [data-running-counts]')?.textContent).toBe("Subagents 1 · Background 1");
     // The core counting a second subagent it does not name closes the list as `n more`.
     await act(async () => useShellStore.setState({ agents: [{ ...runningRow([explore], 1), subagents: 2 }] }));
-    expect(tray.querySelector('[data-running-more="subagent"]')?.textContent).toContain("1 more");
+    expect(tray.querySelector('[data-running-tray] [data-subagent-more]')?.textContent).toContain("1 more");
     // Nothing runs: the line goes and the question stays alone in its tray.
     await act(async () => useShellStore.setState({ agents: [runningRow(undefined, 0)] }));
     expect(container.querySelector("[data-running-tray]")).toBeNull();
     expect(container.querySelector("[data-desk-thread-ask-row]")).not.toBeNull();
+  });
+
+  // letter-59714: a session's conversation and a Hide Bot thread mount the one tray (`ThreadAsks`), which every screen hands
+  // its running work (`running`, typed required); the same work draws the same rows in it wherever it stands.
+  it("is the one tray a bot thread mounts: the same running work draws the same rows there as over a session's box", async () => {
+    const row = runningRow([explore, { id: "a2", kind: "general-purpose", task: "깨진 테스트 고치기", started_unix_ms: 3_500 }], 0);
+    const { container } = await mount(job, null);
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [row] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    // The bot thread's place: the tray alone with the list handed in, as DeskScreen hands it.
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    onTestFinished(() => { act(() => root.unmount()); host.remove(); });
+    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed running={{ work: runningWork(row, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
+    await act(async () => host.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const drawn = (scope: Element) => scope.querySelector('[data-desk-thread-asks] [data-running-tray="open"]')!.outerHTML;
+    expect(drawn(host)).toBe(drawn(container));
+    expect(host.querySelectorAll("[data-running-row]")).toHaveLength(2);
   });
 
   it("stands alone in the tray with no question, and draws nothing for an agent whose row counts nothing", async () => {

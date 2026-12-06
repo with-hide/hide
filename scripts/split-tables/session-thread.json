@@ -13,7 +13,6 @@
         "web/src/components/desk/thread-view.tsx",
         "web/src/components/desk/thread-asks.tsx",
         "web/src/components/desk/running-work.ts",
-        "web/src/components/desk/running-tray.tsx",
         "web/src/sentPictures.ts",
         "hide-core/src/runtime/session_thread.rs",
         "hide-session/src/thread/"

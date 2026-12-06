@@ -1192,7 +1192,8 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
         ) : null}
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed />
+          {/* The one tray a session's conversation has too (`ThreadView`); the core lists no running work for a bot thread yet. */}
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed running={null} />
           <div className="relative min-w-0">
             <DraftComposer
               thread={thread}
