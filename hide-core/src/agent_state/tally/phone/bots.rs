@@ -2,7 +2,7 @@
 //! core's `desk` and `desk_threads` sections, trimmed to the bot tab's tiles,
 //! a room's thread rows and the bots' 내 차례 lines. It carries no file path,
 //! no attachment, no project, no Memory, no always-added words and no session
-//! a thread started; the bots are listed only while Settings › Labs › Hide
+//! a thread started; the bots are listed only while Settings › Bots has Hide
 //! Bot is on, so the phone draws its bot tab only then (B35). Only the
 //! structs below reach the wire, so a field the core adds to a bot or a row
 //! stays on the Mac until it is named here.
@@ -92,6 +92,11 @@ pub struct PhoneThreadRow {
     /// operator's post.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
+    /// The outside connection that posted it, by its name then (PRD
+    /// external-connections B11, D-25), which the row names as the post's
+    /// author as it names an automation; an older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -295,7 +300,13 @@ impl PhoneThreadRow {
             title: row.title.clone(),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
-                crate::model::DeskThreadOpener::Operator => None,
+                crate::model::DeskThreadOpener::Operator
+                | crate::model::DeskThreadOpener::Connection { .. } => None,
+            },
+            connection: match &row.opener {
+                crate::model::DeskThreadOpener::Connection { name, .. } => Some(name.clone()),
+                crate::model::DeskThreadOpener::Operator
+                | crate::model::DeskThreadOpener::Automation { .. } => None,
             },
             files: row.files,
             line,

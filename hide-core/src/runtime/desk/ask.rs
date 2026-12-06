@@ -129,7 +129,8 @@ impl Runtime {
         text: &str,
         message: u64,
         way: Option<crate::model::DeskAnswerWay>,
-        surface: crate::product_analytics::ActiveSurface,
+        surface: Option<crate::product_analytics::ActiveSurface>,
+        author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
@@ -164,17 +165,21 @@ impl Runtime {
                 text: text.to_owned(),
                 at_ms: crate::links::now_ms(),
                 message,
+                author: author.clone(),
             });
         }
         // Counted once the index that let the question go is on disk, so
         // an answer a stop lost and the operator gave again counts once
-        // (B52).
+        // (B52); a connection's answer, from no surface, is counted as its
+        // post.
         let way = if chose {
             crate::product_analytics::AnswerWay::Choice
         } else {
             crate::product_analytics::AnswerWay::Direct
         };
-        if let Some(sink) = self.product_analytics.clone() {
+        if let Some(surface) = surface
+            && let Some(sink) = self.product_analytics.clone()
+        {
             let event = crate::product_analytics::Event::DeskAskAnswered {
                 bot: self.desk_bot_kind(bot.as_deref()),
                 way,
@@ -196,8 +201,16 @@ impl Runtime {
                     .unwrap_or_else(|| pane.clone());
                 format!(" about {name} (pane {pane})")
             });
+        // The agent hears who answered: the operator, or the outside
+        // connection whose reply came first (PRD external-connections B12).
+        let who = match &author {
+            crate::model::DeskThreadOpener::Connection { name, .. } => {
+                format!("{name}, an outside connection,")
+            }
+            _ => "The operator".to_owned(),
+        };
         Some(format!(
-            "The operator answered your question{about}: \"{}\"\nTheir answer:\n{text}",
+            "{who} answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
         ))
     }

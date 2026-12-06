@@ -12,7 +12,6 @@ import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
-import { BotFace } from "./components/bot-mark";
 import { cn } from "./lib/utils";
 import type { GraphAgent, GraphProject, ProjectSummary } from "./overviewGraphModel";
 import type { ProjectAccent } from "./overviewGraphLines";
@@ -38,13 +37,8 @@ function useRevealOnKeyboardFocus(id: string) {
   return (event: FocusEvent<HTMLElement>) => { if (event.currentTarget.matches(":focus-visible")) reveal(event.currentTarget); };
 }
 
-/**
- * The map's centre: the operator (`나`), whose `start` opens the start panel on no project, as ⌘K's Start an agent
- * does (issue 2514), or in an external tool's cell the tool, drawn with its rail tile's letters and no `+`, since
- * what the operator starts is never the tool's work (PRD hide-external-control B40).
- */
-/** `glyph` is the operator's word, or a bot's name, whose face fills the circle. */
-export type OperatorNode = Node<{ label: string; glyph: string; tool: string | null; startLabel: string; start: (() => void) | null }, "operator">;
+/** The map's centre: the operator (`나`), whose `start` opens the start panel on no project, as ⌘K's Start an agent does (issue 2514). */
+export type OperatorNode = Node<{ label: string; glyph: string; startLabel: string; start: () => void }, "operator">;
 /** The dashed circle where a project's next session would stand; pressing it starts one there (issue 2514). */
 export type StartSlotNode = Node<{ workspaceId: string; label: string; accent: ProjectAccent; muted: boolean; start: (workspaceId: string) => void }, "start">;
 /** The map's Add project place, in free space among the projects (issue 2514). */
@@ -98,8 +92,8 @@ export function GraphLine({ agent, className }: { agent: AgentRow; className?: s
 export function OperatorGraphNode({ id, data }: NodeProps<OperatorNode>) {
   const reveal = useRevealOnKeyboardFocus(id);
   // The circle is a picture; only its `+` badge on the rim is pressed.
-  return <div className="og-operator" data-graph-center={data.tool ?? "operator"}><Ports /><span role="img" aria-label={data.label} className={cn(data.tool && "size-full overflow-hidden rounded-full")}>{data.tool ? <BotFace name={data.glyph} size="tile" className="size-full rounded-full" /> : <span aria-hidden="true">{data.glyph}</span>}</span>
-    {data.start ? <Hint label={data.startLabel}><Button variant="secondary" size="inline" className="og-operator-start nodrag" aria-label={data.startLabel} data-graph-operator-start="true" onFocus={reveal} onClick={data.start}><PlusIcon aria-hidden="true" /></Button></Hint> : null}
+  return <div className="og-operator"><Ports /><span role="img" aria-label={data.label}><span aria-hidden="true">{data.glyph}</span></span>
+    <Hint label={data.startLabel}><Button variant="secondary" size="inline" className="og-operator-start nodrag" aria-label={data.startLabel} data-graph-operator-start="true" onFocus={reveal} onClick={data.start}><PlusIcon aria-hidden="true" /></Button></Hint>
   </div>;
 }
 
@@ -185,7 +179,7 @@ export function SessionGraphNode({ id, data, selected }: NodeProps<SessionNode>)
       <strong className="og-session-title"><AgentRecordTitle agent={row.agent} />{starred(row.agent) ? <RevisitStar className="ml-xxs" /> : null}</strong>
       {launch ? <span className="og-session-launch" aria-hidden="true">{launch}</span> : null}
       {branch ? <span className="og-session-branch" aria-hidden="true"><GitBranchIcon aria-hidden="true" /><span>{branch}</span></span> : null}
-      {/* A tool's agent leads its line with the tool's name, as its sidebar row does (PRD hide-external-control B31); never inside the tool's own cell. */}
+      {/* A connection's agent leads its line with the connection's name, as its sidebar row does (PRD hide-external-control B31). */}
       {root || asking ? <ToolLed tool={row.agent.tool} className={cn("og-session-line", asking && "og-asking")}><GraphLine agent={row.agent} /></ToolLed> : null}
     </button>
     {team ? <button type="button" className="og-team-chip nodrag nopan" data-folded={team.folded} data-turn={team.turn > 0} aria-expanded={!team.folded} aria-label={t(team.folded ? "overviewGraph.unfoldTeam" : "overviewGraph.foldTeam", { count: team.count })} onClick={team.toggle}>

@@ -159,18 +159,30 @@ pub enum Form {
     /// and result alone. Another bundle is sent no end, which it would count
     /// as one of the run's calls.
     ThreadEnds,
+    /// A thread bundle that also draws a turn's end line (its `open` says
+    /// `turn_end` too, beside `background_end`): a turn cut short is sent as
+    /// its mark. An older thread bundle is sent the operator's stop as the
+    /// `interrupted` words it drew, and no refusal, which it never drew.
+    ThreadTurnEnds,
 }
 
 impl Form {
     /// What the phone's `open` says its bundle draws: `thread`, and with it
-    /// `background_end`; a field it leaves out is a thing it does not draw.
+    /// `background_end` and `turn_end`; a field it leaves out is a thing it
+    /// does not draw.
     pub fn of(open: &Value) -> Self {
         let says = |key: &str| open.get(key).and_then(Value::as_bool) == Some(true);
-        match (says("thread"), says("background_end")) {
-            (true, true) => Self::ThreadEnds,
-            (true, false) => Self::Thread,
-            (false, _) => Self::Messages,
+        match (says("thread"), says("background_end"), says("turn_end")) {
+            (true, true, true) => Self::ThreadTurnEnds,
+            (true, true, false) => Self::ThreadEnds,
+            (true, false, _) => Self::Thread,
+            (false, _, _) => Self::Messages,
         }
+    }
+
+    /// It draws where background work failed.
+    fn draws_background_ends(self) -> bool {
+        matches!(self, Self::ThreadEnds | Self::ThreadTurnEnds)
     }
 }
 
@@ -574,8 +586,8 @@ impl Sent {
     /// `update` as the phone is sent it: the one place an item is measured,
     /// so a page, a catch-up and a frame count the same bytes. Past
     /// [`ITEM_BYTES`] it leaves as its cut mark.
-    /// A bundle that draws no background end (`ends` false) is sent none.
-    fn of(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Option<Self> {
+    /// What it is sent follows what its bundle draws (`form`).
+    fn of(update: &Value, parts: &BTreeMap<String, HideCall>, form: Form) -> Option<Self> {
         // A part goes with its call, and again with the call's finished answer,
         // which may name what the call made a poll later (a spawn's agent, a
         // reply's addressee): the phone takes the newer part by its id.
@@ -588,7 +600,7 @@ impl Sent {
             .and_then(|id| parts.get(id).map(|part| (wire_id(id), redact_part(part))));
         Some(
             Self {
-                update: redact(update, parts, ends)?,
+                update: redact(update, parts, form)?,
                 part,
             }
             .fit(),
@@ -648,9 +660,15 @@ impl Sent {
 /// The bytes an update takes in a frame of the thread, with the part its
 /// call made: an older phone's words take no more than the thread's pieces
 /// of them, and a bundle sent no background end takes no more than one sent
-/// it, so the same count bounds its frame.
+/// it, so the same count bounds its frame; a turn's end counts the larger
+/// of its mark and the words an older bundle is sent for it.
 fn sent_len(update: &Value, parts: &BTreeMap<String, HideCall>) -> usize {
-    Sent::of(update, parts, true).map_or(0, |sent| sent.len())
+    let len = |form| Sent::of(update, parts, form).map_or(0, |sent| sent.len());
+    if update["_meta"]["hide"]["turn_end"].is_null() {
+        len(Form::ThreadTurnEnds)
+    } else {
+        len(Form::ThreadTurnEnds).max(len(Form::Thread))
+    }
 }
 
 /// The bytes `entries` and their parts take in a frame of the thread.
@@ -752,7 +770,7 @@ impl Transcript {
         }
         match self.form {
             Form::Messages => self.poll_on(),
-            Form::Thread | Form::ThreadEnds => self.poll_live(),
+            Form::Thread | Form::ThreadEnds | Form::ThreadTurnEnds => self.poll_live(),
         }
     }
 
@@ -1405,20 +1423,48 @@ fn redact_block(block: &Value) -> Option<Value> {
     }
 }
 
+/// The operator's stop as a thread bundle from before the end mark draws
+/// it: the words Claude Code writes, marked `interrupted`, which it shows as
+/// its own `중단됨`; a refusal, which it never drew, is sent nothing.
+fn old_stop(update: &Value) -> Option<Value> {
+    let hide = &update["_meta"]["hide"];
+    if hide["turn_end"]["reason"] != "interrupted" {
+        return None;
+    }
+    let mut marks = json!({"origin": "interrupted"});
+    if let Some(at) = hide["at_ms"].as_u64() {
+        marks["at_ms"] = json!(at);
+    }
+    Some(json!({
+        "sessionUpdate": "user_message_chunk",
+        "messageId": wire_id(update["toolCallId"].as_str()?),
+        "content": {"type": "text", "text": "[Request interrupted by user]"},
+        "_meta": {"hide": marks},
+    }))
+}
+
 /// An update as a phone that reads the thread is sent it; `None` for one it
-/// has no use for. Where background work ended reaches a bundle that draws it
-/// (`ends`) only when it failed, as its kind and result: the phone shows the
+/// has no use for. A turn's end reaches a bundle that draws its line as its
+/// mark, and an older one as the operator's stop it drew (`old_stop`).
+/// Where background work ended reaches a bundle that draws it only when it
+/// failed, as its kind and result: the phone shows the
 /// agent's words and what the operator answers, never what a tool did, and a
 /// failure is the one end the operator may act on (operator decision 12-01);
 /// an end that does not say its kind, and where background work started,
 /// reach no phone.
-fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, ends: bool) -> Option<Value> {
+fn redact(update: &Value, parts: &BTreeMap<String, HideCall>, form: Form) -> Option<Value> {
     if !update["_meta"]["hide"]["background_start"].is_null() {
         return None;
     }
+    if form != Form::ThreadTurnEnds && !update["_meta"]["hide"]["turn_end"].is_null() {
+        return old_stop(update);
+    }
     let end = &update["_meta"]["hide"]["background_end"];
     if !end.is_null() {
-        if !ends || end["result"] != "failed" || update["sessionUpdate"] != "tool_call" {
+        if !form.draws_background_ends()
+            || end["result"] != "failed"
+            || update["sessionUpdate"] != "tool_call"
+        {
             return None;
         }
         let mut hide = json!({"background_end": {
@@ -1616,7 +1662,7 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
         Form::Messages => {
             fields.insert("messages".to_owned(), json!(messages(&page.entries)));
         }
-        Form::Thread | Form::ThreadEnds => {
+        Form::Thread | Form::ThreadEnds | Form::ThreadTurnEnds => {
             // Each update with the part it carries, as `sent_len` counted
             // them: a part goes with the call that made it.
             let mut parts = Map::new();
@@ -1624,7 +1670,7 @@ pub fn fields(page: &Page, form: Form, sessions: Value) -> Map<String, Value> {
                 .entries
                 .iter()
                 .filter_map(|entry| {
-                    let sent = Sent::of(&entry.update, &page.parts, form == Form::ThreadEnds)?;
+                    let sent = Sent::of(&entry.update, &page.parts, form)?;
                     parts.extend(sent.part);
                     Some(json!({"id": entry.id, "update": sent.update}))
                 })
@@ -1705,10 +1751,10 @@ pub fn messages(entries: &[Entry]) -> Vec<Message> {
             Some("resource_link") => (0, block["name"].as_str().map(|name| cut(name, NAME_CHARS))),
             _ => (0, None),
         };
-        let who = match (key.kind.as_str(), key.origin.as_deref()) {
-            ("agent_message_chunk", _) => "agent",
-            (_, Some("interrupted")) => "stopped",
-            _ => "you",
+        let who = if key.kind == "agent_message_chunk" {
+            "agent"
+        } else {
+            "you"
         };
         match messages.last_mut() {
             Some((last, message)) if *last == key && key.message.is_some() => {
@@ -3291,7 +3337,7 @@ mod tests {
                     }
                 };
                 update["_meta"]["hide"]["unknown"] = json!(wide(next(MESSAGE_CHARS)));
-                let sent = Sent::of(&update, &parts, true).unwrap();
+                let sent = Sent::of(&update, &parts, Form::ThreadTurnEnds).unwrap();
                 assert!(sent.len() <= ITEM_BYTES, "{} bytes", sent.len());
                 // Whatever an item holds, what leaves of it fits.
                 let raw = Sent {
@@ -3500,33 +3546,55 @@ mod tests {
         };
         let parts = BTreeMap::new();
         assert_eq!(
-            redact(&end("failed"), &parts, true),
+            redact(&end("failed"), &parts, Form::ThreadTurnEnds),
             Some(
                 json!({"sessionUpdate": "tool_call", "toolCallId": wire_id("bg:b0wlj5i7x"), "title": "",
                 "status": "failed", "_meta": {"hide": {"at_ms": 7, "background_end": {"kind": "command", "result": "failed"}}}})
             )
         );
-        assert_eq!(redact(&end("ended"), &parts, true), None);
-        assert_eq!(redact(&end("stopped"), &parts, true), None);
-        assert_eq!(redact(&end("failed"), &parts, false), None);
+        assert_eq!(redact(&end("ended"), &parts, Form::ThreadEnds), None);
+        assert_eq!(redact(&end("stopped"), &parts, Form::ThreadEnds), None);
+        assert_eq!(redact(&end("failed"), &parts, Form::Thread), None);
         let mut kindless = end("failed");
         kindless["_meta"]["hide"]["background_end"]
             .as_object_mut()
             .unwrap()
             .remove("kind");
-        assert_eq!(redact(&kindless, &parts, true), None);
+        assert_eq!(redact(&kindless, &parts, Form::ThreadEnds), None);
     }
 
-    /// Where a turn was cut short reaches every phone as its id, its time and
-    /// why, nothing more, so the phone draws the desktop's end line.
+    /// Where a turn was cut short reaches a phone that draws the end line as
+    /// its id, its time and why, nothing more; an older thread bundle is sent
+    /// the operator's stop as the `interrupted` words it drew, and no
+    /// refusal, which it never drew (with-hide/hide#3676 review O3).
     #[test]
     fn a_turns_cut_reaches_a_phone_as_its_mark_alone() {
-        let cut = json!({"sessionUpdate": "tool_call_update", "toolCallId": "turn_end:t1",
-            "_meta": {"hide": {"at_ms": 7, "turn_end": {"reason": "limit"}}}});
+        let cut = |reason: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "turn_end:t1",
+                "_meta": {"hide": {"at_ms": 7, "turn_end": {"reason": reason}}}})
+        };
         let parts = BTreeMap::new();
-        for ends in [true, false] {
-            assert_eq!(redact(&cut, &parts, ends).as_ref(), Some(&cut));
+        for reason in ["interrupted", "error", "limit"] {
+            assert_eq!(
+                redact(&cut(reason), &parts, Form::ThreadTurnEnds),
+                Some(cut(reason))
+            );
         }
+        let old = json!({"sessionUpdate": "user_message_chunk", "messageId": wire_id("turn_end:t1"),
+            "content": {"type": "text", "text": "[Request interrupted by user]"},
+            "_meta": {"hide": {"origin": "interrupted", "at_ms": 7}}});
+        for form in [Form::ThreadEnds, Form::Thread] {
+            assert_eq!(redact(&cut("interrupted"), &parts, form), Some(old.clone()));
+            assert_eq!(redact(&cut("limit"), &parts, form), None);
+        }
+        assert_eq!(
+            Form::of(&json!({"thread": true, "background_end": true, "turn_end": true})),
+            Form::ThreadTurnEnds
+        );
+        assert_eq!(
+            Form::of(&json!({"thread": true, "background_end": true})),
+            Form::ThreadEnds
+        );
     }
 
     /// Where the agent compacted reaches every phone that reads the thread as
@@ -3536,9 +3604,9 @@ mod tests {
         let compaction = json!({"sessionUpdate": "tool_call_update", "toolCallId": "compaction:7",
             "_meta": {"hide": {"at_ms": 7, "compaction": true}}});
         let parts = BTreeMap::new();
-        for ends in [true, false] {
+        for form in [Form::ThreadTurnEnds, Form::ThreadEnds, Form::Thread] {
             assert_eq!(
-                redact(&compaction, &parts, ends).as_ref(),
+                redact(&compaction, &parts, form).as_ref(),
                 Some(&compaction)
             );
         }
@@ -3551,8 +3619,8 @@ mod tests {
         let start = json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg:task-3",
             "_meta": {"hide": {"at_ms": 7, "background_start": {"kind": "command", "description": "sleep 90", "call": "c1"}}}});
         let parts = BTreeMap::new();
-        assert_eq!(redact(&start, &parts, true), None);
-        assert_eq!(redact(&start, &parts, false), None);
+        assert_eq!(redact(&start, &parts, Form::ThreadTurnEnds), None);
+        assert_eq!(redact(&start, &parts, Form::Thread), None);
     }
 
     /// A Claude Code session's background end, read from its own record,

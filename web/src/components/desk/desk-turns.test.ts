@@ -30,7 +30,7 @@ function shape(rows: readonly DeskRow[]): string[] {
       case "compaction":
         return ["compaction"];
       case "turn_end":
-        return [`turn_end:${row.source.workedMs ?? "-"}:${row.steps.length}`];
+        return [`turn_end:${row.source.end?.reason}:${row.source.end?.worked_ms}:${row.steps.length}`];
     }
   });
 }
@@ -144,15 +144,17 @@ describe("deskRows", () => {
     expect(shape(deskRows([reply(3, "", [call(0, "a", "failed")])], null, closed).rows)).toEqual(["run:1"]);
   });
 
-  // Where the operator stopped a turn (operator 2026-12-06): one end line after the turn, with how long it worked from
-  // the post it answered and the turn's calls to unfold, whether or not it had words.
-  it("ends a stopped reply with one turn-end line, timed from the post it answered, holding the turn's calls", () => {
+  // Where a turn was stopped (operator 2026-12-06): one end line after the turn, with the reason and how long it worked
+  // as the core wrote them on the reply, and the turn's calls to unfold, whether or not it had words (review S3, O4).
+  it("ends a stopped reply with one turn-end line from the end the core wrote, holding the turn's calls", () => {
     const post: DeskItem = { kind: "user", id: 1, text: "봐 줘", at_ms: 1_000, mentions: [] };
-    expect(shape(deskRows([post, reply(2, "", [], { state: "stopped", at_ms: 4_000 })], null, closed).rows)).toEqual(["item:user", "turn_end:3000:0"]);
-    expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { state: "stopped", at_ms: 61_000 })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:60000:1"]);
-    // A thread's first reply answers the thread's own post, which stands above the list.
-    expect(shape(deskRows([reply(2, "", [], { state: "stopped", at_ms: 9_000 })], null, { ...closed, postedAt: 2_000 }).rows)).toEqual(["turn_end:7000:0"]);
-    // A reply the failed turn's notice follows says it stopped once, in the notice.
+    const stop = { state: "stopped" as const, end: { reason: "interrupted" as const, worked_ms: 3_000 } };
+    expect(shape(deskRows([post, reply(2, "", [], stop)], null, closed).rows)).toEqual(["item:user", "turn_end:interrupted:3000:0"]);
+    expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { ...stop, end: { reason: "exited", worked_ms: 60_000 } })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:exited:60000:1"]);
+    // A stopped reply with no end (a size cap cut it, or it was kept before the core wrote one) draws no end line and
+    // no guessed time, whatever post stands above it.
+    expect(shape(deskRows([post, reply(2, "다 했어요", [], { state: "stopped" })], null, closed).rows)).toEqual(["item:user", "text:다 했어요"]);
+    // A turn that failed says so once, in its notice.
     const failed: DeskItem = { kind: "notice", id: 3, notice: "turn_failed", agent: "claude", detail: null };
     expect(shape(deskRows([post, reply(2, "", [], { state: "stopped" }), failed], null, closed).rows)).toEqual(["item:user", "end", "item:notice"]);
   });

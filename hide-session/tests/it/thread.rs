@@ -972,7 +972,7 @@ fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
                 json!({"timestamp":1796514838,"method":"_x.ai/session/update","params":{"sessionId":"s","update":{"sessionUpdate":"turn_completed","prompt_id":"p3","stop_reason":"end_turn","elapsed_ms":8}}}),
             ],
             vec![
-                ("interrupted", Some(1796514883000)),
+                ("interrupted", Some(1796514883051)),
                 ("limit", Some(1795652984000)),
             ],
         ),
@@ -990,12 +990,19 @@ fn each_agents_record_of_a_turn_cut_short_is_one_end_line_with_its_kind() {
         (
             SessionFormat::Omp,
             vec![
-                json!({"type":"message","id":"o1","timestamp":"2026-12-05T23:52:59.630Z","message":{"role":"assistant","content":[],"stopReason":"aborted","errorMessage":"Interrupted by user","timestamp":1796514779629_u64,"completedAt":1796514779630_u64}}),
+                json!({"type":"message","id":"o1","timestamp":"2026-12-05T23:52:59.630Z","message":{"role":"assistant","content":[],"stopReason":"aborted","errorId":67112960,"errorMessage":"Interrupted by user","timestamp":1796514779629_u64,"completedAt":1796514779630_u64}}),
+                // omp's own silent abort (errorId flag SilentAbort, as this Mac's history holds it) ends no turn.
+                json!({"type":"message","id":"o3","timestamp":"2026-11-22T15:01:53.328Z","message":{"role":"assistant","content":[],"stopReason":"aborted","errorId":33558528_u64,"errorMessage":"__omp.silent_abort__","timestamp":1795359713327_u64,"completedAt":1795359713328_u64}}),
                 json!({"type":"message","id":"o2","timestamp":"2026-12-05T23:51:02.617Z","message":{"role":"assistant","content":[],"stopReason":"error","errorStatus":400,"errorId":400,"errorMessage":"Google API error (400): API key not valid. Please pass a valid API key.","timestamp":1796514662252_u64,"completedAt":1796514662612_u64}}),
+                // An abort with an errorId but neither the interrupt nor the silent flag (omp's plain Abort) is no stop.
+                json!({"type":"message","id":"o5","timestamp":"2026-12-05T23:56:00.000Z","message":{"role":"assistant","content":[],"stopReason":"aborted","errorId":134217728_u64,"timestamp":1796514960000_u64,"completedAt":1796514960000_u64}}),
+                // A usage limit carries the UsageLimit flag with its class (omp 18.7.0's error classes).
+                json!({"type":"message","id":"o4","timestamp":"2026-12-05T23:55:00.000Z","message":{"role":"assistant","content":[],"stopReason":"error","errorId":528384,"errorMessage":"Usage limit reached","timestamp":1796514899999_u64,"completedAt":1796514900000_u64}}),
             ],
             vec![
                 ("interrupted", Some(1796514779630)),
                 ("error", Some(1796514662617)),
+                ("limit", Some(1796514900000)),
             ],
         ),
         (

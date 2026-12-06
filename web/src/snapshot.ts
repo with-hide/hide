@@ -1,4 +1,4 @@
-import type { AgentScope, ToolCell } from "./agentScope";
+import type { AgentScope } from "./agentScope";
 import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // The parts of the core's `rest` section the web shell reads, typed as the
 // core serializes them (hide-core/src/model.rs), plus the pure selectors that
@@ -125,13 +125,12 @@ export type HomeTurn = { kind: "pr_review" | "ci_failed"; pr_number: number } | 
 export type HideAi = { task?: HideAiTask; home?: HideAiHome; workspace_id?: string; turn?: HomeTurn; once?: boolean };
 
 /**
- * An external tool's work (PRD hide-external-control D-09, D-15): an agent the tool started, or one started under it.
- * `owns` says the tool keeps it now (its connection stands at Act); the core decides it and the lists it leaves.
+ * The connection that started a row's root (PRD hide-external-control D-09, D-15): it names where the work came from and owns nothing, since every connection's work is the operator's (PRD external-connections D-12).
  */
-export type ToolWork = { connection: string; name: string; owns: boolean };
+export type ToolWork = { connection: string; name: string };
 
 /** A checkout Hide AI made for an agent it started, joined to a checkout by device and path. */
-/** A checkout Hide made for Hide AI's agent, or for an external tool's while the tool keeps its work (`tool`, its name). */
+/** A checkout Hide made for Hide AI's agent, or for one a connection started (`tool`, its name). */
 export type HideAiCheckout = { device_id: string; path: string; task?: HideAiTask; tool?: string };
 
 export type ThreadCapability = "none" | "pending" | "ready";
@@ -2104,8 +2103,7 @@ export type GraphProjectKey = { device_id: string; workspace_id: string };
 /** A session by machine, engine pane and session digest (or native id), so a reused pane is never taken for it. */
 export type GraphSessionKey = { device_id: string; pane_id: string; session: string | null };
 /** One device's map of every project, or one project's own map (PRD overview-graph-remembered D-07). */
-/** `tool`: the external tool whose map it is, by connection id, whose places are its own; absent on a device's map (PRD hide-external-control B40). */
-export type GraphScope = { kind: "all"; device_id: string; tool?: string } | { kind: "project"; device_id: string; workspace_id: string; tool?: string };
+export type GraphScope = { kind: "all"; device_id: string } | { kind: "project"; device_id: string; workspace_id: string };
 /** A dropped place in map units at interface scale one (D-08). */
 export type GraphPlace<K> = { scope: GraphScope; key: K; x: number; y: number };
 /** The Overview Work map's remembered choices (`ui_state.overview_graph`, D-05); each list keeps the most recently changed last. */
@@ -3500,7 +3498,7 @@ export type ProjectSuggestions = {
 /** An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79); `contracts/snapshot-wire-enums.json` `desk_agent`. */
 export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
-export type DeskAgentState = "checking" | "ready" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
+export type DeskAgentState = "checking" | "ready" | "not_fetched" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
 /** `desk_answered`: what a Hide Bot thread's agent did in a session's prompt: typed words, picked with Enter, or refused with Esc or Ctrl-C; which choice it picked is never named. */
 export type DeskAnswered = "typed" | "chose" | "refused";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
@@ -3513,7 +3511,7 @@ export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "re
 export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
-export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean };
+export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator's. */ author?: DeskThreadOpener };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
 export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
@@ -3553,18 +3551,22 @@ export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileR
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };
 
+/** How a bot's stopped reply ended (`contracts/snapshot-wire-enums.json`: `session_end`) and how long its turn worked. */
+export type DeskReplyEnd = { reason: "interrupted" | "error" | "limit" | "exited"; worked_ms: number };
+
 /** One line of the Desk conversation. A message's text holds a mention as `@session(<id> <name>)` or `@project(<path> <name>)`. */
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
-  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[] }
+  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator's. */ author?: DeskThreadOpener }
   /**
    * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
    * `lines_cut` how many of its oldest lines a cap dropped; `compactions` where its agent compacted, beside the lines
    * (`DeskCompaction`), absent when none; `mentions` are the sessions its text names as
-   * `@session(<pane> <name>)`.
+   * `@session(<pane> <name>)`; `end` why a `stopped` reply ended short and how long it worked, the turn's end line,
+   * absent on one that finished, failed (its notice says it), was cut at a size cap, or was kept before it.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
   | { kind: "profile"; id: number; name: string | null }
@@ -3606,7 +3608,7 @@ export type DeskItem =
 /** The session a bot's ask is about; `agent_id` is null while that session is still being started. */
 export type DeskAskSession = { agent_id: string | null; pane_id: string; name: string };
 /** The operator's answer to a bot's ask. */
-export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number };
+export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number; /** Absent for the operator's. */ author?: DeskThreadOpener };
 
 /** `contracts/snapshot-wire-enums.json` `desk_job_state`: where a job stands for Desk; what its agent does is `DeskJobActivity`. */
 /** What an approval card asks to do. */
@@ -3883,7 +3885,7 @@ export type DeskSection = {
   /** `profile` is the agent's profile by id, absent for its built-in one (mission-132). */
   selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
-  /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
+  /** `enabled` is Settings › 봇's Hide Bot switch, on by default (PRD external-connections B43): off, no entry to Desk is drawn. */
   settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
@@ -4053,7 +4055,8 @@ export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "
 /** The last reply's preview: its first line of words, else its session card or the letter it handed. */
 export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; job_id: string } | { kind: "handed"; name: string; line: string };
 
-export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: string; name: string; day: string };
+/** Who wrote a post (PRD external-connections D-29): the operator, an automation, or an outside connection by its name then; a thread's opener is its first post's. */
+export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: string; name: string; day: string } | { kind: "connection"; id: string; name: string };
 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
 export type DeskThreadRow = {
@@ -4595,8 +4598,6 @@ export type SnapshotRest = {
     /** Each connected machine this one opens, with its own Needs You and Done (hide-core `peer_work`); absent while none told any. */
     peer_work?: PeerWork[];
     focused_device_id?: string | null;
-    /** One cell per external tool connected at Act, beside the devices (PRD hide-external-control D-45). */
-    tools?: ToolCell[];
   };
   connection?: { kind: string; state: string; target_id: string | null };
   task_operation?: TaskOperation | null;

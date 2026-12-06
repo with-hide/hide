@@ -54,15 +54,14 @@ pub struct MissionView {
     /// (with-hide/hide#3465), so the Conductor reads both.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub planned_title: Option<String>,
-    /// The external tool whose agent conducts the mission (PRD
-    /// hide-external-control B30, D-15, D-36): while the tool keeps it
-    /// (`owns`) it is listed, asks and is counted in the tool's cell only,
-    /// never on the operator's mission screen, in their counts or notices;
-    /// once the tool lets go it is the operator's, and its row and map head
-    /// still name the tool as where the work came from. Absent for the
-    /// operator's and Hide AI's missions (B37).
+    /// The full connection whose agent conducts the mission (PRD
+    /// hide-external-control B30, D-15; external-connections D-12): the
+    /// mission is the operator's from the start, listed, counted and asking
+    /// as theirs, and its row and map head name the connection as where the
+    /// work came from, after a disconnect too. Absent for the operator's and
+    /// Hide AI's missions (B37).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<crate::model::ToolWorkSnapshot>,
+    pub tool: Option<crate::model::ConnectionStarter>,
     pub workspace_id: String,
     pub project: String,
     pub checkout_path: String,
@@ -1094,7 +1093,7 @@ struct ViewsMadeFrom {
     /// Per mission in book order: the external tool its Conductor works
     /// for, whose keeping a disconnect or a level moves without the book
     /// (B16).
-    tools: Vec<Option<crate::model::ToolWorkSnapshot>>,
+    tools: Vec<Option<crate::model::ConnectionStarter>>,
     /// The start whose run holds the start line, which counts under its
     /// mission's cap as admission counts it (`coordination::running`); the
     /// line announces when it moves (`executor::StartLine`).
@@ -2864,9 +2863,8 @@ impl Runtime {
         if self.missions.unreadable.is_some() {
             return Err("mission_unavailable".into());
         }
-        // A bot reads every mission, an own-mode bot those its own agents
-        // conduct (mission-87), and leads none: a Conductor it starts does
-        // (PRD hide-external-control D-12).
+        // A full connection reads every mission and leads none: a Conductor
+        // it starts does (PRD hide-external-control D-12).
         let tool = match Caller::parse(caller) {
             broad @ (Caller::Access { .. } | Caller::Desk { .. }) => {
                 Some(self.broad_authority(device, broad, crate::access::mission_need(&command))?)
@@ -2874,7 +2872,6 @@ impl Runtime {
             _ => None,
         };
         let every_project = tool.is_some();
-        let own = self.own_work(caller);
         // A bot reaches only Show and List, which name no pane.
         let (context, actor, pane) = match tool {
             Some((actor, _)) => (expected.clone(), actor.clone(), actor.pane_id),
@@ -3504,14 +3501,7 @@ impl Runtime {
                             .get(&id)
                             .map(|mission| mission.id.clone())
                             .or_else(|| self.missions.book.shelf(&id).map(|line| line.id.clone()))
-                            // An own-mode bot hears the same refusal for a
-                            // mission that is not there as for one that is
-                            // not its own, as its agent reads do.
-                            .ok_or(if own.is_some() {
-                                crate::access::NOT_OWN_WORK
-                            } else {
-                                "mission_unknown"
-                            })?,
+                            .ok_or("mission_unknown")?,
                         node,
                         None,
                     ),
@@ -3525,17 +3515,6 @@ impl Runtime {
                         (id, node, Some(caller))
                     }
                 };
-                if let Some(own) = &own {
-                    let conductor = self
-                        .missions
-                        .book
-                        .get(&id)
-                        .map(|mission| &mission.conductor)
-                        .or_else(|| self.missions.book.shelf(&id).map(|line| &line.conductor));
-                    super::access::hold(
-                        conductor.is_some_and(|conductor| self.conducts_own(own, conductor)),
-                    )?;
-                }
                 // Resolve node-key precedence before using an off-lock shelf read.
                 let shelved = if self.missions.book.shelf(&id).is_some() {
                     Some(
@@ -3637,13 +3616,9 @@ impl Runtime {
                             .cloned()
                             .map(|line| (line, true)),
                     )
-                    .filter(|(line, _)| match &own {
-                        Some(own) => self.conducts_own(own, &line.conductor),
-                        None => {
-                            every_project
-                                || (line.device_id == device
-                                    && Some(&line.project) == project.as_ref())
-                        }
+                    .filter(|(line, _)| {
+                        every_project
+                            || (line.device_id == device && Some(&line.project) == project.as_ref())
                     })
                     .collect();
                 lines.sort_by_key(|(line, _)| crate::missions::mission_number(&line.id));
@@ -6353,41 +6328,29 @@ impl Runtime {
     /// oldest first, so its Needs You number counts each once however much
     /// it asks: the mission's one 내 차례 row, never the Conductor's row as
     /// well. Run after the mission views, which decide the asks.
-    ///
-    /// A mission an external tool keeps asks the tool, never the operator:
-    /// it is laid on the tool's cell instead, whose grey number counts it
-    /// (PRD hide-external-control B30, D-46), until the tool lets go of it.
-    /// Every tool connected at Act is named to the cells here too, after
-    /// the access section, so a tool with no work yet has its cell (D-47).
     pub(super) fn publish_mission_asks(&mut self) -> bool {
         let mut waiting: std::collections::BTreeMap<String, Vec<(u64, String)>> =
-            std::collections::BTreeMap::new();
-        let mut kept: std::collections::BTreeMap<String, Vec<(u64, String)>> =
             std::collections::BTreeMap::new();
         for mission in &self.snapshot.missions.items {
             // Oldest first, as the view orders them.
             let Some(since) = mission.asks.first().map(|ask| ask.since_unix_ms) else {
                 continue;
             };
-            let owner = match mission.tool.as_ref().filter(|tool| tool.owns) {
-                Some(tool) => kept.entry(tool.connection.clone()),
-                None => {
-                    // A row the operator put away stays out until a newer raise asks them.
-                    let put_away = self
-                        .missions
-                        .book
-                        .get(&mission.id)
-                        .and_then(|record| record.put_away_unix_ms);
-                    if put_away.is_some_and(|at| {
-                        super::mission_asks::newest_ask_since(mission)
-                            .is_some_and(|newest| newest <= at)
-                    }) {
-                        continue;
-                    }
-                    waiting.entry(mission.device_id.clone())
-                }
-            };
-            owner.or_default().push((since, mission.id.clone()));
+            // A row the operator put away stays out until a newer raise asks them.
+            let put_away = self
+                .missions
+                .book
+                .get(&mission.id)
+                .and_then(|record| record.put_away_unix_ms);
+            if put_away.is_some_and(|at| {
+                super::mission_asks::newest_ask_since(mission).is_some_and(|newest| newest <= at)
+            }) {
+                continue;
+            }
+            waiting
+                .entry(mission.device_id.clone())
+                .or_default()
+                .push((since, mission.id.clone()));
         }
         let oldest_first = |asks: std::collections::BTreeMap<String, Vec<(u64, String)>>| {
             asks.into_iter()
@@ -6397,24 +6360,9 @@ impl Runtime {
                 })
                 .collect()
         };
-        let tools = self
-            .snapshot
-            .access
-            .as_deref()
-            .map(|access| {
-                access
-                    .connections
-                    .iter()
-                    .filter(|connection| connection.mode == crate::access::Mode::Own)
-                    .map(|connection| (connection.id.clone(), connection.name.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let devices = self
-            .agent_scope_cache
-            .note_mission_asks(oldest_first(waiting));
-        let tools = self.agent_scope_cache.note_tools(tools, oldest_first(kept));
-        (devices || tools) && self.refresh_agent_scopes()
+        self.agent_scope_cache
+            .note_mission_asks(oldest_first(waiting))
+            && self.refresh_agent_scopes()
     }
 }
 

@@ -6,7 +6,6 @@
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { DeskScreen } from "../DeskScreen";
-import { DeskSettingsTab } from "../components/desk/desk-settings";
 import { SidebarHeader } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
@@ -17,9 +16,11 @@ import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall 
 import { openBot, openSettings, openThread, openWeek, DESK_ROOM_CLOSED } from "../deskRoom";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
+import { BotsTab } from "../settings/BotsTab";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
 import type { BotWeek } from "../generated/hided-ws";
 import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import { NOTHING_UNDER_WAY } from "../pairing";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
@@ -35,11 +36,12 @@ export const HIDE_BOT_SCENES = [
   { state: "tabs", label: "③ A thread with many sessions: its head's second row gathers their 뷰, missions and PRs after 작업공간 ↗, 답글 n · time at its right (PRD Hide Bot 2 B47; final.html ⑦)" },
   { state: "workspace", label: "③ A thread whose sessions stand in the Workspace: 작업공간 ↗ led by one mark per session, working, the operator's turn, at rest; the marks under the pointer list each session's name and state (final.html ⑥⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
+  { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
-  { state: "settings", label: "⑥ Settings › Labs › Hide Bot: the session cap and, beside it, the conversation cap (B27)" },
-  { state: "bots", label: "⑥ Settings › Bots: the built-in Hide Bot row above the connected bots (B49)" },
+  { state: "settings", label: "⑥ Settings › 봇: the line naming the bots, the Hide Bot switch, the session cap and the conversation cap (B27; PRD external-connections B43)" },
+  { state: "bots", label: "Settings › 외부 연결 with no connection yet (PRD external-connections B20)" },
   { state: "projects-1", label: "⑫ 1 / 개요 A: start folder creator; only the thread that also touched hide-app names it with +; 개요 stands creator first with 시작 폴더, its sessions, files and newest threads, then hide-app with its session and mission" },
   { state: "projects-2", label: "⑫ 2: Hide with no start folder; each row names every project it worked in, 개요 ends with 프로젝트 없음" },
   { state: "projects-3", label: "⑫ 3: moved from creator to hide-app; old threads keep creator, 시작 폴더 moves to hide-app even with fewer threads" },
@@ -51,6 +53,7 @@ export const HIDE_BOT_SCENES = [
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
   { state: "overview-first", label: "개요 ②: a first bot with no start folder; its projects part says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134)" },
   { state: "overview-zero", label: "개요 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134)" },
+  { state: "overview-connections", label: "개요 › 외부 연결: Hermes connected with its posts and last use, and a code that waits for its AI, under the automations (PRD external-connections B1, B5; final3.html ①)" },
   { state: "overview-busy", label: "개요: a bot at work; 최근 7일 on top, a row per project, automations with their ⋯, missions with 끝남 folded, then files (mission-134)" },
   { state: "overview-week", label: "개요 › 최근 7일: the week's amount, days, four figures, by model, by project and the costliest threads (mission-134, Doop dneUQ8rc5r)" },
   { state: "overview-idle", label: "개요: a bot with no session in seven days; 최근 7일 dimmed with example figures, automations with only ＋ (mission-134)" },
@@ -118,7 +121,11 @@ function page(now: number, state: SceneState, opened: DeskThreadRow, cards: Desk
     { kind: "reply", mentions: [], missions: [], agent: "claude", id: 21, text: first + "끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", thought_ms: null,
       ...(state === "compaction" ? { compactions: [{ at: new TextEncoder().encode(first).length, before: 0, at_ms: at(5) }] } : {}),
     },
-    ...(state === "asking" ? [{ kind: "approval", id: 22, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
+    ...(state === "connection" ? [
+      { kind: "ask", id: 22, question: "2번 장소에 예약 문의 메일을 보낼까요?", choices: [], session: null, at_ms: at(5), answer: { choice: null, text: "응 보내줘", at_ms: at(4), message: 23, author: HERMES } } as DeskItem,
+      { kind: "user", id: 23, text: "응 보내줘", at_ms: at(4), mentions: [], author: HERMES } as DeskItem,
+    ] : []),
+    ...(state === "asking" || state === "connection" ? [{ kind: "approval", id: 24, card: "command", command: "npm run build", folder: "~/projects/hide-app/web", reason: null, state: "waiting", options: CLAUDE_OPTIONS, chosen: null, refusal: null } as DeskItem] : []),
   ];
   return {
     row: opened, agent: opened.agent, model: null, effort: null,
@@ -153,6 +160,7 @@ type ProjectCase = {
   /** The bot's seven days as the usage frame carries them; none is a bot whose sessions made no call. */ week?: boolean;
   /** The bot's automations (mission-134). */ automations?: boolean;
   /** 개요's `최근 7일` detail stands at the right. */ weekOpen?: boolean;
+  /** The bot's outside connection and a code made for it that waits (PRD external-connections B1, B5). */ connections?: boolean;
 };
 
 function creatorBot(project: DeskBot["project"]): DeskBot {
@@ -195,8 +203,9 @@ function projectCase(state: SceneState): ProjectCase | null {
       return { bot: { ...creatorBot(null), id: "research", name: "리서치", look: { animal: "otter", color: "teal" }, threads: 0 }, listed: state === "overview-zero" ? [] : CASE_PROJECTS, rows: [], parts: [] };
     case "overview-busy":
     case "overview-week":
+    case "overview-connections":
       return {
-        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week",
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week", connections: state === "overview-connections",
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]], parts: [CREATOR, APP, null],
       };
     case "overview-idle":
@@ -275,7 +284,17 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { thread: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
+
+/** Hermes, a bot connection to bot `bot` (PRD external-connections; final3.html), and a code made for the bot that waits for its AI. */
+const HERMES = { kind: "connection" as const, id: "conn-hermes", name: "Hermes" };
+function caseAccess(bot: string, now: number) {
+  return {
+    machine: "gallery", limit: 16, pending: [],
+    invites: [{ id: "inv-wait", name: "slack-relay", mode: { kind: "bot", bot }, created_ms: now - 2 * MINUTE, expires_ms: now + 8 * MINUTE }],
+    connections: [{ id: HERMES.id, name: HERMES.name, mode: { kind: "bot", bot }, program: "/usr/local/bin/hermes", created_ms: now - 20 * 24 * 60 * MINUTE, last_used_ms: now - 3 * MINUTE, post_count: 12, agent_count: 0, mission_count: 0 }],
+  };
+}
 
 /** How full the open thread's session context is, as its page carries it: Claude Code's 1M window, early and near full; the other states' agents have told none. */
 const CONTEXT: Partial<Record<SceneState, DeskContextUsage>> = { thread: { used: 45_210, size: 1_000_000 }, "context-near": { used: 862_400, size: 1_000_000 } };
@@ -360,8 +379,9 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         desk: { ...DESK, bots, lane: { ...DESK.lane, bot_filters: shown.filter ? { [shown.bot.id]: { kind: "project", id: shown.filter } } : {} } },
         deskThreads: { ...section(drawn), bots: [{ bot: shown.bot.id, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, parts: caseParts(shown, drawn) }] }, deskJobs: { jobs: work.cards, workers: [], named: [], records: [], moved: [], glance: { sessions: work.cards.map((card) => card.pane_id!), files: work.files } }, deskLive: null,
         rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: shown.listed.map(projectRow) } },
-        access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
-        usage: { nodes: [{ bots: weeks, projects_failed: false }] },
+        access: shown.connections ? caseAccess(shown.bot.id, now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+        pairing: NOTHING_UNDER_WAY,
+        usage: { nodes: [{ bots: weeks, projects_failed: false, agents: [] }] },
         automations: { items: shown.automations ? caseAutomations(shown.bot, now) : [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
@@ -376,7 +396,9 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     const extra = many ? ["conductor", "gallery", "release", "record", "1b"] : tabbed ? ["gallery", "release"] : [];
     const cards = [jobs.mention!, jobs["1a"]!, ...extra.map((id) => jobs[id]!)].map((card) => ({ ...card, thread, ...(tabbed && card.id in WORKSPACE_MARKS ? { mark: WORKSPACE_MARKS[card.id]! } : {}), ...(card.id === "conductor" ? { outputs: [OUTPUTS.notes, OUTPUTS.light3], mission: { ...MISSION, id: "mission-124" } } : {}) }));
     const sessions = many ? sessionRows(now, cards) : null;
-    const opened = list.find((one) => one.number === thread);
+    const connected = state === "connection";
+    const shownList = connected ? list.map((one) => (one.number === thread ? { ...one, opener: HERMES } : one)) : list;
+    const opened = shownList.find((one) => one.number === thread);
     configureDeskThreadCalls((event) => {
       const { request_id, call } = (event as unknown as { payload: { request_id: string; call: DeskThreadCall } }).payload;
       if ("read" in call && opened) queueMicrotask(() => receiveDeskThreadResult({ request_id, ok: true, value: page(now, state, opened, cards) }));
@@ -384,13 +406,14 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       return true;
     });
     // The thread worked in two projects, so its replies tab's 파일 asks which (Doop 12-04 ⑨, 3).
-    const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : list, asks);
+    const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList, asks);
     const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: state === "needs-you" ? [READ_FILE] : [] } }, deskLive: null,
       agents: sessions?.agents ?? [],
       rest: { ui_state: { interface_language: "ko" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
-      access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+      access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+      pairing: NOTHING_UNDER_WAY,
     } as never);
     const room = thread === null ? DESK_ROOM_CLOSED : openThread(DESK_ROOM_CLOSED, thread);
     useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: room } as never);
@@ -414,7 +437,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       </ul>
     </aside>
   ) : state === "settings" ? (
-    <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><DeskSettingsTab settings={DESK.settings} agents={AGENTS} onChange={noop} /></div>
+    <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><BotsTab actions={actions} /></div>
   ) : state === "bots" ? (
     <div className="w-(--size-settings-sheet-w) max-w-full p-xl"><ExternalToolsTab actions={actions} /></div>
   ) : <DeskScreen actions={actions} />;

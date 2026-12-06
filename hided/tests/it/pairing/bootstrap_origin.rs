@@ -121,7 +121,8 @@ fn requests() -> Value {
     let asks = [
         (
             "access",
-            json!({"ask":"request", "name":"guest-probe", "key":"a".repeat(64)}),
+            // A request names what it asks for (PRD external-connections D-13).
+            json!({"ask":"request", "name":"guest-probe", "key":"a".repeat(64), "full": true}),
         ),
         ("device", json!({"verb":"share", "held":false})),
         ("phone", json!({"verb":"pair"})),

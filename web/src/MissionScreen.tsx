@@ -1,6 +1,6 @@
 import { CheckIcon, ChevronRightIcon, SettingsIcon, XIcon } from "lucide-react";
 import { HeldMark, useDelayPill } from "./components/mission-hold";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { KindHelpButton } from "./components/kind-help-dialog";
 import { KindMark } from "./components/kind-mark";
@@ -44,9 +44,8 @@ import { useWorkerEscalation } from "./missionWorkers";
 import { machineName } from "./screenMachine";
 import { catalogOf, type Mission } from "./snapshot";
 import { useShellStore } from "./store";
-import { useFrontTool } from "./toolCells";
 import { useUiStore } from "./ui";
-import { InToolCell, ToolMark } from "./components/tool-mark";
+import { ToolMark } from "./components/tool-mark";
 
 // The mission screen (PRD mission-screen D-01-D-11, B1-B23): one device's
 // missions, every project of it, as a table in the Mission tool's four
@@ -65,22 +64,21 @@ const LOADING: DeviceMissions = { state: "loading" };
 const FAILED: DeviceMissions = { state: "failed" };
 
 /** `deviceId`'s missions in their groups (D-06); one value per snapshot change of the missions or the workers, never per terminal frame. */
-export function useDeviceMissions(deviceId: string, tool: string | null = null): DeviceMissions {
+export function useDeviceMissions(deviceId: string): DeviceMissions {
   const missions = useShellStore((s) => s.rest?.missions);
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const escalationOf = useWorkerEscalation();
   return useMemo(() => {
     if (!missions) return LOADING;
     if (missions.failed) return FAILED;
-    return { state: "ready", entries: deviceMissions(missions.items, deviceId, (id) => missionHome(devices, id), tool).map((mission) => missionEntry(mission, escalationOf)) };
-  }, [missions, devices, deviceId, tool, escalationOf]);
+    return { state: "ready", entries: deviceMissions(missions.items, deviceId, (id) => missionHome(devices, id)).map((mission) => missionEntry(mission, escalationOf)) };
+  }, [missions, devices, deviceId, escalationOf]);
 }
 
-/** A group's name, the turn named for the tool in a tool's cell. */
+/** A group's name. */
 function useGroupName(): (group: MissionGroup) => string {
   const { t } = useInterfaceTranslation();
-  const tool = useContext(InToolCell);
-  return (group) => (tool && group === "turn" ? t("missionScreen.group.toolTurn") : t(`missionScreen.group.${group}`));
+  return (group) => t(`missionScreen.group.${group}`);
 }
 
 export function MissionScreen({ actions }: { actions: Actions }) {
@@ -89,13 +87,9 @@ export function MissionScreen({ actions }: { actions: Actions }) {
   const front = useShellStore((s) => frontDeviceId(s.rest));
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const deviceId = missionHome(devices, place.deviceId ?? front);
-  // The screen opened in a tool's cell names the tool and shows the missions it keeps, on every device (PRD hide-external-control B40).
-  const tool = useFrontTool();
-  const missions = useDeviceMissions(deviceId, tool?.connection ?? null);
-  const deviceConnectedNow = useShellStore((s) => deviceConnected(s.rest, deviceId));
-  const connected = tool !== null || deviceConnectedNow;
-  const deviceName = useShellStore((s) => machineName(s.rest?.navigator?.devices, deviceId, t));
-  const device = tool?.name ?? deviceName;
+  const missions = useDeviceMissions(deviceId);
+  const connected = useShellStore((s) => deviceConnected(s.rest, deviceId));
+  const device = useShellStore((s) => machineName(s.rest?.navigator?.devices, deviceId, t));
   const workspaces = useShellStore((s) => s.rest?.navigator?.workspaces);
   const remote = useShellStore((s) => s.rest?.status?.remote);
   const catalog = useMemo(() => catalogOf(workspaces, remote), [workspaces, remote]);
@@ -129,14 +123,12 @@ export function MissionScreen({ actions }: { actions: Actions }) {
 
   const projectLabel = (id: string) => projects.find((project) => project.id === id)?.label ?? null;
   return (
-    <InToolCell.Provider value={tool !== null}>
     <section
       className="@container/missions flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground"
       aria-label={t("missionScreen.list", { device })}
       data-mission-screen={missions.state}
       data-mission-screen-view={detail ? "detail" : "table"}
       data-mission-screen-device={deviceId}
-      data-mission-screen-tool={tool?.connection}
     >
       <Head
         device={device}
@@ -160,7 +152,6 @@ export function MissionScreen({ actions }: { actions: Actions }) {
         <Table groups={groups} empty={entries?.length === 0} filtered={projectId !== null} connected={connected} projectLabel={projectLabel} actions={actions} />
       )}
     </section>
-    </InToolCell.Provider>
   );
 }
 
@@ -291,10 +282,9 @@ function Table({ groups, empty, filtered, connected, projectLabel, actions }: {
 function GroupHead({ group, count, className }: { group: MissionGroup; count: number; className?: string }) {
   const { t } = useInterfaceTranslation();
   const name = useGroupName();
-  const tool = useContext(InToolCell);
   const all = useUiStore((s) => s.missions.closedAll);
   return (
-    <h2 className={cn("flex items-center gap-xs text-caption font-semibold", group === "turn" && !tool ? "text-mission-hold" : "text-muted-foreground", className)}>
+    <h2 className={cn("flex items-center gap-xs text-caption font-semibold", group === "turn" ? "text-mission-hold" : "text-muted-foreground", className)}>
       <span>{name(group)}</span>
       <span className="font-normal tabular-nums text-subtle-foreground">{count}</span>
       {group === "closed" && count > CLOSED_SHOWN ? (
@@ -362,12 +352,11 @@ function TableRow({ entry, connected, project, actions }: { entry: MissionEntry;
   );
 }
 
-/** A row's lead: the sidebar's status mark for an open mission (`rowMark`), grey in an external tool's cell, whose turn is the tool's; a closed one's ✓ or ✕. */
+/** A row's lead: the sidebar's status mark for an open mission (`rowMark`); a closed one's ✓ or ✕. */
 function RowLead({ entry }: { entry: MissionEntry }) {
-  const tool = useContext(InToolCell);
   const mark = rowMark(entry);
   if (!mark) return <ClosedMark mission={entry.mission} />;
-  return <StatusMark mark={tool && mark === "turn" ? "waiting" : mark} data-mission-row-mark={mark} />;
+  return <StatusMark mark={mark} data-mission-row-mark={mark} />;
 }
 
 /**
@@ -377,12 +366,11 @@ function RowLead({ entry }: { entry: MissionEntry }) {
  */
 function RowSecondLine({ entry, action = null }: { entry: MissionEntry; action?: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const tool = useContext(InToolCell);
   const held = useDelayPill(entry.mission);
   const line = rowLine(entry.mission, entry.lead);
   const text = entryLineText(entry, t);
   if (!text && !held && !action) return null;
-  const asks = entry.group === "turn" && !tool;
+  const asks = entry.group === "turn";
   return (
     <span className="flex min-w-0 items-center gap-xs text-caption" data-mission-row-line={line?.kind ?? "held"}>
       {held ? <span className="flex shrink-0 items-center gap-xxs text-muted-foreground" data-mission-row-delay="true"><HeldMark />{held}</span> : null}

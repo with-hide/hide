@@ -12,6 +12,11 @@
 //! reader never runs beside it. It keeps no timer: it sleeps until the
 //! worker hands it something.
 //!
+//! It reads only the agents Hide Bot has used, one a thread runs or whose
+//! `/` menu the operator opened (`desk_reading`), so switching Hide Bot on,
+//! on by default, starts no agent (PRD external-connections B44); the first
+//! message to an agent opens its session, which sends its list.
+//!
 //! It looks at an agent at three moments only: a look at every agent (Desk
 //! turned on, hided starting, `다시 시작`, and a change of the catalog: an
 //! agent switched on or off in Settings › Agents, the operator signing in to

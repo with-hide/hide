@@ -437,20 +437,19 @@ it("shows a question's explanation on the rail even when there is no closing rep
   }
 });
 
-it("shows that an empty reply was stopped, with or without saved progress", async () => {
+it("ends a stopped reply in the end the computer wrote, with how long it worked, and none on a reply kept before it", async () => {
   const { all, q, serve, click, answer, unmount } = await connect();
   try {
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
-    const saved = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "stopped" as const, sessions: [], missions: [] };
-    const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false };
-    await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped] } });
+    const saved = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "", at_ms: NOW, state: "stopped" as const, sessions: [], missions: [], end: { reason: "interrupted" as const, worked_ms: 25_000 } };
+    const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false, end: { reason: "exited" as const, worked_ms: 3_000 } };
+    const older = { ...saved, id: 43, text: "kept before the end", end: undefined };
+    await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped, older] } });
     const replies = all('[data-phone-bot-reply="stopped"]');
-    // Each ends in the desktop's turn-end line, with nothing to unfold on the phone (operator 2026-12-06).
-    expect(replies.map((reply) => reply.querySelector("[data-conversation-turn-end]")?.textContent)).toEqual([
-      expect.stringMatching(/^Interrupted( · worked .+)?$/),
-      expect.stringMatching(/^Interrupted( · worked .+)?$/),
-    ]);
+    // Each ends in the desktop's turn-end line, with nothing to unfold on the phone (operator 2026-12-06); a process
+    // that ended reads as one, and a reply from before the computer wrote the end draws none.
+    expect(replies.map((reply) => reply.querySelector("[data-conversation-turn-end]")?.textContent ?? null)).toEqual(["Interrupted · worked 25s", "Exited · worked 3s", null]);
     expect(replies.every((reply) => reply.querySelector("[data-conversation-turn-end] button") === null)).toBe(true);
     const progress = q('[data-phone-bot-progress="42"]')!;
     expect(progress.textContent).toContain("Checking the existing key.");
@@ -715,17 +714,38 @@ it("names an automation's post by the automation in the room and the thread, and
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
-    expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triage"]);
+    // The row names the automation with its chip, as the desktop's row does (PRD external-connections D-34).
+    expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triageAutomation"]);
     // A reply's line reads an automation it names by its name.
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done", line: { kind: "text", text: "Made @automation(a1 Morning triage)" } })], asks: [] });
     expect(q('[data-phone-thread-row="13"] [data-phone-thread-line]')!.textContent).toContain("Made Morning triage");
     await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Made @automation(a1 Morning triage) for you.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [], automations: [{ id: "a1", name: "Morning triage" }] };
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
-    expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triage");
+    expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triageAutomation");
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
     await click("[data-phone-bot-automation=a1]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: "a1" });
+  } finally {
+    await unmount();
+  }
+});
+
+// PRD external-connections B11, B38: an outside connection's post is the connection's on the phone too, by the name the
+// Mac sends on the row and on each post, with `외부 연결` and its letter face, never the operator's.
+it("names an outside connection's post by the connection in the room and in the thread", async () => {
+  const { q, all, serve, click, answer, unmount } = await connect();
+  try {
+    const posted = row(12, { connection: "Hermes", unread: false, state: "done", mark: "done" });
+    await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=deploy] button");
+    expect(all('[data-phone-thread-author="connection"]').map((one) => one.textContent)).toEqual([expect.stringContaining("Hermes")]);
+    expect(q('[data-phone-thread-row="12"] [data-connection-face]')).not.toBeNull();
+    await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
+    const reply = { kind: "user" as const, id: 41, text: "응 보내줘", at_ms: NOW - 10_000, mentions: [], files: [], connection: "Hermes" };
+    await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
+    expect(all("[data-phone-bot-connection-post]").map((one) => one.getAttribute("data-phone-bot-connection-post"))).toEqual(["Hermes", "Hermes"]);
   } finally {
     await unmount();
   }

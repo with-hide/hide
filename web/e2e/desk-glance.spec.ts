@@ -28,7 +28,7 @@ async function startGlance(page: Page, name: string): Promise<Stack> {
   await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
   await enterWorkspace(page, "fixture");
   await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="labs"]').click();
+  await page.locator('[data-settings-tab="bots"]').click();
   const use = page.locator("[data-desk-use]");
   if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
   await expect(use).toHaveAttribute("data-desk-use", "true");

@@ -57,8 +57,8 @@ export function BotsScene({ at }: SceneProps) {
           <span className="border-b border-border px-md py-xs text-caption font-medium text-muted-foreground">{t("settings.tabs.externalTools")}</span>
           {making ? <Make at={at} /> : null}
           {waiting ? <Waiting /> : null}
-          {connected ? <Connected name={MADE} mode="own" rise /> : null}
-          <Connected name={FULL} mode="all" />
+          {connected ? <Connected name={MADE} mode="bot" rise /> : null}
+          <Connected name={FULL} mode="full" />
         </div>
         {at >= ASKS ? (
           <div className="wns-rise flex min-h-0 flex-col rounded-md border border-border">
@@ -72,26 +72,26 @@ export function BotsScene({ at }: SceneProps) {
   );
 }
 
-/** The make card as Settings › 봇 draws it: the name with the face it gets, the two modes with its own space chosen, and 만들기. */
+/** The make card as Settings › 봇 draws it: the name with the face it gets, the two kinds with a bot connection chosen, and 만들기. */
 function Make({ at }: { at: number }) {
   const { t } = useInterfaceTranslation();
   return (
     <div className="wns-rise flex flex-col gap-sm border-b border-border px-md py-sm">
-      <span className="text-micro text-muted-foreground">{t("externalTools.create.title")}</span>
+      <span className="text-micro text-muted-foreground">{t("externalTools.full.create")}</span>
       <span className="flex items-center gap-sm">
         <BotFace name={MADE} size="row" />
         <span className="flex-1 rounded-md border border-border px-sm py-xxs font-mono text-caption">{MADE}</span>
       </span>
       <span className="grid grid-cols-2 gap-sm">
-        {(["own", "all"] as const).map((mode) => (
-          <span key={mode} className={cn("flex items-center gap-xs rounded-md border px-sm py-xxs text-micro", mode === "own" ? "border-primary" : "border-border")}>
-            <span className={cn("size-(--size-icon-sm) shrink-0 rounded-full border", mode === "own" ? "border-primary bg-primary" : "border-border")} />
+        {(["bot", "full"] as const).map((mode) => (
+          <span key={mode} className={cn("flex items-center gap-xs rounded-md border px-sm py-xxs text-micro", mode === "bot" ? "border-primary" : "border-border")}>
+            <span className={cn("size-(--size-icon-sm) shrink-0 rounded-full border", mode === "bot" ? "border-primary bg-primary" : "border-border")} />
             {t(`externalTools.mode.${mode}`)}
           </span>
         ))}
       </span>
       <span className="flex justify-end text-micro">
-        <span className={cn("rounded-md px-sm py-xxs font-medium transition-colors", "bg-primary text-primary-foreground", at >= MAKE && "opacity-(--opacity-dimmed)")}>{t("externalTools.create.submit")}</span>
+        <span className={cn("rounded-md px-sm py-xxs font-medium transition-colors", "bg-primary text-primary-foreground", at >= MAKE && "opacity-(--opacity-dimmed)")}>{t("externalTools.dialog.full.submit")}</span>
       </span>
     </div>
   );
@@ -104,14 +104,14 @@ function Waiting() {
     <span className="wns-rise flex items-center gap-sm border-b border-border px-md py-xs">
       <BotFace name={MADE} size="row" className="opacity-(--opacity-dimmed)" />
       <span className="text-caption font-medium">{MADE}</span>
-      <Badge variant="secondary">{t("externalTools.mode.own")}</Badge>
-      <span className="ml-auto text-micro text-muted-foreground">{t("externalTools.invites.title")}</span>
+      <Badge variant="secondary">{t("externalTools.mode.bot")}</Badge>
+      <span className="ml-auto text-micro text-muted-foreground">{t("externalTools.invites.waiting")}</span>
     </span>
   );
 }
 
 /** A connected bot's row: face, name and its mode as a pill. */
-function Connected({ name, mode, rise = false }: { name: string; mode: "own" | "all"; rise?: boolean }) {
+function Connected({ name, mode, rise = false }: { name: string; mode: "bot" | "full"; rise?: boolean }) {
   const { t } = useInterfaceTranslation();
   return (
     <span className={cn("flex items-center gap-sm border-b border-border px-md py-xs last:border-b-0", rise && "wns-rise")}>

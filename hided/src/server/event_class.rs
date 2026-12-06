@@ -161,7 +161,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("access_approve", OwnWindow),
     ("access_call", OwnWindow),
     ("access_invite_cancel", OwnWindow),
-    ("access_mode", OwnWindow),
     ("access_refuse", OwnWindow),
     ("access_revoke", OwnWindow),
     ("add_project_folder_set", Screen),

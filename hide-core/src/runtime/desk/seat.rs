@@ -368,7 +368,7 @@ pub(super) struct Send {
     /// (mission-132), resolved as a pane's start is
     /// (`crate::launch::resolve`) when the process opens.
     pub profile: Box<crate::launch::Request>,
-    /// Where Settings › Labs › Desk puts each task's work (B19).
+    /// Where Settings › Bots puts each task's work (B19).
     pub placement: hide_desk::Placement,
     /// Whether the message runs one of the agent's commands, which goes
     /// with nothing before it; the core decides it from the agent's list.

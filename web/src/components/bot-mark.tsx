@@ -55,8 +55,8 @@ type BotFaceProps = {
  * looks the same wherever it is drawn; a Hide Bot (`bot`) wears Hide's own
  * icon when it is the default bot, else the picture it was given, else the
  * animal and colour picked or read from its name (`deskBotFace`). Given a
- * mode, a bot in `all` mode, which works as the operator, wears a person in
- * the face's lower corner; a bot in its own space none. Decorative: its name
+ * kind, a full connection, which works as the operator, wears a person in
+ * the face's lower corner; a bot connection none. Decorative: its name
  * is always beside it or in the control's accessible name.
  */
 /**
@@ -92,15 +92,15 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   const face = bot ? deskBotFace(bot) : { kind: "look" as const, look: botLook(name) };
   const drawn =
     face.kind === "hide" ? (
-      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "all" && className)}>
+      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "full" && className)}>
         <HideBotFace className="size-full rounded-none" />
       </span>
     ) : face.kind === "photo" ? (
-      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "all" ? className : undefined} />
+      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "full" ? className : undefined} />
     ) : (
-      <LookFace look={face.look} size={size} className={mode !== "all" ? className : undefined} />
+      <LookFace look={face.look} size={size} className={mode !== "full" ? className : undefined} />
     );
-  if (mode !== "all") return drawn;
+  if (mode !== "full") return drawn;
   return (
     <span aria-hidden="true" className={cn("relative flex shrink-0", CORNER.person, className)}>
       <span className="flex badge-hole-bottom" data-bot-face-hole="person">{drawn}</span>
@@ -162,6 +162,29 @@ export function AutomationFace({ className }: { className?: string }) {
   return (
     <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md border border-border text-foreground", className)}>
       <RepeatIcon className="size-(--size-icon)" />
+    </span>
+  );
+}
+
+/**
+ * An outside connection's face (PRD external-connections D-34, B11; final3.html ①, ③): the first letter of its name on a
+ * dashed tile, in the slot an automation's face takes, so a post, a row or a request reads as the connection's, never
+ * the operator's, and a tile that is no Hide bot. `size` is a thread's message face (`message`), a settings or phone
+ * row's (`tile`), or an overview row's (`row`). Decorative: the name stands beside it.
+ */
+export function ConnectionFace({ name, size = "message", className }: { name: string; size?: "message" | "tile" | "row"; className?: string }) {
+  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+  return (
+    <span
+      aria-hidden="true"
+      data-connection-face="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center border border-dashed border-muted-foreground font-semibold text-subtle-foreground",
+        size === "message" ? "size-(--size-control) rounded-md text-caption" : size === "tile" ? "size-(--size-icon-button-standard) rounded-md text-caption" : "size-(--size-icon-lg) rounded-sm text-micro",
+        className,
+      )}
+    >
+      {letter}
     </span>
   );
 }

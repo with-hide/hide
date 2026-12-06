@@ -15,7 +15,7 @@ import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, D
 import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
-import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -488,7 +488,7 @@ export type ServerFrame =
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
   | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; asks_omitted?: number; looks_omitted?: number; own_groups?: OwnGroups; unreadable?: boolean }
   /**
-   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
+   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › 봇 is on (none while
    * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
    */
   | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }
@@ -557,9 +557,10 @@ export type PhoneMessage =
   /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
   /**
    * `thread`: the bundle draws the session's thread with the desktop's rows; `background_end`: it also draws where
-   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call).
+   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call);
+   * `turn_end`: it draws a turn's end line from its mark, where an older bundle is sent the stop as `interrupted` words.
    */
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean }
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean; turn_end?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }
@@ -682,6 +683,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   bot: string;
   /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
   automation?: string;
+  /** The outside connection that posted it, by its name then (PRD external-connections B11); absent for the operator's and an automation's post. */
+  connection?: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
 };
@@ -703,8 +706,8 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
-  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[] }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[] }
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */

@@ -1,4 +1,5 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
@@ -7,6 +8,7 @@ import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
+import { Badge } from "./ui/badge";
 import { Keycap } from "./ui/keycap";
 import { DIGITS } from "../shortcuts";
 
@@ -37,6 +39,8 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
   onAction: (bot: string, action: BotTileAction) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  // The fold's hint gives way while the pointer is on the Beta chip, which says its own line.
+  const [onBeta, setOnBeta] = useState(false);
   const reason = off && off.length > 0 ? off.join("\n") : null;
   const menu = (bot: DeskBot): MenuEntry<BotTileAction>[] => [
     { id: "open", label: t("deskBots.menu.open"), unavailable: null },
@@ -49,9 +53,10 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
     <section aria-label={t("deskBots.section")} data-sidebar-bots="true" data-sidebar-bots-folded={folded ? "true" : undefined} aria-disabled={reason ? true : undefined}
       className={cn("shrink-0 border-b border-border px-sm pb-xs", reason && "opacity-(--opacity-disabled)")}>
       <div className="flex h-(--size-control) items-center justify-between">
-        <Hint label={folded ? t("deskBots.unfold") : t("deskBots.fold")}>
+        <Hint label={folded ? t("deskBots.unfold") : t("deskBots.fold")} active={!onBeta}>
           <Button variant="ghost" size="sm" aria-expanded={!folded} data-sidebar-bots-fold="true" onClick={() => onFold(!folded)} className="h-(--size-control-sm) gap-xxs px-xs text-caption font-normal text-muted-foreground">
             {t("deskBots.section")}
+            <BetaChip onHover={setOnBeta} />
             {folded ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
           </Button>
         </Hint>
@@ -85,5 +90,23 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
         })}
       </div>}
     </section>
+  );
+}
+
+/**
+ * The bot section's Beta chip (PRD external-connections B45, D-44; beta-chip.html, candidate A): grey words in a thin
+ * outline right after the head's `봇`, the same word in every language, kept while the section is folded. It has no
+ * action of its own and sits inside the fold button, so a press anywhere on `봇 Beta ▾` folds the section. Hovered it says what beta means, and a screen reader hears
+ * the same line in place of the word.
+ */
+function BetaChip({ onHover }: { onHover: (on: boolean) => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("deskBots.beta.hint")}>
+      <Badge variant="outline" className="px-xxs font-normal text-muted-foreground" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} data-sidebar-bots-beta="true">
+        <span aria-hidden="true">{t("deskBots.beta")}</span>
+        <span className="sr-only">{t("deskBots.beta.hint")}</span>
+      </Badge>
+    </Hint>
   );
 }

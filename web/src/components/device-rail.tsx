@@ -11,13 +11,9 @@ import { numberOf } from "../numbering";
 import { machineName, windowDeviceId, wslPlace } from "../screenMachine";
 import type { Peer } from "../pairing";
 import { useShellStore } from "../store";
-import { toolCells, useFrontTool } from "../toolCells";
 import { useUiStore } from "../ui";
-import type { AccessConnection } from "../snapshot";
-import { BotFace } from "./bot-mark";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { EntryContextMenu } from "./entry-menu";
-import { Button } from "./ui/button";
 import { Keycap } from "./ui/keycap";
 import { Hint } from "./ui/tooltip";
 import { SidebarMenus } from "./sidebar-menus";
@@ -26,7 +22,6 @@ import { SidebarMenus } from "./sidebar-menus";
 /** `link` is how another computer is reached, its mark; `place` is what its hint says after the name: where a WSL distribution is (PRD wsl-device B5), else the link's word. */
 export type Tile = { id: string; label: string; icon: "local" | "remote"; place?: string | null; link?: DeviceLink | null };
 
-const NO_BOTS: AccessConnection[] = [];
 
 /** The rounded square every tile is, the add tile included; a tile's marks hang off its corners, and the focus outline stands outside the selected ring. */
 const TILE = "relative flex size-(--size-icon-button-standard) shrink-0 items-center justify-center rounded-md outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring";
@@ -51,14 +46,6 @@ export function DeviceRail({ actions }: { actions: Actions }) {
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const guestPane = useUiStore((s) => s.screen?.kind === "guest");
   const front = useShellStore((s) => railFrontId(s.rest, guestPane));
-  const tools = useShellStore((s) => toolCells(s.rest));
-  // Only a bot in its own space has a tile: its work gathers in its cell. A
-  // 전체 bot works as the operator, so its work is in the operator's lists
-  // and it is listed in Settings › 봇 alone.
-  const allBots = useShellStore((s) => s.access?.connections ?? NO_BOTS);
-  const bots = useMemo(() => allBots.filter((bot) => bot.mode.kind === "own"), [allBots]);
-  // A tool's cell in front, read from what the center shows, is the one tile selected in place of a device's (PRD hide-external-control B40).
-  const toolFront = useFrontTool()?.connection ?? null;
   // Every computer tile in one group before `+`: this computer, each device,
   // and each paired machine, whose tile shows its own Hide screen (PRD
   // device-connect-iroh D-37, B47).
@@ -95,7 +82,7 @@ export function DeviceRail({ actions }: { actions: Actions }) {
         <ul className="flex flex-col items-center gap-md">
           {tiles.map(({ tile, computer }) => {
             const number = numbers ? numberOf(numbers, tile.id) : null;
-            const selected = remoteScreen !== null ? computer.screen?.device_id === remoteScreen : toolFront === null && tile.id === front;
+            const selected = remoteScreen !== null ? computer.screen?.device_id === remoteScreen : tile.id === front;
             return (
               <li key={tile.id} className="flex">
                 {computer.screen ? (
@@ -118,16 +105,6 @@ export function DeviceRail({ actions }: { actions: Actions }) {
               </button>
             </Hint>
           </li>
-          {/* Every bot in its own space, under a short line, after the devices and Add device, in the order they were approved (PRD hide-external-control D-50); each opens its cell. */}
-          {bots.length > 0 ? <li role="separator" aria-hidden="true" data-rail-tools-separator="true" className="h-(--size-hairline) w-(--size-icon) bg-border" /> : null}
-          {bots.map((bot) => {
-            const cell = tools.find((one) => one.connection === bot.id);
-            return (
-              <li key={bot.id} className="flex">
-                <BotTileView name={bot.name} turn={cell?.turn ?? 0} connection={bot.id} selected={cell !== undefined && cell.connection === toolFront} onSelect={() => (cell ? actions.focusTool(cell.connection) : actions.openSettings("externalTools"))} />
-              </li>
-            );
-          })}
         </ul>
         {/* View, Help and Settings stand at the rail's foot, as a chat app's rail keeps its own. */}
         <div className="mt-auto flex flex-col items-center gap-xs pt-md" data-rail-menus="true">
@@ -226,47 +203,6 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
           </span>
         )}
       </button>
-    </Hint>
-  );
-}
-
-/**
- * A bot's tile (PRD hide-external-control D-50, B39, B41): the size of a
- * device's, its animal on the colour its name chooses (`botLook`), so it never
- * reads as a machine. Only a bot in its own space has one, so the tile marks
- * no mode. Its one mark is the grey number of what waits on the bot's answer
- * (`9+` from ten), which no Needs You, badge or notice of the operator's
- * counts; the hint names it a bot in its own space.
- */
-export function BotTileView({ name, turn, connection, selected, onSelect }: { name: string; turn: number; connection: string; selected: boolean; onSelect: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const facts = [name, t("devices.rail.tool"), t("devices.rail.botMode.own"), ...(turn > 0 ? [t("devices.rail.toolTurn", { count: turn })] : [])];
-  return (
-    <Hint label={facts.join(" · ")} side="right">
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={facts.join(", ")}
-        aria-pressed={selected}
-        data-rail-tool={connection}
-        className={cn(TILE, "p-0 hover:bg-transparent focus-visible:ring-0", selected && "ring-2 ring-foreground ring-offset-2 ring-offset-sidebar")}
-        onClick={onSelect}
-      >
-        <BotFace name={name} size="tile" />
-        {turn > 0 ? (
-          <span
-            aria-hidden="true"
-            data-rail-badge="tool_turn"
-            data-rail-badge-count={turn}
-            className={cn(
-              "absolute -top-xs -right-xs flex h-(--size-rail-badge) min-w-(--size-rail-badge) items-center justify-center rounded-full bg-muted-foreground px-xxs text-(length:--size-rail-badge-text) leading-none font-semibold text-background tabular-nums",
-              CUTOUT,
-            )}
-          >
-            {badgeText(turn)}
-          </span>
-        ) : null}
-      </Button>
     </Hint>
   );
 }

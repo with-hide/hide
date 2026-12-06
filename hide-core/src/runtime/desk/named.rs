@@ -414,6 +414,7 @@ mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: String::new(),
@@ -435,6 +436,7 @@ mod tests {
                 .collect(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
     }
 

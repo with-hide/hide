@@ -353,6 +353,47 @@ fn upgrade(fixture: &Path) -> Vec<String> {
     }
     failures.extend(load_every_store(state, &node));
     failures.extend(records_kept(fixture, state));
+    failures.extend(connections_kept(fixture, state));
+    failures
+}
+
+/// The outside connections a release approved (the scenario's
+/// `outside connections` step), as this build reads them (PRD
+/// external-connections D-14, B37): one that reached the whole Hide (schema
+/// 1's Act, schema 2's `all`) runs on as a full connection, and one that
+/// reached less (schema 1's View only, schema 2's own work) ended, its key
+/// asking the operator again. Read from the released JSON, so a folder
+/// with no connection checks nothing.
+fn connections_kept(fixture: &Path, state: &Path) -> Vec<String> {
+    let file = hide_kit::layout::access_store(fixture);
+    let Ok(bytes) = std::fs::read(&file) else {
+        return Vec::new();
+    };
+    let released: Value = serde_json::from_slice(&bytes).unwrap();
+    let read = std::fs::read(hide_kit::layout::access_store(state)).unwrap();
+    let access = match crate::access::decode(&read) {
+        Ok(stored) => crate::access::Access::restored(stored),
+        Err(reason) => return vec![format!("the connections refused: {reason}")],
+    };
+    let mut failures = Vec::new();
+    for connection in released["connections"].as_array().into_iter().flatten() {
+        let name = connection["name"].as_str().unwrap_or_default();
+        let whole = connection["mode"]["kind"] == "all" || connection["level"] == "act";
+        let key = connection["key_sha256"].as_str().unwrap_or_default();
+        let standing = access.standing(key);
+        let kept = match standing {
+            crate::access::Standing::Connected(ref now) => {
+                whole && now.mode == crate::access::Mode::Full
+            }
+            crate::access::Standing::Ended(crate::access::Ended::Reapprove) => !whole,
+            _ => false,
+        };
+        if !kept {
+            failures.push(format!(
+                "connection {name} (whole: {whole}) reads as {standing:?}"
+            ));
+        }
+    }
     failures
 }
 
@@ -788,4 +829,44 @@ fn digest(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         }
     }
     files
+}
+
+/// The check of a released folder's connections holds this build to D-14
+/// and says so when it does not: a schema 2 store's `all` connection runs on
+/// as a full one and its `own` one asks again, and a store whose own-work
+/// connection still runs fails the check.
+#[test]
+fn a_released_folders_connections_are_held_to_what_this_build_keeps() {
+    let released = tempfile::tempdir().unwrap();
+    let connection = |name: &str, kind: &str, key: char| {
+        serde_json::json!({"id": format!("c-{name}"), "name": name, "mode": {"kind": kind},
+            "created_ms": 1, "last_used_ms": 1, "key_sha256": key.to_string().repeat(64)})
+    };
+    let file = hide_kit::layout::access_store(released.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({"schema_version": 2, "connections": [
+            connection("rs-whole", "all", 'a'), connection("rs-own", "own", 'b')]})
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        connections_kept(released.path(), released.path()),
+        Vec::<String>::new()
+    );
+
+    let kept_both = tempfile::tempdir().unwrap();
+    let file = hide_kit::layout::access_store(kept_both.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        serde_json::json!({"schema_version": 2, "connections": [
+            connection("rs-whole", "all", 'a'), connection("rs-own", "all", 'b')]})
+        .to_string(),
+    )
+    .unwrap();
+    let failures = connections_kept(released.path(), kept_both.path());
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].starts_with("connection rs-own"), "{failures:?}");
 }

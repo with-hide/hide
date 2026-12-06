@@ -331,7 +331,7 @@ export class DesktopHost {
   }
 
   /**
-   * Whether Settings › Labs › Desk has Desk on, which the shell reports as each
+   * Whether Settings › 봇 has Desk on, which the shell reports as each
    * snapshot moves it (D-76). Only this window's page on the daemon origin is
    * heard, and only a boolean.
    */

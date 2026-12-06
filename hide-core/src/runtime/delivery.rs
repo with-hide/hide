@@ -191,7 +191,7 @@ pub(crate) fn delivery_turns(
 pub(crate) enum Target {
     Agent(Box<crate::coordination::AgentRecord>),
     /// A spawn with no registration yet.
-    Spawn(Box<crate::coordination::SpawnRecord>),
+    Spawn,
     /// An agent the engine shows in a pane before it registers.
     Observed(Box<Observation>),
     /// An agent of another core, by its address
@@ -207,7 +207,7 @@ impl Target {
         match self {
             Target::Agent(record) => Some(&record.actor),
             Target::Observed(observation) => Some(&observation.actor),
-            Target::Spawn(_) | Target::Core(_) => None,
+            Target::Spawn | Target::Core(_) => None,
         }
     }
 
@@ -1784,7 +1784,7 @@ impl Runtime {
         caller: &str,
         expected: &Context,
         hint: Option<&str>,
-        mut command: Command,
+        command: Command,
     ) -> Result<Prepared, String> {
         // The engine numbers panes per machine and an agent learns the numbers from
         // its own machine's engine, so a bare pane id names a pane on the
@@ -1793,7 +1793,6 @@ impl Runtime {
         // already scoped to a device is a full address and stays as it is.
         let node = self.node.as_str().to_owned();
         let qualify = |pane: &str| crate::address::named_pane_id(&node, device, pane);
-        let mut listed = None;
         // Only Hide's pane attestation names the agent a command acts as; a
         // checkout-bound caller has no pane, and a hint cannot lend it one.
         // The Desk process acts as Hide's own `hide:desk` while it runs.
@@ -1810,14 +1809,10 @@ impl Runtime {
             if hint.is_some() {
                 return Err("caller_identity_conflict".into());
             }
-            // What its mode does not allow, a pane agent's own asks among
-            // them, is refused before any of it is read (B20-B23), and an
-            // own-mode bot's command is held to its own work (mission-87).
+            // What its kind does not allow, a pane agent's own asks among
+            // them, is refused before any of it is read (B20-B23).
             let (actor, _) =
                 self.access_authority(device, connection, crate::access::delivery_need(&command))?;
-            if let Some(own) = self.own_work(caller) {
-                listed = self.hold_delivery(device, &own, &mut command)?;
-            }
             (expected.clone(), actor)
         } else {
             let context = self
@@ -1842,7 +1837,6 @@ impl Runtime {
             return Err("caller_context_changed".into());
         }
         self.prepare_as(device, caller, context, Proven::Now, actor, command)
-            .map(|prepared| prepared.listing_only(listed))
     }
 
     /// What `key` names for `caller` on `device`: the one reading of a key
@@ -1868,9 +1862,7 @@ impl Runtime {
                 Some(crate::coordination::Named::Agent(record)) => {
                     Some(Target::Agent(Box::new(record.clone())))
                 }
-                Some(crate::coordination::Named::Spawn(spawn)) => {
-                    Some(Target::Spawn(Box::new(spawn.clone())))
-                }
+                Some(crate::coordination::Named::Spawn(_)) => Some(Target::Spawn),
                 None => None,
             },
             Err(_) => None,
@@ -1880,7 +1872,7 @@ impl Runtime {
         {
             return Ok(named);
         }
-        if let Some(Target::Spawn(_)) = &named {
+        if let Some(Target::Spawn) = &named {
             return Ok(named);
         }
         let mut seen = self.delivery_observations.values().filter(|observation| {
@@ -1902,7 +1894,7 @@ impl Runtime {
     fn delivery_target(&self, target: &Target, asleep: bool) -> Option<Observation> {
         let record = match target {
             Target::Observed(observation) => return Some((**observation).clone()),
-            Target::Spawn(_) | Target::Core(_) => return None,
+            Target::Spawn | Target::Core(_) => return None,
             Target::Agent(record) if record.ended => return None,
             Target::Agent(record) => record,
         };
@@ -1929,58 +1921,6 @@ impl Runtime {
                     .flatten()
             })
             .filter(|observation| observation.actor.same_identity(actor))
-    }
-
-    /// Holds an own-mode bot's delivery command to its own work (mission
-    /// -87): the agent it shows, ends, writes to or watches is one it
-    /// started or one started under those; a spawn, in any project on any
-    /// connected device, starts its own work; its own letters and watches
-    /// are its own. An agent list answers with its own work, which this
-    /// returns.
-    fn hold_delivery(
-        &self,
-        device: &str,
-        own: &super::access::OwnWork,
-        command: &mut Command,
-    ) -> Result<Option<std::collections::HashSet<String>>, String> {
-        use crate::coordination::Command as Agents;
-        // `show` reads its key as `resolve_target` does and takes the exact
-        // id it held as that one registration; `end` takes only an id. A
-        // letter's and a watch's target is held in `prepare_as`, on what it
-        // resolved once.
-        match command {
-            Command::Agents {
-                command: Agents::List { .. },
-            } => return Ok(Some(own.agents.clone())),
-            Command::Agents {
-                command: Agents::Show { id },
-            } => {
-                *id = self.own_target(own, device, id)?;
-            }
-            Command::Agents {
-                command: Agents::End { id, .. },
-            } => {
-                super::access::hold(own.agents.contains(id))?;
-            }
-            // A reply goes to the letter's sender, who must be its own work
-            // now, whatever the bot could reach when the letter came.
-            Command::Reply { id, .. } => {
-                let ledger = self.delivery_ledger.as_ref().map_err(Clone::clone)?;
-                let sender = ledger
-                    .letters
-                    .iter()
-                    .find(|letter| letter.id == *id)
-                    .map(|letter| &letter.sender);
-                let own_sender = sender.is_some_and(|sender| {
-                    ledger.agents.iter().any(|record| {
-                        own.agents.contains(&record.id) && record.actor.same_identity(sender)
-                    })
-                });
-                super::access::hold(own_sender)?;
-            }
-            _ => {}
-        }
-        Ok(None)
     }
 
     /// A letter a guest's node kept while this core was away (PRD
@@ -2318,8 +2258,8 @@ impl Runtime {
         // else got one under the intent. Another recipient, kind or body is
         // a new letter, sent to a target as any other.
         // The one agent the command names, read once (`resolve_target`):
-        // an own-mode bot's must be its own work, and the letter, its retry
-        // and the watch run on it, never on the key read again.
+        // the letter, its retry and the watch run on it, never on the key
+        // read again.
         let named = match &command {
             Command::Send { target, .. }
             | Command::WatchStart { target, .. }
@@ -2328,15 +2268,6 @@ impl Runtime {
             } => self.resolve_target(Some(&actor), device, target)?,
             _ => None,
         };
-        if matches!(
-            command,
-            Command::Send { .. } | Command::WatchStart { .. } | Command::WatchAssign { .. }
-        ) && let Some(own) = self.own_work(caller)
-        {
-            super::access::hold(
-                matches!(&named, Some(Target::Agent(record)) if own.agents.contains(&record.id)),
-            )?;
-        }
         let retry = match (&command, self.delivery_ledger.as_ref(), &named) {
             (
                 Command::Send {

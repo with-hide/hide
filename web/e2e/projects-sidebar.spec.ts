@@ -623,7 +623,9 @@ test("Needs You and Unread are raised above the projects and stay in their tree,
 
 // docs/UI_BEHAVIOR.md, The sidebar list: Needs You and Done are the list's first sections, their heads stuck at its top.
 test("Done stands still above the scrolled projects, and opening its first row moves the next one up into its place", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 560 });
+  // Hide Bot's section, on in a new install (PRD external-connections B43), stands above the list; the window is taller by it,
+  // so the list scrolls the same rows it did without it.
+  await page.setViewportSize({ width: 1400, height: 640 });
   const fixture = await startFixture();
   let daemon: Daemon | null = null;
   try {

@@ -175,10 +175,11 @@ async fn acting_tool(
     mode: Value,
 ) -> crate::access::Tool {
     let tool = crate::access::Tool::new(root, &format!("{name}-home"));
-    let id = tool.put_up(name);
-    window
-        .send("access_approve", json!({"id": id, "mode": mode}))
-        .await;
+    let id = match mode["bot"].as_str() {
+        Some(bot) => tool.put_up_asking(name, &["--bot", bot]),
+        None => tool.put_up(name),
+    };
+    window.send("access_approve", json!({"id": id})).await;
     let connected = tool.request_until_answered(name).await;
     assert!(connected.ok, "{}", connected.out);
     tool
@@ -237,7 +238,7 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
         dir.path(),
         &mut settings,
         "scheduler",
-        json!({"kind": "all"}),
+        json!({"kind": "full"}),
     )
     .await;
     let mut screen = window(&running).await;
@@ -425,13 +426,19 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
         "18:30"
     ));
 
-    // The automations are no one bot's work: a bot of its own work neither
-    // reads nor changes them (mission-87).
-    let held = acting_tool(dir.path(), &mut settings, "watcher", json!({"kind": "own"})).await;
+    // A bot connection talks with its bot alone: it neither reads nor
+    // changes the automations (PRD external-connections D-10).
+    let held = acting_tool(
+        dir.path(),
+        &mut settings,
+        "watcher",
+        json!({"kind": "bot", "bot": "hide"}),
+    )
+    .await;
     for args in [&["automation", "list"][..], &["automation", "pause", &id]] {
         let ran = held.run(args);
         assert!(
-            !ran.ok && ran.out.contains("bot_not_own_work"),
+            !ran.ok && ran.out.contains("bot_talk_only"),
             "{args:?}: {}",
             ran.out
         );
@@ -461,7 +468,7 @@ async fn a_run_the_moved_core_stopped_prints_its_new_code_where_the_edge_renames
     env.idle_secs = 600;
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut settings = crate::access::Window::open(&running).await;
-    let tool = acting_tool(dir.path(), &mut settings, "mover", json!({"kind": "all"})).await;
+    let tool = acting_tool(dir.path(), &mut settings, "mover", json!({"kind": "full"})).await;
     let made = tool.run(&[
         "automation",
         "add",

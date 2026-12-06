@@ -74,6 +74,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             limit: option("--limit")
                 .map(|value| value.parse::<u32>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
+            bot: None,
         },
         ("read", [number]) if allowed(&["--before", "--device"]) => DeskThreadCommand::Read {
             thread: thread_number(number).ok_or(USAGE)?,
@@ -81,6 +82,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
                 .transpose()?,
             device: option("--device").map(str::to_owned),
+            after: None,
+            wait: false,
         },
         _ => return Err(USAGE.to_owned()),
     };
@@ -93,7 +96,7 @@ fn text(value: &str) -> bool {
 }
 
 /// A thread's number above 0, written bare or as `#12`.
-fn thread_number(word: &str) -> Option<u64> {
+pub(crate) fn thread_number(word: &str) -> Option<u64> {
     let digits = word.strip_prefix('#').unwrap_or(word);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -102,6 +105,36 @@ fn thread_number(word: &str) -> Option<u64> {
 }
 
 pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
+    run_command(env, &cli.command, cli.json, Spelling::Thread)
+}
+
+/// The topic a read of Hide Bot's threads was typed under, which the hints
+/// it prints name again: an agent in a pane reads with `hide thread`, an
+/// outside connection with `hide bot` (PRD external-connections B32).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Spelling {
+    Thread,
+    Bot,
+}
+
+impl Spelling {
+    fn topic(self) -> &'static str {
+        match self {
+            Self::Thread => "thread",
+            Self::Bot => "bot",
+        }
+    }
+}
+
+/// Runs `command` as `hide thread` and `hide bot` both do: the same core
+/// command, the same answer, printed with `--json` or drawn as text whose
+/// hints name the command again in the caller's `spelling`.
+pub fn run_command(
+    env: &Env,
+    command: &DeskThreadCommand,
+    json: bool,
+    spelling: Spelling,
+) -> Result<(), String> {
     let refusal = |reason: &str, next_action: &str| {
         crate::cli_answer::print(
             &json!({"ok": false, "reason": reason, "next_action": next_action}),
@@ -112,7 +145,7 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
         Ok(credential) => credential,
         Err(reason) => return refusal(&reason, crate::cli::bootstrap_next_action(&reason)),
     };
-    let answer = match crate::workspace_cli::request_thread(&mut credential, &cli.command) {
+    let answer = match crate::workspace_cli::request_thread(&mut credential, command) {
         Ok(answer) => answer,
         Err(reason) => return refusal(&reason, crate::cli::request_next_action(&reason)),
     };
@@ -124,23 +157,65 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
         return refusal(reason, next);
     }
     let value = &answer["result"];
-    if cli.json {
+    if json {
         crate::cli_answer::print(&json!({"ok": true, "value": value}));
     } else {
-        let now = hide_core::links::now_ms();
         print!(
             "{}",
-            match &cli.command {
-                DeskThreadCommand::List { .. } => draw_list(&one_line(value), now),
-                DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now),
-                DeskThreadCommand::Ask { .. } => format!(
-                    "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
-                    value["thread"]
-                ),
-            }
+            draw(command, value, spelling, hide_core::links::now_ms())
         );
     }
     Ok(())
+}
+
+/// The answer to `command` as text.
+fn draw(command: &DeskThreadCommand, value: &Value, spelling: Spelling, now: u64) -> String {
+    match command {
+        DeskThreadCommand::List { bot, .. } => {
+            let more = match (spelling, bot) {
+                (Spelling::Bot, Some(bot)) => format!("hide bot list {bot}"),
+                _ => "hide thread list".to_owned(),
+            };
+            draw_list(&one_line(value), now, &more)
+        }
+        DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
+        DeskThreadCommand::Ask { .. } => format!(
+            "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
+            value["thread"]
+        ),
+        DeskThreadCommand::Bots {} => draw_bots(&one_line(value)),
+        DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. } => {
+            let item = value["item"]
+                .as_u64()
+                .map_or_else(String::new, |item| format!(", item {item}"));
+            let after = value["item"]
+                .as_u64()
+                .map_or_else(String::new, |item| format!(" --after {item}"));
+            format!(
+                "sent in thread #{}{item}; wait for its answer with hide bot read {}{after} --wait\n",
+                value["thread"], value["thread"]
+            )
+        }
+    }
+}
+
+/// The bots a connection may talk with, the default first.
+fn draw_bots(value: &Value) -> String {
+    let bots = value["bots"].as_array().cloned().unwrap_or_default();
+    if bots.is_empty() {
+        return "no Hide Bot bots\n".to_owned();
+    }
+    let mut text = String::new();
+    for bot in &bots {
+        let _ = writeln!(
+            text,
+            "{} · {} · {}",
+            bot["id"].as_str().unwrap_or("-"),
+            bot["name"].as_str().unwrap_or("-"),
+            bot["agent"].as_str().unwrap_or("no agent"),
+        );
+    }
+    text
 }
 
 /// What to do after the core refused a `hide thread` command.
@@ -158,7 +233,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Run hide thread list for the threads there are",
-        "item_not_found" => "Run hide thread read <n> without --before",
+        "item_not_found" => {
+            "The thread no longer holds that item; read its newest page with hide thread read <n> and go on from an item it shows"
+        }
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
         "thread_on_another_device" => {
             "The thread is kept on another machine than this one; tell the operator, who can open it in Hide Bot there"
@@ -176,7 +253,7 @@ fn opener(row: &Value) -> Option<&'static str> {
 }
 
 /// The newest threads first, one line each.
-fn draw_list(value: &Value, now: u64) -> String {
+fn draw_list(value: &Value, now: u64, more: &str) -> String {
     let threads = value["threads"].as_array().cloned().unwrap_or_default();
     let mut text = String::new();
     if threads.is_empty() {
@@ -200,7 +277,7 @@ fn draw_list(value: &Value, now: u64) -> String {
     if value["more"] == true {
         let _ = writeln!(
             text,
-            "older threads left out; hide thread list --limit {} shows more",
+            "older threads left out; {more} --limit {} shows more",
             hide_core::DESK_THREAD_LIST_MAX
         );
     }
@@ -210,9 +287,17 @@ fn draw_list(value: &Value, now: u64) -> String {
 /// A thread's first post, then its replies oldest first, with a line for
 /// each session card, letter and question; the words the operator and Hide
 /// Bot wrote keep their lines.
-fn draw_read(page: &Value, thread: u64, now: u64) -> String {
-    let row = one_line(&page["row"]);
+fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String {
     let mut text = String::new();
+    // A wait the connection or Hide Bot ended has no page to draw (B27,
+    // B29, B30).
+    if page["row"].is_null() {
+        if let Some(ended) = page["ended"].as_str() {
+            let _ = writeln!(text, "wait ended: {ended}");
+        }
+        return text;
+    }
+    let row = one_line(&page["row"]);
     let _ = writeln!(
         text,
         "#{thread} {} · {} · {}",
@@ -223,8 +308,9 @@ fn draw_read(page: &Value, thread: u64, now: u64) -> String {
     let head = &page["head"];
     let _ = writeln!(
         text,
-        "\n{} · {}",
-        opener(&row).unwrap_or("operator"),
+        "\n[{}] {} · {}",
+        head["item"],
+        author(&row["opener"]),
         age(now, &head["at_unix_ms"])
     );
     words(
@@ -238,7 +324,8 @@ fn draw_read(page: &Value, thread: u64, now: u64) -> String {
     {
         let _ = writeln!(
             text,
-            "\nearlier replies left out; hide thread read {thread} --before {first} reads them"
+            "\nearlier replies left out; hide {} read {thread} --before {first} reads them",
+            spelling.topic()
         );
     }
     // A session the thread started has its card on its tab (`spawned`),
@@ -260,7 +347,11 @@ fn draw_read(page: &Value, thread: u64, now: u64) -> String {
         item_text(&mut text, item, &cards, now);
     }
     for message in page["queued"].as_array().into_iter().flatten() {
-        let _ = writeln!(text, "\noperator · waiting to be sent");
+        let _ = writeln!(
+            text,
+            "\n{} · waiting to be sent",
+            author(&message["author"])
+        );
         words(
             &mut text,
             message["text"].as_str().unwrap_or_default(),
@@ -268,7 +359,24 @@ fn draw_read(page: &Value, thread: u64, now: u64) -> String {
             &message["attachments"],
         );
     }
+    if let Some(ended) = page["ended"].as_str() {
+        let _ = writeln!(text, "\nwait ended: {ended}");
+    }
     text
+}
+
+/// Who wrote a message, by the name it kept: the operator when unsaid, an
+/// automation or a connection by its name then (PRD external-connections
+/// B11).
+fn author(author: &Value) -> String {
+    match author["kind"].as_str() {
+        Some("automation" | "connection") => format!(
+            "{} {}",
+            author["kind"].as_str().unwrap_or_default(),
+            one_line(&author["name"]).as_str().unwrap_or("-")
+        ),
+        _ => "operator".to_owned(),
+    }
 }
 
 /// The operator's words with each chip read as its name, then the names of
@@ -299,7 +407,13 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
     let line = |value: &Value| one_line(value).as_str().unwrap_or_default().to_owned();
     match item["kind"].as_str() {
         Some("user") => {
-            let _ = writeln!(text, "\noperator · {}", age(now, &item["at_ms"]));
+            let _ = writeln!(
+                text,
+                "\n[{}] {} · {}",
+                item["id"],
+                author(&item["author"]),
+                age(now, &item["at_ms"])
+            );
             words(
                 text,
                 item["text"].as_str().unwrap_or_default(),
@@ -308,8 +422,26 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
             );
         }
         Some("reply") => {
-            let _ = writeln!(text, "\nHide Bot · {}", age(now, &item["at_ms"]));
+            let _ = writeln!(
+                text,
+                "\n[{}] Hide Bot · {}",
+                item["id"],
+                age(now, &item["at_ms"])
+            );
             let _ = writeln!(text, "{}", item["text"].as_str().unwrap_or_default());
+            // A connection's read gives each file as a path of this machine,
+            // or why it could not come (B15).
+            for file in item["files"].as_array().into_iter().flatten() {
+                let _ = match file["path"].as_str() {
+                    Some(_) => writeln!(text, "file: {}", line(&file["path"])),
+                    None => writeln!(
+                        text,
+                        "file {}: {}",
+                        line(&file["name"]),
+                        line(&file["error"])
+                    ),
+                };
+            }
         }
         Some("handed") => {
             let _ = writeln!(
@@ -345,7 +477,8 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
                 });
             let _ = writeln!(
                 text,
-                "\nHide Bot asks the operator{about}: {}",
+                "\n[{}] Hide Bot asks the operator{about}: {}",
+                item["id"],
                 line(&item["question"])
             );
             let options: Vec<String> = item["choices"]
@@ -383,7 +516,8 @@ fn item_text(text: &mut String, item: &Value, cards: &[Value], now: u64) {
         Some("approval") => {
             let _ = writeln!(
                 text,
-                "\nasked to run: {} · {}",
+                "\n[{}] asked to run: {} · {}",
+                item["id"],
                 line(&item["command"]),
                 line(&item["state"])
             );
@@ -427,6 +561,8 @@ mod tests {
                         thread: 12,
                         before: Some(40),
                         device: None,
+                        after: None,
+                        wait: false,
                     },
                     json: true
                 }
@@ -441,11 +577,16 @@ mod tests {
                 thread: 11,
                 before: None,
                 device: Some("14ad0319".into()),
+                after: None,
+                wait: false,
             }
         );
         assert_eq!(
             parse(args(&["list"]).iter()).unwrap().command,
-            DeskThreadCommand::List { limit: None }
+            DeskThreadCommand::List {
+                limit: None,
+                bot: None,
+            }
         );
         assert_eq!(
             parse(
@@ -499,7 +640,7 @@ mod tests {
     fn a_read_shows_the_first_post_then_the_replies_and_says_what_it_left_out() {
         let page = json!({
             "row": {"title": "로그인 폴더\n정리", "agent": "claude", "state": "done", "opener": operator()},
-            "head": {"text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
+            "head": {"item": 1, "text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
                 "mentions": [{"kind": "session", "id": "w1:p2", "name": "fix login"}],
                 "attachments": [{"name": "a.png", "bytes": 1, "path": "/desk/a.png"}]},
             "more": true,
@@ -513,11 +654,11 @@ mod tests {
             "queued": [{"text": "하나 더", "mentions": [], "attachments": []}],
         });
         assert_eq!(
-            draw_read(&page, 12, 0),
+            draw_read(&page, 12, 0, Spelling::Thread),
             "#12 로그인 폴더 정리 · claude · done\n\
-             \noperator · just now\n@fix login 정리해 줘\nfiles: a.png\n\
+             \n[1] operator · just now\n@fix login 정리해 줘\nfiles: a.png\n\
              \nearlier replies left out; hide thread read 12 --before 7 reads them\n\
-             \nHide Bot · just now\n정리했어요\n둘째 줄\n\
+             \n[7] Hide Bot · just now\n정리했어요\n둘째 줄\n\
              \nsession login cleanup · working\n\
              \noperator · waiting to be sent\n하나 더\n"
         );
@@ -531,13 +672,92 @@ mod tests {
             "more": true,
         }));
         assert_eq!(
-            draw_list(&value, 120_000),
+            draw_list(&value, 120_000, "hide thread list"),
             "#3 asking · operator · codex · 2 replies · 1 sessions · 2m ago  a forged line\n\
              older threads left out; hide thread list --limit 100 shows more\n"
         );
         assert_eq!(
-            draw_list(&json!({"threads": [], "more": false}), 0),
+            draw_list(
+                &json!({"threads": [], "more": false}),
+                0,
+                "hide thread list"
+            ),
             "no Hide Bot threads\n"
         );
+    }
+
+    /// PRD external-connections B8, B11, B15: a connection's read names
+    /// each message's id and author, each reply file by its path here or
+    /// why it could not come, the hint in `hide bot`'s words, and why its
+    /// wait ended; a wait the connection's end cut short has no page.
+    #[test]
+    fn a_connections_read_names_ids_authors_files_and_why_its_wait_ended() {
+        let page = json!({
+            "row": {"title": "notes", "agent": "claude", "state": "asking", "opener":
+                {"kind": "connection", "id": "c1", "name": "hermes"}},
+            "head": {"item": 1, "text": "정리해 줘", "at_unix_ms": 0, "mentions": [], "attachments": []},
+            "more": true,
+            "items": [
+                {"kind": "reply", "id": 4, "text": "여기요", "at_ms": 0, "files": [
+                    {"name": "notes.md", "path": "/desk/notes.md"},
+                    {"name": "big.bin", "device": "mini", "error": "too_large"},
+                ]},
+                {"kind": "user", "id": 5, "text": "고마워", "at_ms": 0, "mentions": [],
+                    "author": {"kind": "connection", "id": "c1", "name": "hermes"}},
+            ],
+            "spawned": [],
+            "cards": [],
+            "queued": [],
+            "ended": "approval",
+        });
+        assert_eq!(
+            draw_read(&page, 3, 0, Spelling::Bot),
+            "#3 notes · claude · asking\n\
+             \n[1] connection hermes · just now\n정리해 줘\n\
+             \nearlier replies left out; hide bot read 3 --before 4 reads them\n\
+             \n[4] Hide Bot · just now\n여기요\nfile: /desk/notes.md\nfile big.bin: too_large\n\
+             \n[5] connection hermes · just now\n고마워\n\
+             \nwait ended: approval\n"
+        );
+        assert_eq!(
+            draw_read(&json!({"ended": "disconnected"}), 3, 0, Spelling::Bot),
+            "wait ended: disconnected\n"
+        );
+        let card = json!({"kind": "approval", "id": 6, "command": "date", "state": "waiting"});
+        let mut drawn = String::new();
+        item_text(&mut drawn, &card, &[], 0);
+        assert_eq!(drawn, "\n[6] asked to run: date · waiting\n");
+        let reply = DeskThreadCommand::Reply {
+            thread: 3,
+            text: "응".into(),
+            files: vec![],
+            intent: Some("k".into()),
+        };
+        assert_eq!(
+            draw(&reply, &json!({"thread": 3, "item": 5}), Spelling::Bot, 0),
+            "sent in thread #3, item 5; wait for its answer with hide bot read 3 --after 5 --wait\n"
+        );
+    }
+
+    /// B9: the bots a connection talks with, one line each, and a list of a
+    /// bot's threads hints at more in `hide bot`'s words.
+    #[test]
+    fn the_bots_are_one_line_each_and_a_bots_threads_hint_in_bot_words() {
+        assert_eq!(
+            draw_bots(&json!({"bots": [{"id": "hide", "name": "Hide", "agent": "claude"}]})),
+            "hide · Hide · claude\n"
+        );
+        assert_eq!(draw_bots(&json!({"bots": []})), "no Hide Bot bots\n");
+        let list = DeskThreadCommand::List {
+            limit: None,
+            bot: Some("hide".into()),
+        };
+        let value = json!({"threads": [{"number": 3, "state": "done", "opener": operator(),
+            "agent": "claude", "replies": 1, "sessions": 0, "last_at_unix_ms": 0, "title": "a"}],
+            "more": true});
+        assert!(draw(&list, &value, Spelling::Bot, 0).ends_with(&format!(
+            "older threads left out; hide bot list hide --limit {} shows more\n",
+            hide_core::DESK_THREAD_LIST_MAX
+        )));
     }
 }

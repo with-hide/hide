@@ -2840,6 +2840,7 @@ pub(super) mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: "@session(p3 fixer) works".into(),
@@ -2858,6 +2859,7 @@ pub(super) mod tests {
             }],
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         runtime.compose_desk();
         // Each chip as the window reads it: its row's mark now.
@@ -2922,6 +2924,7 @@ pub(super) mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text,
@@ -2935,6 +2938,7 @@ pub(super) mod tests {
             mentions,
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         runtime.compose_desk_jobs();
 
@@ -3439,6 +3443,7 @@ pub(super) mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: "@session(p0 old-job)".into(),
@@ -3457,6 +3462,7 @@ pub(super) mod tests {
             }],
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
         runtime.refresh_desk_jobs();

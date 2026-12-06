@@ -4522,13 +4522,11 @@ impl Runtime {
         }
     }
 
-    /// Marks the rows a bot started: the agents it started and those
+    /// Marks the rows a connection started: the agents it started and those
     /// delegated under them (`started::ToolWork`), matched as Hide AI's are,
-    /// by pane and the session the registration holds, in either mode.
-    /// Whether the bot keeps the work is read from its connection now, never
-    /// stored, so all mode, a disconnect or a leave hands the work to the
-    /// operator on this pass, and own mode takes it back (PRD
-    /// hide-external-control D-14, D-40, mission-87).
+    /// by pane and the session the registration holds. The work is the
+    /// operator's, and the mark names the connection as its starter (PRD
+    /// external-connections D-12).
     fn lay_tool_work(&self, agents: &mut [SidebarAgentSnapshot]) {
         let work = &self.hide_started.tool_work;
         for agent in agents {
@@ -4544,24 +4542,17 @@ impl Runtime {
         }
     }
 
-    /// The checkouts Hide made for the agents Hide AI started, and for those
-    /// a bot started while it stands in own mode, so the
-    /// sidebar tree draws both by one rule (PRD hide-ai-work-home D-17).
-    /// Once the tool lets go its checkout is the operator's and leaves the
-    /// list on the same pass as its rows (PRD hide-external-control D-14). A
-    /// spawn's machine is the id of the device the shell names its Projects
-    /// by (this node's own id for a local one), so it is the checkout's
-    /// device as it stands.
+    /// The checkouts Hide made for the agents Hide AI started, so the
+    /// sidebar tree draws them by one rule (PRD hide-ai-work-home D-17); one
+    /// a connection started is the operator's, as every connection's work
+    /// is (PRD external-connections D-12). A spawn's machine is the id of
+    /// the device the shell names its Projects by (this node's own id for a
+    /// local one), so it is the checkout's device as it stands.
     fn hide_ai_checkouts(&self) -> Vec<crate::model::HideAiCheckoutSnapshot> {
         self.hide_started
             .checkouts
             .iter()
-            .filter(|started| {
-                started
-                    .tool
-                    .as_ref()
-                    .is_none_or(|tool| self.access_keeps_work(&tool.connection))
-            })
+            .filter(|started| started.tool.is_none())
             .map(|started| crate::model::HideAiCheckoutSnapshot {
                 device_id: started.machine.clone(),
                 path: started.path.clone(),

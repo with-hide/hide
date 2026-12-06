@@ -249,9 +249,9 @@ function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thre
   // A page already shown stays, said to be old; with none shown the read failed.
   if (!frame.ok) return frame.code === "thread_not_found" ? { ...page, state: "gone" } : page.page ? { ...page, state: "ok", stale: true } : { ...page, state: "failed" };
   const next = frame.value as PhoneThreadPage;
-  const first = next.items[0]?.id ?? Number.POSITIVE_INFINITY;
-  // The items read before this page stay, those it now carries itself left out.
-  const older = page.older.filter((item) => item.id < first);
+  // The items read before this page stay, those it now carries itself left out: by number, since a message keeps the one it was taken with and the numbers' order is not the thread's.
+  const carried = new Set(next.items.map((item) => item.id));
+  const older = page.older.filter((item) => !carried.has(item.id));
   return { ...page, page: next, state: "ok", stale: false, older, olderMore: older.length > 0 ? page.olderMore : next.more };
 }
 

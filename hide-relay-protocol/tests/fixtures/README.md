@@ -5,3 +5,9 @@ The file SHA-256 is `d5280968f1e4eafb3ece893e678c987f2c9aa6d3e146ffe0fdf6dde2e4b
 These are public test secrets, not credentials.
 The test sends the vector's nonempty handshake payloads through snow directly; the product session API deliberately permits only empty handshake payloads and fixes its own prologue.
 The suite checks both handshakes, the handshake hash and four alternating transport messages on native Rust and WASM.
+
+# Pairing QR
+
+`pairing-qr.json` is the QR a computer draws for a 128-byte name with a quote and a backslash, the longest name it puts in one: the device key from the seed of 32 bytes `0x07`, the Noise key of 32 bytes `0x09`, the code of 16 bytes `0x11`, encoded as [RELAY_PROTOCOL.md](../../../docs/RELAY_PROTOCOL.md) says (compact JSON in field order, base64url without padding) by a script that uses no Hide code.
+These are public test values, not credentials.
+`tests/it/qr.rs` checks that the computer's encoder makes this link byte for byte, and `web/src/mobile/scanInApp.test.ts` gives the same link to the phone's scanners and its link path.

@@ -7,7 +7,9 @@ import XCTest
 /// black one, one answer per scan, and a code that is not a Hide link answered with why, never its text.
 final class QRScannerTests: XCTestCase {
     private let words = ScannerText(["title": "T", "hint": "H", "whereTitle": "W", "whereBody": "B", "deniedTitle": "D", "deniedBody": "DB", "openSettings": "Open", "close": "Close"])!
-    private let link = "https://app.withhide.dev/#pair=" + String(repeating: "a", count: 40)
+    /// The QR a computer draws for the longest name it puts in one, as `hide-relay-protocol/tests/fixtures/pairing-qr.json`
+    /// holds it: the scanner gives it back whole, not cut and not encoded again.
+    private let link = "https://app.withhide.dev/#pair=eyJ2IjoyLCJuYW1lIjoi7ZqM7J2Y7IukIFwiTWFjIFN0dWRpb1wiIFxcIDLsuLUg7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWc7ZWcIDEiLCJkZXZpY2Vfa2V5IjoiNmtwc1ktS2NVZ3EtOVZCN0V5N0YtWlZIZHE2LXZudVNRaDdxYVJSRzBpdyIsIm5vaXNlX2tleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyb29tIjoiX29Fc0V2T3JUT2FzWGJhYXcxTDVCc3NiRWU5RC16UGlVdTlfOVZJbU9JayIsImNvZGUiOiJFUkVSRVJFUkVSRVJFUkVSRVJFUkVRIn0"
 
     private func scanner(authorized: Bool, input: @escaping () -> AVCaptureDeviceInput? = { nil }, opened: @escaping () -> Void = {}, done: @escaping (ScanEnd) -> Void) -> QRScannerViewController {
         let controller = QRScannerViewController(text: words, authorized: authorized, makeInput: input, openSettings: opened, completion: done)

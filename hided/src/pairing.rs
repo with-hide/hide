@@ -310,20 +310,20 @@ impl Ask {
         }
     }
 
-    /// What a bot needs of its mode to ask it (mission-87): reading the
-    /// machines and dialing one again are the whole Hide's, as `hide device
-    /// list` and `retry` are; pairing, stopping and removing a machine are
-    /// the operator's alone.
+    /// What a connection needs of its kind to ask it: reading the machines
+    /// and dialing one again are a full connection's, as `hide device list`
+    /// and `retry` are; pairing, stopping and removing a machine are the
+    /// operator's alone.
     fn bot_need(&self) -> hide_core::access::Need {
         match self {
-            Self::Status { .. } | Self::Retry { .. } => hide_core::access::Need::All,
+            Self::Status { .. } | Self::Retry { .. } => hide_core::access::Need::Full,
             _ => hide_core::access::Need::Operator,
         }
     }
 }
 
 /// Who asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
     /// A window of this machine, or a terminal of it outside Hide's panes.
     Operator,
@@ -334,8 +334,8 @@ pub enum Caller {
     /// view of it, a phone): it is refused every ask, and only it hears so
     /// (B52).
     OtherScreen,
-    /// A bot, in the mode its key proved at the bootstrap socket: what
-    /// `Ask::bot_need` says of its mode (mission-87).
+    /// A connection, of the kind its key proved at the bootstrap socket:
+    /// what `Ask::bot_need` says of its kind.
     Bot(hide_core::access::Mode),
 }
 
@@ -1405,7 +1405,7 @@ impl Pairing {
             Caller::Pane if !ask.operators() => {}
             Caller::Pane => return refused("device_from_pane"),
             Caller::OtherScreen => return refused("device_from_other_screen"),
-            Caller::Bot(mode) => {
+            Caller::Bot(ref mode) => {
                 if let Err(code) = hide_core::access::admit(mode, ask.bot_need()) {
                     return refused(code);
                 }
@@ -3370,24 +3370,27 @@ mod tests {
         );
     }
 
-    /// mission-87: a bot reads the machines and dials one again in the
-    /// whole Hide's mode, and pairs, stops or removes none in either.
+    /// A full connection reads the machines and dials one again, a bot
+    /// connection neither, and neither kind pairs, stops or removes one.
     #[test]
-    fn a_bot_reads_and_retries_machines_and_pairs_or_removes_none() {
-        use hide_core::access::{Mode, NOT_OWN_WORK, OPERATOR_ONLY, admit};
+    fn a_full_connection_reads_and_retries_machines_and_pairs_or_removes_none() {
+        use hide_core::access::{BOT_TALK_ONLY, Mode, OPERATOR_ONLY, admit};
         let ask = |value: Value| serde_json::from_value::<Ask>(value).unwrap();
+        let bot = Mode::Bot {
+            bot: "bot-2".into(),
+        };
         for read in [
             json!({"verb": "status"}),
             json!({"verb": "retry", "device": "pc"}),
         ] {
             assert_eq!(
-                admit(Mode::All, ask(read.clone()).bot_need()),
+                admit(&Mode::Full, ask(read.clone()).bot_need()),
                 Ok(()),
                 "{read}"
             );
             assert_eq!(
-                admit(Mode::Own, ask(read.clone()).bot_need()),
-                Err(NOT_OWN_WORK),
+                admit(&bot, ask(read.clone()).bot_need()),
+                Err(BOT_TALK_ONLY),
                 "{read}"
             );
         }
@@ -3399,13 +3402,16 @@ mod tests {
             json!({"verb": "share"}),
             json!({"verb": "join", "link": "hide://pair#v=1"}),
         ] {
-            for mode in [Mode::All, Mode::Own] {
-                assert_eq!(
-                    admit(mode, ask(operators.clone()).bot_need()),
-                    Err(OPERATOR_ONLY),
-                    "{operators}"
-                );
-            }
+            assert_eq!(
+                admit(&Mode::Full, ask(operators.clone()).bot_need()),
+                Err(OPERATOR_ONLY),
+                "{operators}"
+            );
+            assert_eq!(
+                admit(&bot, ask(operators.clone()).bot_need()),
+                Err(BOT_TALK_ONLY),
+                "{operators}"
+            );
         }
     }
 

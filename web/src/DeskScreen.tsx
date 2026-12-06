@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, deskTakesMessage, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -67,7 +67,12 @@ import { ThreadAsks } from "./components/desk/thread-asks";
 import type { AskLine } from "./components/open-asks";
 import { deskAskItem, deskAskLine } from "./ownAsks";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
-import { BotFace, MyFace } from "./components/bot-mark";
+import { BotFace } from "./components/bot-mark";
+import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
+import { botConnections, outsideReaches } from "./externalTools";
+import { GlanceConnections } from "./components/desk/glance-connections";
+import { coreMachineOwnName } from "./screenMachine";
+import { ownWindow } from "./pairing";
 import { DeskAgentBar, DeskComposer, DeskPermissionMenu } from "./components/desk/desk-composer";
 import { QueueGroup } from "./components/desk/queue-group";
 import { Separator } from "./components/ui/separator";
@@ -94,7 +99,7 @@ const NO_GLANCE_FILES: readonly DeskGlanceFile[] = [];
 /** A pull request opens beside the session it belongs to, as from that session's tab. */
 const shelfPlace = (pane: string | undefined): DetailPlace => (pane ? { pane } : "owner");
 
-/** Settings › Labs › Hide Bot (B4, B19, B21; hide-bot-threads B27). */
+/** Settings › 봇 (B4, B19, B21; hide-bot-threads B27; external-connections B43). */
 export function DeskSettingsPage({ actions }: { actions: Actions }) {
   const desk = useShellStore((s) => s.desk);
   if (!desk) return null;
@@ -415,7 +420,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const agent = selection.agent ? desk?.agents.find((one) => one.id === selection.agent) : undefined;
-  const canSend = agent?.state === "ready" && !(threads?.unreadable ?? false);
+  const canSend = deskTakesMessage(agent?.state) && !(threads?.unreadable ?? false);
   const post = useThreadSend({
     thread: null,
     bot: named ? botId : null,
@@ -976,6 +981,8 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   // The bot its replies are written as, and the agent a message that names none ran on.
   const face = rowBotFace(row, desk);
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: page?.agent ?? row.agent }), [face, page?.agent, row.agent, t]);
+  // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
+  const outside = useShellStore((s) => outsideReaches(s.access, rowBot(row)));
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useConversationFoot(scroller, `desk:thread:${thread}`, page === null);
   const threadJobs = useMemo(() => open.sessions.flatMap((one) => (one.card ? [one.card] : [])), [open.sessions]);
@@ -1103,16 +1110,16 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
           <>
             <DeskChat
               items={shown}
-              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, automation: row.opener?.kind === "automation" ? row.opener.name : null }}
+              first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, author: row.opener }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
-              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} {...chatActions}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} outsideReaches={outside} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
                   <li key={one.id}>
-                    <ThreadMessage face={<MyFace />} name={t("desk.list.me")} at={null} grouped={index > 0} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} data-desk-message="me">
+                    <ThreadMessage face={<AuthorFace author={one.author} />} name={<AuthorName author={one.author} />} at={null} grouped={index > 0 && authorKey(queued[index - 1]!.author) === authorKey(one.author)} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} data-desk-message={authorKey(one.author)}>
                       <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
@@ -1129,7 +1136,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
             state={paused ? "paused" : held ? "held" : "waiting"}
             lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once }))}
             cleared={cleared}
-            sendable={!answering && agent?.state === "ready"}
+            sendable={!answering && deskTakesMessage(agent?.state)}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}
@@ -1238,6 +1245,10 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   const desk = useShellStore((s) => s.desk);
   const named = desk?.bots !== undefined;
   const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
+  // The bot's outside connections and the codes made for it (PRD external-connections B1, B5); only this machine's own window makes them (B38).
+  const access = useShellStore((s) => s.access);
+  const reach = useMemo(() => botConnections(access, bot), [access, bot]);
+  const ownWindowOnly = useShellStore((s) => ownWindow(s.pairing));
   const rest = useShellStore((s) => s.rest);
   const node = useShellStore((s) => s.usage?.nodes[0]);
   const read = useMemo(() => botWeekRead(node, bot), [node, bot]);
@@ -1309,6 +1320,16 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
           error={startError}
           onPick={saveStart}
           onAdd={() => actions.openAddProject(device, { purpose: "bot_start_folder", onAdded: (project) => saveStart(project.id) })}
+        />
+      ) : null}
+      connections={own && access ? (
+        <GlanceConnections
+          bot={{ id: bot, face: own }}
+          connections={reach.connections}
+          invites={reach.invites}
+          machine={coreMachineOwnName(rest?.navigator?.devices, t)}
+          own={ownWindowOnly}
+          actions={actions}
         />
       ) : null}
       automations={(

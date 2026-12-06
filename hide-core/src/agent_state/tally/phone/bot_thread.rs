@@ -16,7 +16,8 @@ use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
-    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
+    DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -131,6 +132,11 @@ pub enum PhoneItem {
         at_ms: u64,
         mentions: Vec<PhoneMention>,
         files: Vec<String>,
+        /// The outside connection that wrote it, by its name then (PRD
+        /// external-connections B11, B38), which the phone names it under;
+        /// absent for the operator's and an older phone reads past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection: Option<String>,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -157,6 +163,10 @@ pub enum PhoneItem {
         /// Present for a reply without closing words.
         #[serde(skip_serializing_if = "Option::is_none")]
         command_finished: Option<bool>,
+        /// Why a stopped reply ended and how long it worked, the end line
+        /// the phone draws under it (mission-132); none from a Mac before.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end: Option<DeskReplyEnd>,
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
@@ -308,6 +318,8 @@ enum ItemIn {
         mentions: Vec<DeskMention>,
         #[serde(default)]
         attachments: Vec<FileIn>,
+        #[serde(default)]
+        author: crate::model::DeskThreadOpener,
     },
     Reply {
         id: u64,
@@ -325,6 +337,8 @@ enum ItemIn {
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
         lines_cut: u32,
+        #[serde(default)]
+        end: Option<DeskReplyEnd>,
     },
     Letter {
         id: u64,
@@ -623,6 +637,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             mentions,
             attachments,
+            author,
         } => {
             let (text, truncated) = capped(plain_mentions(&text, &mentions));
             PhoneItem::User {
@@ -632,6 +647,11 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 at_ms,
                 mentions: phone_mentions(&mentions),
                 files: attachments.into_iter().map(|file| file.name).collect(),
+                connection: match author {
+                    crate::model::DeskThreadOpener::Connection { name, .. } => Some(name),
+                    crate::model::DeskThreadOpener::Operator
+                    | crate::model::DeskThreadOpener::Automation { .. } => None,
+                },
             }
         }
         ItemIn::Reply {
@@ -645,6 +665,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             automations,
             lines,
             lines_cut,
+            end,
         } => {
             // As on desktop, a turn with visible work has an activity
             // line. Only a successful empty reply with no activity shows
@@ -685,6 +706,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 progress,
                 progress_cut: false,
                 command_finished,
+                end,
             }
         }
         ItemIn::Letter {
@@ -891,6 +913,48 @@ mod tests {
         );
         assert!(!wire.to_string().contains("/secret/tool"));
         assert_eq!(wire["items"][2]["command_finished"], true);
+    }
+
+    /// PRD external-connections B11, B38: a post an outside connection
+    /// wrote names it on the phone, by the name it kept; the operator's
+    /// and an automation's posts carry no name there.
+    #[test]
+    fn a_connections_post_names_the_connection_on_the_phone() {
+        let wire = page(json!([
+            {"kind": "user", "id": 7, "text": "mine", "at_ms": 7},
+            {"kind": "user", "id": 8, "text": "theirs", "at_ms": 8,
+                "author": {"kind": "connection", "id": "00000000000000a7", "name": "Hermes"}},
+            {"kind": "user", "id": 9, "text": "scheduled", "at_ms": 9,
+                "author": {"kind": "automation", "id": "a1", "name": "daily", "day": "12-06"}}
+        ]));
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let named: Vec<_> = wire["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.get("connection").cloned())
+            .collect();
+        assert_eq!(named, [None, Some(json!("Hermes")), None]);
+        assert!(!wire.to_string().contains("00000000000000a7"));
+    }
+
+    /// A stopped reply reaches the phone with the end the core wrote, which
+    /// it draws as the desktop's end line; a reply without one carries none.
+    #[test]
+    fn a_stopped_replys_end_reaches_the_phone() {
+        let wire = page(json!([
+            {"kind": "reply", "id": 10, "agent": "claude", "text": "Reading", "at_ms": 10, "state": "stopped",
+                "end": {"reason": "interrupted", "worked_ms": 25000}},
+            {"kind": "reply", "id": 11, "agent": "claude", "text": "Kept before", "at_ms": 11, "state": "stopped"}
+        ]));
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let replies = wire["items"].as_array().unwrap();
+        let end = |id: u64| replies.iter().find(|item| item["id"] == id).unwrap()["end"].clone();
+        assert_eq!(
+            end(10),
+            json!({"reason": "interrupted", "worked_ms": 25000})
+        );
+        assert_eq!(end(11), Value::Null);
     }
 
     #[test]
