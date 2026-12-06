@@ -1089,6 +1089,18 @@ impl Runtime {
         self.set_session_thread(|thread| thread.choice = shown)
     }
 
+    /// Takes the share a page at the record's end tells (the newest page, or
+    /// the live page read again as the session writes), replacing the last;
+    /// a page that tells none, such as a live page with no model call yet,
+    /// keeps it. A page read while detached, or an older one, is never at
+    /// the end and is not read for it.
+    fn note_thread_context(&mut self, context: Option<hide_session::usage::ContextUsage>) -> bool {
+        let Some(context) = context else {
+            return false;
+        };
+        self.set_session_thread(|thread| thread.context = Some(context.into()))
+    }
+
     /// The session the agent in `pane_id` reports, as the thread reads it.
     fn reported_session(&self, pane_id: &str) -> Option<&String> {
         self.delivery_observations
@@ -1538,10 +1550,14 @@ impl Runtime {
                     })
             }
             (Ok(page), ReadKind::Live) if first_page => {
-                self.note_recorded_choice(&page.choice) | self.take_newest_thread_page(page)
+                self.note_recorded_choice(&page.choice)
+                    | self.note_thread_context(page.context)
+                    | self.take_newest_thread_page(page)
             }
             (Ok(page), ReadKind::Live) => {
-                self.note_recorded_choice(&page.choice) | self.take_live_thread_page(page)
+                self.note_recorded_choice(&page.choice)
+                    | self.note_thread_context(page.context)
+                    | self.take_live_thread_page(page)
             }
             (Err(failure), ReadKind::Older) => self.set_session_thread(|thread| {
                 thread.older = ThreadOlder::Failed;
@@ -2067,6 +2083,8 @@ struct ReadPage {
     more: bool,
     /// What the page says the agent wrote down as its model and effort.
     choice: hide_agent_adapter::LaunchChoice,
+    /// How full the page says the session's context is.
+    context: Option<hide_session::usage::ContextUsage>,
     snapshot: ThreadPageSnapshot,
 }
 
@@ -2114,6 +2132,7 @@ impl ReadPage {
             end: page.end,
             more: page.more,
             choice: page.choice,
+            context: page.context,
             snapshot: ThreadPageSnapshot {
                 record,
                 start: at,
@@ -2773,6 +2792,51 @@ mod tests {
         // An engine read in which nothing about the agent moved reads nothing.
         observe(&mut runtime, "working", 2, "t1", true);
         assert!(node.asked().is_empty());
+    }
+
+    /// Operator decision 2026-12-06: a pane's conversation shows how full
+    /// its session's context is, as its agent last wrote it down. The newest
+    /// page and each live page read again tell it; a live page that tells
+    /// none, such as one with no model call yet, keeps the last; a new open
+    /// starts with none until its page tells one.
+    #[test]
+    fn the_thread_shows_the_share_its_newest_and_live_pages_tell() {
+        use crate::model::DeskContextUsage;
+        let telling = |start, end, share: Option<(u64, u64)>| {
+            let mut page = page(start, end, false, vec![said("답")]);
+            if let Some((used, size)) = share {
+                page["context"] = json!({"used": used, "size": size});
+            }
+            page
+        };
+        let shown = |runtime: &Runtime| thread(runtime).context;
+        let share = |used, size| Some(DeskContextUsage { used, size });
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        node.answer(Ok(telling(0, 100, Some((139_911, 475_000)))));
+        open(&mut runtime);
+        assert_eq!(shown(&runtime), share(139_911, 475_000));
+        let wire = serde_json::to_value(thread(&runtime)).unwrap();
+        assert_eq!(wire["context"], json!({"used": 139_911, "size": 475_000}));
+
+        node.answer(Ok(telling(100, 200, Some((151_000, 475_000)))));
+        observe(&mut runtime, "working", 2, "t1", true);
+        assert_eq!(shown(&runtime), share(151_000, 475_000));
+        node.answer(Ok(telling(100, 300, None)));
+        observe(&mut runtime, "idle", 3, "t1", true);
+        assert_eq!(shown(&runtime), share(151_000, 475_000));
+
+        runtime.close_session_thread();
+        node.answer(Ok(telling(0, 300, None)));
+        open(&mut runtime);
+        assert_eq!(shown(&runtime), None);
+        assert!(
+            serde_json::to_value(thread(&runtime))
+                .unwrap()
+                .get("context")
+                .is_none()
+        );
     }
 
     fn section(runtime: &Runtime) -> Arc<SessionThreadSnapshot> {

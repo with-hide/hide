@@ -93,7 +93,7 @@ pub(super) fn read(
     let mut thread = Thread::new(ends);
     draw(parsed, &mut thread);
     thread.end_turn();
-    Ok(super::page_of(thread, start, end, more))
+    Ok(super::page_of(thread, start, end, more, None))
 }
 
 /// A checkpoint as the thread cursor that names it.

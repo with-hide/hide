@@ -168,6 +168,11 @@ pub struct SessionThreadSnapshot {
     /// for the CLI's own (docs/ARCHITECTURE.md, A session's model and
     /// effort).
     pub choice: hide_agent_adapter::LaunchChoice,
+    /// How full the session's context is, as its agent last wrote it down
+    /// (`hide_session::thread::ThreadPage::context`), which its reply box
+    /// draws as a Hide Bot thread's draws its own; absent while unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<super::DeskContextUsage>,
 }
 
 /// Words left in a pane's terminal input, as the strip above every

@@ -1995,3 +1995,141 @@ fn an_older_page_names_no_model() {
     let older = placed.read(newest.before.as_ref()).unwrap();
     assert_eq!(older.choice, choice(None, None));
 }
+
+fn share(used: u64, size: u64) -> Option<hide_session::usage::ContextUsage> {
+    Some(hide_session::usage::ContextUsage { used, size })
+}
+
+/// Operator decision 2026-12-06: a pane's conversation shows how full its
+/// session's context is, as a Hide Bot thread's box does, only where the
+/// agent writes its window down. Codex's token count names its last call
+/// and its window in one record (shape and numbers from a Codex 0.166
+/// rollout of that day); the call's context is its input, cached part
+/// included, and its answer.
+#[test]
+fn a_codex_page_tells_the_share_its_newest_token_count_names() {
+    let codex = placed(SessionFormat::Codex);
+    assert_eq!(codex.read(None).unwrap().context, None);
+    let count = |at: &str, input: u64, cached: u64, output: u64, window: u64| {
+        json!({"timestamp": at, "type": "event_msg", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"input_tokens": 24_269_952, "cached_input_tokens": 23_594_112,
+                "output_tokens": 67_341, "reasoning_output_tokens": 19_955, "total_tokens": 24_337_293},
+            "last_token_usage": {"input_tokens": input, "cached_input_tokens": cached,
+                "cache_write_input_tokens": 0, "output_tokens": output, "reasoning_output_tokens": 310,
+                "total_tokens": input + output},
+            "last_usage_includes_reasoning": true, "model_context_window": window},
+            "rate_limits": null}})
+    };
+    append(
+        &codex.path,
+        &[
+            count("2026-12-06T02:00:00.000Z", 100_000, 90_000, 500, 475_000),
+            count("2026-12-06T02:01:00.000Z", 139_488, 137_344, 423, 475_000),
+            // A compaction's estimate names a total alone: no call, no share.
+            json!({"timestamp": "2026-12-06T02:02:00.000Z", "type": "event_msg", "payload": {"type": "token_count",
+                "info": {"total_token_usage": {"total_tokens": 24_337_293},
+                    "last_token_usage": {"total_tokens": 20_000}, "model_context_window": 475_000}}}),
+        ],
+    );
+    let newest = codex.read(None).unwrap();
+    assert_eq!(newest.context, share(139_911, 475_000));
+    // A page read forward with a newer count tells that one; one with none tells nothing, and the reader keeps the last.
+    append(
+        &codex.path,
+        &[count(
+            "2026-12-06T02:03:00.000Z",
+            150_000,
+            149_000,
+            1_000,
+            475_000,
+        )],
+    );
+    let forward = codex.read_from(&newest.end).unwrap();
+    assert_eq!(forward.context, share(151_000, 475_000));
+    append(
+        &codex.path,
+        &[
+            json!({"timestamp":"2026-12-06T02:04:00.000Z","type":"turn_context","payload":{"turn_id":"t9","cwd":"/work/app","model":"gpt-6.1-sol","effort":"high"}}),
+        ],
+    );
+    assert_eq!(codex.read_from(&forward.end).unwrap().context, None);
+}
+
+/// Pi and omp write no window in their records: Hide's extension writes the
+/// host's own count at a run's end as an entry the host keeps out of the
+/// model's context, which the page tells and never draws.
+#[test]
+fn a_pi_or_omp_page_tells_the_share_hides_extension_wrote_down() {
+    for format in [SessionFormat::Pi, SessionFormat::Omp] {
+        let placed = placed(format);
+        let before = placed.read(None).unwrap();
+        assert_eq!(before.context, None, "{format:?}");
+        let entry = |id: &str, used: u64| {
+            json!({"type": "custom", "customType": "hide-context", "data": {"used": used, "size": 200_000},
+                "id": id, "parentId": "ee4cd32e", "timestamp": "2026-12-06T02:00:00.000Z"})
+        };
+        append(&placed.path, &[entry("c1", 8_317), entry("c2", 61_000)]);
+        let page = placed.read(None).unwrap();
+        assert_eq!(page.context, share(61_000, 200_000), "{format:?}");
+        assert_eq!(page.updates.len(), before.updates.len(), "{format:?}");
+        assert_eq!(page.skipped, before.skipped, "{format:?}");
+    }
+}
+
+/// Grok's records sum each prompt's model calls; its own count of the
+/// context is in the session's `signals.json` (grok 1.0.104, 2026-12-06).
+#[test]
+fn a_grok_page_tells_the_share_its_signals_count() {
+    let grok = placed(SessionFormat::Grok);
+    assert_eq!(grok.read(None).unwrap().context, None);
+    let signals = grok.path.with_file_name("signals.json");
+    std::fs::write(
+        &signals,
+        json!({"turnCount": 3, "contextWindowUsage": 14, "contextTokensUsed": 38_387,
+            "contextWindowTokens": 256_000, "primaryModelId": "grok-4.7"})
+        .to_string(),
+    )
+    .unwrap();
+    let newest = grok.read(None).unwrap();
+    assert_eq!(newest.context, share(38_387, 256_000));
+    assert_eq!(
+        grok.read_from(&newest.start).unwrap().context,
+        share(38_387, 256_000)
+    );
+    // Signals Grok cannot have written are counted, and the page still reads.
+    std::fs::write(&signals, "{not json").unwrap();
+    let unreadable = grok.read(None).unwrap();
+    assert_eq!(unreadable.context, None);
+    assert_eq!(unreadable.skipped.get("context_unreadable"), Some(&1));
+}
+
+/// Claude Code and agy write each call's tokens but no window anywhere on
+/// disk, so their pages tell no share: no ring, never an invented number.
+#[test]
+fn a_page_of_an_agent_that_writes_no_window_tells_no_share() {
+    for format in [
+        SessionFormat::Claude,
+        SessionFormat::Antigravity,
+        SessionFormat::Cursor,
+    ] {
+        assert_eq!(
+            placed(format).read(None).unwrap().context,
+            None,
+            "{format:?}"
+        );
+    }
+}
+
+#[test]
+fn an_older_page_tells_no_share() {
+    let placed = placed(SessionFormat::Pi);
+    let sample = std::fs::read_to_string(&placed.path).unwrap();
+    let entry = json!({"type": "custom", "customType": "hide-context", "data": {"used": 8_317, "size": 200_000},
+        "id": "c1", "parentId": "ee4cd32e", "timestamp": "2026-12-06T02:00:00.000Z"});
+    let copies = (THREAD_PAGE_BYTES as usize / sample.len()) + 2;
+    std::fs::write(&placed.path, format!("{sample}{entry}\n").repeat(copies)).unwrap();
+    let newest = placed.read(None).unwrap();
+    assert_eq!(newest.context, share(8_317, 200_000));
+    let older = placed.read(newest.before.as_ref()).unwrap();
+    assert_eq!(older.context, None);
+}

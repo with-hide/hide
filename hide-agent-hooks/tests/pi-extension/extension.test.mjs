@@ -109,6 +109,8 @@ function context(name, overrides = {}) {
       getSessionFile: () => file,
       getSessionId: () => facts.sessionId,
     },
+    // The host's count of the session's context (`getContextUsage`), when the test hands one.
+    ...(overrides.usage ? { getContextUsage: overrides.usage } : {}),
   };
 }
 
@@ -117,15 +119,21 @@ let loads = 0;
 /** One binding of the extension: the API one session hands the factory, and its handlers. */
 function bind(module) {
   const handlers = new Map();
+  // The entries the extension asked the host to keep in the session file, outside the model's context.
+  const entries = [];
   module.default({
     on(name, handler) {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push(handler);
       return () => {};
     },
+    appendEntry(customType, data) {
+      entries.push([customType, data]);
+    },
   });
   return {
     names: [...handlers.keys()],
+    entries,
     /** Emits `name` as the host does and returns the last handler's result. */
     async emit(name, event, ctx) {
       let result;
@@ -258,7 +266,7 @@ test("a new session's first prompt carries the guidance and the letters in one h
   // `lost` counts calls an earlier budget gave up on; a loaded machine may add it. Letters know the session by its
   // file, as Herdr did; Memory by the host's own id, which its session reader keys a receipt by.
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 17 });
+  assert.deepEqual(input, { session_id: file, native_session: id, prompt: "Fix the failing parser test", cwd: "/checkouts/fixture", first: true, memory_first: true, version: 18 });
   assert.equal(call.env.HIDE_PANE_ID, "w1:p1");
 
   // Once the host wrote it, the session's guidance is given.
@@ -461,6 +469,44 @@ test("the pane's session reports its turn: working from a run's start, done once
   assert.equal(turns.at(-1).input.turn, "idle");
 });
 
+test("a run's end writes the session's context share into its file once it moved, and none the host does not know", async () => {
+  const host = await extension();
+  await started(host, "");
+  answer({ turn: { reported: true } });
+  let usage = () => ({ tokens: 45210, contextWindow: 200000, percent: 22.605 });
+  // Pi writes it once a run settles, after its retries and compaction; omp, which has no settle, at the run's end.
+  const run = async (ctx = context("agent_end", { usage: () => usage() })) => {
+    await host.emit("agent_end", sample("agent_end").event, ctx);
+    await host.emit("agent_settled", { type: "agent_settled" }, ctx);
+  };
+  await run();
+  // The same share is not written again.
+  await run();
+  // After a compaction the host knows no count until the next reply, and a host may throw or have no count at all.
+  usage = () => ({ tokens: null, contextWindow: 200000, percent: null });
+  await run();
+  usage = () => {
+    throw new Error("no model");
+  };
+  await run();
+  await run(context("agent_end"));
+  usage = () => ({ tokens: 61000, contextWindow: 200000, percent: 30.5 });
+  await run();
+  assert.deepEqual(host.entries, [
+    ["hide-context", { used: 45210, size: 200000 }],
+    ["hide-context", { used: 61000, size: 200000 }],
+  ]);
+  // A subagent's run is not the pane's session.
+  await host.emit("agent_end", sample("agent_end").event, { ...context("agent_end", { usage: () => ({ tokens: 1, contextWindow: 2 }) }), agent: { kind: "sub", id: "s1" } });
+  assert.equal(host.entries.length, 2);
+  // A Hide Bot seat's agent tells its bot over ACP, and writes none.
+  const seat = await extension(SEAT);
+  const rpc = context("agent_end", { hasUI: true, mode: "rpc", usage: () => ({ tokens: 45210, contextWindow: 200000 }) });
+  await seat.emit("agent_end", sample("agent_end").event, rpc);
+  await seat.emit("agent_settled", { type: "agent_settled" }, rpc);
+  assert.deepEqual(seat.entries, []);
+});
+
 test("a turn that ends before any reply leaves its letters pending in Hide", async () => {
   const host = await extension();
   await started(host, "");
@@ -619,7 +665,7 @@ test("a shell call that hands a result to the system opener is refused with the 
   assert.deepEqual(await host.emit("tool_call", launch, context("tool_call.bash")), { block: true, reason: "Use hide file open" });
   const [call] = await until("tool");
   const { lost: _lost, ...input } = call.input;
-  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 17 });
+  assert.deepEqual(input, { tool: "bash", command: "open out/index.html", cwd: "/checkouts/fixture", version: 18 });
 
   // Another opener, Windows's, asks the helper too.
   const opener = { ...sample("tool_call.bash").event, input: { command: "Start-Process report.pdf" } };
@@ -644,7 +690,7 @@ test("while a project has a protection on, file and shell calls ask the helper w
     const shell = { ...sample("tool_call.bash").event, input: { command: "cat .env" } };
     assert.deepEqual(await host.emit("tool_call", shell, context("tool_call.bash")), { block: true, reason: "Not run: Guard files is on" });
     const sent = (await until("tool", 2)).map(({ input: { lost: _lost, ...input } }) => input);
-    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 17 });
+    assert.deepEqual(sent[0], { tool: "write", args: { path: "/checkouts/fixture/.env" }, cwd: "/checkouts/fixture", version: 18 });
     assert.equal(sent[1].command, "cat .env");
 
     // Every protection off again: no file or shell call starts the helper (B27).

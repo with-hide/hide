@@ -42,6 +42,9 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     // A change of the model or the thinking level is written when it is
     // made, before any reply runs with it.
     match record["type"].as_str() {
+        // The share Hide's extension writes down is read for the page's
+        // context (`crate::usage::context`), not drawn.
+        Some("custom") if record["customType"] == crate::usage::PI_CONTEXT_ENTRY => {}
         Some("custom") => thread.skip("program_notice"),
         Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
         Some("thinking_level_change") => {

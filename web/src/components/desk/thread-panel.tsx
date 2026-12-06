@@ -405,6 +405,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
           menus,
           bar,
           queue: <>{queue}{leftover}</>,
+          // How full the session's context is, as its agent last wrote it down, drawn as a Hide Bot thread's box draws its own.
+          context: thread?.context ?? null,
           onStop: working && adapter?.interrupt ? stop : undefined,
           onChange: (value, next) => {
             setText(value);

@@ -54,6 +54,63 @@ pub struct Tokens {
     pub reasoning: Option<u64>,
 }
 
+impl Tokens {
+    /// The tokens a call's context held: what it read, fresh or from the
+    /// cache, what it wrote to the cache, and what it answered, which the
+    /// next call reads back. Claude Code counts its own context the same way.
+    pub fn in_context(&self) -> u64 {
+        self.input
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
+            .saturating_add(self.output)
+    }
+}
+
+/// How full a session's context window is, as its agent wrote it down: the
+/// tokens its newest model call held ([`Tokens::in_context`]), of its
+/// model's window. The same pair a Hide Bot thread's agent reports
+/// (`hide_desk::context::Usage`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub size: u64,
+}
+
+/// The `customType` of the entry Hide's extension for Pi and omp writes in
+/// the session file at a run's end (`appendEntry`, kept out of the model's
+/// context): the host's own count (`getContextUsage`, its last reply's
+/// tokens of its model's window), since nothing else in the file names the
+/// window (`hide-agent-hooks/src/pi_extension/extension.js`).
+pub const PI_CONTEXT_ENTRY: &str = "hide-context";
+
+/// The share the newest of `records` that tells one says: Codex's token
+/// counts, or the entry Hide's extension writes for Pi and omp. None for an
+/// agent whose records name no window beside its calls (Claude Code,
+/// Antigravity; Grok's is read beside its records, `crate::grok::context`).
+pub fn context<'a>(
+    agent: Agent,
+    records: impl DoubleEndedIterator<Item = &'a serde_json::Value>,
+) -> Option<ContextUsage> {
+    match agent {
+        Agent::Codex => records.rev().find_map(records::codex_context),
+        Agent::Pi | Agent::Omp => records.rev().find_map(pi_context),
+        _ => None,
+    }
+}
+
+/// The share an entry [`PI_CONTEXT_ENTRY`] carries (`data.used` of
+/// `data.size`).
+fn pi_context(record: &serde_json::Value) -> Option<ContextUsage> {
+    if record["type"] != "custom" || record["customType"] != PI_CONTEXT_ENTRY {
+        return None;
+    }
+    let count = |name: &str| record["data"].get(name)?.as_u64();
+    Some(ContextUsage {
+        used: count("used")?,
+        size: count("size").filter(|size| *size > 0)?,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     pub key: String,

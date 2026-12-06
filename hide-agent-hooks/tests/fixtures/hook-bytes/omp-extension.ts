@@ -1,4 +1,4 @@
-// hide-extension@17 sha256=ab7e2f8926f7e80625ba6910d6b30c2ea7aee5781b87e939f5f935b3d87d9d35
+// hide-extension@18 sha256=b4236438bcc65af97e6e084c240eb08f0e6a3ea9e0ba673ed1322d90d4b6839b
 // Hide's extension for Pi and omp, written by Hide's install kit (hide-agent-hooks).
 // An edit is kept and shown as edited in Settings; Reinstall puts Hide's back.
 // Outside a Herdr pane, in an agent started from another Pi's or omp's shell, or when its helper is gone, it does
@@ -14,7 +14,7 @@ import path from "node:path";
 const HELPER = "/kit path/it's/hide-agent-hooks";
 const ROUTE = [];
 const AGENT = "omp";
-const VERSION = 17;
+const VERSION = 18;
 // A Hide Bot seat's agent, read once: the process keeps the environment the core started it with.
 const SEAT = seat(process.env);
 
@@ -39,6 +39,9 @@ const ASKED_LIMIT = 16;
 const PENDING_LIMIT = 16;
 const PENDING_AGE_MS = 10 * 60 * 1000;
 const CUSTOM_TYPE = "hide";
+// The session file's entry that says how full the session's context is, which the host keeps out of the model's
+// context; Hide's reader of the file knows it by this type (`hide_session::usage::PI_CONTEXT_ENTRY`).
+const CONTEXT_TYPE = "hide-context";
 
 // The project guardrails' policy, which Hide's core writes for this machine (`guardrails::policy_path`). A tool
 // call reaches the helper for them only while some project has a protection on, read again when the file changes,
@@ -368,6 +371,33 @@ function publishTurn(state, ctx, turn) {
   })();
 }
 
+/**
+ * Writes down how full the pane's session's context is as the host counts it (`getContextUsage`: its last reply's
+ * tokens of its model's window), as an entry the host keeps in the session file and out of the model's context
+ * (`appendEntry`), since nothing else in the file names the window: Hide's reader of the file draws it in the pane's
+ * conversation box. At a run's end (Pi's `agent_settled`, after its retries and compaction; omp's `agent_end`), only
+ * when it moved, and none while the host does not know it (after a compaction, until the next reply). A seat's agent
+ * reports it to its bot over ACP instead.
+ */
+function noteContext(pi, state, ctx) {
+  if (SEAT) return;
+  let usage = null;
+  try {
+    usage = ctx?.getContextUsage?.();
+  } catch {
+    return;
+  }
+  const used = usage?.tokens;
+  const size = usage?.contextWindow;
+  if (!Number.isSafeInteger(used) || used <= 0 || !Number.isSafeInteger(size) || size <= 0) return;
+  const key = `${used}/${size}`;
+  if (key === state.context) return;
+  try {
+    pi.appendEntry(CONTEXT_TYPE, { used, size });
+    state.context = key;
+  } catch {}
+}
+
 /** Whether the run `agent_end` closes was aborted: the host ends it with an assistant message that says so. */
 function aborted(event) {
   const messages = Array.isArray(event?.messages) ? event.messages : [];
@@ -685,6 +715,7 @@ export default function hide(pi) {
     turnSession: null,
     nextTurn: null,
     turning: null,
+    context: null,
   };
   const on = (name, handler) => {
     try {
@@ -727,11 +758,14 @@ export default function hide(pi) {
     // message after `agent_end`, so its turn ends at `agent_settled`; omp has no such event and ends it here.
     if (aborted(event)) publishTurn(state, ctx, "idle");
     else if (AGENT === "omp") publishTurn(state, ctx, "done");
+    if (AGENT === "omp") noteContext(pi, state, ctx);
     // Each turn's end reports the counts again, as Claude Code's Stop does.
     if (AGENT === "omp") void publishCounts(state, true);
   });
   on("agent_settled", (_event, ctx) => {
-    if (root(ctx) && state.turn === "working") publishTurn(state, ctx, "done");
+    if (!root(ctx)) return;
+    if (state.turn === "working") publishTurn(state, ctx, "done");
+    noteContext(pi, state, ctx);
   });
   on("before_subagent_spawn", (event, ctx) => {
     if (!root(ctx)) return undefined;

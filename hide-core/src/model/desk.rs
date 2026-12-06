@@ -2589,8 +2589,8 @@ pub struct DeskThreadPage {
     pub context: Option<DeskContextUsage>,
 }
 
-/// How full a Hide Bot thread's session context is: `used` tokens of its
-/// model's window, `size`.
+/// How full a session's context is: `used` tokens of its model's window,
+/// `size`; a Hide Bot thread's and a pane session's alike.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DeskContextUsage {
     pub used: u64,
@@ -2599,6 +2599,16 @@ pub struct DeskContextUsage {
 
 impl From<hide_desk::context::Usage> for DeskContextUsage {
     fn from(usage: hide_desk::context::Usage) -> Self {
+        Self {
+            used: usage.used,
+            size: usage.size,
+        }
+    }
+}
+
+/// A pane session's share, as its agent's records tell it.
+impl From<hide_session::usage::ContextUsage> for DeskContextUsage {
+    fn from(usage: hide_session::usage::ContextUsage) -> Self {
         Self {
             used: usage.used,
             size: usage.size,

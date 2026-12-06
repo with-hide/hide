@@ -16,6 +16,7 @@ import { Hint } from "../ui/tooltip";
 import { DeskComposer, SentAttachments } from "./desk-composer";
 import type { ComposerMenus } from "./composer-menus";
 import { sentWords, type ComposerTray } from "../../deskComposer";
+import type { DeskContextUsage } from "../../snapshot";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
 import { SessionChip, sessionTarget, useSessionFacts } from "./session-chip";
@@ -625,7 +626,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
    * ■ stands in send's place while the agent works, ↵ still sending (B10). Null while the session sleeps: nothing is
    * typed into it until it is awake.
    */
-  composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; bar?: ReactNode; queue?: ReactNode; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
+  composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; bar?: ReactNode; queue?: ReactNode; context?: DeskContextUsage | null; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
   /** What the agent's own screen asks, at the conversation's end, answered in place (the choice card, PRD desk-2-ui B14). */
   ask?: ReactNode;
   /** The questions Hide found that still wait on the operator, oldest first (`open_asks`, the list 내 차례 reads). */
@@ -854,6 +855,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                 answering={composer.onStop !== undefined}
                 stopHint={t("desk.queue.stopHint")}
                 onStop={composer.onStop}
+                context={composer.context}
               >
                 {composer.bar}
               </DeskComposer>

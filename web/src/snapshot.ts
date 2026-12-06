@@ -4423,6 +4423,8 @@ export type SessionThreadSection = {
   leftover?: ThreadLeftover | null;
   /** The model and effort the session runs with as Hide knows them: its start's, or the last the session input changed; each absent for the CLI's own. */
   choice: { model?: string; effort?: string };
+  /** How full the session's context is, as its agent last wrote it down, which its reply box draws; absent while unknown or where its agent writes no window. */
+  context?: DeskContextUsage;
 };
 /** The whole pages before the live one, oldest first. */
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };

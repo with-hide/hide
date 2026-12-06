@@ -16,12 +16,16 @@ use anyhow::{Result, anyhow};
 use serde_json::Value;
 
 use crate::turns::{TurnMark, UserTurnContent};
+use crate::usage::ContextUsage;
 use crate::{ConversationEvent, EventKind, LineResult, SkipReason};
 
 /// The conversation file inside a session directory.
 pub(crate) const UPDATES: &str = "updates.jsonl";
 const SUMMARY: &str = "summary.json";
 const PLAN_MODE: &str = "plan_mode.json";
+/// Grok's own counts of the session, rewritten whole as a turn ends.
+const SIGNALS: &str = "signals.json";
+const SIGNALS_LIMIT_BYTES: u64 = 64 * 1024;
 const PLAN: &str = "plan.md";
 /// Grok names a cwd's group by its URL encoding up to this many bytes and
 /// by a slug and a blake3 prefix above it; only the first is proven here.
@@ -198,6 +202,26 @@ pub(crate) fn plan_hold(path: &Path, read_bytes: &mut u64) -> Result<Option<User
         None => String::new(),
     };
     Ok(Some(UserTurnContent::new(text.trim(), [])))
+}
+
+/// How full the session's context is as Grok counts it in `signals.json`
+/// (`contextTokensUsed` of `contextWindowTokens`, grok 1.0.104): its
+/// conversation records give only each prompt's sum over its model calls,
+/// never the context one call held. `None` while it has written none, or
+/// names no window.
+pub(crate) fn context(path: &Path, read_bytes: &mut u64) -> Result<Option<ContextUsage>> {
+    let Some(bytes) = sibling(path, SIGNALS, SIGNALS_LIMIT_BYTES, read_bytes)? else {
+        return Ok(None);
+    };
+    if bytes.len() as u64 > SIGNALS_LIMIT_BYTES {
+        return Err(anyhow!("label_session_metadata_line_capacity"));
+    }
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| anyhow!("label_session_metadata_unconfirmed"))?;
+    let count = |name: &str| value.get(name).and_then(Value::as_u64);
+    Ok(count("contextTokensUsed")
+        .zip(count("contextWindowTokens").filter(|size| *size > 0))
+        .map(|(used, size)| ContextUsage { used, size }))
 }
 
 fn update(item: &Value) -> Option<(&str, &Value)> {

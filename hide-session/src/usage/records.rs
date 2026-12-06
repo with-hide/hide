@@ -72,6 +72,7 @@ struct HistoryBase {
 struct Info {
     total_token_usage: Option<Usage>,
     last_token_usage: Option<Usage>,
+    model_context_window: Option<u64>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -171,6 +172,28 @@ fn recorded_cost(usage: &Usage) -> Result<Option<u64>, &'static str> {
         Some(cost) if cost > 0. => Ok(Some((cost * 1_000_000.).round() as u64)),
         _ => Ok(None),
     }
+}
+
+/// How full a Codex session's context is, as one of its records says:
+/// a `token_count` event's last model call (`last_token_usage`, its input
+/// counting the cached part) of the window it names
+/// (`model_context_window`), the pair Codex draws its own context left
+/// from. None for any other record, and for a compaction estimate or a
+/// full-window notice, which names a total alone, as [`parse`] passes them.
+pub(super) fn codex_context(record: &serde_json::Value) -> Option<super::ContextUsage> {
+    if record["type"] != "event_msg" || record.pointer("/payload/type")? != "token_count" {
+        return None;
+    }
+    let record = Record::deserialize(record).ok()?;
+    let info = record.payload?.info?;
+    let usage = info.last_token_usage?;
+    if usage.input.unwrap_or(0) == 0 && usage.output.unwrap_or(0) == 0 {
+        return None;
+    }
+    Some(super::ContextUsage {
+        used: tokens(&usage, true).ok()?.in_context(),
+        size: info.model_context_window.filter(|size| *size > 0)?,
+    })
 }
 
 pub(super) fn parse(

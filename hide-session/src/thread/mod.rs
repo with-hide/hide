@@ -31,6 +31,7 @@ use std::path::Path;
 use hide_agent_adapter::{LaunchChoice, SessionFormat};
 use serde_json::Value;
 
+use crate::usage::ContextUsage;
 use crate::{Agent, ReadRefusal, SessionReadScope};
 
 pub use agent_client_protocol_schema::v1 as acp;
@@ -139,6 +140,12 @@ pub struct ThreadPage {
     /// older page, whose records say what the session ran with then.
     #[serde(default, skip_serializing_if = "LaunchChoice::is_default")]
     pub choice: LaunchChoice,
+    /// How full the session's context is after the newest model call the
+    /// page holds, where its agent writes its window down: in the page's
+    /// records (Codex's token counts), or in the file it keeps its counts in
+    /// (Grok's signals); `None` where nothing told it, and on an older page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextUsage>,
 }
 
 /// Which page of a session a read asks for.
@@ -328,10 +335,36 @@ fn read_page(
     }
     match read {
         // An older page's records say what the session ran with then.
-        ThreadRead::Before(_) => page.choice = LaunchChoice::default(),
-        ThreadRead::Newest | ThreadRead::From(_) => kept_beside(accounts, agent, path, &mut page),
+        ThreadRead::Before(_) => {
+            page.choice = LaunchChoice::default();
+            page.context = None;
+        }
+        ThreadRead::Newest | ThreadRead::From(_) => {
+            kept_beside(accounts, agent, path, &mut page);
+            context_beside(agent, path, &mut page);
+        }
     }
     Ok(page)
+}
+
+/// The context share an agent keeps outside its conversation records, in
+/// place of the records' (Grok's signals). One that cannot be read is
+/// counted on the page as `context_unreadable`, and the page tells none.
+fn context_beside(agent: Agent, path: Option<&Path>, page: &mut ThreadPage) {
+    let kept = match agent.format() {
+        SessionFormat::Grok => path.map(|path| crate::grok::context(path, &mut 0)),
+        _ => None,
+    };
+    match kept {
+        None | Some(Ok(None)) => {}
+        Some(Ok(Some(context))) => page.context = Some(context),
+        Some(Err(_)) => {
+            *page
+                .skipped
+                .entry("context_unreadable".to_owned())
+                .or_default() += 1
+        }
+    }
 }
 
 /// The choice an agent keeps outside its conversation records, which says
@@ -392,9 +425,9 @@ fn read_records(
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
             crate::read_session_file(accounts, agent, path, Some(scope), || match read {
-                ThreadRead::Newest => read_lines(path, lines, ends, None),
-                ThreadRead::Before(cursor) => read_lines(path, lines, ends, Some(cursor)),
-                ThreadRead::From(cursor) => read_lines_from(path, lines, ends, cursor),
+                ThreadRead::Newest => read_lines(agent, path, lines, ends, None),
+                ThreadRead::Before(cursor) => read_lines(agent, path, lines, ends, Some(cursor)),
+                ThreadRead::From(cursor) => read_lines_from(agent, path, lines, ends, cursor),
             })
             .map_err(ReadRefusal::from)
         }
@@ -416,6 +449,7 @@ fn open(path: &Path) -> Result<Opened, String> {
 }
 
 fn read_lines(
+    agent: Agent,
     path: &Path,
     lines: Lines,
     ends: bool,
@@ -474,16 +508,24 @@ fn read_lines(
         position,
         incarnation: incarnation.clone(),
     };
+    let context = crate::usage::context(agent, records.iter().map(|(_, record)| record));
     Ok(page_of(
         thread,
         cursor(start),
         cursor(page.end_offset),
         false,
+        context,
     ))
 }
 
 /// The page a converted run of records makes.
-fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -> ThreadPage {
+fn page_of(
+    thread: Thread,
+    start: ThreadCursor,
+    end: ThreadCursor,
+    more: bool,
+    context: Option<ContextUsage>,
+) -> ThreadPage {
     let choice = thread.choice().clone();
     let (updates, skipped) = thread.into_parts();
     ThreadPage {
@@ -497,6 +539,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
             .map(|(reason, count)| (reason.to_owned(), count))
             .collect(),
         choice,
+        context,
     }
 }
 
@@ -505,6 +548,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
 /// at, or past [`THREAD_PAGE_BYTES`] wherever it is, and never takes a last
 /// line that has no newline yet.
 fn read_lines_from(
+    agent: Agent,
     path: &Path,
     lines: Lines,
     ends: bool,
@@ -579,7 +623,8 @@ fn read_lines_from(
         position: end,
         incarnation,
     };
-    Ok(page_of(thread, from.clone(), end, after.is_some()))
+    let context = crate::usage::context(agent, records.iter());
+    Ok(page_of(thread, from.clone(), end, after.is_some(), context))
 }
 
 /// The first of the session's first [`HEADER_RECORDS`] records that the
