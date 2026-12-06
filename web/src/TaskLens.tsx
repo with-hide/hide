@@ -9,7 +9,7 @@ import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
 import { agentProductName } from "./agentAdapters";
-import { agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
+import { QUIET_LINE_TONE, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
 import { RevisitStar, starred } from "./components/revisit-mark";
 import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type TreePlace } from "./components/agent-tree";
@@ -626,7 +626,7 @@ function ArchivedRow({ entry, showProject, disabled, actions }: { entry: Archive
             <RowTimeSlot since={row.archived_at_unix_ms} label={label} title={root.title} items={items} onSelect={select} menu={{ "data-archived-menu": row.id }} more={{ "data-archived-more": row.id }} />
           </>}
           // What its archive or its resume is doing, or how it failed, is the result it shows.
-          detail={state ? <span className={cn("min-w-0 truncate", failed ? "text-destructive" : "text-subtle-foreground")} data-archived-line="">{state}</span> : null}
+          detail={state ? <span className={cn("min-w-0 truncate", failed ? "text-destructive" : QUIET_LINE_TONE)} data-archived-line="">{state}</span> : null}
           foot={showProject ? <RowPlace data-task-project={project?.id ?? row.project_root}>{project?.label ?? row.project_label}</RowPlace> : null}
         />
       </li>
@@ -725,7 +725,7 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
   const place = tool ? <ToolLabel tool={tool} separated={false} /> : origin ? <RowPlace data-task-origin="automation">{origin}</RowPlace> : showProject && project ? <RowPlace data-task-project={project.id}>{project.label}</RowPlace> : null;
   const detail = human && ask ? <span className="flex min-w-0 flex-1" data-task-line={card.state}><AskLine ask={ask} copy={actions.copyText} className="min-w-0 flex-1" /></span>
     : parts ? <span className="flex min-w-0 flex-1 items-baseline gap-xs" data-task-line={card.state}>
-      <RowLineText parts={parts} className={cn("min-w-0 flex-1", LINE_TONE[card.state] ?? "text-subtle-foreground")} title={partsTitle(parts)} />
+      <RowLineText parts={parts} className={cn("min-w-0 flex-1", LINE_TONE[card.state] ?? QUIET_LINE_TONE)} title={partsTitle(parts)} />
       {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
     </span> : null;
   const foot = place || entry.device || look ? <>
@@ -843,7 +843,7 @@ function ChildLine({ child, actions }: { child: AgentRow; actions: Actions }) {
   const ask = child.state.session.group === "needs_you" ? child.state.ask : null;
   const parts: LineParts | null = ask ? askParts(t, ask) : detailShown(child) ? agentLineParts(t, child) : null;
   if (!parts) return null;
-  return <span className="flex min-w-0 flex-1" data-task-line={ask ? "ask" : "label"}><RowLineText parts={parts} className={cn("min-w-0 flex-1", ask ? "text-warning" : "text-subtle-foreground")} title={partsTitle(parts)} /></span>;
+  return <span className="flex min-w-0 flex-1" data-task-line={ask ? "ask" : "label"}><RowLineText parts={parts} className={cn("min-w-0 flex-1", ask ? "text-warning" : QUIET_LINE_TONE)} title={partsTitle(parts)} /></span>;
 }
 
 /** Past five siblings, the rest wait behind one line at their depth (B10). */

@@ -93,7 +93,7 @@ it("draws the 태스크 row's time slot, and rests read with the turn mark dimme
   await renderLine(ask("b2"), threadsWith(threadRowOf(false)), { task: true, rest: true }, (event) => { sent.push(event); return true; });
   expect(document.querySelector("[data-desk-ask-more='7']")).not.toBeNull();
   expect(document.querySelector("[data-desk-ask-rest='true'] [data-mark='turn']")?.getAttribute("data-mark-read")).toBe("true");
-  expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-subtle-foreground");
+  expect(document.querySelector("[data-desk-ask-line]")?.className).toContain("text-muted-foreground");
   await act(async () => { document.body.querySelector("[data-desk-ask-context='7']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
   expect(menuItems().slice(1, 3)).toEqual(["read (off)", "unread"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-menu-item='unread']")!.click());
