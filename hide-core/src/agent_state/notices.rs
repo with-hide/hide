@@ -132,26 +132,19 @@ fn item(kind: NoticeKind, place: NoticePlace, group: AgentGroup) -> Notice {
 #[derive(Debug, Default)]
 struct Read<S> {
     from: Option<Arc<S>>,
-    on: bool,
     items: Vec<Notice>,
 }
 
 impl<S> Read<S> {
-    fn of(
-        &mut self,
-        section: Option<&Arc<S>>,
-        on: bool,
-        read: impl FnOnce(&S) -> Vec<Notice>,
-    ) -> &[Notice] {
+    fn of(&mut self, section: Option<&Arc<S>>, read: impl FnOnce(&S) -> Vec<Notice>) -> &[Notice] {
         let same = match (&self.from, section) {
             (Some(before), Some(now)) => Arc::ptr_eq(before, now),
             (None, None) => true,
             _ => false,
         };
-        if !same || self.on != on {
-            self.items = section.filter(|_| on).map_or_else(Vec::new, |s| read(s));
+        if !same {
+            self.items = section.map_or_else(Vec::new, |s| read(s));
             self.from = section.cloned();
-            self.on = on;
         }
         &self.items
     }
@@ -199,13 +192,6 @@ impl Memo {
                 .find(|mission| mission.id == id)
                 .is_some_and(|mission| !mission.status.open())
         };
-        // Off, Hide Bot calls no one (PRD bot-automation D-17): its threads
-        // are on no list (the scope's own lines are laid on only while it
-        // is on, `publish_desk_asks`).
-        let bots_on = snapshot
-            .desk
-            .as_deref()
-            .is_some_and(|desk| desk.settings.enabled);
         let mut items = Vec::new();
         for device in devices {
             let id = &device.id;
@@ -294,16 +280,16 @@ impl Memo {
                 )
             }));
             if Some(id) == here.as_ref() {
-                items.extend_from_slice(self.rests.of(
-                    snapshot.automations.as_ref(),
-                    true,
-                    |section| automation_rests(section, id),
-                ));
-                items.extend_from_slice(self.threads.of(
-                    snapshot.desk_threads.as_ref(),
-                    bots_on,
-                    |section| thread_items(section, id),
-                ));
+                items.extend_from_slice(self.rests.of(snapshot.automations.as_ref(), |section| {
+                    automation_rests(section, id)
+                }));
+                // While Hide Bot is off the section rests no ask
+                // (`desk_threads_call`).
+                items.extend_from_slice(
+                    self.threads.of(snapshot.desk_threads.as_ref(), |section| {
+                        thread_items(section, id)
+                    }),
+                );
             }
         }
         let tiles = devices

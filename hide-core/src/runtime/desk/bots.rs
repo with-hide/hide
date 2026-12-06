@@ -1214,13 +1214,15 @@ impl Runtime {
 
     /// Each live bot's threads for `desk_threads.bots`, from every line's
     /// state (`states`, in the lines' order), the threads that stand in
-    /// Needs You and the rows' window: lines before `newest` are older than
-    /// the section's rows; its room's 개요 parts read every line of it
-    /// (`overview.rs`).
+    /// Needs You, whether the threads call the operator (`calls`, off they
+    /// call no one and a tile carries no dot) and the rows' window: lines
+    /// before `newest` are older than the section's rows; its room's 개요
+    /// parts read every line of it (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
         states: &[(u64, DeskThreadState)],
         asking: &[u64],
+        calls: bool,
         newest: usize,
     ) -> Vec<DeskBotThreads> {
         let mut by_bot: Vec<DeskBotThreads> = self
@@ -1233,7 +1235,6 @@ impl Runtime {
                 ..DeskBotThreads::default()
             })
             .collect();
-        let on = self.desk.stored.settings.enabled;
         let mut states_by_bot: Vec<Vec<DeskThreadState>> = vec![Vec::new(); by_bot.len()];
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
@@ -1250,10 +1251,8 @@ impl Runtime {
             };
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
-            // Off, Hide Bot calls no one (PRD bot-automation D-17): its
-            // tiles' dots stand for nothing.
-            entry.unread |= on && line.unread();
-            entry.turn |= on && asking.contains(&line.number);
+            entry.unread |= calls && line.unread();
+            entry.turn |= asking.contains(&line.number);
             entry.more |= at < newest;
             states_by_bot[index].push(*state);
             parts_by_bot[index].add(line);

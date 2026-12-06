@@ -1298,7 +1298,16 @@ impl Runtime {
 
     pub(super) fn desk_thread_row_of(&self, line: &ThreadLine, facts: &Facts) -> DeskThreadRow {
         let ask = self.desk_thread_ask(line, facts);
-        self.desk_thread_row_with_ask(line, facts, ask.as_ref())
+        self.desk_thread_row_with_ask(line, facts, ask.as_ref(), self.desk_threads_call())
+    }
+
+    /// Whether Hide Bot's threads call the operator. Off, Hide Bot calls no
+    /// one (PRD bot-automation D-17): a thread's ask is drawn read and none
+    /// of its lines stands on a list. Read once per composed section, and
+    /// what follows the section (the bot tiles, this machine's scope, the
+    /// notice list) reads the section rather than the switch.
+    fn desk_threads_call(&self) -> bool {
+        self.desk.stored.settings.enabled
     }
 
     fn desk_thread_row_with_ask(
@@ -1306,6 +1315,7 @@ impl Runtime {
         line: &ThreadLine,
         facts: &Facts,
         ask: Option<&(DeskThreadAsk, Option<u64>)>,
+        calls: bool,
     ) -> DeskThreadRow {
         let state = desk_thread_state(line, facts);
         DeskThreadRow {
@@ -1344,11 +1354,9 @@ impl Runtime {
                 .flatten(),
             unread: line.unread(),
             mark: thread_mark(state, line.unread()),
-            // Off, Hide Bot calls no one (PRD bot-automation D-17): a thread
-            // that asks is drawn as a read one, and stands on no list.
             mark_read: state == DeskThreadState::Asking
-                && (!self.desk.stored.settings.enabled
-                    || !(facts.spawned_calling
+                && !(calls
+                    && (facts.spawned_calling
                         || ask.is_some_and(|(_, read_reply)| read_reply.is_none()))),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
@@ -1379,12 +1387,15 @@ impl Runtime {
         let mut asks = Vec::new();
         let mut resting = Vec::new();
         let mut reads = Vec::new();
+        let calls = self.desk_threads_call();
         for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
             let ask = self.desk_thread_ask(line, facts);
-            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref());
+            let row = self.desk_thread_row_with_ask(line, facts, ask.as_ref(), calls);
             states.push((line.number, row.state));
-            if reads_as_finished(&row, ask.as_ref()) {
+            // Off, its ask and its unread reply stand on no list.
+            let ask = ask.filter(|_| calls);
+            if calls && reads_as_finished(&row, ask.as_ref()) {
                 reads.push((
                     row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms),
                     row.number,
@@ -1423,7 +1434,7 @@ impl Runtime {
         }
         let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
         let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
-        let bots = self.desk_bot_threads(&states, &asking_threads, newest);
+        let bots = self.desk_bot_threads(&states, &asking_threads, calls, newest);
         let pick = |wanted: &dyn Fn(DeskThreadState) -> bool| -> Vec<u64> {
             states
                 .iter()
@@ -1633,11 +1644,9 @@ impl Runtime {
     /// read, each its own line to read there as a session's finished turn
     /// (mission-132 bot-reads); none while Hide Bot is off.
     pub(in crate::runtime) fn publish_desk_asks(&mut self) -> bool {
-        let section = self
-            .snapshot
-            .desk_threads
-            .as_deref()
-            .filter(|_| self.desk.stored.settings.enabled);
+        // The section holds no ask or reply to read while Hide Bot is off
+        // (`desk_threads_call`).
+        let section = self.snapshot.desk_threads.as_deref();
         let asks: Vec<u64> = section
             .map(|section| section.asks.iter().map(|ask| ask.thread).collect())
             .unwrap_or_default();
