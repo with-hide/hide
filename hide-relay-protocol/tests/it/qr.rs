@@ -109,7 +109,11 @@ fn the_fixture_is_the_qr_a_computer_draws() {
     assert_eq!(qr.encode().unwrap(), field("link"));
     let read = PairingQr::decode(field("link")).unwrap();
     assert_eq!(
-        (read.name.as_str(), read.device_key.as_str(), read.room.as_str()),
+        (
+            read.name.as_str(),
+            read.device_key.as_str(),
+            read.room.as_str()
+        ),
         (field("name"), field("device_key"), field("room"))
     );
 }
