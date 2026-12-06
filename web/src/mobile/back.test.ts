@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BACK_TRAIL_CAP, openAutomation, openAutomations, openBot, openMission, openPr, openThread, patch, placeOf, popBack, setTab, usePhone, type Detail, type PhonePlace } from "./store";
+import { BACK_TRAIL_CAP, openAutomation, openBot, openMission, openPr, openThread, patch, placeOf, popBack, setTab, usePhone, type Detail, type PhonePlace } from "./store";
 
 // mission-131: back goes where a screen was opened from, through one back record in the phone's store, so a page opened from
 // another tab (a mission from an agent's chip, a thread from 알림) returns to its opener rather than its own tab's list.
@@ -29,15 +29,16 @@ describe("the phone's back record", () => {
     expect(usePhone.getState()).toMatchObject({ tab: "agents", missionOpen: null, prOpen: null, automationOpen: null, botOpen: null, threadOpen: null, backTrail: [] });
   });
 
-  it("steps back through a page opened on its own tab: an automation from the automations screen, then the 에이전트 list", () => {
+  it("steps back through pages opened from the 에이전트 tab's bot section: a bot's room, its thread, an automation the thread names", () => {
     setTab("agents");
-    openAutomations();
+    openBot("hide");
+    openThread("hide", 12);
     openAutomation("nightly");
     expect(placeOf(usePhone.getState())).toEqual({ kind: "automation", id: "nightly" });
-    expect(popBack()).toEqual({ kind: "list", tab: "automations" });
-    expect(placeOf(usePhone.getState())).toEqual({ kind: "list", tab: "automations" });
+    expect(popBack()).toEqual({ kind: "thread", bot: "hide", thread: 12 });
+    expect(popBack()).toEqual({ kind: "bot", id: "hide" });
     expect(popBack()).toEqual({ kind: "list", tab: "agents" });
-    expect(placeOf(usePhone.getState())).toEqual({ kind: "list", tab: "agents" });
+    expect(usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: null, botOpen: null, threadOpen: null });
     // Nothing left: the page's own back decides (`goBack`'s fallback).
     expect(popBack()).toBeNull();
   });

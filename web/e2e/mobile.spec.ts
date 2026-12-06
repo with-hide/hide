@@ -1158,7 +1158,7 @@ test("a View an unregistered agent left open reads on the phone after its pane c
   }
 });
 
-test("the phone's automations tab lists, runs, pauses and turns on again, keeps its list while the computer is away, and fills it again", async ({ browser, page }) => {
+test("an automation's page on the phone runs, pauses and turns on again, and keeps its page while the computer is away", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture({ agents: false });
   const relay = await startLoopbackRelay();
@@ -1175,24 +1175,30 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await connectButton(phone).tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone's pairing reaches connected
 
-    // B35: none yet, one line, and no button makes one. The automations open from the 에이전트 tab's first line (mission-131).
-    await phone.locator('[data-phone-tab="agents"]').tap();
-    await phone.locator("[data-phone-automations-line]").tap();
-    await expect(phone.locator('[data-phone-automations-state="empty"]')).toHaveText("No automations yetYou can create one by asking an agent");
-    await screenshot(phone, "mobile-phone-automations-empty");
+    // Each call's answer is read, so a refusal names its code here rather than as a page that never comes.
+    const answered = async (kind: string, payload: Record<string, unknown>, answer: string) => {
+      const frame = (await sendEvent(page, daemon!, kind, payload, answer))?.payload as { ok?: boolean; code?: string; value?: { id?: string } } | undefined;
+      expect(frame?.ok, `${kind}: ${frame?.code}`).toBe(true);
+      return frame!.value;
+    };
+    const add = async (request: string, call: Record<string, unknown>) => (await answered("automation_call", { request_id: request, call: { call: "add", ...call } }, "automation_result"))!.id!;
+    /** An automation's page, opened from its notification's start address as the phone app opens a tapped one (mission-131: the phone lists no automations). */
+    const openPage = async (id: string) => {
+      const at = new URL(phone.url());
+      await phone.goto("about:blank");
+      await phone.goto(`${at.origin}/?host=${at.searchParams.get("host")}&open=${encodeURIComponent(`hide:automation|${id}`)}`);
+      await expect(phone.locator(`[data-phone-automation-page="${id}"]`)).toBeVisible({ timeout: 20_000 }); // wait-ok: the loaded page reconnects and opens the automation
+    };
 
-    // An automation made on the computer, as an agent's `hide automation add` makes it, reaches the phone's list.
-    await withControl(live, async (control) => {
-      control.send("automation_add", { name: "Sort new issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "09:00" }, agent: { kind: "claude" } });
-    });
-    const row = phone.locator("[data-phone-automation]");
-    await expect(row).toHaveCount(1);
-    await expect(row.locator("[data-phone-automation-next]")).toContainText("Weekdays 09:00 · ");
-    // Doop 15: a row carries a button only when a person must fix it; running and pausing are on its page.
-    await expect(row.locator("[data-phone-automation-press]")).toHaveCount(0);
-    await row.locator('[data-slot="row-overlay-button"]').tap();
-    const automationPage = phone.locator("[data-phone-automation-page]");
-    await expect(automationPage).toBeVisible();
+    // mission-131: the 에이전트 tab carries no 자동화 line, and no screen lists automations.
+    await phone.locator('[data-phone-tab="agents"]').tap();
+    await expect(phone.locator("[data-phone-automations-line]")).toHaveCount(0);
+
+    // An automation made on the computer, as an agent's `hide automation add` makes it, opens on the phone with no runs yet.
+    const sort = await add("e2e-sort", { name: "Sort new issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "09:00" }, agent: { kind: "claude" } });
+    await openPage(sort);
+    const automationPage = phone.locator(`[data-phone-automation-page="${sort}"]`);
+    await expect(automationPage).toContainText("Weekdays 09:00 · ");
     await expect(phone.locator('[data-phone-automation-records-state="empty"]')).toBeVisible();
 
     // B34: [멈춤] and [다시 켜기] reach the core and come back on the page.
@@ -1206,52 +1212,36 @@ test("the phone's automations tab lists, runs, pauses and turns on again, keeps 
     await expect(phone.locator('[data-phone-automation-record="run"] [data-phone-automation-tag="manual"]')).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the core's run reaches the phone's frame
     await expect(phone.locator('[data-phone-automation-notice]')).toHaveCount(0);
     await screenshot(phone, "mobile-phone-automation-page");
-    await phone.locator('[data-phone-back="automations"]').tap();
-    await expect(row).toHaveAttribute("data-phone-automation-state", /on|running/);
 
-    // B35: the computer goes away; the list stays dimmed under the other tabs' line with its buttons off, and fills again on reconnect.
+    // B35: the computer goes away; the page stays dimmed under the unreachable line with its buttons off, and comes back on reconnect.
     // Hide Bot is switched on while it is away, for the bot automation below.
     daemon = await live.restart(async (stateDir) => {
       fs.mkdirSync(path.join(stateDir, "desk", "threads"), { recursive: true });
       fs.writeFileSync(path.join(stateDir, "desk", "desk.json"), deskStore());
       await expect(phone.locator('[data-phone-unreachable="true"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the phone notices the stopped hided by its lost socket
-      await expect(phone.locator('[data-phone-automations="true"] [aria-busy="true"] [data-phone-automation]')).toHaveCount(1);
-      for (const button of await phone.locator("[data-phone-automation-press]").all()) await expect(button).toBeDisabled();
-      await screenshot(phone, "mobile-phone-automations-unreachable");
+      await expect(automationPage.locator('[aria-busy="true"]')).toHaveCount(1);
+      for (const button of await automationPage.locator("[data-phone-automation-press]").all()) await expect(button).toBeDisabled();
+      await screenshot(phone, "mobile-phone-automation-unreachable");
     });
-    // The tab carries no header of its own; the line leaving is the phone connected again.
     await expect(phone.locator('[data-phone-unreachable="true"]')).toHaveCount(0, { timeout: 30_000 }); // wait-ok: the phone reconnects to the restarted hided
-    await expect(phone.locator("[data-phone-automation]")).toHaveCount(1);
-    await expect(phone.locator('[data-phone-automations="true"] [aria-busy="true"]')).toHaveCount(0);
+    await expect(automationPage.locator('[aria-busy="true"]')).toHaveCount(0);
 
-    // mission-104 S-5: a once automation reads as its date with the clock, after the repeating one in the core's order.
+    // mission-104 S-5: a once automation reads as its date with the clock on its page.
     const later = new Date(Date.now() + 30 * 24 * 3_600_000);
     const date = `${later.getFullYear()}-${String(later.getMonth() + 1).padStart(2, "0")}-${String(later.getDate()).padStart(2, "0")}`;
-    await withControl(daemon, async (control) => {
-      control.send("automation_add", { name: "Check webhooks", task: "Read the webhook logs.", schedule: { kind: "once", date, time: "09:00" }, agent: { kind: "claude" } });
-    });
-    await expect(phone.locator("[data-phone-automation]")).toHaveCount(2);
-    await expect(phone.locator("[data-phone-automation]").nth(1).locator('[data-phone-automation-once="true"]')).toContainText(`${date.slice(5)} 09:00 · once`);
+    const webhooks = await add("e2e-webhooks", { name: "Check webhooks", task: "Read the webhook logs.", schedule: { kind: "once", date, time: "09:00" }, agent: { kind: "claude" } });
+    await openPage(webhooks);
+    await expect(phone.locator(`[data-phone-automation-page="${webhooks}"] [data-phone-automation-once="true"]`)).toContainText(`${date.slice(5)} 09:00 · once`);
 
-    // PRD bot-automation B20: an automation that writes to a Hide Bot bot leads its line, and its page, with the bot's face and name.
-    // Each call's answer is read, so a refusal names its code here rather than as a row that never comes.
-    const answered = async (kind: string, payload: Record<string, unknown>, answer: string) => {
-      const frame = (await sendEvent(page, daemon!, kind, payload, answer))?.payload as { ok?: boolean; code?: string } | undefined;
-      expect(frame?.ok, `${kind}: ${frame?.code}`).toBe(true);
-    };
+    // PRD bot-automation B20: an automation that writes to a Hide Bot bot leads its page's line with the bot's face and name, once
+    // the phone lists the bot, which the 에이전트 tab's bot section shows (mission-131).
     await answered("desk_thread_call", { request_id: "e2e-bot", call: { bot_create: { name: "Morning triage" } } }, "desk_thread_result");
-    await answered("automation_call", { request_id: "e2e-bot-automation", call: { call: "add", name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } } }, "automation_result");
-    const botRow = phone.locator("[data-phone-automation]").filter({ hasText: "Triage issues" });
-    await expect(botRow).toHaveCount(1, { timeout: 20_000 }); // wait-ok: the automation reaches the phone's frame
-    // The phone draws a bot it lists, which its bot tab asks for; the automations screen is a page, left by its back to 에이전트.
-    await phone.locator('[data-phone-back="agents"]').tap();
-    await phone.locator('[data-phone-tab="bots"]').tap();
-    await expect(phone.locator('[data-phone-bot="b1"]').first()).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
+    const triage = await add("e2e-bot-automation", { name: "Triage issues", task: "Sort the new issues by urgency.", schedule: { kind: "weekdays", time: "08:00" }, bot: { id: "b1" } });
+    await phone.locator('[data-phone-back="automations"]').tap();
     await phone.locator('[data-phone-tab="agents"]').tap();
-    await phone.locator("[data-phone-automations-line]").tap();
-    await expect(botRow.locator('[data-phone-automation-bot="b1"]')).toContainText("Morning triage");
-    await botRow.locator('[data-slot="row-overlay-button"]').tap();
-    await expect(phone.locator('[data-phone-automation-page] [data-phone-automation-bot="b1"]')).toContainText("Morning triage");
+    await expect(phone.locator('[data-phone-bot-section] [data-phone-bot="b1"]')).toBeVisible({ timeout: 20_000 }); // wait-ok: the bots reach the phone's frame
+    await openPage(triage);
+    await expect(phone.locator(`[data-phone-automation-page="${triage}"] [data-phone-automation-bot="b1"]`)).toContainText("Morning triage");
     await screenshot(phone, "mobile-phone-bot-automation-page");
   } finally {
     for (const context of contexts) await context.close();

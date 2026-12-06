@@ -1,18 +1,13 @@
-// The phone's automations screen (PRD automations B34, B35, D-20), opened from
-// the first line of the 에이전트 tab (mission-131), whose back returns there: every
-// automation this computer's core runs, each a two-line row (Doop 15) with its
-// unseen dot and name, then its schedule and next run; only a row that stopped
-// for a person carries [다시 켜기], and a row opens its page, where running,
-// pausing and the runs are. Making, editing and
-// removing stay with an agent, so the tab has no button for them. An
-// automation that stopped for a person is also its own line of the agent
-// list's 내 차례 (D-12, B23), drawn here too, and so is a once automation whose
-// run ended (mission-104 S-5). A once automation reads its date with the clock
-// mark, and the done ones come after the rest. How a schedule and a next run
-// read is `automationWords.ts`, shared with the desktop.
+// The phone's automation lines (PRD automations B34, D-12, B23): an automation
+// that stopped for a person is its own line of 내 차례 with [다시 켜기], and a
+// once automation whose run ended one of 읽을 것 (mission-104 S-5); each opens
+// the automation's page (`AutomationDetail.tsx`), as does the automation mark
+// in a bot thread and a notification. The phone lists no automations of its
+// own (mission-131, operator decision 2026-12-06): making, editing and
+// removing stay with an agent. How a schedule and a next run read is
+// `automationWords.ts`, shared with the desktop.
 
 import { ClockIcon, Loader2Icon } from "lucide-react";
-import { doneLast } from "../automationGroups";
 import { LookLine } from "../automationMarks";
 import { isOnce, nextRun, nextRunText, pauseReasonText, scheduleText, scheduleWithDate } from "../automationWords";
 import { AutomationMark } from "../components/automation-mark";
@@ -23,77 +18,11 @@ import { RowOverlayButton } from "../components/ui/row-button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { goBack, pressAutomation, seeAutomationLook } from "./connection";
-import { ConnectionLine } from "./OfflineText";
+import { pressAutomation, seeAutomationLook } from "./connection";
 import { BotFace } from "./BotFace";
 import { DeviceTag } from "./parts";
 import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
-import { PageHead, TwoLineRow } from "./layout";
-import { automationOf, openAutomation, setTab, usePhone } from "./store";
-
-export function AutomationsScreen() {
-  const { t } = useInterfaceTranslation();
-  const automations = usePhone((s) => s.automations);
-  const omitted = usePhone((s) => s.automationsOmitted);
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  const unreadable = usePhone((s) => s.automationsUnreadable);
-  const macName = usePhone((s) => s.macName);
-  // The last list stays, dimmed, under the unreachable line, as on the other tabs (B35).
-  const dim = unreachable && !connected;
-  return (
-    <main className="flex min-h-full flex-col" data-phone-automations="true">
-      <PageHead back={{ label: t("mobile.tab.agents"), onClick: () => goBack(() => setTab("agents")), tag: "agents" }} title={t("mobile.automations.title")} line={automations && automations.length > 0 ? t("mobile.automations.summary", { name: macName || t("mobile.mac"), count: automations.length }) : null} />
-      <ConnectionLine dim={dim} waiting={automations === null && !unreadable} />
-      <div className={cn("flex-1", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {unreadable ? <p role="status" className="break-keep px-xl py-sm text-body text-warning wrap-anywhere" data-phone-automations-unreadable="true">{t("mobile.automations.unreadable")}</p> : null}
-        {automations && automations.length === 0 ? (
-          <div className="flex flex-col gap-xs px-xl py-xxl text-center" data-phone-automations-state="empty">
-            <p className="text-title text-muted-foreground">{t("mobile.automations.empty")}</p>
-            <p className="text-body text-subtle-foreground">{t("mobile.automations.byAgent")}</p>
-          </div>
-        ) : automations ? (
-          <ul className="mx-xl">
-            {doneLast(automations).map((automation) => (
-              <li key={automation.id}>
-                <Row automation={automation} connected={connected} />
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {omitted > 0 ? (
-          <p className="px-xl py-md text-body text-muted-foreground" data-phone-automations-omitted={omitted}>{t("mobile.automations.omitted", { count: omitted })}</p>
-        ) : null}
-      </div>
-    </main>
-  );
-}
-
-/**
- * One automation (B34, Doop 15): its unseen dot ahead of the name, then its schedule and what comes next in the state's colour; a
- * paused one is dimmed, and only one that stopped for a person to fix carries [다시 켜기]. Running it now and pausing it are on its
- * page.
- */
-function Row({ automation, connected }: { automation: PhoneAutomation; connected: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const asks = automation.paused !== null && automation.paused !== undefined && automation.paused.reason !== "operator";
-  return (
-    <div className="relative" data-phone-automation={automation.id} data-phone-automation-state={automation.running ? "running" : automation.paused ? "paused" : automation.done ? "done" : "on"}>
-      <RowOverlayButton aria-label={t("mobile.automations.open", { name: automation.name })} hover={false} className="active:bg-accent" onClick={() => openAutomation(automation.id)} />
-      <div className="pointer-events-none relative flex min-h-(--size-touch-target) items-center gap-sm py-md">
-        <span className={cn("flex min-w-0 flex-1", automation.paused && !asks && "opacity-(--opacity-dimmed)")}>
-          <TwoLineRow
-            lead={automation.unseen > 0 ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-primary" data-phone-automation-unseen={automation.unseen} /> : null}
-            head={<span className="min-w-0 break-keep text-title font-medium text-foreground wrap-anywhere">{automation.name}</span>}
-            line={<ScheduleLine automation={automation} />}
-          />
-        </span>
-        {asks ? <ResumeButton automation={automation} connected={connected} /> : null}
-      </div>
-      <RowNotice id={automation.id} />
-    </div>
-  );
-}
+import { automationOf, openAutomation, usePhone } from "./store";
 
 /** The schedule line's colour by what it says: a run going, a stop a person must fix, or the plain schedule. */
 const LINE_TONE = { working: "text-status-working", warning: "text-warning", quiet: "text-muted-foreground" } as const;
@@ -228,7 +157,7 @@ export function AutomationAskBody({ name, once, reason, computer }: { name: stri
       head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
       detail={
         <span className="min-w-0 break-keep wrap-anywhere">
-          <span className="text-muted-foreground">{t("mobile.tab.automations")} </span>
+          <span className="text-muted-foreground">{t("mobile.automations.title")} </span>
           {/* `<why> · 고치고` wraps as one piece, so 고치고 never stands alone on a line. */}
           <span className="inline-block text-warning" data-phone-automation-ask-line={reason}>{t("mobile.automations.ask", { reason: pauseReasonText(reason, t) })}</span>
         </span>

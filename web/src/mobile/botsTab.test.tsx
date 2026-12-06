@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-// The phone's bot tab (PRD Hide Bot 2 B35-B37, B40, B46; docs/ui-behavior/phone-app.md, The phone app): no tab against a
-// Hide that sends no bots, the tiles with their dots and no count or `+`, a thread's question as one line of 내 차례 that
+// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46; mission-131; docs/ui-behavior/phone-app.md, The phone app): four tabs, the
+// 에이전트 tab's bot section above its agent rows and none against a Hide that sends no bots, the tiles with their dots, a
+// thread's question as one line of 내 차례 that
 // opens the thread at its card, a card answered by a choice or in the operator's own words, a box that keeps its words when
 // the computer is out of reach, and a tapped notice that opens the line it rang for.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
-import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { openPairing, pairingPage } from "./pairingPage";
 
 /** What the page scrolled into sight, which jsdom does not do itself. */
@@ -95,7 +96,7 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
     expect(q("[data-phone-bot-ask]") !== null).toBe(native);
     expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
     // The bot's room shows the thread in the same read state.
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] [data-slot="row-overlay-button"]');
     expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
   } finally {
@@ -128,7 +129,7 @@ it("refreshes a thread outside the bots frame and updates its older room row aft
       { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
     ] } satisfies PhoneThreadPage;
     await serve(olderRoomFrame(3, [ASK]));
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
     await click("[data-phone-bot-more]");
     await answer({ ok: true, value: { rows: [unread], more: false } });
@@ -163,7 +164,7 @@ it.each([0, 1, 2])("refreshes a cached room row when the read arrives after goin
     const unread = row(12, { unread: true, rev: 3 });
     const read = row(12, { mark_read: true, rev: 5 });
     await serve(olderRoomFrame(3, [ASK]));
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
     await click("[data-phone-bot-more]");
     await answer({ ok: true, value: { rows: [unread], more: false } });
@@ -206,7 +207,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
     const read = row(12, { mark_read: true, rev: 5 });
     const mark = () => q('[data-phone-thread-row="12"] [data-phone-thread-state]');
     await serve(olderRoomFrame(3, [ASK]));
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
     await click("[data-phone-bot-more]");
     await answer({ ok: true, value: { rows: [unread], more: false } });
@@ -295,28 +296,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows no bot tab against a Hide that sends no bots, and once it does the tiles with their dots and no count or +", async () => {
+it("draws four tabs, and the bots as the 에이전트 tab's first section above its agent rows, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {
-    expect(q('[data-phone-tab="bots"]')).toBeNull();
+    const working: PhoneAgent = { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: "Fix the login", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working }] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-section]")).toBeNull();
     await serve(BOTS);
-    // The bar's five places (mission-131).
-    expect(all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["attention", "bots", "agents", "missions", "prs"]);
+    // The bar's four places, whether or not Hide Bot is on (mission-131, operator decision 2026-12-06).
+    expect(all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["attention", "agents", "missions", "prs"]);
     // The question is counted in 내 차례 alone (B40), on 알림.
     expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe("1");
-    expect(q('[data-phone-tab="bots"]')!.getAttribute("data-phone-tab-count")).toBeNull();
-    await click('[data-phone-tab="bots"]');
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    // The section heads the list as the list's own sections read, `봇 N`, and stands before the first group of agent rows.
+    const section = q("[data-phone-bot-section]")!;
+    expect(section.querySelector("h2")!.textContent).toBe("Bots3");
+    const rows = q("[data-phone-group]")!;
+    expect(section.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);
     // A reply not read is green, as the desktop's tile (operator 2026-12-04); blue means work in progress.
     expect(document.querySelector('[data-phone-bot="notes"] [data-bot-dot="unread"]')?.className).toContain("bg-success");
     expect(q("[data-phone-bot=hide] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("hide");
     expect(q("[data-phone-bot=deploy] [data-bot-face]")!.getAttribute("data-bot-face")).toBe("fox:teal");
-    expect(q("[data-phone-start]")).toBeNull();
-    expect(q("[data-phone-settings-open]")).not.toBeNull();
-    // Hide Bot turned off: the tab goes, and the phone is back on its agents.
+    // One computer's bots carry no computer's letters, and the 자동화 line is gone.
+    expect(q("[data-phone-bot-section] [data-phone-computer]")).toBeNull();
+    expect(q("[data-phone-automations-line]")).toBeNull();
+    // Hide Bot turned off: the section goes, the tabs stay.
     await serve({ type: "bots", bots: [], rows: [] });
-    expect(q('[data-phone-tab="bots"]')).toBeNull();
-    expect(q("[data-phone-bots]")).toBeNull();
+    expect(q("[data-phone-bot-section]")).toBeNull();
+    expect(all("[data-phone-tab]")).toHaveLength(4);
+    expect(q("[data-phone-group]")).not.toBeNull();
   } finally {
     await unmount();
   }
@@ -326,7 +336,7 @@ it("draws one dot for a thread, the core's mark leading its reply line, with an 
   const { q, serve, click, unmount } = await connect();
   try {
     await serve({ ...BOTS, rows: [row(12, { unread: true })] });
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     const thread = () => q('[data-phone-thread-row="12"]')!;
     const left = () => thread().querySelector(":scope > [data-bot-dot]");
@@ -495,7 +505,7 @@ it("posts to a bot from its room, keeps the words when the computer is out of re
   const { q, serve, click, calls, type, lose, reconnect, unmount } = await connect();
   try {
     await serve(BOTS);
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=notes] button");
     expect(q("[data-phone-bot-room-empty]")).not.toBeNull();
     await type('[data-phone-bot-input="bot:notes"]', "Sum up today's PRs");
@@ -522,18 +532,18 @@ it("opens the line a tapped notice rang for: a thread at its card, a mission's p
   try {
     // Tapped before the bots frame came: it waits for it.
     await act(async () => connection.openNoticed({ device_id: "hide:bot", pane_id: "desk:12:40" }));
-    expect(store.usePhone.getState()).toMatchObject({ tab: "bots", botNoticed: "desk:12:40" });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", botNoticed: "desk:12:40" });
     await serve(BOTS);
-    expect(store.usePhone.getState()).toMatchObject({ tab: "bots", botOpen: "deploy", threadOpen: 12, botNoticed: null });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", botOpen: "deploy", threadOpen: 12, botNoticed: null });
     expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("12");
     // A question answered since still opens its thread, by the number in its id.
     await serve({ ...BOTS, asks: [] } as ServerFrame);
     await act(async () => connection.openNoticed({ device_id: "hide:bot", pane_id: "desk:12:40" }));
-    expect(store.usePhone.getState()).toMatchObject({ tab: "bots", botOpen: "deploy", threadOpen: 12 });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", botOpen: "deploy", threadOpen: 12 });
     await act(async () => connection.openNoticed({ device_id: "hide:mission", pane_id: "m1" }));
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m1" });
     await act(async () => connection.openNoticed({ device_id: "hide:automation", pane_id: "nightly" }));
-    expect(store.usePhone.getState()).toMatchObject({ tab: "automations", automationOpen: "nightly" });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: "nightly" });
   } finally {
     await unmount();
   }
@@ -569,7 +579,7 @@ it("opens Settings from the top of every list and goes back to that list", async
     await serve(BOTS);
     await serve({ type: "missions", items: [], failed: false });
     const tabs = all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab")!);
-    expect(tabs).toEqual(expect.arrayContaining(["agents", "missions", "bots", "prs"]));
+    expect(tabs).toEqual(["attention", "agents", "missions", "prs"]);
     for (const tab of tabs) {
       await click(`[data-phone-tab="${tab}"]`);
       await click("[data-phone-settings-open]");
@@ -591,7 +601,7 @@ it("reads a room's threads from the bot's newest when the frame carries none of 
   try {
     const NEWEST = Number.MAX_SAFE_INTEGER;
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy", { more: true }), bot("notes", { more: true })], rows: [row(1, { bot: "notes", state: "working", mark: "going" })], asks: [] });
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     // None of its rows in the frame: it reads its newest at once, and says it reads.
     await click("[data-phone-bot=deploy] button");
     expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: NEWEST } });
@@ -701,7 +711,7 @@ it("names an automation's post by the automation in the room and the thread, and
     await serve({ type: "automations", items: [{ id: "a1", name: "Morning triage", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: NOW + 3_600_000, running: false, unseen: 0, records: [], bot: "deploy" }], zone: "UTC" });
     const posted = row(12, { automation: "Morning triage", unread: false, state: "done", mark: "done" });
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
-    await click('[data-phone-tab="bots"]');
+    await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
     expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triage"]);
     // A reply's line reads an automation it names by its name.
@@ -713,7 +723,7 @@ it("names an automation's post by the automation in the room and the thread, and
     expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triage");
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
     await click("[data-phone-bot-automation=a1]");
-    expect(store.usePhone.getState()).toMatchObject({ tab: "automations", automationOpen: "a1" });
+    expect(store.usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: "a1" });
   } finally {
     await unmount();
   }
