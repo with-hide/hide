@@ -11,12 +11,9 @@ import { numberOf } from "../numbering";
 import { machineName, windowDeviceId, wslPlace } from "../screenMachine";
 import type { Peer } from "../pairing";
 import { useShellStore } from "../store";
-import { toolCells, useFrontTool } from "../toolCells";
 import { useUiStore } from "../ui";
-import { BotFace } from "./bot-mark";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
 import { EntryContextMenu } from "./entry-menu";
-import { Button } from "./ui/button";
 import { Keycap } from "./ui/keycap";
 import { Hint } from "./ui/tooltip";
 import { SidebarMenus } from "./sidebar-menus";
@@ -49,9 +46,6 @@ export function DeviceRail({ actions }: { actions: Actions }) {
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const guestPane = useUiStore((s) => s.screen?.kind === "guest");
   const front = useShellStore((s) => railFrontId(s.rest, guestPane));
-  const tools = useShellStore((s) => toolCells(s.rest));
-  // A tool's cell in front, read from what the center shows, is the one tile selected in place of a device's (PRD hide-external-control B40).
-  const toolFront = useFrontTool()?.connection ?? null;
   // Every computer tile in one group before `+`: this computer, each device,
   // and each paired machine, whose tile shows its own Hide screen (PRD
   // device-connect-iroh D-37, B47).
@@ -88,7 +82,7 @@ export function DeviceRail({ actions }: { actions: Actions }) {
         <ul className="flex flex-col items-center gap-md">
           {tiles.map(({ tile, computer }) => {
             const number = numbers ? numberOf(numbers, tile.id) : null;
-            const selected = remoteScreen !== null ? computer.screen?.device_id === remoteScreen : toolFront === null && tile.id === front;
+            const selected = remoteScreen !== null ? computer.screen?.device_id === remoteScreen : tile.id === front;
             return (
               <li key={tile.id} className="flex">
                 {computer.screen ? (
@@ -111,13 +105,6 @@ export function DeviceRail({ actions }: { actions: Actions }) {
               </button>
             </Hint>
           </li>
-          {/* Each tool cell the core lays, under a short line, after the devices and Add device (PRD hide-external-control D-50); each opens its cell. No connection keeps a cell since the own-space mode went (PRD external-connections D-12). */}
-          {tools.length > 0 ? <li role="separator" aria-hidden="true" data-rail-tools-separator="true" className="h-(--size-hairline) w-(--size-icon) bg-border" /> : null}
-          {tools.map((cell) => (
-            <li key={cell.connection} className="flex">
-              <BotTileView name={cell.name} turn={cell.turn} connection={cell.connection} selected={cell.connection === toolFront} onSelect={() => actions.focusTool(cell.connection)} />
-            </li>
-          ))}
         </ul>
         {/* View, Help and Settings stand at the rail's foot, as a chat app's rail keeps its own. */}
         <div className="mt-auto flex flex-col items-center gap-xs pt-md" data-rail-menus="true">
@@ -216,47 +203,6 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
           </span>
         )}
       </button>
-    </Hint>
-  );
-}
-
-/**
- * A bot's tile (PRD hide-external-control D-50, B39, B41): the size of a
- * device's, its animal on the colour its name chooses (`botLook`), so it never
- * reads as a machine. Only a bot in its own space has one, so the tile marks
- * no mode. Its one mark is the grey number of what waits on the bot's answer
- * (`9+` from ten), which no Needs You, badge or notice of the operator's
- * counts; the hint names it a bot in its own space.
- */
-export function BotTileView({ name, turn, connection, selected, onSelect }: { name: string; turn: number; connection: string; selected: boolean; onSelect: () => void }) {
-  const { t } = useInterfaceTranslation();
-  const facts = [name, t("devices.rail.tool"), t("devices.rail.botMode.own"), ...(turn > 0 ? [t("devices.rail.toolTurn", { count: turn })] : [])];
-  return (
-    <Hint label={facts.join(" · ")} side="right">
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={facts.join(", ")}
-        aria-pressed={selected}
-        data-rail-tool={connection}
-        className={cn(TILE, "p-0 hover:bg-transparent focus-visible:ring-0", selected && "ring-2 ring-foreground ring-offset-2 ring-offset-sidebar")}
-        onClick={onSelect}
-      >
-        <BotFace name={name} size="tile" />
-        {turn > 0 ? (
-          <span
-            aria-hidden="true"
-            data-rail-badge="tool_turn"
-            data-rail-badge-count={turn}
-            className={cn(
-              "absolute -top-xs -right-xs flex h-(--size-rail-badge) min-w-(--size-rail-badge) items-center justify-center rounded-full bg-muted-foreground px-xxs text-(length:--size-rail-badge-text) leading-none font-semibold text-background tabular-nums",
-              CUTOUT,
-            )}
-          >
-            {badgeText(turn)}
-          </span>
-        ) : null}
-      </Button>
     </Hint>
   );
 }

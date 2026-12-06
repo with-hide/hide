@@ -2,7 +2,8 @@
 // In Needs You it is what waits on the operator: a mission's (PRD
 // mission-node-simple D-19, B14), an automation stopped for a person to fix
 // (PRD automations D-12, B23), or a Hide Bot thread that asks (PRD
-// hide-bot-threads D-29, B54). In 읽을 것 it is a once automation whose run
+// hide-bot-threads D-29, B54), or a connection request that waits for approval
+// or refusal (PRD external-connections B21). In 읽을 것 it is a once automation whose run
 // ended and waits to be opened (mission-104 S-4), a result to read rather
 // than the operator's turn (operator decision 2026-12-03), or a Hide Bot
 // thread whose finished reply no window has read, a session whose parent is
@@ -19,7 +20,7 @@ import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
-import type { OwnGroup, OwnGroups } from "./agentScope";
+import type { ConnectionRequestLine, OwnGroup, OwnGroups } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
 
@@ -38,6 +39,9 @@ export type DeskAsk = DeskThreadAsk & { device_id: string };
  */
 export type DeskRead = { thread: number; row: DeskThreadRow; since_unix_ms: number; device_id: string };
 
+/** A connection request that waits for the operator (B21), and the core's machine, where it is approved. */
+export type ConnectionAsk = ConnectionRequestLine & { device_id: string };
+
 /**
  * Each item but a resting one carries the group its scope's core counts it in (`own_groups`); a resting one, an
  * automation's run looked at or a Hide Bot thread's line read (group null), is in no group and stands in 쉬는 중.
@@ -48,11 +52,23 @@ export type OwnAsk =
   | { kind: "automation_look"; ask: AutomationLook; group: OwnGroup }
   | { kind: "automation_rest"; ask: AutomationLook }
   | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null }
-  | { kind: "desk_read"; ask: DeskRead; group: OwnGroup };
+  | { kind: "desk_read"; ask: DeskRead; group: OwnGroup }
+  | { kind: "connection"; ask: ConnectionAsk; group: OwnGroup };
 
 /** The items of a scope whose core published `groups`; none before a scope is published, since its lists name them. */
 export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly MissionAsk[]): OwnAsk[] {
   return groups ? asks.map((ask) => ({ kind: "mission", ask, group: groups.mission_asks })) : [];
+}
+
+/** The connection requests `devices`' scopes list, in their order; only the core's machine lists any. */
+export function connectionAsks(devices: readonly Device[]): ConnectionAsk[] {
+  return devices.flatMap((device) => (device.agent_scope.connection_requests ?? []).map((request) => ({ ...request, device_id: device.id })));
+}
+
+/** The connection requests' lines, none under a core that names no group for them. */
+export function connectionOwnAsks(groups: OwnGroups | undefined, asks: readonly ConnectionAsk[]): OwnAsk[] {
+  const group = groups?.connection_requests;
+  return group ? asks.map((ask) => ({ kind: "connection", ask, group })) : [];
 }
 
 export function automationOwnAsks(groups: OwnGroups | undefined, asks: readonly AutomationAsk[], looks: readonly AutomationLook[] = []): OwnAsk[] {
@@ -115,6 +131,8 @@ export function ownAskKey(own: OwnAsk): string {
   if (own.kind === "mission") return `mission:${own.ask.mission.id}`;
   if (own.kind === "desk") return `desk:${own.ask.thread}`;
   if (own.kind === "desk_read") return `desk_read:${own.ask.thread}`;
+  // The request, so a newer one of the name draws its own row and a menu opened on the old one closes with it.
+  if (own.kind === "connection") return `connection:${own.ask.id}`;
   return `${own.kind}:${own.ask.automation.id}`;
 }
 
@@ -274,15 +292,15 @@ function devicesLooks(devices: readonly Device[], section: AutomationsSection | 
 }
 
 /** An item's line as a press reads it: its kind and what it asks, whatever group it stands in. */
-export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_read"; ask: DeskRead };
+export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_read"; ask: DeskRead } | { kind: "connection"; ask: ConnectionAsk };
 
 /** The id a sidebar line of `own` is numbered by (⌥n, `numbering.ts`), apart from every pane id. */
 export function ownAskRowId(own: OwnAsk): string {
   return `ask:${ownAskKey(own)}`;
 }
 
-/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, and a Hide Bot thread, asking or to read, on its replies, the keyboard in the reply box. */
-export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread">, own: OwnAskPress): void {
+/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking or to read, on its replies, the keyboard in the reply box, and a connection request in Settings › 외부 연결, where it is approved. */
+export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread" | "openSettings">, own: OwnAskPress): void {
   switch (own.kind) {
     case "mission":
       return actions.openMission(own.ask.mission.id);
@@ -294,5 +312,7 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
     case "desk":
     case "desk_read":
       return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
+    case "connection":
+      return actions.openSettings("externalTools");
   }
 }

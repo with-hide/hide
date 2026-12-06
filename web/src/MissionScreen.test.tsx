@@ -9,7 +9,6 @@ import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { MissionScreen } from "./MissionScreen";
-import type { ToolCell } from "./agentScope";
 import type { AgentRow, Mission, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { MISSION_ENTRY, useUiStore, type MissionPlace } from "./ui";
@@ -38,9 +37,9 @@ const MISSIONS = [
 
 const DEVICES: object[] = [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }];
 
-type Setup = { devices?: object[]; missions?: { items: Mission[]; failed?: string } | null; place?: Partial<MissionPlace>; remote?: unknown[]; agents?: AgentRow[]; tools?: ToolCell[]; /** The tool the screen names, as the 미션 row in its cell opens it. */ tool?: string };
+type Setup = { devices?: object[]; missions?: { items: Mission[]; failed?: string } | null; place?: Partial<MissionPlace>; remote?: unknown[]; agents?: AgentRow[]};
 
-async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], agents = [], tools = [], tool, devices = DEVICES }: Setup = {}) {
+async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], agents = [], devices = DEVICES }: Setup = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -54,13 +53,12 @@ async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], 
         devices,
         focused_device_id: "mac",
         workspaces: [{ id: "w", label: "herdr-ide", device_id: "mac", checkouts: [] }, { id: "w2", label: "atorni-ax", device_id: "mac", checkouts: [] }],
-        tools,
       },
       status: { remote },
       overview_graph: { sessions: [] },
     } as unknown as SnapshotRest,
   });
-  useUiStore.setState({ screen: tool === undefined ? { kind: "missions" } : { kind: "missions", tool }, missions: { ...MISSION_ENTRY, ...place } });
+  useUiStore.setState({ screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, ...place } });
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
   const container = document.createElement("div");
@@ -96,59 +94,20 @@ describe("the table (B2-B5)", () => {
     await unmount();
   });
 
-  it("leaves out a mission an external tool keeps, which its own cell lists with the tool named in the head and on no row (PRD hide-external-control B30, B40)", async () => {
-    const tool = { connection: "c0ffee00c0ffee00", name: "nightly", owns: true };
-    const missions = { items: [mission("mission-1"), mission("mission-4", { decision: "Which order?", tool }), mission("mission-5", { tool: { ...tool, owns: false } })] };
-    const operator = await mount({ missions });
-    expect(operator.all("[data-mission-row]").map((row) => row.dataset.missionRow)).toEqual(["mission-1", "mission-5"]);
-    // Outside the tool's cell a mission it started still names it on its row.
-    expect(operator.q('[data-mission-row="mission-5"] [data-tool-mark="c0ffee00c0ffee00"]')?.textContent).toBe("nightly");
-    await operator.unmount();
-    const cell = { connection: tool.connection, name: "nightly", turn: 1, devices: [], mission_asks: [] };
-    const { q, all, unmount } = await mount({ missions, tools: [cell], tool: tool.connection });
-    expect(q("[data-mission-screen-tool]")?.dataset.missionScreenTool).toBe(tool.connection);
-    expect(all("[data-mission-row]").map((row) => row.dataset.missionRow)).toEqual(["mission-4"]);
-    expect(q("[data-mission-screen-device-name]")?.textContent).toBe("· nightly");
-    // Its turn waits on the tool, so the group is named for the tool and nothing takes the decision colour.
-    expect(q('[data-mission-group="turn"]')?.getAttribute("aria-label")).toBe("Bot's turn 1");
-    expect(q('[data-mission-group="turn"] h2')?.className).not.toContain("text-mission-hold");
-    // Inside the tool's cell every mission is the tool's, so neither the row nor the opened mission names it again.
-    expect(q("[data-mission-row] [data-tool-mark]")).toBeNull();
+  it("lists a mission a connection started among the device's, naming the connection on its row and on the opened mission (PRD external-connections D-12)", async () => {
+    const tool = { connection: "c0ffee00c0ffee00", name: "nightly" };
+    const missions = { items: [mission("mission-1"), mission("mission-4", { decision: "Which order?", tool })] };
+    const { q, all, unmount } = await mount({ missions });
+    expect(all("[data-mission-row]").map((row) => row.dataset.missionRow)).toEqual(["mission-4", "mission-1"]);
+    expect(q('[data-mission-row="mission-4"] [data-tool-mark="c0ffee00c0ffee00"]')?.textContent).toBe("nightly");
+    expect(q('[data-mission-row="mission-1"] [data-tool-mark]')).toBeNull();
+    // The operator's turn takes the decision colour whoever started the mission.
+    expect(q('[data-mission-group="turn"] h2')?.className).toContain("text-mission-hold");
     await unmount();
-    const cellDetail = await mount({ missions, tools: [cell], tool: tool.connection, place: { selected: "mission-4" } });
-    expect(cellDetail.q('[data-mission-list-row="mission-4"]')).not.toBeNull();
-    expect(cellDetail.q("[data-tool-mark]")).toBeNull();
-    await cellDetail.unmount();
-  });
-
-  it("opens a tool's mission beside the tool's list, on whatever device it runs, and the cell stays (PRD hide-external-control B40)", async () => {
-    const tool = { connection: "c0ffee00c0ffee00", name: "nightly", owns: true };
-    const missions = { items: [mission("mission-1"), mission("mission-4", { tool, device_id: "mini" })] };
-    const cell = { connection: tool.connection, name: "nightly", turn: 0, devices: [], mission_asks: [] };
-    const { q, press, events } = await mount({ missions, tools: [cell], tool: tool.connection });
-    await press(q('[data-mission-row="mission-4"] button'));
-    expect(useUiStore.getState().screen).toEqual({ kind: "missions", tool: tool.connection });
-    expect(q('[data-mission-list-row="mission-4"]')).not.toBeNull();
-    expect(q("[data-mission-screen-tool]")?.dataset.missionScreenTool).toBe(tool.connection);
-    // The mission's device stays where it is under the cell: the tool's screen lists every device's.
-    expect(events.filter((event) => event.kind === "focus_device")).toEqual([]);
-  });
-
-  it("returns to the device once the tool's cell goes, and stays there when the tool acts again (PRD hide-external-control B44)", async () => {
-    const tool = { connection: "c0ffee00c0ffee00", name: "nightly", owns: true };
-    const missions = { items: [mission("mission-1"), mission("mission-4", { tool })] };
-    const cell = { connection: tool.connection, name: "nightly", turn: 0, devices: [], mission_asks: [] };
-    const { q, all } = await mount({ missions, tools: [cell], tool: tool.connection });
-    expect(all("[data-mission-row]").map((row) => row.dataset.missionRow)).toEqual(["mission-4"]);
-    const navigator = (tools: unknown[]) => act(async () => useShellStore.setState((state) => ({ rest: { ...state.rest!, navigator: { ...state.rest!.navigator!, tools } } as SnapshotRest })));
-    // Disconnect, leave or View only: the cell goes and the window shows the device's missions.
-    await navigator([]);
-    expect(q("[data-mission-screen-tool]")).toBeNull();
-    expect(all("[data-mission-row]").map((row) => row.dataset.missionRow)).toEqual(["mission-1"]);
-    expect(useUiStore.getState().screen).toEqual({ kind: "missions" });
-    // Act again on the same tool: its tile is back, and the window stays on the device until it is picked.
-    await navigator([cell]);
-    expect(q("[data-mission-screen-tool]")).toBeNull();
+    const detail = await mount({ missions, place: { selected: "mission-4" } });
+    expect(detail.q('[data-mission-list-row="mission-4"]')).not.toBeNull();
+    expect(detail.q("[data-mission-screen-device-name]")?.textContent).toBe("· This computer");
+    await detail.unmount();
   });
 
   it("narrows the rows and the count to a project's chip, and back with 모든 프로젝트 (B3)", async () => {

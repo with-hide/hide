@@ -16,6 +16,7 @@ use tokio::sync::{broadcast, watch};
 use crate::attachments::Attachments;
 use crate::core::CoreHandle;
 use crate::desk_thread_call::KeyedCalls;
+use crate::server::LocalSeat;
 
 /// The waits each connection holds open (`read --wait`), at most
 /// [`DESK_CONNECTION_IN_FLIGHT`] each (D-30, D-36 #15) and [`WAITS_MAX`]
@@ -139,15 +140,20 @@ const WAIT_READ_EVERY: Duration = Duration::from_millis(250);
 /// says why the wait ends, the connection or its bot ended, Hide Bot was
 /// switched off, or [`DESK_WAIT_MS`] passed (D-31); `ended` says which.
 /// The caller's socket owns it: `left` turning true, as that socket closes,
-/// ends it and gives its slot back (review round 1, O1).
+/// ends it and gives its slot back (review round 1, O1). `seat` is the
+/// socket's place among this machine's clients, given up once the wait is
+/// admitted: a wait the caps refuse keeps it while it lives.
 fn read_waiting(
     core: &CoreHandle,
     waits: &Waits,
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
-    left: watch::Receiver<bool>,
+    (left, seat): (watch::Receiver<bool>, Option<LocalSeat>),
 ) -> Result<Value, String> {
     let _held = waits.take(caller)?;
+    // Admitted: the wait is held to the waits' own caps now, not to one of
+    // this machine's places.
+    drop(seat);
     let changes = core.notify.subscribe();
     let mut last = command.clone();
     if let DeskThreadCommand::Read { wait, .. } = &mut last {
@@ -320,11 +326,11 @@ pub fn read(
     (attachments, talk): (&Attachments, &Talk),
     (device, caller): (&str, &str),
     command: DeskThreadCommand,
-    left: watch::Receiver<bool>,
+    (left, seat): (watch::Receiver<bool>, Option<LocalSeat>),
 ) -> Result<Value, String> {
     let mut page = match command {
         DeskThreadCommand::Read { wait: true, .. } => {
-            read_waiting(core, &talk.waits, (device, caller), command, left)?
+            read_waiting(core, &talk.waits, (device, caller), command, (left, seat))?
         }
         command => core.desk_thread_command(device, caller, command)?,
     };

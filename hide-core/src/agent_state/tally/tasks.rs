@@ -562,9 +562,9 @@ fn state(root: &Place<'_>, stage: Option<u8>, rows: &[&Place<'_>]) -> TaskState 
     // resolution (an operator's 해결 having taken the ★) or with a read ask ☆
     // put off. A read ask not put off rests, first in 쉬는 중, and never
     // folds into 정리할 것 while it still asks (operator decision 2026-11-23).
-    // A person's step the root waits on outside Needs You (a tool's agent in
-    // the tool's cell, PRD hide-external-control B29) is a wait too: the
-    // work is in progress, not at rest.
+    // A person's step the root waits on outside Needs You (a Hide Bot
+    // thread's session, PRD Hide Bot 2 B17) is a wait too: the work is in
+    // progress, not at rest.
     if agent.resolved.is_none() && (agent.wait.is_some() || agent.human_turn.is_some()) {
         return TaskState::Waiting;
     }

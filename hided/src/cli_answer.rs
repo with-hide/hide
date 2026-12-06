@@ -200,7 +200,9 @@ pub const RENAMES: &[Renames] = &[
     answer(&["mcp", "on"], OWN),
     answer(&["mcp", "off"], OWN),
     answer(&["mcp", "remove"], OWN),
-    answer(&["bot", "list"], OWN),
+    // `bot status --all`, the connections `bot list` listed before it
+    // listed bots (PRD external-connections B33).
+    answer(&["bot", "status"], OWN),
     answer(&["ps"], &["agents[]", "panes[]", "panes[].agent"]),
     answer(&["mission", "create"], MISSION),
     answer(&["mission", "plan"], MISSION),

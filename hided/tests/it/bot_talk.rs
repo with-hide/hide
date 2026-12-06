@@ -97,6 +97,136 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
     running.stop();
 }
 
+/// cli c2 (PRD external-connections B9, B16, B31, B32, B33): `hide bot
+/// list` lists the bots in its new shape, a bot connection its own alone;
+/// `hide thread list|read` with their options answer what `hide bot list
+/// <bot>|read` answer, as JSON and as text; a bot connection's other
+/// commands, the connections list among them, are refused `bot_talk_only`
+/// with the commands it may run, which a full connection runs; and `hide
+/// connect` with a word after it is refused with its usage and no address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_nothing_else() {
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    let store = hide_kit::layout::desk_store(&env.state_dir);
+    hide_platform::fs::private::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, older_conversation().to_string()).unwrap();
+    let running = hided::start_daemon(env).await.unwrap();
+    let mut window = Window::open(&running).await;
+    let made = window
+        .ask(
+            "desk_thread_call",
+            json!({"request_id": "made", "call": {"bot_create": {"name": "아침 정리", "agent": "claude"}}}),
+            "desk_thread_result",
+        )
+        .await;
+    assert_eq!(made["payload"]["value"], json!({"bot": "b1"}), "{made}");
+    let (own, _) = approved(
+        root.path(),
+        &mut window,
+        "own",
+        json!({"kind": "bot", "bot": "hide"}),
+    )
+    .await;
+    let (full, _) = approved(root.path(), &mut window, "full", json!({"kind": "full"})).await;
+
+    // B33: the bots, never the connections; a bot connection sees its own.
+    let ids = |tool: &crate::access::Tool| -> Vec<Value> {
+        let listed = tool.run(&["bot", "list", "--json"]);
+        assert!(listed.ok, "{}", listed.out);
+        let value = &listed.json()["value"];
+        assert!(value.get("connections").is_none(), "{value}");
+        value["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|bot| bot["id"].clone())
+            .collect()
+    };
+    assert_eq!(ids(&own), [json!("hide")]);
+    assert_eq!(ids(&full), [json!("hide"), json!("b1")]);
+    let text = own.run(&["bot", "list"]);
+    assert!(text.ok && text.out.starts_with("hide · "), "{}", text.out);
+
+    // B32: the old words with their options answer as the new ones.
+    for (name, tool) in [("own", &own), ("full", &full)] {
+        for (old, new) in [
+            (
+                &["thread", "list", "--limit", "5", "--json"][..],
+                &["bot", "list", "hide", "--limit", "5", "--json"][..],
+            ),
+            (
+                &["thread", "read", "1", "--json"],
+                &["bot", "read", "1", "--json"],
+            ),
+            (
+                &["thread", "read", "#1", "--before", "2", "--json"],
+                &["bot", "read", "#1", "--before", "2", "--json"],
+            ),
+            (&["thread", "read", "1"], &["bot", "read", "1"]),
+            (&["thread", "list"], &["bot", "list", "hide"]),
+        ] {
+            let (old_ran, new_ran) = (tool.run(old), tool.run(new));
+            assert!(
+                old_ran.ok && new_ran.ok,
+                "{name} {old:?}: {}\n{}",
+                old_ran.out,
+                new_ran.out
+            );
+            assert_eq!(old_ran.out, new_ran.out, "{name}: {old:?} and {new:?}");
+        }
+    }
+    let read = own.run(&["bot", "read", "1", "--json"]).json();
+    assert_eq!(read["value"]["row"]["number"], 1, "{read}");
+    assert!(read["value"]["items"][0]["id"].is_u64(), "{read}");
+
+    // B16, B33: a bot connection talks with its bot and does nothing else.
+    for args in [
+        &["bot", "status", "--all", "--json"][..],
+        &["bot", "list", "b1"],
+        &["agent", "list"],
+        &["ps", "--json"],
+        &["mission", "list"],
+        &["device", "list", "--json"],
+        &[
+            "letter", "send", "someone", "--intent", "look", "--body", "please",
+        ],
+    ] {
+        own.run(args).refused(hide_core::access::BOT_TALK_ONLY);
+    }
+    // One code for a bot this machine does not have (B19, B28).
+    full.run(&["bot", "list", "nosuch", "--json"])
+        .refused(hide_core::access::BOT_UNKNOWN);
+    full.run(&[
+        "bot", "send", "nosuch", "--body", "hi", "--intent", "k", "--json",
+    ])
+    .refused(hide_core::access::BOT_UNKNOWN);
+    let connections = full.run(&["bot", "status", "--all", "--json"]);
+    assert!(connections.ok, "{}", connections.out);
+    let mut names: Vec<Value> = connections.json()["value"]["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|connection| connection["name"].clone())
+        .collect();
+    names.sort_by_key(ToString::to_string);
+    assert_eq!(names, [json!("full"), json!("own")]);
+
+    // B31: a word after `hide connect` is refused before anything runs.
+    for args in [&["connect", "request"][..], &["connect", "--json"]] {
+        let connect = own.run(args);
+        assert!(!connect.ok, "{}", connect.out);
+        assert!(
+            connect.out.contains("usage: hide connect"),
+            "{}",
+            connect.out
+        );
+        assert!(!connect.out.contains("token"), "{}", connect.out);
+        assert!(!connect.out.contains("127.0.0.1"), "{}", connect.out);
+    }
+    running.stop();
+}
+
 /// The final e2e's d3 (B29): a deleted bot's connection answers
 /// `bot_deleted` to its first, second and third command, and to each after
 /// a restart, until it requests again with a new key.

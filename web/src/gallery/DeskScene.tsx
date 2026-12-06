@@ -118,8 +118,8 @@ export const DESK_SCENES = [
   { state: "drop-session", label: "파일을 옆 세션 패널로 끌어온 순간: 그 입력칸 테두리만 (피드백 2, L 나)" },
   { state: "tiles", label: "종류별 미리보기 타일 · 못 만들 때의 타일 (피드백 2, M [1], 라)" },
   { state: "file-chips", label: "답 속 파일 칩: 프로젝트 안 · 밖 · 없는 경로 · 코드 (피드백 2, M [2], 가)" },
-  { state: "settings", label: "Settings › Labs › Desk (B4, B19, B21)" },
-  { state: "settings-off", label: "Settings › Labs › Desk 꺼짐, 기본값 (D-76, B41)" },
+  { state: "settings", label: "Settings › 봇 (B4, B19, B21)" },
+  { state: "settings-off", label: "Settings › 봇 꺼짐, 기본값 (D-76, B41)" },
 ] as const;
 
 type SceneState = (typeof DESK_SCENES)[number]["state"];

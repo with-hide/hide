@@ -123,7 +123,6 @@ export const projectToolEnglish = {
   "projectTool.sidebar.frontProject": "Project in front",
   "projectTool.sidebar.applies": "Applies to both the task and PR lists",
   "projectTool.sidebar.elsewhere": "Needs You in other projects: {{count}}",
-  "projectTool.sidebar.toolElsewhere": "Bot's turn in other projects: {{count}}",
   "projectTool.sidebar.prsCount": "PRs {{count}}",
   "projectTool.sidebar.prsLoading": "PRs …",
 } as const;
@@ -250,7 +249,6 @@ const ko: Messages = {
   "projectTool.sidebar.frontProject": "지금 보는 프로젝트",
   "projectTool.sidebar.applies": "태스크와 PR 목록에 같이 적용돼요",
   "projectTool.sidebar.elsewhere": "다른 프로젝트의 내 차례 {{count}}",
-  "projectTool.sidebar.toolElsewhere": "다른 프로젝트의 봇이 답할 차례 {{count}}",
   "projectTool.sidebar.prsCount": "PR {{count}}",
   "projectTool.sidebar.prsLoading": "PR …",
 };
@@ -375,7 +373,6 @@ const zh: Messages = {
   "projectTool.sidebar.frontProject": "当前项目",
   "projectTool.sidebar.applies": "同时用于任务和 PR 列表",
   "projectTool.sidebar.elsewhere": "其他项目中轮到你：{{count}}",
-  "projectTool.sidebar.toolElsewhere": "其他项目中轮到机器人答复：{{count}}",
   "projectTool.sidebar.prsCount": "PR {{count}}",
   "projectTool.sidebar.prsLoading": "PR …",
 };
@@ -500,7 +497,6 @@ const ja: Messages = {
   "projectTool.sidebar.frontProject": "表示中のプロジェクト",
   "projectTool.sidebar.applies": "タスクと PR の一覧に共通で適用されます",
   "projectTool.sidebar.elsewhere": "ほかのプロジェクトの自分の番 {{count}}",
-  "projectTool.sidebar.toolElsewhere": "ほかのプロジェクトのボットが答える番 {{count}}",
   "projectTool.sidebar.prsCount": "PR {{count}}",
   "projectTool.sidebar.prsLoading": "PR …",
 };

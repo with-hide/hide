@@ -4696,7 +4696,7 @@ mod tests {
         let table = json!({
             "mission_asks": "needs_you", "automation_asks": "needs_you",
             "automation_looks": "done", "desk_asks": "needs_you",
-            "desk_reads": "done",
+            "desk_reads": "done", "connection_requests": "needs_you",
         });
         let missions = missions_frame(&PhoneMissions::default());
         let automations = automations_frame(&listed_automations(false));

@@ -1870,6 +1870,43 @@
             ],
             "type": "object"
         },
+        "desk_bots": {
+            "properties": {
+                "bots": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "bots"
+            ],
+            "type": "object"
+        },
+        "desk_sent": {
+            "properties": {
+                "thread": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "thread"
+            ],
+            "type": "object"
+        },
+        "desk_thread_list": {
+            "properties": {
+                "more": {
+                    "type": "object"
+                },
+                "threads": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "threads",
+                "more"
+            ],
+            "type": "object"
+        },
         "device_accepted": {
             "properties": {
                 "accepted": {
@@ -4850,8 +4887,8 @@
     "bot": {
         "choose": "HIDE_BOT",
         "modes": [
-            "own",
-            "all"
+            "bot",
+            "full"
         ],
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
@@ -4859,7 +4896,7 @@
             "bot_code_invalid": "The code is wrong, used or older than ten minutes; ask the operator for a new code and run hide bot join with it",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The operator deleted the bot this connection talked with; run hide bot request --name <name> (--bot <id|name> | --full) to ask again",
-            "bot_from_pane": "An agent in a Hide pane acts as itself; run hide bot request from the tool, outside Hide's panes",
+            "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
             "bot_in_flight": "This connection has as many posts, replies and waits going as it may; send or wait again once one of them ends (hide bot read <n> --wait)",
             "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
@@ -7019,6 +7056,452 @@
         },
         {
             "answers": [
+                "desk_bots",
+                "desk_thread_list"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "bot list",
+            "options": [
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_unknown",
+                "bot_talk_only"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_bots",
+                "desk_thread_list"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "required": false,
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "access list",
+            "options": [
+                {
+                    "name": "--limit",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_unknown",
+                "bot_talk_only"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot list"
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "bot send",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_talk_only",
+                "bot_in_flight",
+                "bot_unknown",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "bot",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "access send",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_talk_only",
+                "bot_in_flight",
+                "bot_unknown",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot send"
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "bot reply",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_approval_operator_only",
+                "bot_in_flight",
+                "thread_not_found",
+                "desk_queued_full",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
+                "desk_sent"
+            ],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "access reply",
+            "options": [
+                {
+                    "name": "--body",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--file",
+                    "repeats_at_most": 8,
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_approval_operator_only",
+                "bot_in_flight",
+                "thread_not_found",
+                "desk_queued_full",
+                "message_size",
+                "file_unreadable",
+                "too_large",
+                "too_many_files"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot reply"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "bot read",
+            "options": [
+                {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
+                    "name": "--before",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--wait",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_in_flight",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "access read",
+            "options": [
+                {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
+                    "name": "--before",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "name": "--wait",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "bot_from_pane",
+                "bot_off",
+                "bot_deleted",
+                "bot_talk_only",
+                "bot_in_flight",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null,
+            "retired_for": "bot read"
+        },
+        {
+            "answers": [
                 "bot_standing"
             ],
             "arguments": [
@@ -7217,11 +7700,18 @@
         },
         {
             "answers": [
-                "bot_standing"
+                "bot_standing",
+                "bot_list"
             ],
             "arguments": [],
             "command": "bot status",
             "options": [
+                {
+                    "name": "--all",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
                 {
                     "name": "--json",
                     "required": false,
@@ -7235,18 +7725,27 @@
                 "bot_refused",
                 "bot_request_expired",
                 "bot_revoked",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_not_connected",
+                "bot_talk_only"
             ],
             "repeats_at_most": null,
             "rest": null
         },
         {
             "answers": [
-                "bot_standing"
+                "bot_standing",
+                "bot_list"
             ],
             "arguments": [],
             "command": "access status",
             "options": [
+                {
+                    "name": "--all",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
                 {
                     "name": "--json",
                     "required": false,
@@ -7260,7 +7759,9 @@
                 "bot_refused",
                 "bot_request_expired",
                 "bot_revoked",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "bot_not_connected",
+                "bot_talk_only"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7312,53 +7813,6 @@
             "repeats_at_most": null,
             "rest": null,
             "retired_for": "bot leave"
-        },
-        {
-            "answers": [
-                "bot_list"
-            ],
-            "arguments": [],
-            "command": "bot list",
-            "options": [
-                {
-                    "name": "--json",
-                    "required": false,
-                    "requires": [],
-                    "value": null
-                }
-            ],
-            "refusals": [
-                "bot_not_connected",
-                "bot_ambiguous",
-                "bot_revoked",
-                "bot_key_unreadable"
-            ],
-            "repeats_at_most": null,
-            "rest": null
-        },
-        {
-            "answers": [
-                "bot_list"
-            ],
-            "arguments": [],
-            "command": "access list",
-            "options": [
-                {
-                    "name": "--json",
-                    "required": false,
-                    "requires": [],
-                    "value": null
-                }
-            ],
-            "refusals": [
-                "bot_not_connected",
-                "bot_ambiguous",
-                "bot_revoked",
-                "bot_key_unreadable"
-            ],
-            "repeats_at_most": null,
-            "rest": null,
-            "retired_for": "bot list"
         },
         {
             "answers": [
@@ -12588,7 +13042,9 @@
             "rest": null
         },
         {
-            "answers": [],
+            "answers": [
+                "desk_thread_list"
+            ],
             "arguments": [],
             "command": "thread list",
             "options": [
@@ -12979,7 +13435,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:d32e822924559fe2a7153cbf5caa07462accdf62da569bebaabbd367d3875962",
+    "digest": "sha256:396ebcba611888d32bacfd15941ab2bd5925318ff1bc8fb5cf859175e0c02674",
     "envelopes": {
         "access": {
             "answer": "value",

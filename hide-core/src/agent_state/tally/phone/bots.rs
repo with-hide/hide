@@ -2,7 +2,7 @@
 //! core's `desk` and `desk_threads` sections, trimmed to the bot tab's tiles,
 //! a room's thread rows and the bots' 내 차례 lines. It carries no file path,
 //! no attachment, no project, no Memory, no always-added words and no session
-//! a thread started; the bots are listed only while Settings › Labs › Hide
+//! a thread started; the bots are listed only while Settings › Bots has Hide
 //! Bot is on, so the phone draws its bot tab only then (B35). Only the
 //! structs below reach the wire, so a field the core adds to a bot or a row
 //! stays on the Mac until it is named here.

@@ -86,6 +86,7 @@ listed! {
         BotThreadWorking = "bot_thread_working", "A Hide Bot thread at work";
         BotThreadAsksWhileOff = "bot_thread_asks_while_off", "A Hide Bot thread that asks, with Hide Bot turned off";
         BotThreadReadWhileOff = "bot_thread_read_while_off", "A Hide Bot thread's read question, with Hide Bot turned off";
+        ConnectionRequest = "connection_request", "A connection request waits for the operator's approval";
         PeerAgentTurn = "peer_agent_turn", "A paired machine's agent session waits on the operator";
         PeerOwnLine = "peer_own_line", "A paired machine's mission, automation or Hide Bot line in its 내 차례";
     }
@@ -502,6 +503,22 @@ pub fn row(kind: NoticeKind) -> Row {
             push: None,
             app_badge: None,
             device_tile: None,
+        },
+        // The desktop's alone: only this machine's windows list, count and
+        // are told of it, and approve it in Settings (PRD
+        // external-connections B21, B22).
+        ConnectionRequest => Row {
+            sidebar: NEEDS_YOU,
+            tasks: NEEDS_YOU,
+            row_mark: None,
+            bot_tile: None,
+            automation_count: None,
+            missions: None,
+            phone: None,
+            phone_tab: None,
+            push: COUNTED,
+            app_badge: COUNTED,
+            device_tile: NEEDS_YOU,
         },
         // Beside this machine's own work, never in its numbers or its phone
         // (PRD device-connect-iroh D-50); its own machine rings this one.

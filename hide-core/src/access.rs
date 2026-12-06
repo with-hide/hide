@@ -61,6 +61,10 @@ pub const USE_INTERVAL_MS: u64 = 60_000;
 /// The store's size at most: sixteen connections and [`MAX_ENDED`] short
 /// records of ended ones.
 pub(crate) const READ_CAP: u64 = 256 * 1024;
+/// An [`Ended`] reason is part of the schema: `Stored::ended` holds the typed
+/// reason, so a build that does not know one fails the whole decode and
+/// starts with no connection. A new reason therefore needs a new schema
+/// version, which an older build refuses by its number, not by that failure.
 /// Schema 3 replaced a connection's mode, own work or the whole Hide, with
 /// its kind, a bot or full (PRD external-connections D-35): an older build
 /// refuses the newer schema and starts with no tool connected, so a bot
@@ -208,6 +212,10 @@ fn is_zero(count: &u64) -> bool {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Pending {
     pub id: String,
+    /// The id this name's request first stood under: a newer request of the
+    /// name that takes its place keeps it, so the 내 차례 line and its one
+    /// notice stay the same line (PRD external-connections B22).
+    pub line: String,
     pub name: String,
     /// What the tool asked for (D-13): the operator approves or refuses it
     /// as it is.
@@ -259,6 +267,8 @@ impl fmt::Debug for Invite {
 }
 
 /// Why a key no longer reaches a request or a connection.
+/// A new reason needs a bump of `SCHEMA_VERSION`, since an older build fails
+/// to read a reason it does not know.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ended {
@@ -770,8 +780,9 @@ impl Access {
         if self.seats(now_ms) >= MAX_CONNECTIONS {
             return Err(RequestRefusal::Limit);
         }
-        let request = Pending {
+        let mut request = Pending {
             id: id.clone(),
+            line: id.clone(),
             name: name.to_owned(),
             mode,
             program,
@@ -787,6 +798,7 @@ impl Access {
             // One waiting request per name (B9): the newer key takes its
             // place, and the older key's next look reads it as expired.
             let earlier = self.pending.remove(same);
+            request.line = earlier.line;
             self.end(earlier.key_sha256, Some(earlier.id), Ended::Expired);
         } else if self.pending.len() >= MAX_PENDING {
             let oldest = self.pending.remove(0);
@@ -1522,6 +1534,12 @@ mod tests {
             .unwrap();
         assert_eq!(access.pending().len(), 1);
         assert_eq!(access.standing(&key(1)), Standing::Ended(Ended::Expired));
+        let newer = &access.pending()[0];
+        assert_eq!(
+            (&newer.id, &newer.line),
+            (&id(2), &id(1)),
+            "the newer request stands on the first one's line"
+        );
         for (n, name) in [(3, "b"), (4, "c"), (5, "d")] {
             access
                 .request(name, &key(n), None, u64::from(n), id(n), full())

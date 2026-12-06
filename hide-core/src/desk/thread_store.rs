@@ -180,6 +180,12 @@ pub(crate) struct ThreadLine {
     pub intent: Option<String>,
     #[serde(default)]
     pub opener: ThreadOpener,
+    /// The first post's item id, which its body's head holds too: the index
+    /// keeps its copy so a post sent again with its `intent` answers the
+    /// same item with no body read in (PRD external-connections B10). None
+    /// for a line written before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_item: Option<u64>,
     pub at_ms: u64,
     pub last_at_ms: u64,
     /// The agent the thread runs to its end (D-10); none only for thread 1
@@ -456,6 +462,7 @@ impl ThreadLine {
             bot: None,
             intent: None,
             opener: ThreadOpener::Operator,
+            head_item: None,
             at_ms,
             last_at_ms: at_ms,
             agent,
@@ -749,6 +756,13 @@ impl ThreadLine {
         changed
     }
 
+    /// Whether a reply stands unread. `last_reply` and `seen` (and
+    /// `question_read`'s reply) compare numbers of replies and question
+    /// cards, which `Conversation::next_id` gives when the item is placed,
+    /// so among them a larger number is a later item. A user message keeps
+    /// the number it was answered with while it waits, so no such order
+    /// holds for it: a connection reading on from an item uses
+    /// [`ThreadBody::placed_after`], never a comparison of numbers.
     pub(crate) fn unread(&self) -> bool {
         self.last_reply.is_some_and(|reply| reply > self.seen)
     }

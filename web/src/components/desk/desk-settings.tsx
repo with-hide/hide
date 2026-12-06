@@ -13,7 +13,7 @@ const LOCATIONS = ["desk", "worktree", "checkout"] as const;
 const CAP_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8];
 
 /**
- * Settings › Labs › Desk (D-20, D-23, D-76, B4, B19, B21, B41): the switch that
+ * Settings › 봇 (D-20, D-23, D-76, B4, B19, B21, B41): the switch that
  * shows Desk, off by default, then the agent Desk starts with, where its
  * tasks run (Desk decides, by default), how many sessions run at once and,
  * beside it, how many threads it answers at once (hide-bot-threads B27). An agent

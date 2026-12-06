@@ -1264,6 +1264,18 @@ describe("Hide Bot's room", () => {
     expect(colour("install_failed")).toContain("text-warning");
   });
 
+  // PRD external-connections B44 (final3.html ⑥): a first post to an agent whose connecting program is not fetched yet
+  // says it is being fetched, once; a fetch that failed says why with 다시 받기; the post stays either way.
+  it("says the first post's program is being fetched, then why it failed with 다시 받기, and keeps the post", async () => {
+    const notice = (kind: string) => document.body.querySelector<HTMLElement>(`[data-desk-notice='${kind}']`);
+    await render(desk(), undefined, thread([user(1), { kind: "notice", id: 2, notice: "preparing", agent: "claude", detail: null }]));
+    expect(notice("preparing")?.textContent).toContain("Getting the program that connects Claude Code · first time only");
+    await show(desk(), thread([user(1), { kind: "notice", id: 2, notice: "install_failed", agent: "claude", detail: "Node.js is needed" }]));
+    expect(notice("install_failed")?.textContent).toContain("Couldn't get the program that connects Claude Code · Node.js is needed");
+    expect(document.body.querySelector("[data-desk-notice='install_failed'] [data-desk-notice-action='reinstall']")).not.toBeNull();
+    expect(document.body.querySelectorAll("[data-desk-item='user']").length).toBeGreaterThan(0);
+  });
+
   it("hides a failed turn's 다시 시도 while its message waits, so one more press does not send it twice", async () => {
     const failed: DeskItem[] = [user(1), { kind: "notice", id: 2, notice: "turn_failed", agent: "claude", detail: null }];
     await render(desk(), undefined, thread(failed, { queued: [{ id: 3, text: "실패해 보세요", at_ms: 0, mentions: [] }] }));
@@ -2374,7 +2386,7 @@ describe("Hide Bot's room", () => {
       expect(document.body.querySelector("[data-desk-approval-option]")).toBeNull();
     });
 
-    it("has no permission table in Settings › Labs › Hide Bot, whose changes leave the permission under the box alone", async () => {
+    it("has no permission table in Settings › 봇, whose changes leave the permission under the box alone", async () => {
       const actions = createActions((event) => { events.push(event); return true; });
       await act(async () => {
         useShellStore.setState({ connection: "live", rest, desk: desk() });

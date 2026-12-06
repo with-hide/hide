@@ -12,11 +12,12 @@ import { DESK_ANSWER_MAX } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskItem } from "../../snapshot";
+import type { DeskItem, DeskThreadOpener } from "../../snapshot";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { SessionChip } from "./session-chip";
+import { ThreadClock } from "./thread-clock";
 
 export type DeskBotAsk = Extract<DeskItem, { kind: "ask" }>;
 
@@ -25,18 +26,32 @@ export const BOT_ASK_FRAME = "flex min-w-0 flex-col border border-warning/50";
 
 /**
  * A question once answered, or replaced by the agent's next one: one dim line, what became of it and the question, the
- * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`).
+ * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`). An answer an outside connection
+ * wrote reads as its words, the connection's name and when (`by`; PRD external-connections B11, B12; final3.html ③:
+ * `답함 · "응 보내줘" · Hermes 13:14`), so the line says who answered; the operator's says the question.
  */
-export function BotAskFold({ answered, question, size, ...data }: { answered: boolean; question: string; size: "compact" | "touch" } & Record<`data-${string}`, string | undefined>) {
+export function BotAskFold({ answered, question, size, by = null, ...data }: { answered: boolean; question: string; size: "compact" | "touch"; by?: { name: string; text: string; at_ms: number } | null } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
   return (
     <p className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", size === "compact" ? "text-micro" : "text-body")} title={question} {...data}>
       <MessageCircleQuestionIcon aria-hidden="true" className={cn("shrink-0", size === "compact" ? "size-(--size-icon-sm)" : "size-(--size-icon)")} />
       <span className="shrink-0">{t(answered ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
       <span aria-hidden="true">·</span>
-      <span className="min-w-0 truncate">{question}</span>
+      {by ? (
+        <>
+          <span className="min-w-0 truncate">“{by.text}”</span>
+          <span aria-hidden="true">·</span>
+          <span className="shrink-0 font-medium text-subtle-foreground" data-desk-ask-answered-by={by.name}>{by.name}</span>
+          <ThreadClock at={by.at_ms} />
+        </>
+      ) : <span className="min-w-0 truncate">{question}</span>}
     </p>
   );
+}
+
+/** Who answered a question, when an outside connection did: its name, its words and when. */
+export function connectionAnswer(answer: { text: string; at_ms: number; author?: DeskThreadOpener } | null | undefined): { name: string; text: string; at_ms: number } | null {
+  return answer?.author?.kind === "connection" ? { name: answer.author.name, text: answer.text, at_ms: answer.at_ms } : null;
 }
 
 export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
@@ -58,7 +73,7 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
   const [sending, setSending] = useState(false);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return <BotAskFold answered={answer !== null} question={item.question} size="compact" data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
+    return <BotAskFold answered={answer !== null} question={item.question} size="compact" by={connectionAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");

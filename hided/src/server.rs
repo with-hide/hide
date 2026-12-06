@@ -2464,10 +2464,10 @@ async fn scoped_client_loop(
                         // A wait is no window or command of this machine:
                         // it gives its place back, held to the waits' own
                         // caps instead (`desk_talk::Waits`), so waiting
-                        // connections never take the operator's places.
-                        if waits_on_caller {
-                            drop(local);
-                        }
+                        // connections never take the operator's places. The
+                        // place goes once the wait is admitted, so one the
+                        // waits refuse keeps it the moment it lives.
+                        let wait_seat = if waits_on_caller { Some(local) } else { None };
                         let outcome = if let Some(Err((reason, next_action))) = &relay_slot {
                             Ok(Err(((*reason).to_owned(), *next_action)))
                         } else {
@@ -2644,7 +2644,7 @@ async fn scoped_client_loop(
                                                     (&attachments, &desk_talk),
                                                     (&cap.context.device_id, &cap.pane_id),
                                                     command,
-                                                    left,
+                                                    (left, wait_seat),
                                                 )
                                             }
                                             command => core.desk_thread_command(
