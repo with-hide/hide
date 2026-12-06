@@ -115,8 +115,12 @@ export function ConnectPicture({ bot }: { bot: ConnectBot | null }) {
         <text className="dw-name" x="56" y="45.5" textAnchor="middle" fontSize={LABEL}>{t(bot ? "externalTools.dialog.bot.ai" : "externalTools.dialog.full.program")}</text>
         <text className="dw-label" x="56" y="84" textAnchor="middle" fontSize={LABEL}>{t("externalTools.dialog.outside")}</text>
         <line className="dw-wire" x1="106" y1="40" x2="182" y2="40" strokeWidth="1.2" />
-        <line className="dw-flow dw-scene-a" x1="106" y1="37" x2="182" y2="37" strokeWidth="2.4" />
-        <line className={bot ? "dw-flow dw-scene-b" : "dw-flow dw-scene-a"} x1="106" y1="43" x2="182" y2="43" strokeWidth="2.4" />
+        {bot ? (
+          <>
+            <line className="dw-flow dw-scene-a" x1="106" y1="37" x2="182" y2="37" strokeWidth="2.4" />
+            <line className="dw-flow dw-scene-b" x1="106" y1="43" x2="182" y2="43" strokeWidth="2.4" />
+          </>
+        ) : <line className="dw-flow dw-scene-a" x1="106" y1="40" x2="182" y2="40" strokeWidth="2.4" />}
         <rect className="dw-frame" x="186" y="16" width="88" height="52" rx="9" strokeWidth="1.3" />
         {bot ? (
           <>

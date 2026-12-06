@@ -88,7 +88,7 @@ export function ExternalToolsTab({ actions }: { actions: Actions }) {
       </Group>
       <Group title={t("externalTools.bot.title")} data-access-connections="bot" data-access-connection-count={String(botLinks.length)}>
         {botInvites.map((invite) => <InviteRow key={invite.id} invite={invite} botName={botName(connectionBot(invite.mode) ?? "")} machine={machine} actions={actions} onShow={setShown} />)}
-        {botLinks.map((connection) => <BotLinkRow key={connection.id} connection={connection} bots={bots} now={now} actions={actions} own={own} />)}
+        {botLinks.map((connection) => <BotLinkRow key={connection.id} connection={connection} bots={bots} botOn={botOn} now={now} actions={actions} own={own} />)}
         {botLinks.length + botInvites.length === 0 ? <Empty kind="bot" /> : null}
       </Group>
       {creating ? <ConnectDialog bot={null} machine={machine} actions={actions} onClose={() => setCreating(false)} /> : null}
@@ -213,12 +213,11 @@ function FullRow({ connection, now, actions }: { connection: AccessConnection; n
  * posts and last use, `봇 개요 ›`, which opens the bot's overview, and
  * Disconnect, which is here even while Hide Bot is off (B30).
  */
-function BotLinkRow({ connection, bots, now, actions, own }: { connection: AccessConnection; bots: readonly DeskBot[]; now: number; actions: Actions; own: boolean }) {
+function BotLinkRow({ connection, bots, botOn, now, actions, own }: { connection: AccessConnection; bots: readonly DeskBot[]; botOn: boolean; now: number; actions: Actions; own: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const id = connectionBot(connection.mode);
   const bot = bots.find((one) => one.id === id) ?? null;
-  const botOn = useShellStore((s) => deskOn(s.desk));
   return (
     <div className="flex flex-wrap items-center gap-x-md gap-y-xs px-md py-sm" data-access-connection={connection.id} data-access-mode="bot">
       <ConnectionFace name={connection.name} size="tile" />

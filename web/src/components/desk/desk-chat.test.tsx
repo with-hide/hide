@@ -107,6 +107,11 @@ it("says on an approval that only Hide answers it while a connection reads the t
   expect(container.querySelector("[data-desk-approval-hide-only]")).not.toBeNull();
   expect(container.querySelector('[data-post-author="connection"]')?.textContent).toContain("Hermes");
   expect(container.querySelector("[data-desk-ask-answered-by]")?.textContent).toBe("Hermes");
+  // final3.html ③: the answered line reads the connection's words, its name and when, not the question.
+  const answered = container.querySelector('[data-desk-ask-card="answered"]')!.textContent!;
+  expect(answered).toContain("“응”");
+  expect(answered).not.toContain("메일을 보낼까요?");
+  expect(container.querySelector('[data-desk-ask-card="answered"] time')).not.toBeNull();
   await draw(false);
   expect(container.querySelector("[data-desk-approval-hide-only]")).toBeNull();
 });

@@ -23,8 +23,8 @@ import { formatDateTime } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { ConnectionFace } from "../components/bot-mark";
-import { BOT_ASK_FRAME, BotAskFold } from "../components/desk/bot-ask-card";
+import { AuthorFace, AuthorName, namedAuthor } from "../components/desk/post-author";
+import { BOT_ASK_FRAME, BotAskFold, connectionAnswer } from "../components/desk/bot-ask-card";
 import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
 import { chipWords, missionStalled, missionToneOf } from "../missions";
 import { BotBoxComposer, botRefusalText } from "./BotBox";
@@ -208,18 +208,13 @@ function ThreadBody({ bot, page, items, olderMore, olderReading, olderFailed, th
  */
 function Mine({ text, truncated = false, files, at, automation, connection }: { text: string; truncated?: boolean; files: string[]; at: number; automation?: string; connection?: string }) {
   const { t, i18n } = useInterfaceTranslation();
+  const author = namedAuthor({ automation, connection });
   return (
     <div className="flex flex-col items-end gap-xxs" data-phone-bot-item="user">
-      {automation !== undefined ? (
-        <span className="flex max-w-5/6 min-w-0 items-center gap-xxs text-caption text-muted-foreground" data-phone-bot-automation-post="true">
-          <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-          <span className="min-w-0 truncate font-medium text-foreground">{automation}</span>
-        </span>
-      ) : connection !== undefined ? (
-        <span className="flex max-w-5/6 min-w-0 items-center gap-xs text-caption text-muted-foreground" data-phone-bot-connection-post={connection}>
-          <ConnectionFace name={connection} size="row" />
-          <span className="min-w-0 truncate font-medium text-foreground">{connection}</span>
-          <span className="shrink-0">{t("desk.list.connection")}</span>
+      {author ? (
+        <span className="flex max-w-5/6 min-w-0 items-center gap-xs text-caption text-muted-foreground" data-phone-bot-automation-post={automation !== undefined ? "true" : undefined} data-phone-bot-connection-post={connection}>
+          <AuthorFace author={author} size="row" />
+          <span className="min-w-0 font-medium text-foreground"><AuthorName author={author} /></span>
         </span>
       ) : null}
       <p className={OPERATOR_BUBBLE}>{text}</p>
@@ -405,7 +400,7 @@ function AskCard({ item, bot, thread }: { item: Extract<PhoneItem, { kind: "ask"
   const refusal = usePhone((s) => (s.botRefusal?.box === choiceBox ? s.botRefusal.code : null));
   const ownWords = usePhone((s) => s.botDrafts[choiceBox] ?? "");
   // The desktop's fold: the question, since the answer is the post right after it.
-  if (item.answer || item.replaced) return <BotAskFold answered={Boolean(item.answer)} question={item.question} size="touch" by={item.answer?.author?.kind === "connection" ? item.answer.author.name : null} data-phone-bot-card={item.answer ? "answered" : "replaced"} />;
+  if (item.answer || item.replaced) return <BotAskFold answered={Boolean(item.answer)} question={item.question} size="touch" by={connectionAnswer(item.answer)} data-phone-bot-card={item.answer ? "answered" : "replaced"} />;
   const answer = (text: string, way: "choice" | "direct") => {
     const words = text.trim();
     if (!words) return;
