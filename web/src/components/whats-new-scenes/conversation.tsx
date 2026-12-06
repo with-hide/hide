@@ -7,8 +7,12 @@
 //              calls fold into one gray line, the screenshot the agent opened
 //              (`hide file open`) is its View's tile, and the reply becomes
 //              formatted words (bold, a list, inline code);
+//              Its steps stand on the message's activity rail: the read
+//              and the run, and the letter it sent a review session, by name;
 //   background the tests the agent left running end, as their one gray line
-//              (`BackgroundEndLine`, `백그라운드 명령 끝남 · 테스트 · 15초`);
+//              (`BackgroundEndLine`, `백그라운드 명령 끝남 · 테스트 · 15초`),
+//              and what it asks stands at the foot as one sentence that
+//              reads alone (`ThreadAsks`), which the answer then answers;
 //   answer     the pointer presses 📎, a screenshot and `error.log` join the
 //              box, a short reply is typed and sent, and the sent message
 //              shows the thumbnail and the file over its bubble;
@@ -77,6 +81,15 @@ const SCREENSHOT_SVG = loginError;
 const SCREENSHOT = `data:image/svg+xml;base64,${btoa(SCREENSHOT_SVG)}`;
 /** The agent's screenshot, opened as a View (`hide file open`); its tile draws the picture its output carries. */
 const AGENT_SHOT = "shots/login-fixed.png";
+/**
+ * When the agent answered, a little before the page drew the scene, so its question says it was asked moments ago
+ * (`20초 전`) and finds the answer it stands under, as a live question does.
+ */
+const ANSWERED_AT = Date.now() - 40_000;
+/** The review session the agent wrote to: a name, in no language. */
+const REVIEWER = "login-review";
+const LETTER = `hide letter send ${REVIEWER} --kind request`;
+
 const AGENT_PART: ThreadHidePart = {
   kind: "view",
   view_id: "scene-shot",
@@ -95,6 +108,7 @@ function keepScreenshot(): void {
 const ease = (x: number) => 1 - (1 - x) ** 3;
 const between = (at: number, from: number, to: number) => ease(Math.min(1, Math.max(0, (at - from) / (to - from))));
 const noop = () => undefined;
+const NO_ASKS: { id: string; text: string; at_unix_ms: number }[] = [];
 
 /** The beat `at` falls in, as the scene marks it for a test and the gallery. */
 function beatOf(at: number): string {
@@ -141,6 +155,7 @@ export function ConversationScene({ at }: SceneProps) {
   const scene = useRef<HTMLDivElement>(null);
   const turn = at < PRESS ? 0 : between(at, PRESS, TURNED);
   const prompt = t("whatsNewScene.conversation.prompt"), reply = t("whatsNewScene.conversation.reply"), tests = t("whatsNewScene.conversation.tests"), answer = t("whatsNewScene.conversation.answer");
+  const letter = t("whatsNewScene.conversation.letter"), question = t("whatsNewScene.conversation.question");
   const background = at >= BACKGROUND, sent = at >= SENT;
   if (sent) keepScreenshot();
   const lines = useMemo(() => {
@@ -149,13 +164,16 @@ export function ConversationScene({ at }: SceneProps) {
       { sessionUpdate: "tool_call", toolCallId: "read", kind: "read", title: `Read ${READ}`, status: "completed", locations: [{ path: READ }] },
       { sessionUpdate: "tool_call", toolCallId: "test", kind: "execute", title: TEST, status: "completed", rawInput: { command: TEST } },
       { sessionUpdate: "tool_call", toolCallId: "shot", kind: "execute", title: `hide file open ${AGENT_SHOT}`, status: "completed", rawInput: { command: `hide file open ${AGENT_SHOT}` } },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } },
+      { sessionUpdate: "tool_call", toolCallId: "letter", kind: "execute", title: LETTER, status: "completed", rawInput: { command: LETTER } },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply }, _meta: { hide: { at_ms: ANSWERED_AT } } },
     ];
     if (background) updates.push({ sessionUpdate: "tool_call", toolCallId: "bg:test", title: "", _meta: { hide: { background_end: { kind: "command", result: "ended", duration_ms: 15_000, description: tests, call: "test" } } } });
     // A composer's send: the files as the quoted paths it typed before the words, as the agent's record keeps them.
     if (sent) updates.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text: `"${SENT_DIR}/${STAGE}-0-${PICTURE}" "${SENT_DIR}/${STAGE}-1-${LOG}" ${answer}` } });
-    return threadLines(updates, { shot: AGENT_PART });
-  }, [prompt, reply, tests, answer, background, sent]);
+    return threadLines(updates, { shot: AGENT_PART, letter: { kind: "letter", target: `letter:${REVIEWER}`, peer: { name: REVIEWER, mark: null, agent_kind: "claude", pane_id: null }, body: letter, letterKind: "request" } });
+  }, [prompt, reply, tests, answer, letter, background, sent]);
+  // What it asks, once its tests have ended and until the answer is sent: one sentence Hide AI wrote that reads alone.
+  const asks = useMemo(() => (background && !sent ? [{ id: "scene-ask", text: question, at_unix_ms: ANSWERED_AT + 20_000 }] : NO_ASKS), [background, sent, question]);
   const pointer = usePointerAt(scene, pointerTarget(at), POINTER_FALLBACK, at);
   const open = at >= PRESS;
   const picture = at >= OPENED && at < CLOSED ? 1 : at >= CLOSE && at < CLOSED ? 1 - between(at, CLOSE, CLOSED) : 0;
@@ -172,7 +190,7 @@ export function ConversationScene({ at }: SceneProps) {
       <div className="relative min-h-0 flex-1">
         <Terminal turn={turn} prompt={prompt} reply={reply} />
         <div className="absolute inset-0 flex bg-background" style={{ opacity: turn, transform: `translateY(${(1 - turn) * 0.75}em)`, visibility: turn === 0 ? "hidden" : "visible" }} inert data-scene-conversation>
-          <ThreadView job={null} lines={lines} composer={{ value: typed(answer, at), tray: trayAt(at), onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadView job={null} lines={lines} composer={{ value: typed(answer, at), tray: trayAt(at), onChange: noop, onSend: noop }} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} asks={asks} onAsk={noop} />
         </div>
         {shownPicture > 0 ? <LargePicture shown={shownPicture} /> : null}
       </div>

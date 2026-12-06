@@ -329,7 +329,8 @@ function useSinceFrame(frame: object, tickMs: number, live: boolean): number {
   return Math.max(0, now - arrived);
 }
 
-function QrCode({ text }: { text: string }) {
+/** The pairing code as a QR, drawn in the QR's own two colours; the What's new devices scene draws it with an example code. */
+export function QrCode({ text }: { text: string }) {
   const { t } = useInterfaceTranslation();
   const cells = useMemo(() => {
     const code = qrcode(0, "M");

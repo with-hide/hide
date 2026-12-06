@@ -1,11 +1,13 @@
-// What's new scene for Hide Bot (beta): the operator hands work to a bot. The
-// room of 버그 담당 is open beside Hide and 리뷰 in the sidebar's bot tiles,
-// with an earlier post and its 개요 at the right. A post, 로그인 오류 고쳐 줘,
-// goes in and the bot thinks; it starts a session and a mission, its reply
+// What's new scene for Hide Bot (beta): a bot takes work on a schedule and
+// from the operator. The room of 버그 담당 is open beside Hide and 리뷰 in the
+// sidebar's bot tiles, with an earlier post and its 개요 at the right. At
+// 09:00 an automation posts 어제 PR 정리해 줘 under its own name, and the bot
+// answers it. Then the operator's post, 로그인 오류 고쳐 줘, goes in
+// and the bot thinks; it starts a session and a mission, its reply
 // naming where they went; 개요 gathers the mission, then its last seven days
 // grow; the bot answers that it fixed it and asks to merge, and its tile's dot
 // turns to the operator's turn. One thing changes at a time and nothing is
-// pressed, since the operator only writes the post. It is drawn from the room's
+// pressed, since a post is only written. It is drawn from the room's
 // own parts and words (`SidebarBots`, `BotFace`, `DeskThreadRowView`,
 // `GlancePanel`, `BotWeekLine`), and the bots, posts and work are examples,
 // never the operator's.
@@ -24,25 +26,31 @@ import { SidebarBots } from "../sidebar-bots";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
-export const HIDE_BOTS_LOOP_MS = 11_000;
-/** The post goes in, and the bot thinks about it. */
-const POSTED = 600;
+export const HIDE_BOTS_LOOP_MS = 12_500;
+/** The automation's 09:00 post goes in, and the bot works on it. */
+const AUTOMATED = 600;
+/** The bot has answered the automation's post. */
+const TIDIED = 1_800;
+/** The operator's post goes in, and the bot thinks about it. */
+const POSTED = 3_000;
 /** It has started a session and a mission: its reply names the project they went to. */
-const STARTED = 2_600;
+const STARTED = 4_600;
 /** 개요 gathers the mission. */
-const GATHERED = 4_000;
+const GATHERED = 5_800;
 /** 개요's last seven days count the new work. */
-const COUNTED = 5_200;
+const COUNTED = 6_800;
 /** The bot answers that it fixed it and asks to merge; its tile's dot is the operator's turn. */
-const ASKS = 6_800;
-/** The moment a still picture shows: the post asking, 개요 with the mission and the grown week, the tile's turn dot. */
-export const HIDE_BOTS_STILL_MS = 8_500;
+const ASKS = 8_200;
+/** The moment a still picture shows: both posts, the operator's asking, 개요 with the mission and the grown week, the tile's turn dot. */
+export const HIDE_BOTS_STILL_MS = 10_000;
 
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-/** The scene's clock, so a still picture says the same times. */
-const NOW = Date.UTC(2026, 11, 6, 6, 10);
+/** The scene's clock in the reader's own time, so a still picture says the same times and the automation posts at 09:00. */
+const NOW = new Date(2026, 11, 6, 15, 10).getTime();
+const NINE = new Date(2026, 11, 6, 9, 0).getTime();
+const AUTOMATION = { kind: "automation" as const, id: "tidy-prs", day: "2026-12-06" };
 const BUGS_ID = "bugs";
 const MISSION_ID = "mission-201";
 const PROJECT: DeskThreadProject = { id: "shop-app", label: "shop-app", gone: false };
@@ -66,8 +74,8 @@ function week(micro: number, tokens: number, threads: number, sessions: number, 
     threads, replies: threads, sessions, worked_ms: sessions * 9 * MINUTE, missions, missions_ended: 0, unpriced_agents: [], partial: false, waiting: false, stale: false, limited: false,
   };
 }
-const WEEK_BEFORE = week(1_400_000, 260_000, 1, 1, 0, 0.1);
-const WEEK_AFTER = week(4_900_000, 940_000, 2, 3, 1, 1);
+const WEEK_BEFORE = week(1_900_000, 340_000, 2, 2, 0, 0.2);
+const WEEK_AFTER = week(5_400_000, 1_020_000, 3, 4, 1, 1);
 
 type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -78,13 +86,14 @@ function story(t: Translate) {
   const conductor: DeskJob = {
     id: "pane:c1", agent_id: null, pane_id: "c1", title: t("whatsNewScene.hideBots.mission"), agent_kind: "claude", project: { workspace_id: PROJECT.id, label: PROJECT.label }, location: { kind: "checkout", label: "main" },
     state: "open", activity: "working", queue_position: null, now: t("whatsNewScene.hideBots.conductorNow"), plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW - 2 * MINUTE, read: true, mission, workers: [], bot: BUGS_ID, thread: 9,
+    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW - 2 * MINUTE, read: true, mission, workers: [], bot: BUGS_ID, thread: 10,
   };
   return {
     hide: bot("hide", "Hide", { default: true }),
     review: bot("review", t("whatsNewScene.hideBots.review"), { look: { animal: "otter", color: "coral" }, look_picked: true }),
     bugs, conductor,
     oldPost: t("whatsNewScene.hideBots.oldPost"), oldReply: t("whatsNewScene.hideBots.oldReply"),
+    autoName: t("whatsNewScene.hideBots.autoName"), autoPost: t("whatsNewScene.hideBots.autoPost"), autoReply: t("whatsNewScene.hideBots.autoReply"),
     post: t("whatsNewScene.hideBots.post"), started: t("whatsNewScene.hideBots.started"), ask: t("whatsNewScene.hideBots.ask"),
   };
 }
@@ -97,6 +106,8 @@ function beatOf(at: number): string {
   if (at >= GATHERED) return "gathered";
   if (at >= STARTED) return "started";
   if (at >= POSTED) return "posted";
+  if (at >= TIDIED) return "tidied";
+  if (at >= AUTOMATED) return "automated";
   return "room";
 }
 
@@ -104,12 +115,12 @@ export function HideBotsScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const told = useMemo(() => story(t), [t]);
   const asks = at >= ASKS;
-  const working = at >= POSTED && !asks;
+  const working = (at >= AUTOMATED && at < TIDIED) || (at >= POSTED && !asks);
   const tiles = [told.hide, told.review, told.bugs].map((one) => ({ bot: one, unread: false, turn: asks && one.id === BUGS_ID, working: working && one.id === BUGS_ID }));
   const glance = useMemo(() => botGlance({ files: [] }, at >= GATHERED ? [told.conductor] : [], BUGS_ID), [at, told]);
-  const threads = at >= POSTED ? 2 : 1;
+  const threads = at >= POSTED ? 3 : at >= AUTOMATED ? 2 : 1;
   const parts: DeskBotPart[] = [{ project: PROJECT, start: false, threads, recent: [] }];
-  const titles: Record<number, string> = { 8: told.oldPost, 9: told.post };
+  const titles: Record<number, string> = { 8: told.oldPost, 9: told.autoPost, 10: told.post };
   return (
     <div className={cn("relative flex overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-bots" data-scene-beat={beatOf(at)} aria-hidden inert>
       <style>{SCENE_CSS}</style>
@@ -123,8 +134,8 @@ export function HideBotsScene({ at }: SceneProps) {
         </div>
         <ol className="flex min-h-0 flex-1 flex-col">
           {postsAt(at, told).map((one) => (
-            <li key={one.number} className={one.number === 9 ? "wns-rise" : undefined}>
-              <DeskThreadRowView row={one} selected={false} jobs={NO_JOBS} bot={told.bugs} places={one.number === 9 && at >= STARTED ? WENT : undefined} onOpen={noop} />
+            <li key={one.number} className={one.number === 8 ? undefined : "wns-rise"} data-scene-post={one.number}>
+              <DeskThreadRowView row={one} selected={false} jobs={NO_JOBS} bot={told.bugs} places={one.number === 10 && at >= STARTED ? WENT : undefined} onOpen={noop} />
             </li>
           ))}
         </ol>
@@ -150,12 +161,19 @@ const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
 /** Where the new post's sessions went, which its reply bar names at its right end. */
 const WENT = { add: false, projects: [PROJECT] };
 
-/** The room's posts at `at`, newest first: the new post thought about, at work, then asking; under it the earlier one, answered. */
+/**
+ * The room's posts at `at`, newest first: the operator's post thought about, at work, then asking; under it the
+ * automation's 09:00 post, worked on and answered; under that the earlier one, answered.
+ */
 function postsAt(at: number, told: Story): DeskThreadRow[] {
-  const earlier = row(8, told.oldPost, NOW - DAY, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } });
+  const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } });
+  const opener = { ...AUTOMATION, name: told.autoName };
+  const automated = at < AUTOMATED ? null
+    : at < TIDIED ? row(9, told.autoPost, NINE, { opener, state: "working" })
+      : row(9, told.autoPost, NINE, { opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } });
   const post = at < POSTED ? null
-    : at < STARTED ? row(9, told.post, NOW, {})
-      : at < ASKS ? row(9, told.post, NOW, { state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
-        : row(9, told.post, NOW, { state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
-  return post ? [post, earlier] : [earlier];
+    : at < STARTED ? row(10, told.post, NOW, {})
+      : at < ASKS ? row(10, told.post, NOW, { state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
+        : row(10, told.post, NOW, { state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
+  return [post, automated, earlier].filter((one): one is DeskThreadRow => one !== null);
 }
