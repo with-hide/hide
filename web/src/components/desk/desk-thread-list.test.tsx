@@ -156,3 +156,17 @@ it("shows a found post whole when its term stands past what the row holds, and l
   expect(row.querySelector("[data-desk-thread-text]")?.getAttribute("data-desk-thread-text")).toBe("whole");
   expect(row.querySelector("[data-markdown-lit]")?.textContent).toBe("Deploy");
 });
+
+// PRD external-connections B11, D-34: a post names who wrote it; an outside connection by the name it had, with the
+// `외부 연결` chip and its letter face in the automation's face slot, and never as the operator's `나`.
+it("names an outside connection's post by its name and chip, an automation's by its own, and the operator's as me", async () => {
+  const names = async (opener: DeskThreadRow["opener"]) => {
+    await render({ ...post("hello"), opener });
+    const author = document.querySelector<HTMLElement>("[data-desk-thread-author]")!;
+    return { text: author.textContent, chip: author.querySelector("[data-post-author-chip]")?.getAttribute("data-post-author-chip") ?? null, face: document.querySelector("[data-connection-face]") !== null };
+  };
+  expect(await names({ kind: "connection", id: "c1", name: "Hermes" })).toMatchObject({ chip: "connection", face: true });
+  expect((await names({ kind: "connection", id: "c1", name: "Hermes" })).text).toContain("Hermes");
+  expect(await names({ kind: "automation", id: "a1", name: "daily", day: "12-06" })).toMatchObject({ chip: "automation", face: false });
+  expect(await names({ kind: "operator" })).toMatchObject({ chip: null, face: false });
+});

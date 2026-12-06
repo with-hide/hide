@@ -13,11 +13,9 @@ import { startFixture } from "./engine-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
-import { ok, toolRunner } from "./tool-fixture";
+import { ok, toolRunner, type Listed } from "./outside-tool";
 
 test.describe.configure({ timeout: 240_000 }); // wait-ok: a fixture with agent panes and a daemon, started and stopped whole
-
-type Listed = { id: string; pane?: string; origin_tool?: string; runtime?: string };
 
 // @platform: the tool's home (`USERPROFILE` on Windows), its owner-only key file and the
 // local stream it reaches the daemon over are written per system (`hide-platform`).

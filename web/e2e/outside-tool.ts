@@ -1,5 +1,7 @@
-// A program outside every pane as the access specs run it: the built `hide` with a home of its own and no pane
-// identity (PRD hide-external-control B1).
+// A program outside Hide's panes, as an e2e spec runs one: the built `hide`
+// in a home of its own, with no pane identity, reaching the spec's daemon
+// (PRD hide-external-control B1-B4; external-connections B2-B4, B20).
+
 import { expect } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -7,6 +9,7 @@ import type { Daemon } from "./hided-fixture";
 import { fixtureExecutable } from "./platform-fixture";
 
 export type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
+export type Listed = { id: string; pane?: string; origin_tool?: string; runtime?: string };
 
 /**
  * The built `hide` as a tool runs it: in its own home, with that home as
@@ -36,3 +39,4 @@ export function ok(answer: Answer, what: string): Record<string, unknown> {
   expect(answer.ok, `${what}: ${JSON.stringify(answer)}`).toBe(true);
   return answer.value as Record<string, unknown>;
 }
+

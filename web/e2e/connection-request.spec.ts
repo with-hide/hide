@@ -14,7 +14,7 @@ import { deskStore } from "./hide-bot-stack";
 import { startHided, type Daemon } from "./hided-fixture";
 import { startLoopbackRelay } from "./loopback-relay";
 import { pairPhone } from "./phone-pair";
-import { ok, toolRunner } from "./tool-fixture";
+import { ok, toolRunner } from "./outside-tool";
 import { screenshot } from "./wire";
 
 test("a connection request is one 내 차례 row and one notice on the desktop, none on the phone, and goes with its answer", async ({ page, browser }) => {

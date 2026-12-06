@@ -78,3 +78,35 @@ it("lights a find's hit in a reply, in the operator's words and in the first pos
   expect(container.querySelector("[data-desk-found]")?.hasAttribute("data-desk-thread-first")).toBe(true);
   expect(scrolled).toHaveLength(3);
 });
+
+// PRD external-connections B11-B13: while an outside connection reads the thread, the approval card says only Hide
+// answers it; a connection's own post and the question it answered name it, never as the operator's.
+it("says on an approval that only Hide answers it while a connection reads the thread, and names the connection's post and answer", async () => {
+  const hermes = { kind: "connection" as const, id: "c1", name: "Hermes" };
+  const items: DeskItem[] = [
+    { kind: "ask", id: 2, question: "메일을 보낼까요?", choices: [], session: null, at_ms: 1, answer: { choice: null, text: "응", at_ms: 2, message: 3, author: hermes } },
+    { kind: "user", id: 3, text: "응", at_ms: 2, mentions: [], author: hermes },
+    { kind: "approval", id: 4, card: "command", command: "send-mail", folder: null, reason: null, state: "waiting", options: [], chosen: null, refusal: null },
+  ] as DeskItem[];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  const draw = (outsideReaches: boolean) => act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} jobs={{}} agents={[]} outsideReaches={outsideReaches} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  await draw(true);
+  expect(container.querySelector("[data-desk-approval-hide-only]")).not.toBeNull();
+  expect(container.querySelector('[data-post-author="connection"]')?.textContent).toContain("Hermes");
+  expect(container.querySelector("[data-desk-ask-answered-by]")?.textContent).toBe("Hermes");
+  await draw(false);
+  expect(container.querySelector("[data-desk-approval-hide-only]")).toBeNull();
+});

@@ -42,16 +42,7 @@ Choosing the device's tile while Hide Bot, the mission screen or the automation 
 A mission conducted on the device goes on as before: its chips, its 내 차례 row and its map as a card in its Workspace open there, and the core's machine's mission screen lists it with the device's chip.
 Removing the device in front moves the front to This Mac; that device's agents stay on it, and the rail stays.
 
-Each bot (an external tool, Settings › 봇) connected in its own space has a tile after `+`, under a short line, one per bot in the order the bots connected, and only the bots of this window's core (PRD hide-external-control D-50, D-51; mission-87).
-A 전체 bot has no tile: it works as the operator, so its work is in the operator's lists, and Settings › 봇 lists it (operator decision 2026-11-22).
-A bot's tile is the size of a device's and draws the bot's animal on its tile colour, both chosen from its name (`botLook` in `web/src/bots.ts`: one of seven animals and one of seven `--bot-*` colours, the faces a Hide Bot wears too, PRD Hide Bot 2 D-19), so the same bot looks the same on the rail, in Settings, in a menu and on its agents' marks, and never reads as a machine.
-Since every tile is a bot in its own space, the tile marks no mode; its hint is `<name> · 봇 · 봇 공간`, with `봇 차례 N` while something waits on the bot.
-Its one mark is a grey pill (`--muted-foreground`) with the number of what waits on the bot's answer, `9+` from 10, and no Needs You, app badge or notice of the operator's counts it (B39, B41).
-A bot with nothing waiting has no mark; its tile opens its cell as follows.
-Selecting an own-space bot's tile shows the tool's Overview as the center's page, never as a layer over the Workspace, and its cell in the sidebar ([Work an external tool keeps](../agent-rows.md#work-an-external-tool-keeps)), with This Mac in front under it, so the center no longer keeps This Mac's agent panes as if nothing had changed (PRD hide-external-control D-54, B47) and a tool that leaves Act, and its tile with it, leaves the window on This Mac (B44).
-The selected tile, a device's or a tool's, follows what the center shows: landing on a pane of a tool's agent by any path selects the tool's tile, and landing on any other pane selects that pane's device.
-A device's tile takes the center back to that device's Workspace; from a tool's cell, to the Workspace as the core holds it unless the pane it focuses is the tool's, else to that device's pane the keyboard was in last that no tool keeps, else to the device's Overview, so the press never lands back on the tool's work.
-Which cell a window shows is the window's own: another window and the phone keep theirs.
+The rail draws machines only: an outside connection has no tile and no cell, since nothing it starts is kept apart from the operator's work (PRD external-connections B35, D-12), and Settings › 외부 연결 lists every connection ([Outside connections](../external-connections.md)).
 ⌥⌘1-9 numbers the computer tiles only.
 
 **Another computer's screen** (PRD device-connect-iroh D-37, B17, B20, B21, B47, B52, B63).

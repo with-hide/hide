@@ -95,7 +95,7 @@ Every notice the shell raises leaves when the device in front changes, as before
 Web owner: `web/src/components/sidebar-connection-row.tsx`, `web/src/components/connection-request-toasts.tsx`, `web/src/connectionRequests.ts`, `web/src/ownAsks.ts`.
 
 Each request a program put up that waits for the operator is one line of the desktop's 내 차례, drawn where every own line is (the sidebar's list, the 태스크 list and the Overview's waiting list): the program's face, `<name> 연결 요청`, how long it has waited, and `<봇> 봇과 대화하려고 해요` for a bot connection or `나처럼 모든 명령을 쓰려고 해요` for a full one.
-A press opens Settings > 외부 연결, where it is approved or refused.
+A press opens [Settings > 외부 연결](external-connections.md#settings--외부-연결), where it is approved or refused.
 Its menu, `⋯` and right-click, holds 거절 alone, only in this machine's own window, and the line is never put away.
 The line leaves when the request is approved, refused, cancelled by the program or ten minutes old, and a newer request of the same name draws its own line in its place; the phone's 내 차례 never holds it.
 When a request arrives one notice stands in the corner, `<name>에서 연결을 요청했어요` with the same second line and 보기, which opens Settings > 외부 연결; it stays until it is seen, closed or the request goes, a newer request of the same name changes its words without raising another, and a request already waiting when the window opened is its line alone.

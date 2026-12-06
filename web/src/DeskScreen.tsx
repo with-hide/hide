@@ -99,7 +99,7 @@ const NO_GLANCE_FILES: readonly DeskGlanceFile[] = [];
 /** A pull request opens beside the session it belongs to, as from that session's tab. */
 const shelfPlace = (pane: string | undefined): DetailPlace => (pane ? { pane } : "owner");
 
-/** Settings › Labs › Hide Bot (B4, B19, B21; hide-bot-threads B27). */
+/** Settings › 봇 (B4, B19, B21; hide-bot-threads B27; external-connections B43). */
 export function DeskSettingsPage({ actions }: { actions: Actions }) {
   const desk = useShellStore((s) => s.desk);
   if (!desk) return null;
