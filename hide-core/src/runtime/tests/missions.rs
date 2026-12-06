@@ -13810,6 +13810,11 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
             ),
         ]
     );
+    // A reload whose picture is still being taken when the page closes.
+    counted(&mut runtime, true, 20);
+    fast(&mut runtime, 20);
+    let closing = asks(&mut runtime);
+    assert_eq!(closing.len(), 1);
     // Closed, the page's row keeps its picture.
     runtime
         .change_front_layout(&key, |layout, _| Ok(((), layout.remove(&page).is_some())))
@@ -13817,6 +13822,47 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
     assert_eq!(
         rows(&mut runtime)[1],
         (crate::view_layout::DisplayKind::Browser, true, picture)
+    );
+    // Opened again as another View, which draws: the ask names the same
+    // link, later than the closed View's, so its picture is kept and the
+    // closed View's late one is refused rather than kept over it.
+    let reopened = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display("https://example.test/made", 8);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    runtime.record_browser_state(
+        serde_json::from_value(json!({
+            "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
+            "display_id": reopened, "url": "https://example.test/made", "title": "Made",
+            "load": 8, "loading": false, "shown": true, "loads": 1,
+        }))
+        .unwrap(),
+    );
+    let again = asks(&mut runtime);
+    assert_eq!(again.len(), 1);
+    assert_eq!(
+        (
+            again[0].display_id.as_str(),
+            again[0].link_display_id.as_str()
+        ),
+        (reopened.as_str(), closing[0].link_display_id.as_str())
+    );
+    assert!(again[0].turn > closing[0].turn);
+    runtime
+        .keep_page_still(&again[0], "e0000000000000000000000000000001", 400)
+        .unwrap();
+    assert_eq!(
+        runtime.keep_page_still(&closing[0], "e0000000000000000000000000000002", 410),
+        Err("still_superseded")
+    );
+    assert_eq!(
+        rows(&mut runtime)[1].2.as_deref(),
+        Some("e0000000000000000000000000000001")
     );
     // A page of a device this core runs, drawn by this machine's window, is
     // pictured the same way: its View and its report name the device.
