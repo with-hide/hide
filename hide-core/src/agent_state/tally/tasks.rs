@@ -550,6 +550,12 @@ fn state(root: &Place<'_>, stage: Option<u8>, rows: &[&Place<'_>]) -> TaskState 
         match agent.group.as_str() {
             "needs_you" => return TaskState::NeedsYou,
             "done" => return TaskState::Done,
+            // The card stands where its row does: a turn whose end reached
+            // the core before the screen stopped still works on the row, so
+            // its card works too rather than passing 쉬는 중 on its way to
+            // 읽을 것 (operator decision 2026-12-06). A wait keeps its own
+            // state below.
+            "working" if agent.wait.is_none() => return TaskState::Working,
             _ => {}
         }
         if crate::agent_state::is_running(agent) {
@@ -587,8 +593,58 @@ fn state(root: &Place<'_>, stage: Option<u8>, rows: &[&Place<'_>]) -> TaskState 
 
 #[cfg(test)]
 mod tests {
-    use super::{Standing, TaskState};
+    use super::{Place, Standing, TaskGroup, TaskState, state};
+    use crate::model::{AgentWait, SidebarAgentSnapshot, TurnPhase};
+    use crate::sidebar::{SessionSnapshotPayload, project_agents};
     use std::borrow::Cow;
+
+    /// An agent of the operator's own whose screen still works, its row in
+    /// `group`, as the row is drawn in the same snapshot as its card.
+    fn working_row(group: &str) -> SidebarAgentSnapshot {
+        let payload: SessionSnapshotPayload = serde_json::from_value(serde_json::json!({"agents":
+            [{"pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "state_change_seq": 1}]
+        }))
+        .unwrap();
+        let mut row = project_agents(payload).agents.remove(0);
+        row.set_activity("working");
+        row.group = group.into();
+        row
+    }
+
+    fn card_of(row: &SidebarAgentSnapshot) -> TaskState {
+        let project = crate::workspace::inspect_temporary(
+            "/fixture/app",
+            "device",
+            &crate::workspace::PathIndex::default(),
+        );
+        let place = Place {
+            device_id: "device",
+            device_label: None,
+            project: &project,
+            checkout_id: "c1",
+            agent: row,
+        };
+        state(&place, None, &[&place])
+    }
+
+    /// A turn's end can reach the core from the transcript before the screen
+    /// stops: the row still works, and its card stands with it in 작업 중
+    /// rather than resting for one snapshot and then moving to 읽을 것, which
+    /// slid the task list twice for one change (mission-135).
+    #[test]
+    fn a_card_stands_in_its_rows_group_while_the_screen_still_works() {
+        let mut row = working_row("working");
+        row.turn.phase = TurnPhase::Resting;
+        assert_eq!(card_of(&row).group(), TaskGroup::Working);
+        assert_eq!(card_of(&row), TaskState::Working);
+        // A row that waits on its children stays a wait, in the same group.
+        row.wait = Some(AgentWait::Children);
+        assert_eq!(card_of(&row), TaskState::Waiting);
+        // A row at rest rests, its card too.
+        let mut resting = working_row("seen");
+        resting.set_activity("stopped");
+        assert_eq!(card_of(&resting).group(), TaskGroup::Resting);
+    }
 
     /// Every standing of a spread of states, times and recencies, sorted by
     /// its key, lies in the order `order` gives: a mixed list sorted by the
