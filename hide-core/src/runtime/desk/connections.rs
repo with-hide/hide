@@ -674,6 +674,97 @@ mod tests {
         );
     }
 
+    /// letter-58958, PRD external-connections B10, D-31: a message keeps
+    /// the number its connection was answered with from the moment it is
+    /// taken: a reply waiting behind a turn, and a post waiting for its
+    /// seat, are that number in the conversation once they go, a retry with
+    /// the same intent answers it before and after, and a read on from it
+    /// carries what came after it and not the message itself.
+    #[test]
+    fn a_waiting_message_keeps_the_number_its_connection_was_answered_with() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let tool = bot_connection(&mut bot.runtime, "hide");
+        let user_ids = |runtime: &Runtime, thread: u64, text: &str| -> Vec<u64> {
+            runtime
+                .desk
+                .threads
+                .body(thread)
+                .unwrap()
+                .conversation
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    DeskItem::User { id, text: said, .. } if said == text => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        };
+        talk(
+            &mut bot.runtime,
+            &tool,
+            json!({"text": "go on", "thread": 1}),
+        )
+        .unwrap();
+        let (first, _) = bot.sends().pop().expect("the reply took the seat");
+        let reply = json!({"text": "and this", "thread": 1, "intent": "and-this"});
+        let item = talk(&mut bot.runtime, &tool, reply.clone()).unwrap()["item"]
+            .as_u64()
+            .expect("its number");
+        let post = json!({"text": "new work", "bot": "hide", "intent": "new-work"});
+        let posted = talk(&mut bot.runtime, &tool, post.clone()).unwrap();
+        let thread = posted["thread"].as_u64().expect("its thread");
+        let head = posted["item"].as_u64().expect("the post's number");
+        // The turn under way says more while the reply waits.
+        bot.runtime
+            .test_seat_report(super::super::seat::SeatReport::Text {
+                tag: first,
+                text: "working".into(),
+            });
+        assert_eq!(
+            talk(&mut bot.runtime, &tool, reply.clone()).unwrap()["item"],
+            item
+        );
+
+        ended(&mut bot.runtime, 0, first);
+        let (second, sent) = bot.sends().pop().expect("the waiting reply went");
+        assert!(sent.contains("and this"), "{sent}");
+        assert_eq!(user_ids(&bot.runtime, 1, "and this"), [item]);
+        assert_eq!(talk(&mut bot.runtime, &tool, reply).unwrap()["item"], item);
+        bot.runtime
+            .test_seat_report(super::super::seat::SeatReport::Text {
+                tag: second,
+                text: "done".into(),
+            });
+        ended(&mut bot.runtime, 0, second);
+        let read = |runtime: &Runtime, thread: u64, after: u64| -> Vec<String> {
+            let page = command(
+                runtime,
+                &tool,
+                json!({"read": {"thread": thread, "before": null, "after": after, "wait": false}}),
+            )
+            .unwrap();
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["text"].as_str().map(str::to_owned))
+                .collect()
+        };
+        // What came after it was taken, the turn it waited behind's words
+        // too, and not the reply itself, which stands after them.
+        assert_eq!(read(&bot.runtime, 1, item), ["working", "done"]);
+
+        // The post went to its own seat, or waits for one; either way it is
+        // the number it was answered with, and so is its retry.
+        let body = bot.runtime.desk.threads.body(thread).unwrap();
+        assert_eq!(body.head.item, head);
+        let waiting: Vec<u64> = body.queued.iter().map(|message| message.id).collect();
+        let went = user_ids(&bot.runtime, thread, "new work");
+        assert!(waiting == [head] || went == [head], "{waiting:?} {went:?}");
+        assert_eq!(talk(&mut bot.runtime, &tool, post).unwrap()["item"], head);
+    }
+
     /// D-31, B8: a wait ends when its thread stops, whatever it read
     /// through, and when its bot is being deleted.
     #[test]
