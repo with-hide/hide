@@ -569,7 +569,7 @@ impl CoreHandle {
     }
 
     /// What the page stills worker has to do (`Core::page_still_work`).
-    pub fn page_still_work(&self, seen: u64) -> Result<hide_core::StillWork, String> {
+    pub fn page_still_work(&self, seen: Option<u64>) -> Result<hide_core::StillWork, String> {
         self.on_owner(move |core| core.page_still_work(seen))
     }
 
