@@ -17,10 +17,10 @@ import { openBesideHideBot } from "./hide-bot-room";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: a daemon, a page and the engine finish their real startup before Desk shows the files
 
-/** Settings › Labs › Desk's switch turned on, as an operator does. */
+/** Settings › 봇's switch turned on, as an operator does. */
 async function switchDeskOn(page: Page) {
   await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="labs"]').click();
+  await page.locator('[data-settings-tab="bots"]').click();
   const use = page.locator("[data-desk-use]");
   if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
   await expect(use).toHaveAttribute("data-desk-use", "true");

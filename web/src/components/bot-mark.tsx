@@ -165,6 +165,29 @@ export function AutomationFace({ className }: { className?: string }) {
 }
 
 /**
+ * An outside connection's face (PRD external-connections D-34, B11; final3.html ①, ③): the first letter of its name on a
+ * dashed tile, in the slot an automation's face takes, so a post, a row or a request reads as the connection's, never
+ * the operator's, and a tile that is no Hide bot. `size` is a thread's message face (`message`), a settings or phone
+ * row's (`tile`), or an overview row's (`row`). Decorative: the name stands beside it.
+ */
+export function ConnectionFace({ name, size = "message", className }: { name: string; size?: "message" | "tile" | "row"; className?: string }) {
+  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+  return (
+    <span
+      aria-hidden="true"
+      data-connection-face="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center border border-dashed border-muted-foreground font-semibold text-subtle-foreground",
+        size === "message" ? "size-(--size-control) rounded-md text-caption" : size === "tile" ? "size-(--size-icon-button-standard) rounded-md text-caption" : "size-(--size-icon-lg) rounded-sm text-micro",
+        className,
+      )}
+    >
+      {letter}
+    </span>
+  );
+}
+
+/**
  * A bot's dot on its face's upper-right corner (PRD Hide Bot 2 B2; operator 2026-12-03): orange while a line of its
  * threads stands in 내 차례, green while a reply is unread (something finished to see; blue is work in progress, operator
  * 2026-12-04), cut out of the face it stands on (`BotFaceWithDot`, operator 2026-12-05); the dot itself paints no ring.

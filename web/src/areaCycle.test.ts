@@ -335,8 +335,7 @@ describe("recent place cycle: agent panes (issue 301)", () => {
   });
 });
 
-// The devices fixture with a mission of this Mac, one of the mini, one an
-// external tool keeps, an automation with two runs not looked at, and Desk
+// The devices fixture with a mission of this Mac, one of the mini, an automation with two runs not looked at, and Desk
 // switched on.
 function places(): SnapshotRest {
   const rest = visited();
@@ -344,7 +343,6 @@ function places(): SnapshotRest {
   rest.missions = { items: [
     mission("m-here", "payments refactor", "local", "w"),
     mission("m-mini", "remote release", "mini", "remote:mini:workspace:w", { status: "merge_wait" }),
-    mission("m-tool", "tool's review", "local", "w", { tool: { connection: "conn-1", owns: true } }),
   ] } as never;
   useShellStore.setState({
     automations: { items: [{ id: "auto-1", name: "morning issues", unseen: 2 }], unseen: 2 } as never,
@@ -446,7 +444,7 @@ describe("recent place cycle: missions, automations and Desk", () => {
 
   it("commits a mission, an automation or Desk on the page's own screen, closing the Overview over it, with no event to the core", () => {
     const rest = places(); draw(rest);
-    for (const place of [desk, mission("m-mini"), automation("auto-1"), mission("m-tool"), pane("t1-pane")]) observePlace(rest, place);
+    for (const place of [desk, mission("m-mini"), automation("auto-1"), pane("t1-pane")]) observePlace(rest, place);
     const sent: { kind: string; payload: Record<string, unknown> }[] = [];
     const actions = createActions((event) => { sent.push(event as never); });
     const row = (key: string) => {
@@ -456,9 +454,6 @@ describe("recent place cycle: missions, automations and Desk", () => {
     useUiStore.setState({ overviewOpen: true });
     expect(commitCycle(row("mission\u0000m-mini"), actions)).toBe(true);
     expect(useUiStore.getState()).toMatchObject({ overviewOpen: false, screen: { kind: "missions" }, missions: { deviceId: "mini", selected: "m-mini" } });
-    // A tool's mission is listed only in its tool's cell, so it opens there.
-    expect(commitCycle(row("mission\u0000m-tool"), actions)).toBe(true);
-    expect(useUiStore.getState()).toMatchObject({ screen: { kind: "missions", tool: "conn-1" }, missions: { selected: "m-tool" } });
     expect(commitCycle(row("automation\u0000auto-1"), actions)).toBe(true);
     expect(useUiStore.getState()).toMatchObject({ screen: { kind: "automations" }, automations: { selected: "auto-1", form: null } });
     useUiStore.setState({ overviewOpen: true });

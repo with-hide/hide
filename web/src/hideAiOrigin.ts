@@ -122,7 +122,7 @@ export function hideAiCheckoutOf(listed: readonly HideAiCheckout[] | undefined, 
 
 /**
  * Whether a project's tree draws `checkout`. One Hide AI made, or one made
- * for an external tool's agent while the tool keeps its work, is drawn only
+ * for an agent a connection started, is drawn only
  * while it is the front checkout or an operator-owned agent works in it, so
  * neither crowds the tree (PRD hide-ai-work-home D-17, B3; PRD
  * hide-external-control B26); its agent row is never in a tree, the core

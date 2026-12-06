@@ -1,6 +1,6 @@
 // Flow 8's world: one invented project with the learner's agent at work and a
-// full connection already connected. The learner makes a second connection in
-// Settings › 봇, and the world answers as the core does (`access_call`): it
+// full connection already connected. The learner makes a second one in
+// Settings › 외부 연결, and the world answers as the core does (`access_call`): it
 // waits for its AI with an invented code, and the learner copies the sentence
 // for that AI. An outside AI running `hide bot join` is something a practice
 // screen cannot run, so the join is staged: a few seconds after the learner
@@ -133,7 +133,7 @@ function botRow(model: BotsModel): AgentRow {
   const at = (model.joinedAt ?? Date.now()) + ASKS_AFTER_MS;
   return agent({
     pane_id: BOT_PANE, identity_label: TITLE.deploy, agent_kind: "claude", group: "needs_you", mark: "turn", status_code: "question", demand: "question", activity: "idle", unread: true, elapsed: "2s",
-    tool: { connection: FULL.connection, name: FULL.name, owns: false },
+    tool: { connection: FULL.connection, name: FULL.name },
     request: rowRequest(TITLE.deploy, TITLE.deploy, at, FULL.name),
     state: rowState("asking", true, at, { ask: { verb: "answer", what: QUESTION, more: 0 }, line: { text: QUESTION, mode: "request", tone: { kind: "warning", read: false } } }),
   });

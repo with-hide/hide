@@ -1,13 +1,12 @@
-// Production Settings › 봇 and the device rail's bot tiles with invented bots
-// (PRD hide-external-control B2-B4, B11-B13, D-50): `state=pending`,
-// `connected`, `invites` (bots made here that wait for their AI, one with its
-// code run out), `empty`, and `rail` for the rail alone. Making a bot, a new
-// code, approve, mode, cancel and disconnect move the invented section as the
-// core would, with an invented code. No daemon and no keys.
+// Production Settings › 외부 연결 with invented connections (PRD
+// external-connections B20-B27, B30; final3.html ⑤): `state=pending` (two
+// requests over the lists), `connected`, `invites` (codes that wait for their
+// AI, one run out), `empty`, and `off` (Hide Bot switched off). Making a
+// connection, a new code, approve, refuse, cancel and disconnect move the
+// invented section as the core would, with an invented code. No daemon and no keys.
 import { useLayoutEffect, useMemo } from "react";
 import { configureAccessCalls, receiveAccessResult, type AccessCall } from "../accessCall";
 import { createActions } from "../actions";
-import { BotTileView, RailTileView } from "../components/device-rail";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
 import { NOTHING_UNDER_WAY } from "../pairing";
@@ -20,10 +19,16 @@ const MINUTE = 60_000;
 const FULL: AccessMode = { kind: "full" };
 const BOT: AccessMode = { kind: "bot", bot: "b1" };
 
-function connection(id: string, name: string, mode: AccessMode, agents: number, missions: number, lastUsedMinutes: number): AccessConnection {
+function connection(id: string, name: string, mode: AccessMode, agents: number, missions: number, lastUsedMinutes: number, posts = 0): AccessConnection {
   const now = Date.now();
-  return { id, name, mode, program: `/usr/local/bin/${name}`, created_ms: now - 2 * 86_400_000, last_used_ms: now - lastUsedMinutes * MINUTE, post_count: 0, agent_count: agents, mission_count: missions };
+  return { id, name, mode, program: `/usr/local/bin/${name}`, created_ms: now - 20 * 86_400_000, last_used_ms: now - lastUsedMinutes * MINUTE, post_count: posts, agent_count: agents, mission_count: missions };
 }
+
+/** The Hide bots the lists name: Hide, 크리에이터 and 강의준비, as final3.html draws them. */
+const BOTS = [["hide", "Hide"], ["b0", "크리에이터"], ["b1", "강의준비"]].map(([id, name], index) => ({
+  id, name, default: index === 0, look: index === 0 ? null : { animal: index === 1 ? "fox" : "otter", color: index === 1 ? "coral" : "teal" }, look_picked: false, photo: null,
+  agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: false, memory_problem: null, threads: 1, running: 0,
+}));
 
 const CODE_MINUTES = 10;
 const GALLERY_CODE = "K7Q4-MZ2P-X3RD";
@@ -58,33 +63,17 @@ function fixture(state: string): AccessSection {
   const now = Date.now();
   return {
     machine: "gallery", limit: 16,
-    pending: state === "pending" ? [{ id: "gallery-req-1", name: "orca-bot", mode: FULL, program: "/Applications/Orca.app/Contents/MacOS/orca", requested_ms: now - 20_000 }] : [],
-    invites: state === "invites" ? [invite("gallery-inv-1", "hermes", FULL, now - MINUTE), invite("gallery-inv-2", "nightly-report", FULL, now - 12 * MINUTE)] : [],
+    pending: state === "pending" ? [
+      { id: "gallery-req-1", name: "claude-code", mode: BOT, program: "/usr/local/bin/claude", requested_ms: now - MINUTE },
+      { id: "gallery-req-2", name: "nightly-script", mode: FULL, program: "/usr/local/bin/nightly", requested_ms: now - 3 * MINUTE },
+    ] : [],
+    invites: state === "invites" ? [invite("gallery-inv-1", "Hermes", BOT, now - 2 * MINUTE), invite("gallery-inv-2", "nightly-report", FULL, now - 12 * MINUTE)] : [],
     connections: state === "empty" ? [] : [
-      connection("gallery-conn-1", "hermes-ctong", FULL, 4, 1, 3),
-      connection("gallery-conn-2", "nightly", BOT, 0, 0, 26 * 60),
-      connection("gallery-conn-3", "slack-relay", BOT, 2, 0, 0),
+      connection("gallery-conn-1", "hoyeon", FULL, 4, 1, 16 * 24 * 60),
+      connection("gallery-conn-2", "hyodotmouse", FULL, 0, 0, 11 * 24 * 60),
+      connection("gallery-conn-3", "Hermes", BOT, 0, 0, 3, 12),
     ],
   };
-}
-
-/** The rail's tool cells, after This Mac and a short line, one waiting on two answers. */
-const RAIL: { name: string; turn: number }[] = [
-  { name: "nightly", turn: 2 },
-  { name: "slack-relay", turn: 0 },
-  { name: "orca", turn: 1 },
-];
-
-function Rail({ selected }: { selected: string | null }) {
-  return (
-    <nav aria-label="rail" data-gallery-rail="true" className="flex w-(--size-rail) shrink-0 flex-col items-center gap-md self-stretch border-r border-border bg-sidebar py-md">
-      <RailTileView tile={{ id: "gallery-mac", label: "This Mac", icon: "local" }} selected={selected === null} counts={{ needs_you: 2, done: 0 }} connected onSelect={() => undefined} />
-      <span aria-hidden="true" className="h-(--size-hairline) w-(--size-icon) bg-border" />
-      {RAIL.map((bot) => (
-        <BotTileView key={bot.name} name={bot.name} turn={bot.turn} connection={bot.name} selected={bot.name === selected} onSelect={() => undefined} />
-      ))}
-    </nav>
-  );
 }
 
 export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
@@ -115,7 +104,7 @@ export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   }, []);
   useLayoutEffect(() => {
     // This machine's own window, which makes, approves and changes bots; another machine's view lists them only.
-    useShellStore.setState({ connection: "live", access: fixture(state), pairing: NOTHING_UNDER_WAY, rest: { ui_state: { interface_language: language }, navigator: { devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac" }] } } } as never);
+    useShellStore.setState({ connection: "live", access: fixture(state), pairing: NOTHING_UNDER_WAY, desk: { settings: { enabled: state !== "off" }, bots: BOTS, lane: {} }, rest: { ui_state: { interface_language: language }, navigator: { devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac" }] } } } as never);
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", String(scale));
@@ -123,12 +112,9 @@ export function ExternalToolsScene({ params }: { params: URLSearchParams }) {
   }, [state, language, theme, scale]);
   return <TooltipProvider><InterfaceLanguageBoundary />
     <div className="flex bg-background" data-gallery-scene="external-tools" data-scene-ready="true">
-      <Rail selected={state === "rail" ? "nightly" : null} />
-      {state === "rail" ? null : (
-        <div className="w-full max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-lg py-lg">
-          <ExternalToolsTab actions={actions} />
-        </div>
-      )}
+      <div className="w-full max-w-[calc(var(--size-settings-sheet-w)-var(--size-settings-nav-w))] px-lg py-lg">
+        <ExternalToolsTab actions={actions} />
+      </div>
     </div>
   </TooltipProvider>;
 }

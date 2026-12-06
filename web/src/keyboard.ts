@@ -213,7 +213,7 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
       return true;
     case "mission":
       expectPlace(chosen.key);
-      // As a row of the mission screen: its detail beside the list, on the mission's device or its tool's cell.
+      // As a row of the mission screen: its detail beside the list, on the mission's device.
       actions.showMissionOnScreen(target.missionId);
       return true;
     case "automation":

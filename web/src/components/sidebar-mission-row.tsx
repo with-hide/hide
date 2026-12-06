@@ -1,8 +1,8 @@
 import { EllipsisIcon } from "lucide-react";
-import { useContext, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useAgentLogosShown } from "../agentLogoMode";
 import type { Actions } from "../actions";
-import { deviceScope, type ToolCell } from "../agentScope";
+import { deviceScope } from "../agentScope";
 import { useShallow } from "zustand/react/shallow";
 import { frontDeviceId, tileDevices } from "../devices";
 import { machineName } from "../screenMachine";
@@ -26,17 +26,14 @@ import { Hint } from "./ui/tooltip";
 import { FoldLane } from "./sidebar-agent-row";
 import { RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
-import { InToolCell, ToolLabel } from "./tool-mark";
+import { ToolLabel } from "./tool-mark";
 
 /**
  * The missions `deviceId`'s scope names as its own Needs You items, the ones
- * its Needs You number counts, or with `tool` the ones that wait on that
- * external tool's answer, which its cell lists (PRD hide-external-control
- * B40); with `projectId`, only that project's.
+ * its Needs You number counts; with `projectId`, only that project's.
  */
-export function useMissionAsks(deviceId: string | null | undefined, projectId: string | null = null, tool: ToolCell | null = null): MissionAsk[] {
-  const deviceIds = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.mission_asks : undefined));
-  const ids = tool ? tool.mission_asks : deviceIds;
+export function useMissionAsks(deviceId: string | null | undefined, projectId: string | null = null): MissionAsk[] {
+  const ids = useShellStore((s) => (deviceId ? deviceScope(s.rest, deviceId)?.mission_asks : undefined));
   const missions = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items) ?? null);
   return useMemo(() => (missions && ids ? projectAsks(missionAsks(missions, ids), projectId) : []), [missions, ids, projectId]);
 }
@@ -126,7 +123,7 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * It reads as the agent rows beside it do, on a session row's three lines
  * (mission-132 ②): the mission's mark in the logo's place (shown as the logos
  * are), how long the node has waited at the end of the title line, what it
- * asks, the project (or the tool that keeps the mission) and the device chip on
+ * asks, the project (or the connection that started the mission) and the device chip on
  * line three, and the buttons on the columns of the lines above.
  * The 프로젝트 list's Needs You and the 태스크 list's 내 차례 both draw it;
  * A mission of another device than the one in front names it with the
@@ -141,8 +138,7 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
   const project = useMissionPlace(ask);
   const place = placed ? project : null;
   const device = useMissionDevice(ask);
-  // In a tool's cell every mission is the tool's, so none names it (PRD hide-external-control B40).
-  const tool = useContext(InToolCell) ? undefined : ask.mission.tool;
+  const tool = ask.mission.tool;
   const name = [ask.mission.title, device, t("mission.attention"), missionAskText(ask, t), missionAskMore(ask, t), place].filter(Boolean).join(", ");
   const menu = missionRowMenu(ask, actions, t);
   const more = t("taskLens.more", { name: ask.mission.title });
