@@ -598,6 +598,7 @@ impl Core {
                 hide_kit::layout::mission_histories(directory),
                 files,
             );
+            events.announce_stills(notifier.clone());
             let logs = match &restored {
                 Restored::Read(book) | Restored::Moving(book) => {
                     if let Restored::Read(book) = &restored {
@@ -2231,8 +2232,9 @@ impl Core {
     /// What hided's page stills worker has to do (mission-136,
     /// `Runtime::take_still_work`): the pictures wanted of node pages since
     /// its last look, and the names the node links keep when they moved
-    /// since `seen`. One short read under the lock.
-    pub fn page_still_work(&self, seen: u64) -> crate::StillWork {
+    /// since `seen`, or always when `seen` is none (a sweep that did not
+    /// finish). One short read under the lock.
+    pub fn page_still_work(&self, seen: Option<u64>) -> crate::StillWork {
         if !check_owner_thread(self, "page_still_work") {
             return crate::StillWork::default();
         }

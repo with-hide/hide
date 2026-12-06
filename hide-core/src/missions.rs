@@ -2774,7 +2774,28 @@ pub(crate) fn mission_number(id: &str) -> u64 {
         .unwrap_or(0)
 }
 
+impl Mission {
+    /// Every picture this mission's node links keep, by name
+    /// (`runtime/mission_stills.rs`).
+    pub(crate) fn still_names(&self) -> std::collections::BTreeSet<String> {
+        self.nodes
+            .iter()
+            .flat_map(|node| &node.views)
+            .filter_map(|link| link.still.as_ref().map(|still| still.name.clone()))
+            .collect()
+    }
+}
+
 impl MissionBook {
+    /// Every picture a node link of the loaded missions keeps, by name
+    /// (`runtime/mission_stills.rs`).
+    pub(crate) fn still_names(&self) -> std::collections::BTreeSet<String> {
+        self.missions
+            .iter()
+            .flat_map(Mission::still_names)
+            .collect()
+    }
+
     /// Whether the registration `agent` conducts a mission still open: the
     /// one question every sleep asks of a Conductor (`agent_sleep::Awake`).
     pub(crate) fn conducts_open(&self, agent: &str) -> bool {
@@ -5155,6 +5176,18 @@ pub(crate) mod tests {
             gate: None,
             operator_merge: None,
         }
+    }
+
+    /// `mission()` planned with one change node, `a`, as its blueprint
+    /// holds it, so its file can be written.
+    pub(crate) fn planned_mission() -> Mission {
+        apply_plan(
+            &mission(),
+            &plan(vec![node("a", NodeKind::Change, &[])]),
+            1_000,
+            InterfaceLanguage::English,
+        )
+        .unwrap()
     }
 
     pub(crate) fn plan(nodes: Vec<NodeInput>) -> PlanInput {

@@ -23,7 +23,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hide_core::StillAsk;
 use hide_core::workspace_control::{Query, checkout_caller_id};
@@ -93,51 +93,77 @@ impl PageStills {
         Ok(name)
     }
 
-    fn remove(&self, name: &str) {
-        if let Some(path) = self.path(name)
-            && let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            hide_core::diagnostic!(json!({
-                "component": "page_stills", "kind": "page_still.remove_failed",
-                "reason": error.kind().to_string(),
-            }));
+    /// Deletes picture `name`; false when it could not, so it is left in
+    /// the folder for the next sweep.
+    fn remove(&self, name: &str) -> bool {
+        let Some(path) = self.path(name) else {
+            return true;
+        };
+        match std::fs::remove_file(&path) {
+            Ok(()) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => {
+                hide_core::diagnostic!(json!({
+                    "component": "page_stills", "kind": "page_still.remove_failed",
+                    "reason": error.kind().to_string(),
+                }));
+                false
+            }
         }
     }
 
     /// Deletes every file in the folder that is not a picture `keep` names:
-    /// a picture no link keeps and anything else left there. How many went.
-    pub fn sweep(&self, keep: &BTreeSet<String>) -> usize {
+    /// a picture no link keeps and anything else left there. How many went,
+    /// or how many went before it could not finish (the folder could not be
+    /// read, or a file not deleted), which the next look sweeps again.
+    pub fn sweep(&self, keep: &BTreeSet<String>) -> Result<usize, usize> {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(error) => {
                 hide_core::diagnostic!(json!({
                     "component": "page_stills", "kind": "page_still.sweep_failed",
                     "reason": error.kind().to_string(),
                 }));
-                return 0;
+                return Err(0);
             }
         };
         let mut gone = 0;
-        for entry in entries.flatten() {
+        let mut finished = true;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                finished = false;
+                continue;
+            };
             let file_name = entry.file_name();
             let kept = file_name
                 .to_str()
                 .and_then(|name| name.strip_suffix(".jpg"))
                 .is_some_and(|name| keep.contains(name));
-            if kept || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            if kept {
                 continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_file() => {}
+                Ok(_) => continue,
+                Err(_) => {
+                    finished = false;
+                    continue;
+                }
             }
             match std::fs::remove_file(entry.path()) {
                 Ok(()) => gone += 1,
-                Err(error) => hide_core::diagnostic!(json!({
-                    "component": "page_stills", "kind": "page_still.remove_failed",
-                    "reason": error.kind().to_string(),
-                })),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    finished = false;
+                    hide_core::diagnostic!(json!({
+                        "component": "page_stills", "kind": "page_still.remove_failed",
+                        "reason": error.kind().to_string(),
+                    }));
+                }
             }
         }
-        gone
+        if finished { Ok(gone) } else { Err(gone) }
     }
 }
 
@@ -159,20 +185,22 @@ async fn run(
     mut changes: broadcast::Receiver<()>,
     shutdown: Ending,
 ) {
-    let mut seen = 0_u64;
+    let mut cleanup = Cleanup::default();
     loop {
+        let seen = cleanup.seen(Instant::now());
         let reading = Arc::clone(&core);
         let work = match tokio::task::spawn_blocking(move || reading.page_still_work(seen)).await {
             Ok(Ok(work)) => work,
             // The core's owner thread is gone: the daemon is ending.
             Ok(Err(_)) | Err(_) => return,
         };
-        seen = work.names_edit;
         if let Some(names) = work.names {
             let folder = Arc::clone(&stills);
-            let gone = tokio::task::spawn_blocking(move || folder.sweep(&names))
+            let swept = tokio::task::spawn_blocking(move || folder.sweep(&names))
                 .await
-                .unwrap_or(0);
+                .unwrap_or(Err(0));
+            cleanup.swept(work.names_edit, swept.is_ok(), Instant::now());
+            let gone = swept.unwrap_or_else(|gone| gone);
             if gone > 0 {
                 hide_core::diagnostic!(json!({
                     "component": "page_stills", "kind": "page_still.swept", "files": gone,
@@ -190,8 +218,16 @@ async fn run(
                 ),
             )
             .await
-            .unwrap_or_else(|_| Err("timeout".to_owned()));
-            if let Err(reason) = outcome {
+            .unwrap_or_else(|_| {
+                Err(NotTaken {
+                    reason: "timeout".to_owned(),
+                    left_file: false,
+                })
+            });
+            if let Err(NotTaken { reason, left_file }) = outcome {
+                if left_file {
+                    cleanup.left_file(Instant::now());
+                }
                 hide_core::diagnostic!(json!({
                     "component": "page_stills", "kind": "page_still.not_taken",
                     "mission": ask.mission, "node": ask.node, "view_id": ask.display_id,
@@ -201,6 +237,8 @@ async fn run(
         }
         tokio::select! {
             () = shutdown.ended() => return,
+            // An owed cleanup is tried again when due, announced or not.
+            () = cleanup.due() => continue,
             changed = changes.recv() => match changed {
                 // What was missed is in the next take, which drains the asks.
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -211,16 +249,78 @@ async fn run(
     }
 }
 
+/// How long an unfinished cleanup waits before it is tried again, as the
+/// missions' writer retries a failed save.
+const CLEANUP_RETRY: Duration = Duration::from_secs(30);
+
+/// The folder's cleanup the worker owes. A sweep that did not finish, or a
+/// picture the core refused that could not be deleted, leaves it owed: the
+/// worker asks the core for the same kept names again once `CLEANUP_RETRY`
+/// has passed, without waiting for them to move, and not before, so a folder
+/// that keeps failing costs one try a period however often the core
+/// announces.
+#[derive(Default)]
+struct Cleanup {
+    /// The kept names' edit last swept, finished or not.
+    edit: Option<u64>,
+    /// When an owed cleanup is tried again; none while nothing is owed.
+    retry_at: Option<Instant>,
+}
+
+impl Cleanup {
+    /// The edit to hand the core, which gives the names again when it moved
+    /// or when this is none: none before the first sweep and once an owed
+    /// cleanup's retry is due.
+    fn seen(&self, now: Instant) -> Option<u64> {
+        match self.retry_at {
+            Some(at) if now >= at => None,
+            _ => self.edit,
+        }
+    }
+
+    fn swept(&mut self, edit: u64, finished: bool, now: Instant) {
+        self.edit = Some(edit);
+        self.retry_at = (!finished).then(|| now + CLEANUP_RETRY);
+    }
+
+    fn left_file(&mut self, now: Instant) {
+        self.retry_at.get_or_insert(now + CLEANUP_RETRY);
+    }
+
+    /// Until an owed cleanup's retry is due; never while none is owed.
+    async fn due(&self) {
+        match self.retry_at {
+            Some(at) => tokio::time::sleep_until(at.into()).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// Why a picture was not kept, and whether its file is still in the folder.
+struct NotTaken {
+    reason: String,
+    left_file: bool,
+}
+
+impl From<String> for NotTaken {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            left_file: false,
+        }
+    }
+}
+
 /// Takes the picture `ask` names and hands its name to the core.
 async fn take(
     stills: Arc<PageStills>,
     core: Arc<CoreHandle>,
     control: Arc<BrowserControl>,
     ask: StillAsk,
-) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
+) -> Result<(), NotTaken> {
+    tokio::task::spawn_blocking(move || -> Result<(), NotTaken> {
         if !control.has_window() {
-            return Err("no_window".to_owned());
+            return Err("no_window".to_owned().into());
         }
         let listed = core
             .workspace_query(
@@ -235,33 +335,76 @@ async fn take(
             .and_then(|views| views.iter().find(|shown| shown.view_id == ask.display_id))
             .ok_or_else(|| "display_closed".to_owned())?;
         if page.kind != "browser" {
-            return Err("not_a_page".to_owned());
+            return Err("not_a_page".to_owned().into());
         }
         let jpeg = control
             .display_still(&listed, &ask.display_id, STILL_BYTES, true)
             .map_err(|(reason, _)| reason.to_owned())??;
         if jpeg.len() as u64 > STILL_BYTES {
-            return Err("too_large".to_owned());
+            return Err("too_large".to_owned().into());
         }
         let name = stills
             .write(&jpeg)
-            .map_err(|error| format!("write_failed: {}", error.kind()))?;
+            .map_err(|error| NotTaken::from(format!("write_failed: {}", error.kind())))?;
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
+        let (mission, node, view) = (
+            ask.mission.clone(),
+            ask.node.clone(),
+            ask.display_id.clone(),
+        );
         if let Err(reason) = core.keep_page_still(ask, name.clone(), at) {
-            stills.remove(&name);
-            return Err(reason);
+            let left_file = !stills.remove(&name);
+            return Err(NotTaken { reason, left_file });
         }
+        hide_core::diagnostic!(json!({
+            "component": "page_stills", "kind": "page_still.kept",
+            "mission": mission, "node": node, "view_id": view,
+        }));
         Ok(())
     })
     .await
-    .map_err(|_| "worker_lost".to_owned())?
+    .map_err(|_| NotTaken::from("worker_lost".to_owned()))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sweep that cannot finish (here its folder is a file, as a folder
+    /// it cannot read) leaves the cleanup owed, so the next look sweeps
+    /// again on the same kept names, and that sweep, once it can, deletes
+    /// what no link keeps; a picture the core refused that could not be
+    /// deleted owes a sweep too.
+    #[test]
+    fn a_sweep_that_cannot_finish_is_owed_until_one_does_on_the_same_names() {
+        let state = tempfile::tempdir().unwrap();
+        let stills = PageStills::new(state.path());
+        let orphan = stills.write(b"orphan").unwrap();
+        let kept = stills.write(b"kept").unwrap();
+        let keep = BTreeSet::from([kept.clone()]);
+        let folder = hide_kit::layout::page_stills_dir(state.path());
+        let aside = state.path().join("aside");
+        std::fs::rename(&folder, &aside).unwrap();
+        std::fs::write(&folder, b"not a folder").unwrap();
+        let mut cleanup = Cleanup::default();
+        let now = Instant::now();
+        cleanup.swept(1, stills.sweep(&keep).is_ok(), now);
+        // Owed, not asked again at once on any announcement, only once due.
+        assert_eq!(cleanup.seen(now), Some(1));
+        assert_eq!(cleanup.seen(now + CLEANUP_RETRY), None);
+        std::fs::remove_file(&folder).unwrap();
+        std::fs::rename(&aside, &folder).unwrap();
+        let later = now + CLEANUP_RETRY;
+        cleanup.swept(1, stills.sweep(&keep).is_ok(), later);
+        assert_eq!(cleanup.seen(later + CLEANUP_RETRY), Some(1), "nothing owed");
+        assert!(stills.open(&orphan).is_err());
+        assert!(stills.open(&kept).is_ok());
+        cleanup.left_file(later);
+        assert_eq!(cleanup.seen(later), Some(1));
+        assert_eq!(cleanup.seen(later + CLEANUP_RETRY), None);
+    }
 
     /// A picture written reads back by its name; a name that is not a
     /// picture's, one that climbs out of the folder among them, reads as
@@ -286,7 +429,7 @@ mod tests {
         assert!(matches!(stills.open(missing), Err(Refusal::NotFound)));
         let dir = hide_kit::layout::page_stills_dir(state.path());
         std::fs::write(dir.join("left.tmp"), b"x").unwrap();
-        assert_eq!(stills.sweep(&BTreeSet::from([second.clone()])), 2);
+        assert_eq!(stills.sweep(&BTreeSet::from([second.clone()])), Ok(2));
         assert!(matches!(stills.open(&first), Err(Refusal::NotFound)));
         assert!(stills.open(&second).is_ok());
         assert!(state.path().join("secret.json").exists());

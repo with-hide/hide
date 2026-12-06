@@ -13651,7 +13651,7 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
         .unwrap();
         runtime.record_browser_state(payload)
     };
-    let asks = |runtime: &mut Runtime| runtime.take_still_work(u64::MAX).asks;
+    let asks = |runtime: &mut Runtime| runtime.take_still_work(None).asks;
     // Not drawn yet: a page still loading or failed asks nothing.
     report(&mut runtime, true, None, true);
     report(&mut runtime, false, Some("refused"), true);
@@ -13690,15 +13690,18 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
         .unwrap();
     // A reload faster than its window's report says only that it started one
     // more load: it owes a picture too.
-    let fast = |runtime: &mut Runtime, loads: u64| {
+    let state = |runtime: &mut Runtime, loading: bool, shown: bool, loads: u64| {
         let payload = serde_json::from_value(json!({
             "workspace": {"device_id": crate::node::TEST_NODE, "path": PROJECT},
             "display_id": page, "url": "https://example.test/made", "title": "Made",
-            "load": 7, "loading": false, "shown": true, "loads": loads,
+            "load": 7, "loading": loading, "shown": shown, "loads": loads,
         }))
         .unwrap();
         runtime.record_browser_state(payload);
     };
+    let counted =
+        |runtime: &mut Runtime, loading: bool, loads: u64| state(runtime, loading, true, loads);
+    let fast = |runtime: &mut Runtime, loads: u64| counted(runtime, false, loads);
     fast(&mut runtime, 3);
     let third = asks(&mut runtime);
     assert_eq!(third.len(), 1);
@@ -13713,6 +13716,52 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
     runtime
         .keep_page_still(&fourth[0], "a0000000000000000000000000000002", 260)
         .unwrap();
+    // A picture of an earlier load, kept after the page started another,
+    // pays nothing of the newer one, which is asked once it settles.
+    fast(&mut runtime, 5);
+    let earlier = asks(&mut runtime);
+    assert_eq!(earlier.len(), 1);
+    counted(&mut runtime, true, 6);
+    runtime
+        .keep_page_still(&earlier[0], "a0000000000000000000000000000004", 270)
+        .unwrap();
+    counted(&mut runtime, false, 6);
+    let newer = asks(&mut runtime);
+    assert_eq!(
+        newer.len(),
+        1,
+        "the reload after the picture taken is asked"
+    );
+    runtime
+        .keep_page_still(&newer[0], "a0000000000000000000000000000005", 280)
+        .unwrap();
+    fast(&mut runtime, 6);
+    assert!(asks(&mut runtime).is_empty());
+    // A reload that starts and ends between two reports while a picture is
+    // being taken is asked too, and only its own picture pays it.
+    fast(&mut runtime, 7);
+    let taking = asks(&mut runtime);
+    fast(&mut runtime, 8);
+    let after = asks(&mut runtime);
+    assert_eq!((taking.len(), after.len()), (1, 1));
+    runtime
+        .keep_page_still(&taking[0], "a0000000000000000000000000000006", 290)
+        .unwrap();
+    fast(&mut runtime, 8);
+    assert!(asks(&mut runtime).is_empty(), "its ask is already taken");
+    runtime
+        .keep_page_still(&after[0], "a0000000000000000000000000000002", 300)
+        .unwrap();
+    // The older picture finishing again after the newer was kept (its take
+    // outlived its deadline) is refused, never kept over the newer one.
+    assert_eq!(
+        runtime.keep_page_still(&taking[0], "a0000000000000000000000000000007", 310),
+        Err("still_superseded")
+    );
+    // Hidden and shown again, nothing is owed: the last picture paid it.
+    state(&mut runtime, false, false, 8);
+    fast(&mut runtime, 8);
+    assert!(asks(&mut runtime).is_empty());
     // The worker opening the same drawn page again pictures it at once.
     runtime.link_mission_view(&key, &page, "recipient", 30);
     assert_eq!(asks(&mut runtime).len(), 1);
@@ -13721,9 +13770,9 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
         Err("still_name_invalid")
     );
     // Until the book is read no name is known, so a sweep deletes nothing.
-    assert_eq!(runtime.take_still_work(0).names, None);
+    assert_eq!(runtime.take_still_work(None).names, None);
     runtime.missions.store = Some(crate::mission_store::MissionStore::new(dir.path()));
-    let kept = runtime.take_still_work(0).names.unwrap();
+    let kept = runtime.take_still_work(None).names.unwrap();
     assert_eq!(
         kept.into_iter().collect::<Vec<_>>(),
         ["a0000000000000000000000000000002"]
@@ -13817,7 +13866,41 @@ fn a_node_page_is_pictured_each_time_it_draws_and_keeps_its_newest_picture_after
     // sweep then deletes.
     runtime.missions.book.missions.clear();
     runtime.save_missions();
-    assert_eq!(runtime.take_still_work(0).names, Some(Default::default()));
+    assert_eq!(
+        runtime.take_still_work(None).names,
+        Some(Default::default())
+    );
+    // Until its files on disk let go of a picture, the worker keeps it too,
+    // so a restart before the save lands finds the picture its file names.
+    let files = tempfile::tempdir().unwrap();
+    let mut on_disk = crate::missions::MissionBook::default();
+    let mut mission = crate::missions::tests::planned_mission();
+    mission.nodes[0].views = vec![crate::missions::ViewLink {
+        device_id: crate::node::TEST_NODE.into(),
+        checkout_path: PROJECT.into(),
+        display_id: "d1".into(),
+        attempt: 0,
+        at_unix_ms: 0,
+        worker: true,
+        kept: None,
+        still: Some(crate::missions::PageStill {
+            name: "c0000000000000000000000000000003".into(),
+            at_unix_ms: 1,
+        }),
+    }];
+    on_disk.missions.push(mission);
+    runtime.install_mission_events(
+        crate::mission_events::MissionEventStore::with_book(
+            files.path().join("histories"),
+            crate::mission_store::MissionFiles::new(files.path().join("missions"), Some(&on_disk)),
+        ),
+        Default::default(),
+    );
+    assert_eq!(
+        runtime.take_still_work(None).names,
+        Some(["c0000000000000000000000000000003".to_owned()].into())
+    );
+    drop(runtime.missions.event_store.take());
     drop(runtime.missions.store.take());
 }
 

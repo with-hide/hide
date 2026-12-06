@@ -335,6 +335,17 @@ struct Pending {
     unsaved_shelved: std::collections::BTreeSet<String>,
     barrier: Option<std::sync::mpsc::SyncSender<Result<(), String>>>,
     stop: bool,
+    /// The node pictures the missions' files on disk name, after every
+    /// write, whole or failed partway (`MissionFiles::stills_on_disk`). The
+    /// pictures folder keeps these until no file names them
+    /// (`runtime/mission_stills.rs`).
+    stills_on_disk: std::collections::BTreeSet<String>,
+    /// Moves with `stills_on_disk`, so a reader takes it only when it moved.
+    stills_edit: u64,
+    /// Announces a move of `stills_on_disk`, so hided's stills worker
+    /// deletes the pictures a save let go of without waiting for another
+    /// change.
+    stills_moved: Option<crate::handle::ChangeNotifier>,
 }
 
 /// An explicit read waits off the runtime lock for the save it follows.
@@ -383,7 +394,15 @@ impl MissionEventStore {
     }
 
     fn start(dir: PathBuf, book: Option<crate::mission_store::MissionFiles>) -> Self {
-        let shared = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
+        let pending = Pending {
+            stills_on_disk: book
+                .as_ref()
+                .map(crate::mission_store::MissionFiles::stills_on_disk)
+                .unwrap_or_default(),
+            stills_edit: 1,
+            ..Pending::default()
+        };
+        let shared = Arc::new((Mutex::new(pending), Condvar::new()));
         let worker = {
             let shared = Arc::clone(&shared);
             let dir = dir.clone();
@@ -517,6 +536,26 @@ impl MissionEventStore {
         wake.notify_one();
     }
 
+    /// Announces every later move of the pictures the files on disk name
+    /// on `notifier`.
+    pub(crate) fn announce_stills(&self, notifier: crate::handle::ChangeNotifier) {
+        self.shared
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stills_moved = Some(notifier);
+    }
+
+    /// The node pictures the files on disk may name, when they moved since
+    /// edit `seen`, with their edit.
+    pub(crate) fn stills_on_disk(
+        &self,
+        seen: u64,
+    ) -> Option<(u64, std::collections::BTreeSet<String>)> {
+        let pending = self.shared.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (pending.stills_edit != seen).then(|| (pending.stills_edit, pending.stills_on_disk.clone()))
+    }
+
     pub(crate) fn unsaved_shelved(&self) -> std::collections::BTreeSet<String> {
         self.shared
             .0
@@ -617,6 +656,23 @@ const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 /// failure is logged once until a write succeeds. What it holds is one log
 /// per loaded mission and one latest book; shelved bodies awaiting a save
 /// remain owned here until the disk takes them.
+/// Records the pictures the files on disk name, moving their edit and
+/// announcing it when they changed.
+fn note_stills(lock: &Mutex<Pending>, names: std::collections::BTreeSet<String>) {
+    let announce = {
+        let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if pending.stills_on_disk == names {
+            return;
+        }
+        pending.stills_on_disk = names;
+        pending.stills_edit = pending.stills_edit.wrapping_add(1);
+        pending.stills_moved.clone()
+    };
+    if let Some(notifier) = announce {
+        notifier.notify();
+    }
+}
+
 fn run(
     shared: &(Mutex<Pending>, Condvar),
     dir: &Path,
@@ -740,7 +796,9 @@ fn run(
             }
             (Some(waiting), Some(files)) => {
                 book_held = false;
-                match files.write(waiting, &mut leaving) {
+                let written = files.write(waiting, &mut leaving);
+                note_stills(lock, files.stills_on_disk());
+                match written {
                     Ok(()) => {
                         book = None;
                         book_failing = false;

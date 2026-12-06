@@ -2916,6 +2916,8 @@ impl Runtime {
         // A node's page asks its picture the moment it is loaded, shown and
         // owed one (`mission_stills.rs`), not at every report.
         let was_owed = self.page_owes_still(&key, &display_id);
+        let page_key = (key.0.clone(), key.1.clone(), display_id.clone());
+        let debt_before = self.browser_pages.get(&page_key).map(|page| page.debt);
         if let Some(load) = load {
             if load != current_load {
                 crate::diagnostic!(serde_json::json!({
@@ -2965,11 +2967,15 @@ impl Runtime {
             }
             let page = (key.0.clone(), key.1.clone(), display_id.clone());
             // A load started, or a new one, owes a picture until one is kept.
-            let owed = loading
-                || self
-                    .browser_pages
-                    .get(&page)
-                    .is_none_or(|known| known.owed || known.load != load || known.loads != loads);
+            let known = self.browser_pages.get(&page);
+            // A load started, or one this page had not reported, is a new
+            // debt; the debt carries over until a picture of it is kept.
+            let new_debt =
+                loading || known.is_none_or(|known| known.load != load || known.loads != loads);
+            let owed = new_debt || known.is_some_and(|known| known.owed);
+            let debt = known
+                .map_or(0, |known| known.debt)
+                .wrapping_add(u64::from(new_debt));
             self.browser_pages.insert(
                 page,
                 super::workspace_control::ReportedBrowserPage {
@@ -2980,10 +2986,16 @@ impl Runtime {
                     shown,
                     loads,
                     owed,
+                    debt,
+                    kept_debt: known.map_or(0, |known| known.kept_debt),
                 },
             );
         }
-        let asked = !was_owed
+        // Asked when it comes to owe one it can be pictured for, or owes a
+        // newer one than the picture already asked, as a reload that started
+        // and ended between two reports.
+        let debt_moved = self.browser_pages.get(&page_key).map(|page| page.debt) != debt_before;
+        let asked = (!was_owed || debt_moved)
             && self.page_owes_still(&key, &display_id)
             && self.ask_page_stills(&key, &display_id);
         if same_address_and_title {

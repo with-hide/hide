@@ -11,13 +11,19 @@
 //!    agent's page loads off screen, where Chromium draws nothing), the core
 //!    queues one ask ([`StillAsk`]) per link. A kept picture pays the debt; a
 //!    `not_drawn` answer leaves it owed, and a page never shown stays owed.
+//!    Each ask names the page's debt it pays, so a picture of an earlier
+//!    load kept after the page started another leaves the newer one owed,
+//!    and the asks hold one per link, never dropping an owed one.
 //! 2. hided's stills worker takes the asks on the core's next announcement,
 //!    has the window that draws the page take its picture (the one still path,
 //!    `BrowserControl::display_still`), writes it under a new random name, and
 //!    hands the name back ([`Runtime::keep_page_still`]), which the link keeps
 //!    in place of its earlier picture.
-//! 3. The kept names are the ones the loaded missions' node links hold; the
-//!    worker deletes every other picture in the folder when that set moves, so
+//! 3. The kept names are the ones the loaded missions' node links hold and
+//!    the ones the missions' files on disk may still name, until a written
+//!    book lets go of them (`MissionEventStore::stills_on_disk`); the worker
+//!    deletes every other picture in the folder when that set moves, and
+//!    again at its next look while a sweep did not finish, so
 //!    a picture replaced, dropped at a cap, or of a mission removed or
 //!    shelved goes with it, and one written before a crash that no link took
 //!    goes at the next start.
@@ -43,10 +49,6 @@ pub const NODE_STILLS: usize = 12;
 /// picture, some 20 to 60 MB on disk, and never past 200 times hided's
 /// per-picture cap.
 pub const TOTAL_STILLS: usize = 200;
-/// The asks waiting for hided's worker; past it the oldest goes, which a
-/// later draw of the same page asks again.
-const ASKS_KEPT: usize = 32;
-
 /// Whether `name` is a picture's name as hided writes it: 32 lowercase hex
 /// digits, so it never names a path (`linkedView.still` in
 /// `contracts/hided-ws.schema.json`).
@@ -68,6 +70,10 @@ pub struct StillAsk {
     pub display_id: String,
     /// The View id the link names, which finds the link again.
     pub link_display_id: String,
+    /// The page's debt this picture pays (`ReportedBrowserPage::debt`): a
+    /// picture of an earlier load, kept after the page started another, is
+    /// kept and leaves the newer debt owed.
+    pub debt: u64,
 }
 
 /// What hided's stills worker has to do (`Runtime::take_still_work`).
@@ -85,23 +91,37 @@ pub struct StillWork {
 /// The asks and the kept names, in memory only: a restart reads the names
 /// from the missions again, and a page drawn before it is asked again at its
 /// next draw.
+///
+/// The asks hold at most one per node link, a newer ask of a link replacing
+/// its older one, so they never outnumber the links the book keeps (16 per
+/// node, `VIEW_LINK_LIMIT`); none is dropped while its debt is owed.
 #[derive(Default)]
 pub(crate) struct Stills {
     asks: VecDeque<StillAsk>,
+    /// The names the loaded links keep, and those the missions' files on
+    /// disk may still name: a picture is deleted only once neither does, so
+    /// a restart before a save lands finds the picture its file names.
     names: BTreeSet<String>,
     /// The book edit `names` was read at.
     names_from: Option<u64>,
     names_edit: u64,
+    /// The names the files on disk may name, as the writer last said
+    /// (`MissionEventStore::stills_on_disk`), and that edit.
+    on_disk: BTreeSet<String>,
+    on_disk_edit: u64,
 }
 
-/// Every picture a link of `missions` keeps, by name.
-fn kept_names(missions: &[Mission]) -> BTreeSet<String> {
-    missions
-        .iter()
-        .flat_map(|mission| &mission.nodes)
-        .flat_map(|node| &node.views)
-        .filter_map(|link| link.still.as_ref().map(|still| still.name.clone()))
-        .collect()
+impl Stills {
+    /// Queues `ask`, in place of an earlier ask of the same link.
+    fn ask(&mut self, ask: StillAsk) {
+        self.asks.retain(|known| {
+            !(known.mission == ask.mission
+                && known.node == ask.node
+                && known.attempt == ask.attempt
+                && known.link_display_id == ask.link_display_id)
+        });
+        self.asks.push_back(ask);
+    }
 }
 
 /// Drops the pictures past the caps, oldest first: each node's past
@@ -173,6 +193,10 @@ impl Runtime {
                             .kept_display(key, Some(&link.display_id), link.kept.as_ref())
                             .is_some_and(|display| display.id == display_id);
                     if names_it {
+                        let debt = self
+                            .browser_pages
+                            .get(&(key.0.clone(), key.1.clone(), display_id.to_owned()))
+                            .map_or(0, |page| page.debt);
                         asks.push(StillAsk {
                             mission: mission.id.clone(),
                             node: node.key.clone(),
@@ -181,29 +205,16 @@ impl Runtime {
                             checkout_path: key.1.clone(),
                             display_id: display_id.to_owned(),
                             link_display_id: link.display_id.clone(),
+                            debt,
                         });
                     }
                 }
             }
         }
         let asked = !asks.is_empty();
+        self.prune_still_asks();
         for ask in asks {
-            let stills = &mut self.missions.stills;
-            stills.asks.retain(|known| {
-                !(known.mission == ask.mission
-                    && known.node == ask.node
-                    && known.attempt == ask.attempt
-                    && known.link_display_id == ask.link_display_id)
-            });
-            if stills.asks.len() >= ASKS_KEPT
-                && let Some(dropped) = stills.asks.pop_front()
-            {
-                crate::diagnostic!(json!({
-                    "component": "missions", "kind": "mission.still_ask_dropped",
-                    "mission": dropped.mission, "node": dropped.node, "limit": ASKS_KEPT,
-                }));
-            }
-            stills.asks.push_back(ask);
+            self.missions.stills.ask(ask);
         }
         asked
     }
@@ -239,29 +250,62 @@ impl Runtime {
                 .get_mut(&(key.0.clone(), key.1.clone(), display_id.to_owned()))
         {
             page.owed = true;
+            page.debt = page.debt.wrapping_add(1);
         }
         if self.page_owes_still(key, display_id) {
             self.ask_page_stills(key, display_id);
         }
     }
 
+    /// Drops the asks whose link is gone: its mission removed or shelved,
+    /// its node on another attempt, or the link itself let go. The asks
+    /// then hold one per live link at most.
+    fn prune_still_asks(&mut self) {
+        let book = &self.missions.book;
+        self.missions.stills.asks.retain(|ask| {
+            book.get(&ask.mission)
+                .and_then(|mission| mission.nodes.iter().find(|node| node.key == ask.node))
+                .filter(|node| node.attempts == ask.attempt)
+                .is_some_and(|node| {
+                    node.views.iter().any(|link| {
+                        link.attempt == ask.attempt
+                            && link.device_id == ask.device_id
+                            && link.checkout_path == ask.checkout_path
+                            && link.display_id == ask.link_display_id
+                    })
+                })
+        });
+    }
+
     /// The asks waiting, taken, and the kept names when they moved since
-    /// `seen` (`StillWork::names_edit`).
-    pub(crate) fn take_still_work(&mut self, seen: u64) -> StillWork {
+    /// `seen` (`StillWork::names_edit`), or always when `seen` is none, as
+    /// for a worker whose last sweep did not finish.
+    pub(crate) fn take_still_work(&mut self, seen: Option<u64>) -> StillWork {
         let ready = self.missions.store.is_some() && self.missions.unreadable.is_none();
         let book_edit = self.missions.book_edit;
         let stills = &mut self.missions.stills;
-        if ready && stills.names_from != Some(book_edit) {
-            let names = kept_names(&self.missions.book.missions);
+        let mut on_disk_moved = false;
+        if let Some(store) = &self.missions.event_store
+            && let Some((edit, names)) = store.stills_on_disk(stills.on_disk_edit)
+        {
+            stills.on_disk = names;
+            stills.on_disk_edit = edit;
+            on_disk_moved = true;
+        }
+        if ready && (stills.names_from != Some(book_edit) || on_disk_moved) {
+            let mut names = self.missions.book.still_names();
+            names.extend(stills.on_disk.iter().cloned());
             if stills.names_from.is_none() || names != stills.names {
                 stills.names = names;
                 stills.names_edit = stills.names_edit.wrapping_add(1);
             }
             stills.names_from = Some(book_edit);
         }
+        self.prune_still_asks();
+        let stills = &mut self.missions.stills;
         StillWork {
             asks: stills.asks.drain(..).collect(),
-            names: (ready && stills.names_from.is_some() && stills.names_edit != seen)
+            names: (ready && stills.names_from.is_some() && Some(stills.names_edit) != seen)
                 .then(|| stills.names.clone()),
             names_edit: stills.names_edit,
         }
@@ -280,6 +324,20 @@ impl Runtime {
     ) -> Result<(), &'static str> {
         if !valid_name(name) {
             return Err("still_name_invalid");
+        }
+        let page = (
+            ask.device_id.clone(),
+            ask.checkout_path.clone(),
+            ask.display_id.clone(),
+        );
+        // A picture of an older debt that finished after a newer one was
+        // kept (its take outlived its deadline) is not kept over it.
+        if self
+            .browser_pages
+            .get(&page)
+            .is_some_and(|known| ask.debt < known.kept_debt)
+        {
+            return Err("still_superseded");
         }
         let link = self
             .missions
@@ -300,13 +358,13 @@ impl Runtime {
             name: name.to_owned(),
             at_unix_ms,
         });
-        // Its page owes no picture until it loads again or is linked again.
-        if let Some(page) = self.browser_pages.get_mut(&(
-            ask.device_id.clone(),
-            ask.checkout_path.clone(),
-            ask.display_id.clone(),
-        )) {
-            page.owed = false;
+        // Its page owes no picture until it loads again or is linked again;
+        // a picture of an earlier load leaves the newer debt owed.
+        if let Some(page) = self.browser_pages.get_mut(&page) {
+            page.kept_debt = ask.debt;
+            if page.debt == ask.debt {
+                page.owed = false;
+            }
         }
         let dropped = cap_stills(&mut self.missions.book.missions, NODE_STILLS, TOTAL_STILLS);
         if !dropped.is_empty() {
@@ -357,7 +415,163 @@ mod tests {
     }
 
     fn names(missions: &[Mission]) -> Vec<String> {
-        kept_names(missions).into_iter().collect()
+        crate::missions::MissionBook {
+            missions: missions.to_vec(),
+            ..Default::default()
+        }
+        .still_names()
+        .into_iter()
+        .collect()
+    }
+
+    /// The pictures the missions' files on disk name are exactly those of
+    /// the files read or written: a start reads them, a save whose one
+    /// mission's file cannot be written keeps that file's names and takes
+    /// the others' new ones, so replacements tried again and again never
+    /// pile up, and a whole write names only its own and announces the move,
+    /// which a later start reads back.
+    #[test]
+    fn the_pictures_on_disk_are_the_files_own_through_failed_and_partial_saves() {
+        use crate::mission_events::MissionEventStore;
+        use crate::mission_store::{MissionFiles, MissionStore, Restored};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        let dir = hide_kit::layout::missions_dir(root.path());
+        let histories = hide_kit::layout::mission_histories(root.path());
+        // Two missions as their blueprints plan them, which files can hold,
+        // each keeping one picture.
+        let book = |first: &str, second: &str| {
+            let one = |id: &str, name: &str| {
+                let mut mission = crate::missions::tests::planned_mission();
+                mission.id = id.into();
+                mission.nodes[0].views = vec![link("d1", Some((name, 1)))];
+                mission
+            };
+            crate::missions::MissionBook {
+                missions: vec![one("mission-1", first), one("mission-2", second)],
+                next: 3,
+                ..Default::default()
+            }
+        };
+        let name = |tag: char, n: u8| format!("{tag}{n:031}");
+        let on_disk = |store: &MissionEventStore| {
+            store
+                .stills_on_disk(0)
+                .unwrap()
+                .1
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        {
+            let first = MissionEventStore::with_book(
+                histories.clone(),
+                MissionFiles::new(dir.clone(), None),
+            );
+            first.save_book(Arc::new(book(&name('a', 1), &name('a', 2))), Vec::new());
+            first.read_barrier().wait().unwrap();
+        }
+        let read = |root: &std::path::Path| match MissionStore::new(root).restore() {
+            Restored::Read(book) => book,
+            _ => panic!("the book reads back"),
+        };
+        let started = read(root.path());
+        let store = MissionEventStore::with_book(
+            histories.clone(),
+            MissionFiles::new(dir.clone(), Some(&started)),
+        );
+        let moves = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&moves);
+        store.announce_stills(crate::handle::ChangeNotifier::announcing(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(on_disk(&store), [name('a', 1), name('a', 2)]);
+        // The second mission's file cannot be written: each replacement
+        // tried leaves it naming its old picture, and the first names only
+        // its newest.
+        let blocked = hide_kit::layout::mission_file(&dir, "mission-2");
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        std::fs::write(blocked.join("block"), b"").unwrap();
+        for tag in ['b', 'c', 'd'] {
+            store.save_book(Arc::new(book(&name(tag, 1), &name(tag, 2))), Vec::new());
+            assert!(store.read_barrier().wait().is_err());
+            assert_eq!(on_disk(&store), [name('a', 2), name(tag, 1)]);
+        }
+        // Written whole, only the newest pictures are named, the move is
+        // announced, and a later start reads them back.
+        std::fs::remove_dir_all(&blocked).unwrap();
+        let announced = moves.load(Ordering::SeqCst);
+        store.save_book(Arc::new(book(&name('d', 1), &name('d', 2))), Vec::new());
+        store.read_barrier().wait().unwrap();
+        assert_eq!(on_disk(&store), [name('d', 1), name('d', 2)]);
+        assert!(moves.load(Ordering::SeqCst) > announced);
+        drop(store);
+        assert_eq!(
+            read(root.path())
+                .still_names()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [name('d', 1), name('d', 2)]
+        );
+    }
+
+    /// The asks hold one per live link however many links ask while the
+    /// worker is busy, and an ask whose link went (its mission removed, its
+    /// node on another attempt) goes with it before the worker takes any.
+    #[test]
+    fn asks_wait_one_per_live_link_and_go_with_their_link() {
+        let ask = |mission: &str, node: usize, display: &str| StillAsk {
+            mission: mission.into(),
+            node: format!("n{node}"),
+            attempt: 0,
+            device_id: "local".into(),
+            checkout_path: "/repo".into(),
+            display_id: display.into(),
+            link_display_id: display.into(),
+            debt: 1,
+        };
+        let links = |mission: usize, node: usize| -> Vec<ViewLink> {
+            (0..crate::missions::VIEW_LINK_LIMIT)
+                .map(|at| link(&format!("d{mission}-{node}-{at}"), None))
+                .collect()
+        };
+        let mut runtime = crate::runtime::tests::runtime();
+        runtime.missions.book.missions = vec![
+            mission("mission-1", vec![links(1, 0), links(1, 1)]),
+            mission("mission-2", vec![links(2, 0), links(2, 1)]),
+        ];
+        for (id, at) in [("mission-1", 1), ("mission-2", 2)] {
+            for node in 0..2 {
+                for link in 0..crate::missions::VIEW_LINK_LIMIT {
+                    let display = format!("d{at}-{node}-{link}");
+                    runtime.missions.stills.ask(ask(id, node, &display));
+                    runtime.missions.stills.ask(ask(id, node, &display));
+                }
+            }
+        }
+        runtime.prune_still_asks();
+        assert_eq!(
+            runtime.missions.stills.asks.len(),
+            64,
+            "one per live link, none dropped"
+        );
+        // The second mission is removed and the first's second node starts
+        // another attempt while nothing is taken.
+        runtime.missions.book.missions.truncate(1);
+        runtime.missions.book.missions[0].nodes[1].attempts = 1;
+        runtime.prune_still_asks();
+        assert_eq!(
+            runtime.missions.stills.asks.len(),
+            crate::missions::VIEW_LINK_LIMIT
+        );
+        let taken = runtime.take_still_work(None).asks;
+        assert!(
+            taken
+                .iter()
+                .all(|ask| ask.mission == "mission-1" && ask.node == "n0")
+        );
+        assert_eq!(taken.len(), crate::missions::VIEW_LINK_LIMIT);
     }
 
     /// A node past its cap drops its oldest pictures, whichever of its
