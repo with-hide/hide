@@ -304,6 +304,30 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(try counts.total(rooms: all), 14 + 5 + 4 + 3)
     }
 
+    /// The app and the extension making the same computer's first write at once: the other writer's record, with its
+    /// earlier count, lands between this write's update and its add, so the add answers that the record exists; this
+    /// later count is written into it instead of being lost until the computer's next notice.
+    func testASimultaneousFirstWriteOfOneComputerKeepsTheLaterCount() throws {
+        let group = PushKeychain.sharedAccessGroup()
+        let service = "me.grab.hide.ios.notice-count.test"
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let group { query[kSecAttrAccessGroup as String] = group }
+        let clear = { _ = SecItemDelete(query as CFDictionary) }
+        clear()
+        defer { clear() }
+        let counts = NoticeCounts(accessGroup: group, service: service)
+        var landed = 0
+        let racing = NoticeCounts(accessGroup: group, service: service, add: { item in
+            landed += 1
+            XCTAssertNoThrow(try counts.set(room: self.room, count: 2, keeping: [self.room]))
+            return SecItemAdd(item, nil)
+        })
+        try racing.set(room: room, count: 5, keeping: [room])
+        XCTAssertEqual(landed, 1, "the add ran once, after the other writer's record landed")
+        XCTAssertEqual(try counts.count(room: room), 5)
+        XCTAssertEqual(try counts.rooms(), [room], "one record for the computer")
+    }
+
     /// Several lines at once are one notice worded as the desktop words it, and a tap opens 내 차례.
     func testSeveralLinesAtOnceAreOneNoticeThatOpensNeedsYou() throws {
         let key = try keychain.create(room: room)
