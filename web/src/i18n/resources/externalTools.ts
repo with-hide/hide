@@ -33,7 +33,7 @@ export const externalToolsEnglish = {
   "externalTools.bot.to": "to {{bot}}",
   "externalTools.posts_one": "{{count}} post",
   "externalTools.posts_other": "{{count}} posts",
-  "externalTools.lastUsed": "Used {{when}}",
+  "externalTools.lastUsed": "Last used: {{when}}",
   "externalTools.agents": "Agents {{agents}}",
   "externalTools.missions": "Missions {{missions}}",
   "externalTools.disconnect": "Disconnect",
