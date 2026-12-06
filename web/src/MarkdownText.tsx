@@ -11,6 +11,7 @@ import { Compartment, EditorState, Prec, StateField, type Extension, type Range,
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useSteady } from "./steady";
 import { createRoot, type Root } from "react-dom/client";
 import { CodeBlock } from "./components/code-block";
 import { CopyWords } from "./components/copy-words";
@@ -309,7 +310,10 @@ type Drawn = { view: EditorView; parts: Compartment; marked: Compartment; text: 
  * editor already drawn as one edit, so a streamed answer adds its words
  * without drawing again what it said before.
  */
-export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode, mark = null }: { text: string; size?: "body" | "chat"; chips?: readonly MarkdownChip[]; copyCode?: CopyText; mark?: MarkdownMark | null }) {
+export function MarkdownText({ text, size = "body", chips = NO_CHIPS, copyCode: given, mark = null }: { text: string; size?: "body" | "chat"; chips?: readonly MarkdownChip[]; copyCode?: CopyText; mark?: MarkdownMark | null }) {
+  // A caller's inline `copyCode`, new on each of its renders, reaches the code blocks as one function, so drawing the
+  // text again redraws no code block (mission-132 bot-typing); only giving it or taking it away does.
+  const copyCode = useSteady(given);
   const host = useRef<HTMLDivElement>(null);
   const drawn = useRef<Drawn | null>(null);
   const latest = useRef({ text, chips, copyCode, mark });
