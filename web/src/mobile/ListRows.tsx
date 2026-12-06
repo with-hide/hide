@@ -238,7 +238,7 @@ function RowMarks({ links }: { links: AgentLinks }) {
   );
 }
 
-/** The mission chips of the missions the row's agent conducts, with `!` for the operator's turn and `k/n`, after the place on the row's third line as on the desktop. */
+/** The mission chips of the missions the row's agent conducts, with `!` for the operator's turn and `k/n`, on line one before the time as on the desktop. */
 function RowMissions({ links }: { links: AgentLinks }) {
   return links.missions.map(({ mission, turn }) => (
     <PhoneChip key={mission.id} aria-hidden="true" className={cn("shrink-0 font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-row-mission={mission.id}>
@@ -249,9 +249,9 @@ function RowMissions({ links }: { links: AgentLinks }) {
 
 /**
  * An agent's row on the desktop's row part (`SessionRowBody`, mission-131), so it reads as the sidebar's row: the status mark and
- * the agent's logo, then the title, the desktop row's marks and the time on line one; the question or the result on line two, by
- * the desktop's rule (`detailLine`), so a working row has none; and on line three the computer's letters in a list that mixes
- * computers, the children chip, the project, the SSH device and the mission chip. A person's turn says itself under the lines,
+ * the agent's logo, then the title, the desktop row's marks (its pull requests and the mission chip) and the time on line one; the
+ * question or the result on line two, by the desktop's rule (`detailLine`), so a working row has none; and on line three the
+ * computer's letters in a list that mixes computers, the children chip, the project and the SSH device. A person's turn says itself under the lines,
  * with Done (PRD ask-human B19), in place of line two. The row's press opens the agent; the chip, in front of it, only opens its
  * children (B2).
  */
@@ -288,7 +288,6 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
             <>
               {chip}
               <PlaceParts agent={nested ? { ...agent, place: null, project: undefined } : agent} project />
-              <RowMissions links={links} />
             </>
           }
         >
@@ -308,6 +307,7 @@ function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent
       head={<>
         <span className="flex min-w-0 flex-1 items-center gap-xs"><AgentTitle agent={agent} /></span>
         <RowMarks links={links} />
+        <RowMissions links={links} />
         {elapsed ? <span className="shrink-0 font-mono text-body text-muted-foreground" data-phone-row-time="">{elapsed}</span> : null}
       </>}
       detail={detail}
@@ -425,7 +425,6 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
           <>
             {computer ? <DeviceTag label={computer} computer /> : null}
             <PlaceParts agent={agent} project />
-            <RowMissions links={links} />
           </>
         }
       />

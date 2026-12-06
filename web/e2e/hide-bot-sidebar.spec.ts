@@ -147,9 +147,9 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     // Hide Bot's room with no thread open: the row is unread and asks.
     await page.locator('[data-sidebar-bot="hide"]').click();
     const row = page.locator('[data-desk-thread-row="1"]');
-    // The left edge carries unread alone. The reply bar's face carries both the turn dot and the replying agent's logo.
+    // The thread's one dot is the reply bar's front mark (operator 2026-12-06); the bar's face carries the replying agent's logo.
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
-    await expect(row.locator('[data-desk-thread-dot="unread"]')).toBeVisible();
+    await expect(row.locator(":scope > [data-bot-dot]")).toHaveCount(0);
     await expect(row.locator('[data-desk-thread-bar] [data-desk-thread-state="asking"]')).toBeVisible();
     const line = row.locator("[data-desk-thread-preview]");
     await expect(line).toHaveAttribute("data-desk-thread-preview", "summary");
@@ -184,12 +184,11 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
 
-    // Opened by the keyboard on its reply bar, its replies are read: the dot goes with the 내 차례 line, the question stays.
+    // Opened by the keyboard on its reply bar, its replies are read: bold goes with the 내 차례 line, the question stays.
     await row.locator("[data-desk-thread-bar] button[data-desk-thread-open='1']").press("Enter");
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]')).toContainText(QUESTION);
     await expect(page.locator('[data-desk-ask="1"]')).toHaveCount(0);
     await expect(row).not.toHaveAttribute("data-desk-thread-unread", /.*/);
-    await expect(row.locator("[data-desk-thread-dot]")).toHaveCount(0);
     await expect(row.locator('[data-desk-thread-state="asking"]')).toBeVisible();
 
     // The thread's head names no agent (final.html ⑦; the reply box's agent bar does, which DeskScreen.test.tsx holds);

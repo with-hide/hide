@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { DeskJob } from "../../desk";
 import { roomProjects, startedBy, type RoomProject } from "../../deskBots";
@@ -12,6 +12,7 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
+import { KindIcon } from "../kind-mark";
 import { UnseenMark } from "./desk-job-card";
 import { FilesButton } from "./desk-session";
 import { ViewMark } from "./output-shelf";
@@ -95,7 +96,7 @@ export function GlancePanel({ week, projects, start = null, automations, connect
   const { missions, files, names } = glance;
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("desk.glance.title")} data-desk-glance="true">
-      <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-md pr-xs">
+      <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border pl-lg pr-xs">
         <h2 className="min-w-0 flex-1 truncate text-caption font-semibold text-foreground">{t("desk.glance.title")}</h2>
         {settings ? (
           <Hint label={t("deskBots.menu.settings")}>
@@ -106,9 +107,10 @@ export function GlancePanel({ week, projects, start = null, automations, connect
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.fold")} data-desk-glance-fold="true" onClick={onFold}><PanelRightIcon /></Button>
         </Hint>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="border-b border-border p-xs">{week}</div>
-        <Part label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">
+      <div className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg">
+        {/* The week line's row lights past its words, which stand on the parts' names. */}
+        <div className="-mx-xs">{week}</div>
+        <Part head={<PartHead icon={<FolderIcon />} label={projects.rows.length > 0 ? <CountedName phrase={(options) => t("desk.glance.projects", options)} count={projects.rows.length} /> : t("desk.glance.projectsNone")} />} label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">
           {projects.rows.map((row) => <ProjectRow key={row.project?.id ?? NO_PROJECT_ROW} row={row} projects={projects} />)}
           {start}
         </Part>
@@ -116,22 +118,18 @@ export function GlancePanel({ week, projects, start = null, automations, connect
           {automations}
           {connections ? <div className="pt-sm">{connections}</div> : null}
         </Part>
-        {missions.length > 0 || files.length > 0 ? (
-          <Part kind="results">
-            {missions.length > 0 ? (
-              <Group label={t("desk.glance.missions", { count: missions.length })} kind="missions">
-                <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
-                  {(card) => <MissionRow key={card.mission!.id} card={card} thread={card.thread == null ? null : threadLabel(card.thread)} onOpen={(mission) => onMission(card, mission)} />}
-                </Folded>
-              </Group>
-            ) : null}
-            {files.length > 0 ? (
-              <Group label={t("desk.glance.files", { count: files.length })} kind="files">
-                <Capped rows={files} cap={GLANCE_FILE_ROWS} data="files">
-                  {(file) => <FileRow key={`${file.device_id}:${file.checkout}:${file.id}`} file={file} names={names} onFile={onFile} />}
-                </Capped>
-              </Group>
-            ) : null}
+        {missions.length > 0 ? (
+          <Part head={<PartHead icon={<KindIcon kind="mission" />} label={<CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} />} />} label={t("desk.glance.missions", { count: missions.length })} kind="missions">
+            <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
+              {(card) => <MissionRow key={card.mission!.id} card={card} thread={card.thread == null ? null : threadLabel(card.thread)} onOpen={(mission) => onMission(card, mission)} />}
+            </Folded>
+          </Part>
+        ) : null}
+        {files.length > 0 ? (
+          <Part head={<PartHead icon={null} label={<CountedName phrase={(options) => t("desk.glance.files", options)} count={files.length} />} />} label={t("desk.glance.files", { count: files.length })} kind="files">
+            <Capped rows={files} cap={GLANCE_FILE_ROWS} data="files">
+              {(file) => <FileRow key={`${file.device_id}:${file.checkout}:${file.id}`} file={file} names={names} onFile={onFile} />}
+            </Capped>
           </Part>
         ) : null}
       </div>
@@ -142,23 +140,57 @@ export function GlancePanel({ week, projects, start = null, automations, connect
 /** `프로젝트 없음`'s row: no project's id is this. */
 const NO_PROJECT_ROW = "";
 
-/** One of 개요's parts under a rule, with a name over it where it has one. */
-function Part({ label, kind, children }: { label?: string; kind: string; children: ReactNode }) {
+/** One of 개요's parts, apart from the next by space alone (Doop `YGr_N3Z_iL` A), with its name over it where it has one. */
+function Part({ head = null, label, kind, children }: { head?: ReactNode; label?: string; kind: string; children: ReactNode }) {
   return (
-    <section className="border-b border-border px-xs pb-sm pt-xs last:border-b-0" aria-label={label} data-desk-glance-part={kind}>
-      {label ? <h3 className="px-xs pb-xxs text-caption text-muted-foreground">{label}</h3> : null}
+    <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part={kind}>
+      {head}
       {children}
     </section>
   );
 }
 
-/** A group inside a part: its name with its count, then its rows. */
-function Group({ label, kind, children }: { label: string; kind: string; children: ReactNode }) {
+/**
+ * A part's name (operator 2026-12-06, Doop `YGr_N3Z_iL` A): its kind's icon once, here and on none of its rows, then the
+ * name in the body's ink; `end` stands at its right (`＋ 새 자동화`). A part with no kind of its own keeps the icon's
+ * column empty, so every name stands on one line.
+ */
+export function PartHead({ icon, label, end = null }: { icon: ReactNode; label: ReactNode; end?: ReactNode }) {
   return (
-    <section className="pt-xs first:pt-none" aria-label={label} data-desk-glance-part={kind}>
-      <h3 className="px-xs pb-xxs text-caption text-muted-foreground">{label}</h3>
-      {children}
-    </section>
+    <h3 className="flex min-w-0 items-center gap-sm pb-xs text-subhead font-semibold text-foreground" data-desk-glance-head="true">
+      <GlanceSlot className="text-muted-foreground [&_svg]:size-(--size-icon)">{icon}</GlanceSlot>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {end}
+    </h3>
+  );
+}
+
+/**
+ * The column a part's name holds its icon in: a row under it leaves it empty or puts its own state there (a mission's
+ * dot, a file's kind), so the row's words stand on the name's.
+ */
+export function GlanceSlot({ className, children = null }: { className?: string; children?: ReactNode }) {
+  return <span className={cn("flex w-(--size-icon) shrink-0 items-center justify-center", className)} data-desk-glance-slot={children ? "true" : undefined}>{children}</span>;
+}
+
+/** A row of 개요: it lights a little past the part's name on both sides, its slot under the name's icon. */
+export const GLANCE_ROW = "-mx-sm w-auto gap-sm px-sm";
+
+/** Where the count stands in a phrase, never a character of the words. */
+const COUNT_AT = "\uE000";
+
+/**
+ * `미션 2` with its count dim: the phrase is said once with a mark in the count's place, so each language keeps its own
+ * order and words, and the count is drawn there.
+ */
+export function CountedName({ phrase, count }: { phrase: (options: { count: number; replace: { count: string } }) => string; count: number }) {
+  const [before, after = ""] = phrase({ count, replace: { count: COUNT_AT } }).split(COUNT_AT);
+  return (
+    <>
+      {before}
+      <span className="font-normal tabular-nums text-muted-foreground" data-desk-glance-count={count}>{count}</span>
+      {after}
+    </>
   );
 }
 
@@ -178,8 +210,9 @@ function ProjectRow({ row, projects }: { row: RoomProject; projects: GlanceProje
   const selected = filter !== null && (filter.kind === "no_project" ? project === null : project?.id === filter.id);
   const press = onFilter ? () => onFilter(selected ? null : own) : null;
   return (
-    <div className={cn("relative flex h-(--size-control) items-center gap-xs rounded-sm px-xs text-body", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : press && "hover:bg-accent")} data-desk-glance-project={id || "none"} data-desk-glance-project-selected={selected ? "true" : undefined} data-desk-glance-project-gone={gone ? "true" : undefined}>
+    <div className={cn("relative flex h-(--size-control) items-center rounded-sm text-body", GLANCE_ROW, selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : press && "hover:bg-accent")} data-desk-glance-project={id || "none"} data-desk-glance-project-selected={selected ? "true" : undefined} data-desk-glance-project-gone={gone ? "true" : undefined}>
       {press ? <RowOverlayButton aria-label={t("deskBots.project.filter", { name: label })} aria-pressed={selected} hover={false} className="rounded-sm" data-desk-glance-project-filter={id || "none"} onClick={press} /> : null}
+      <GlanceSlot />
       <span className={cn("pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs", project ? "font-semibold text-foreground" : "text-muted-foreground", gone && "text-muted-foreground opacity-(--opacity-dimmed)")}>
         <span className="min-w-0 truncate">{label}</span>
         {start ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-project-working="true">{t("desk.glance.working")}</Badge> : null}
@@ -191,7 +224,7 @@ function ProjectRow({ row, projects }: { row: RoomProject; projects: GlanceProje
 }
 
 /** A part's rows still under way, then the ended ones behind `› 끝남 n`, which a press opens in place. */
-function Folded<Row>({ rows, ended, more, data, children }: { rows: readonly Row[]; ended: (row: Row) => boolean; more: (count: number) => string; data: string; children: (row: Row) => ReactNode }) {
+export function Folded<Row>({ rows, ended, more, data, children }: { rows: readonly Row[]; ended: (row: Row) => boolean; more: (count: number) => string; data: string; children: (row: Row) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const going = rows.filter((row) => !ended(row));
   const done = rows.filter(ended);
@@ -208,8 +241,8 @@ function Folded<Row>({ rows, ended, more, data, children }: { rows: readonly Row
 function MoreLine({ label, open, onToggle, data }: { label: string; open: boolean; onToggle: () => void; data: string }) {
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <RowButton className="gap-xxs py-xxs text-caption text-muted-foreground" aria-expanded={open} data-desk-glance-more={data} onClick={onToggle}>
-      <span className="flex size-(--size-icon) shrink-0 items-center justify-center"><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></span>
+    <RowButton className={cn(GLANCE_ROW, "py-xxs text-caption text-muted-foreground")} aria-expanded={open} data-desk-glance-more={data} onClick={onToggle}>
+      <GlanceSlot><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></GlanceSlot>
       {label}
     </RowButton>
   );
@@ -222,7 +255,7 @@ function MoreLine({ label, open, onToggle, data }: { label: string; open: boolea
 function MissionRow({ card, thread, onOpen }: { card: DeskJob; thread: string | null; onOpen: (mission: string) => void }) {
   const mission = card.mission!;
   return (
-    <RowButton className="items-start gap-xs py-xs" aria-label={mission.title} data-desk-glance-mission={mission.id} onClick={() => onOpen(mission.id)}>
+    <RowButton className={cn(GLANCE_ROW, "items-start py-xs")} aria-label={mission.title} data-desk-glance-mission={mission.id} onClick={() => onOpen(mission.id)}>
       <MissionRowFace mission={mission} end={thread ? <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground" data-desk-glance-thread={thread}>{thread}</span> : null} />
     </RowButton>
   );
@@ -246,8 +279,8 @@ function FileRow({ file, names, onFile }: { file: DeskGlanceFile; names: Readonl
   const by = file.pane_id === null ? null : (names.get(file.pane_id) ?? null);
   return (
     <Hint label={file.label} side="left" content={<PreviewTile file={tileOf(file)} />}>
-      <RowButton className="gap-xs text-body" data-desk-glance-file={file.id} data-desk-glance-unseen={file.seen ? undefined : "true"} onClick={() => onFile(file)}>
-        <span className="flex size-(--size-icon) shrink-0 items-center justify-center"><ViewMark output={file} /></span>
+      <RowButton className={cn(GLANCE_ROW, "text-body")} data-desk-glance-file={file.id} data-desk-glance-unseen={file.seen ? undefined : "true"} onClick={() => onFile(file)}>
+        <GlanceSlot><ViewMark output={file} /></GlanceSlot>
         <span className="min-w-0 flex-1 truncate text-foreground">{file.label}</span>
         <span className="flex max-w-[45%] shrink-0 items-center gap-xxs text-caption text-muted-foreground" data-desk-glance-by={file.pane_id ?? "bot"}>
           {by ? <span className="min-w-0 truncate">{by}</span> : null}

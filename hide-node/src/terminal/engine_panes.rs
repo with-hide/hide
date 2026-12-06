@@ -707,7 +707,8 @@ impl PaneHolders for LocalPanes {
                 message: "the node could not complete its pane record scan".to_owned(),
             });
         }
-        self.holders
+        let mut recovery = self
+            .holders
             .recovered(timeout)
             .ok_or_else(|| HolderError::Refused {
                 code: "recovery_unfinished".to_owned(),
@@ -715,7 +716,12 @@ impl PaneHolders for LocalPanes {
                     "the node had not looked at every pane's record within {} s",
                     timeout.as_secs()
                 ),
-            })
+            })?;
+        // An owner numbers on after its scan; an unowned answer took none.
+        if let Some(owner) = &self.owner {
+            recovery.last_request = owner.last_request();
+        }
+        Ok(recovery)
     }
 }
 

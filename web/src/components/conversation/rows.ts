@@ -1,8 +1,8 @@
 // The one rule every conversation screen draws its rows by (mockup v3 sections 1, 2, 5): the agent's words always
 // show, with words before a later call on the activity rail and the closing words in the reply body. Tools fold into one gray
 // line per run that counts them by kind; a letter, a new session, an opened View, the agent's own question and where
-// its background work ended stand in their place between them, and so does Hide's line for a delegated session's end
-// and the divider where the agent compacted its conversation. A session beside Desk, the pane conversation mode,
+// its background work ended stand in their place between them, and so does Hide's line for a delegated session's end,
+// the divider where the agent compacted its conversation and the one where a turn was cut short. A session beside Desk, the pane conversation mode,
 // Desk's own conversation and the phone all feed this rule `ThreadLine`s and draw its rows with the parts beside it,
 // so the same record reads the same everywhere. Nothing here reads the store, a pane or a Desk job.
 
@@ -16,6 +16,7 @@ export type QuestionLine = Extract<ThreadLine, { kind: "question" }>;
 export type HideLine = Extract<ThreadLine, { kind: "hide" }>;
 export type BackgroundLine = Extract<ThreadLine, { kind: "background" }>;
 export type CompactedLine = Extract<ThreadLine, { kind: "compaction" }>;
+export type TurnEndLine = Extract<ThreadLine, { kind: "turn_end" }>;
 /** Views opened one after another, which share one row of tiles. */
 export type ViewLine = HideLine & { part: Extract<ThreadHidePart, { kind: "view" }> };
 
@@ -62,11 +63,13 @@ export type TurnItem =
   /** Where background work ended: its own line, never counted in a run (`BackgroundEndLine`). */
   | { kind: "background"; line: BackgroundLine }
   /** Where the agent compacted its conversation: a divider between messages (`CompactionLine`). */
-  | { kind: "compaction"; line: CompactedLine };
+  | { kind: "compaction"; line: CompactedLine }
+  /** Where the turn was cut short: the operator's stop, an error or the usage limit, a divider of its own (`TurnEndLine`). */
+  | { kind: "turn_end"; line: TurnEndLine };
 
 /**
- * One turn (B25): the message that began it (the operator's words, an interruption, or a letter delivered as a
- * prompt; the first turn may have none), what it holds in order, every piece of its words, and its newest line as the
+ * One turn (B25): the message that began it (the operator's words or a letter delivered as a prompt; the first turn may
+ * have none), what it holds in order, every piece of its words, and its newest line as the
  * session wrote it, which says what a running turn does now.
  */
 export type ConversationTurn = { key: string; user: UserLine | null; items: TurnItem[]; texts: AgentLine[]; last: ThreadLine | null };
@@ -141,7 +144,7 @@ function runMark(counts: RunCounts): ToolMark {
  * A line's lasting place in its record: a call's `at`, a message line's `id`. It never names the turn the line stands
  * in, whose start moves when the page before it is read, so a run or a letter keeps its key, and its open state, then.
  */
-const placeOf = (line: ThreadLine) => (line.kind === "tool" || line.kind === "hide" || line.kind === "question" || line.kind === "background" || line.kind === "compaction" ? line.at : line.id);
+const placeOf = (line: ThreadLine) => (line.kind === "tool" || line.kind === "hide" || line.kind === "question" || line.kind === "background" || line.kind === "compaction" || line.kind === "turn_end" ? line.at : line.id);
 
 /** A run by its first line's lasting place. */
 function runOf(lines: ThreadLine[]): ToolRun {
@@ -221,6 +224,7 @@ function turnItems(body: readonly ThreadLine[], placeProgress: boolean): TurnIte
     else if (line.kind === "question") items.push({ kind: "question", line });
     else if (line.kind === "background") items.push({ kind: "background", line });
     else if (line.kind === "compaction") items.push({ kind: "compaction", line });
+    else if (line.kind === "turn_end") items.push({ kind: "turn_end", line });
     else if (isLetter(line)) items.push({ kind: "letter", letter: sentLetter(line) });
     else if (isView(line)) {
       const last = items.at(-1);
@@ -229,11 +233,38 @@ function turnItems(body: readonly ThreadLine[], placeProgress: boolean): TurnIte
     } else if (line.kind === "hide") items.push({ kind: "part", line });
   }
   close();
-  return items;
+  return endOnce(items);
 }
 
 /**
- * A thread's lines as turns (B25): each message, interruption or letter that reached the session starts one; what
+ * Each end of a turn stands once. The operator's stop always stands: no agent tries a stopped turn again. An error or
+ * a limit the agent went on after with its own output, with nothing between, was retried (Pi and agy write an error and
+ * then try again), and so was one a newer end follows directly; where background work ended woke the agent to new
+ * work, so the end before it stands, and where the agent compacted is passed over. A wake that draws nothing (Claude
+ * Code's quota resume, a watched command's event) cannot be told from a retry here and drops the end before it
+ * (`docs/ui-behavior/turn-end.md`). Calls before an end that stands ran no more.
+ */
+function endOnce(items: TurnItem[]): TurnItem[] {
+  const retried = (at: number) => {
+    const next = items.slice(at + 1).find((item) => item.kind !== "compaction");
+    return next !== undefined && next.kind !== "background";
+  };
+  const kept = items.filter((item, at) => item.kind !== "turn_end" || item.line.reason === "interrupted" || !retried(at));
+  const lastEnd = kept.findLastIndex((item) => item.kind === "turn_end");
+  return kept.map((item, at) => (item.kind === "run" && at < lastEnd ? { ...item, run: { ...runOf(cutShort(item.run.lines)), key: item.run.key } } : item));
+}
+
+/**
+ * A turn's lines once the turn was cut short: a call its record left without a result (Codex writes none for the
+ * command the stop ended) runs no more, so it is marked `cut` and shows no `실행 중` clock and never stands as the live
+ * call; what the record says of a call is kept.
+ */
+export function cutShort<T extends ThreadLine>(lines: readonly T[]): T[] {
+  return lines.map((line) => (line.kind === "tool" && (line.status === "pending" || line.status === "in_progress") ? { ...line, cut: true } : line));
+}
+
+/**
+ * A thread's lines as turns (B25): each message or letter that reached the session starts one; what
  * follows it is its items. A turn that wrote its summary and then asked its question keeps the summary on the rail.
  * Bot replies already carry their progress separately, so they supply their saved roles directly.
  */
@@ -294,7 +325,7 @@ export type RowGap = "none" | "turn" | "part" | "member" | "foot";
 
 /** A row's own part: what it draws, by its kind (`ConversationRows` in `thread-view.tsx`, and the phone's list). */
 type RowOf =
-  /** The operator's words, or an interrupted turn's one quiet word; `handed` when Desk handed the session its task. */
+  /** The operator's words; `handed` when Desk handed the session its task. */
   | { kind: "user"; line: UserLine; handed: boolean }
   /** A letter's band; `at` is when a received one came, the time its writer's message heads with. */
   | { kind: "letter"; letter: Letter; open: boolean; at: number | null }
@@ -312,6 +343,12 @@ type RowOf =
   | { kind: "background"; line: BackgroundLine; open: boolean }
   /** Where the agent compacted its conversation: no one's message, a divider that ends the group before it. */
   | { kind: "compaction"; line: CompactedLine }
+  /**
+   * Where the turn was cut short, a divider as a compaction is: `workedMs` from when the turn's message was sent to its
+   * end, where both are known; `steps` the turn's calls, thoughts and plan changes in order, which it unfolds under it
+   * while `open`.
+   */
+  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null; steps: ThreadLine[]; open: boolean }
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
   | { kind: "foot"; live: ToolLine | null };
 
@@ -337,7 +374,7 @@ export function carryKeys(rows: readonly ConversationRow[], drawn: ReadonlySet<s
   });
 }
 
-const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && (line.status === "pending" || line.status === "in_progress");
+const running = (line: ThreadLine): line is ToolLine => line.kind === "tool" && !line.cut && (line.status === "pending" || line.status === "in_progress");
 
 /**
  * The rows of a conversation's turns (mockup v3 sections 1, 2, 5), one at a time so a long turn is never one row
@@ -410,6 +447,17 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
         case "compaction":
           push({ key: placeOf(item.line), kind: "compaction", line: item.line });
           return;
+        case "turn_end": {
+          // An error or a limit while the session still works is being retried; it stands once the turn rests.
+          if (working && index === turns.length - 1 && item.line.reason !== "interrupted") return;
+          const key = placeOf(item.line);
+          const sent = turn.user?.atMs ?? null;
+          const ended = item.line.atMs;
+          const workedMs = sent !== null && ended !== null && ended >= sent ? ended - sent : null;
+          const steps = turn.items.flatMap((one) => (one.kind === "run" ? one.run.lines : []));
+          push({ key, kind: "turn_end", line: item.line, workedMs, steps, open: steps.length > 0 && open.has(key) });
+          return;
+        }
         case "question":
           // Keyed by its place, as a call is; its call id stays one of its keys for what finds a question by it.
           push({ key: placeOf(item.line), kind: "question", line: item.line, aliases: [item.line.id] });
@@ -443,6 +491,8 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 22 + (row.live ? 22 : 0);
     case "background":
       return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
+    case "turn_end":
+      return gap + 22 + (row.open ? 22 * row.steps.length : 0);
     default:
       return gap + 22;
   }

@@ -1,17 +1,11 @@
 import type { Catalog, Catalogs } from "../schema";
 
-// The phone's automations tab (PRD automations B34, B35). How a schedule, a
+// The phone's automation lines and pages (PRD automations B34, B35). How a schedule, a
 // next run and a record read is `automationWords.ts`, shared with the desktop;
 // names are the operator's own data.
 export const mobileAutomationsEnglish = {
-  "mobile.tab.automations": "Automations",
   "mobile.automations.title": "Automations",
-  "mobile.automations.summary": "{{name}} · {{count}}",
   "mobile.automations.nextAt": "next {{when}}",
-  "mobile.automations.empty": "No automations yet",
-  "mobile.automations.byAgent": "You can create one by asking an agent",
-  "mobile.automations.unreadable": "The automation list on the computer could not be read and was set aside · see the desktop",
-  "mobile.automations.omitted": "{{count}} more automations are not shown here · see them on the desktop",
   "mobile.automations.open": "Open {{name}}",
   "mobile.automations.openThread": "Open thread #{{thread}} in its bot's room",
   "mobile.automations.unseen": "New runs",
@@ -33,14 +27,8 @@ export const mobileAutomationsEnglish = {
 } as const;
 
 const ko = {
-  "mobile.tab.automations": "자동화",
   "mobile.automations.title": "자동화",
-  "mobile.automations.summary": "{{name}} · {{count}}개",
   "mobile.automations.nextAt": "다음 {{when}}",
-  "mobile.automations.empty": "자동화가 아직 없어요",
-  "mobile.automations.byAgent": "에이전트에게 말로 만들 수 있어요",
-  "mobile.automations.unreadable": "컴퓨터의 자동화 목록을 읽지 못해 따로 두었어요 · 데스크톱에서 보세요",
-  "mobile.automations.omitted": "자동화 {{count}}개는 여기 보이지 않아요 · 데스크톱에서 보세요",
   "mobile.automations.open": "{{name}} 열기",
   "mobile.automations.openThread": "봇 방의 #{{thread}} 스레드 열기",
   "mobile.automations.unseen": "안 본 회차",
@@ -62,14 +50,8 @@ const ko = {
 } satisfies Catalog<typeof mobileAutomationsEnglish>;
 
 const zhCN = {
-  "mobile.tab.automations": "自动化",
   "mobile.automations.title": "自动化",
-  "mobile.automations.summary": "{{name}} · {{count}} 个",
   "mobile.automations.nextAt": "下次 {{when}}",
-  "mobile.automations.empty": "还没有自动化",
-  "mobile.automations.byAgent": "可以直接告诉智能体来创建",
-  "mobile.automations.unreadable": "无法读取电脑上的自动化列表，已另行保存 · 请在桌面端查看",
-  "mobile.automations.omitted": "还有 {{count}} 个自动化未在此显示 · 请在桌面端查看",
   "mobile.automations.open": "打开 {{name}}",
   "mobile.automations.openThread": "在机器人的房间中打开 #{{thread}} 讨论串",
   "mobile.automations.unseen": "有未查看的运行",
@@ -91,14 +73,8 @@ const zhCN = {
 } satisfies Catalog<typeof mobileAutomationsEnglish>;
 
 const ja = {
-  "mobile.tab.automations": "自動化",
   "mobile.automations.title": "自動化",
-  "mobile.automations.summary": "{{name}} · {{count}}件",
   "mobile.automations.nextAt": "次回 {{when}}",
-  "mobile.automations.empty": "自動化はまだありません",
-  "mobile.automations.byAgent": "エージェントに話して作れます",
-  "mobile.automations.unreadable": "コンピューターの自動化リストを読み込めず、別に保存しました · デスクトップで確認してください",
-  "mobile.automations.omitted": "ほかの自動化 {{count}} 件はここに表示されません · デスクトップで確認してください",
   "mobile.automations.open": "{{name}} を開く",
   "mobile.automations.openThread": "ボットの部屋で #{{thread}} のスレッドを開く",
   "mobile.automations.unseen": "未確認の回があります",

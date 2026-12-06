@@ -251,10 +251,11 @@ describe("messageUpdates", () => {
       { id: 30, who: "stopped", text: "", truncated: false, at_ms: 7 },
     ]);
     expect(updates.map(({ update }) => [update.sessionUpdate, update.sessionUpdate === "user_message_chunk" || update.sessionUpdate === "agent_message_chunk" ? update.content.type : null])).toEqual([
-      ["user_message_chunk", "text"], ["user_message_chunk", "image"], ["user_message_chunk", "resource_link"], ["agent_message_chunk", "text"], ["user_message_chunk", "text"],
+      ["user_message_chunk", "text"], ["user_message_chunk", "image"], ["user_message_chunk", "resource_link"], ["agent_message_chunk", "text"], ["tool_call_update", null],
     ]);
     expect(updates[3]!.update).toMatchObject({ content: { text: "네…" }, _meta: { hide: { at_ms: 6 } } });
-    expect(updates[4]!.update).toMatchObject({ _meta: { hide: { origin: "interrupted" } } });
+    // The stop is the turn's end, as the thread's reader marks it.
+    expect(updates[4]!.update).toMatchObject({ _meta: { hide: { at_ms: 7, turn_end: { reason: "interrupted" } } } });
     expect(new Set(updates.map(({ id }) => id)).size).toBe(updates.length);
   });
 });

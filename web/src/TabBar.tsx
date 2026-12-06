@@ -1,7 +1,7 @@
 import { usePaneMove } from "./PaneMoveControls";
 import { botStarter } from "./bots";
 import { BotFace, HideBotFace } from "./components/bot-mark";
-import { threadTabName, useThreadTab } from "./threadTabs";
+import { threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
 import { movingTab } from "./paneMove";
 import { PanelsTopLeftIcon, XIcon } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
@@ -62,7 +62,7 @@ export function AgentTab({ entry, checkout, interaction, actions, renaming, onCa
     // A thread tab reads its whole name, as the tab in front does up to the selected maximum (`data-tab-title`), and
     // draws no count of its sessions: its name is its thread's (operator 2026-12-04).
     return <TabButton entry={entry} editor={null} identity={said} agentPaneCount={0} mark={thread.bot ? <BotFace bot={thread.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
-      title={<span className="flex min-w-0 flex-1 items-center gap-xs" data-tab-title="true" data-tab-thread={thread.tab.thread}><span className="shrink-0 text-muted-foreground tabular-nums">#{thread.tab.thread}</span><span className="min-w-0 truncate">{thread.title ?? ""}</span><StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} /></span>}
+      title={<span className="flex min-w-0 flex-1 items-center gap-xs" data-tab-title="true" data-tab-thread={thread.tab.thread}><span className="shrink-0 text-muted-foreground tabular-nums">#{thread.tab.thread}</span><span className="min-w-0 truncate">{thread.title ?? ""}</span>{threadTabMark(thread.row) ? <StatusMark mark={threadTabMark(thread.row)} read={thread.row?.mark_read ?? false} /> : null}</span>}
       active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: name })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;
   }
   return <TabButton recordAgent={recordAgent} entry={entry} editor={renaming ? <TabRenameInput key={entry.source_id} entry={entry} actions={actions} onCancel={onCancelRename} /> : null} identity={[identity, recordAgent && recordWords(t, recordAgent)].filter(Boolean).join(" · ")} agentPaneCount={agentPaneCount} mark={<TabMark status={agent ? <StatusMark mark={agent.mark} className={markTone(agent)} data-tab-status={agent.status_code} /> : null} kind={agent?.agent_kind} bot={botStarter(focusedAgent)} profile={agent?.profile} />} active={interaction.selected} areaActive={interaction.areaActive} closeDisabled={moving} closing={closingSuffix(entry.source_id, "tab.close", operations)} closeLabel={t("shell.closeTab", { title: entry.label })} number={number} fit={interaction.fit} dragging={interaction.dragging} onSelect={interaction.select} onClose={() => actions.closeTab(entry.source_id)} onPointerDown={event => { if (!moving) interaction.press(event); }} />;

@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automationOf, openAutomation, openBotAsk, openMission, openPr, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automationOf, openAutomation, openBot, openBotAsk, openMission, openPr, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -337,7 +337,7 @@ function connect(): void {
         // The join let this bundle in only at its own protocol, so that is the computer's now; the start page opens it there next time.
         // The direct door goes with the hello that names it and is dropped by one that names none (mission-127).
         const direct = frame.direct?.host;
-        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, automations: frame.automations === true, machine: validMachine(frame.machine) ? frame.machine : undefined, direct: validDirect(direct) ? direct : undefined };
+        relayHost = { ...relayHost, protocol: PHONE_PROTOCOL, name: frame.mac_name || relayHost.name, lastSeen: Date.now(), deviceConnect: frame.device_connect === true, machine: validMachine(frame.machine) ? frame.machine : undefined, direct: validDirect(direct) ? direct : undefined };
         patch({ relayError: usePhone.getState().relayError === "loadError" ? "loadError" : null });
         storeCredential(credential);
       }
@@ -502,7 +502,7 @@ function reopenDetail(): void {
   if (!detail) return;
   // A new detail on hided starts the conversation over from its newest page.
   patch({ detail: { ...detail, olderAskedAt: null, moreAskedAt: null } });
-  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true });
+  send({ type: "open", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view: detail.view, thread: true, background_end: true, turn_end: true });
 }
 
 /** Opens an agent's detail; a `look` row of the list opens it on 볼 것 (B11), any other row on the conversation. */
@@ -517,7 +517,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   if (!sameKey(state.detail?.key ?? null, key)) dropFiles();
   patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
-  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true });
+  send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
 }
 
 /**
@@ -1152,7 +1152,7 @@ function settleLastAutomation(): void {
 }
 
 /**
- * [지금 실행], [멈춤] or [다시 켜기] from the automations tab (PRD automations B34): one press at a time, sent again under the same
+ * [지금 실행], [멈춤] or [다시 켜기] from an automation's page or its line of 내 차례 (PRD automations B34): one press at a time, sent again under the same
  * request id while hided has not taken it, so a repeat reaches the core once (B36). What the core did comes back on the automation.
  */
 export function pressAutomation(id: string, action: AutomationAction): boolean {
@@ -1374,7 +1374,7 @@ function listenToPage(): void {
   });
 }
 
-/** What a start-page address asks to open once its computer is on screen: an agent (`open`), an automation or a mission. */
+/** What a start-page address asks to open once its computer is on screen: an agent (`open`), an automation, a mission or a bot's room. */
 function openAsked(query: URLSearchParams): void {
   const tag = query.get("open");
   if (tag) {
@@ -1387,6 +1387,9 @@ function openAsked(query: URLSearchParams): void {
   // Likewise another computer's mission that is its own 내 차례 item.
   const mission = query.get("mission");
   if (mission) openMission(mission);
+  // And another computer's bot, pressed in the 에이전트 tab's bot section, opens its room here (mission-131).
+  const bot = query.get("bot");
+  if (bot) openBot(bot);
 }
 
 /** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
@@ -1441,7 +1444,7 @@ function forgetRequests(): void {
 }
 
 /**
- * Opens a start-page address (`hostLink`, `missionLink`, `automationLink`, `pushOpenAddress`). A computer this phone keeps opens on this
+ * Opens a start-page address (`hostLink`, `missionLink`, `automationLink`, `botLink`, `pushOpenAddress`). A computer this phone keeps opens on this
  * page, in place; anything else (the sample, a computer it no longer keeps, a page opened from a QR) goes through the start page.
  * The address stays the computer's, so a reload or a shared link opens the same one, and Back returns to the one before.
  */

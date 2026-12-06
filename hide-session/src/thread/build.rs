@@ -48,8 +48,6 @@ pub(crate) enum Origin {
     Injected,
     /// A Hide letter delivered as a prompt.
     Letter,
-    /// The record of an interrupted turn.
-    Interrupted,
 }
 
 impl Origin {
@@ -60,7 +58,27 @@ impl Origin {
             // with a mark.
             Self::Injected => None,
             Self::Letter => Some("letter"),
-            Self::Interrupted => Some("interrupted"),
+        }
+    }
+}
+
+/// How a turn was cut short, as the agent recorded it, in the core's words
+/// for a delegated session's end (`hide_core::model::SessionEnd`): the
+/// operator stopped it, the provider failed or refused it, or the account's
+/// usage limit refused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnCut {
+    Interrupted,
+    Error,
+    Limit,
+}
+
+impl TurnCut {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Interrupted => "interrupted",
+            Self::Error => "error",
+            Self::Limit => "limit",
         }
     }
 }
@@ -458,6 +476,37 @@ impl Thread {
         ));
     }
 
+    /// Where a turn was cut short (`cut`): one `tool_call_update` of its
+    /// own, `turn_end:<record>` named by the record that says it (its id, its
+    /// turn or its step), marked `_meta.hide.turn_end` with why, in the core's
+    /// words (`interrupted`, `error`, `limit`), and `at_ms` with when the
+    /// record says the turn ended, when it says. A screen draws it as the
+    /// turn's end line; one that does not know the mark draws nothing for an
+    /// update of a call it never saw. An agent that writes one stop twice
+    /// (an older Codex's note beside its event) draws it once: a cut right
+    /// after another of the same kind is the same one.
+    pub fn turn_cut(&mut self, cut: TurnCut, record: &str) {
+        let same_cut = matches!(
+            self.updates.last(),
+            Some(SessionUpdate::ToolCallUpdate(update))
+                if update.tool_call_id.0.starts_with(TURN_END)
+                    && update.meta.as_ref().is_some_and(|meta| meta["hide"]["turn_end"]["reason"] == cut.word())
+        );
+        if same_cut {
+            self.skip("turn_end_repeat");
+            return;
+        }
+        let marks = self
+            .at_ms
+            .map(|at| ("at_ms", json!(at)))
+            .into_iter()
+            .chain([("turn_end", json!({ "reason": cut.word() }))]);
+        self.updates.push(SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(format!("{TURN_END}{record}"), ToolCallUpdateFields::new())
+                .meta(hide_meta(marks)),
+        ));
+    }
+
     /// How many questions call `id` asked, when this page saw it ask.
     pub fn questions_asked(&self, id: &str) -> Option<usize> {
         self.asked.get(id).map(Vec::len)
@@ -525,15 +574,19 @@ impl Thread {
                         }
                         None => text,
                     };
+                    // A record of an interrupted turn (Claude Code's
+                    // `[Request interrupted`, an older Codex's
+                    // `<turn_aborted>` note) is the turn's end, never a
+                    // message; whatever the agent wrote about it stays out.
+                    if origin == Origin::Operator && crate::is_interruption(text) {
+                        let record = message.map_or_else(
+                            || self.at_ms.map_or_else(String::new, |at| at.to_string()),
+                            str::to_owned,
+                        );
+                        self.turn_cut(TurnCut::Interrupted, &record);
+                        continue;
+                    }
                     let origin = classify(origin, text);
-                    // An interruption is one short line whatever the agent
-                    // wrote about it, as Claude Code writes its own: Codex's
-                    // note is for the model, in English, in tags.
-                    let text = if origin == Origin::Interrupted {
-                        INTERRUPTED
-                    } else {
-                        text
-                    };
                     if origin == Origin::Injected || (text.is_empty() && had_text) {
                         self.skip("injected");
                         continue;
@@ -963,18 +1016,13 @@ impl Thread {
     }
 }
 
-/// The line an interrupted turn is drawn as, in every agent's thread. It
-/// replaces the text of every message read as an interruption on purpose,
-/// Claude Code's variants (`[Request interrupted by user for tool use]`)
-/// included: the thread says that the turn stopped, not why.
-const INTERRUPTED: &str = "[Request interrupted by user]";
+/// The id prefix of a turn's cut (`Thread::turn_cut`).
+const TURN_END: &str = "turn_end:";
 
 /// What the text itself says the message is, unless metadata already said.
 fn classify(origin: Origin, text: &str) -> Origin {
     if origin != Origin::Operator {
         origin
-    } else if crate::is_interruption(text) {
-        Origin::Interrupted
     } else if crate::is_letter(text) {
         Origin::Letter
     } else {

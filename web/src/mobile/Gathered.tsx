@@ -15,7 +15,7 @@ import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { AutomationAskBody, AutomationLookBody } from "./AutomationsScreen";
+import { AutomationAskBody, AutomationLookBody } from "./AutomationRows";
 import { BotAskRow } from "./BotsScreen";
 import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
@@ -25,6 +25,7 @@ import { ADD_DEVICE_LINK, automationLink, dropHostPush, hostLink, hostStore, mis
 import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
 import { watchHost, type Presence } from "./presence";
 import { botAskTag, GROUP_TITLE, LEGACY_OWN_GROUPS, OWN_LINE_KINDS, ownCount, ownGroups, type GroupId, type OwnLineKind, type OwnLines, type PhoneMission } from "./protocol";
+import { SectionHead } from "./layout";
 import { patch, setListScope, useOwnLines, usePhone } from "./store";
 
 /** A saved computer this phone can connect to: one that refused this phone's credential is not listed. */
@@ -369,12 +370,7 @@ function OtherLookRow({ host, look, group, computer }: OtherLook & { group: Grou
 
 function GatheredHead({ group, count }: { group: GroupId; count: number }) {
   const { t } = useInterfaceTranslation();
-  return (
-    <h2 className={`flex gap-sm pb-xs text-subhead ${group === "needs_you" ? "font-semibold text-warning" : "text-muted-foreground"}`}>
-      <span>{t(GROUP_TITLE[group])}</span>
-      <span className="font-mono" data-phone-group-count={count}>{count}</span>
-    </h2>
-  );
+  return <SectionHead title={t(GROUP_TITLE[group])} count={count} warning={group === "needs_you"} />;
 }
 
 /** `own` and `ownRows`: the lines with no agent row the core counts in the group, 내 차례's asks or 읽을 것's once automation results. */

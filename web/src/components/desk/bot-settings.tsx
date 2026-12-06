@@ -33,7 +33,7 @@ const NO_PROJECT = "none";
  * action. A refusal is said under the fields; they stay until the core takes the save. Drawn from props: the caller
  * owns the core calls (`BotSettingsPanel`).
  */
-export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack, onAgentSettings }: {
+export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack }: {
   /** The bot whose settings these are; null makes a new one. */
   bot: DeskBot | null;
   /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
@@ -51,7 +51,6 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   onDelete: () => void;
   /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go; absent in a window, which has its own title and ✕. */
   onBack?: () => void;
-  onAgentSettings: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
@@ -123,8 +122,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
               <DeskAgentBar agents={agents} selection={selection} usage={usage}
                 onAgent={(agent: DeskAgentId, profile: string) => set(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
                 onModel={(model) => set({ model })}
-                onEffort={(effort) => set({ effort })}
-                onAgentSettings={onAgentSettings} />
+                onEffort={(effort) => set({ effort })} />
             </div>
             <Note>{t("deskBots.settings.agentNote")}</Note>
           </section>

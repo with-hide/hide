@@ -11,7 +11,7 @@
 
 import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, FolderIcon } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { AutomationFace, BotDot, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { AutomationFace, BotFace, BotFaceWithDot, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { StatusMark } from "../status-mark";
 import { formatDateTime } from "../../i18n/format";
@@ -34,6 +34,8 @@ import { ClockWords, ThreadClock } from "./thread-clock";
 import { useOverflowing } from "./useOverflowing";
 import { callDeskThreads } from "../../deskThreadCall";
 import { useShellStore } from "../../store";
+import { threadTurnLine } from "../../desk";
+import { WorkingLine } from "./working-line";
 
 /** The face a room with no bot named stands its replies under: the default bot's, Hide's. */
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
@@ -43,7 +45,9 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * whole up to six lines (bold while a reply is unread) and its files, then its reply bar, the one part whose press opens
  * its thread at the right (operator 2026-12-04: the words are there to drag over and copy), and `selected` is the thread open there (the fill and the primary edge). A post `grouped` with
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
- * Unread is the green dot at the row's left edge alone; the operator's turn is the bar's orange dot. My post never dims.
+ * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
+ * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
+ * My post never dims.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -75,7 +79,6 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
       data-desk-thread-unread={row.unread ? "true" : undefined}
       data-desk-found={found !== null || undefined}
     >
-      {row.unread ? <BotDot dot="unread" className={cn("absolute left-md size-(--size-status-mark) -translate-x-1/2 -translate-y-1/2", grouped ? "top-[calc(var(--text-subhead)*0.8)]" : "top-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--size-control)/2)]")} data-desk-thread-dot="unread" /> : null}
       {grouped ? (
         <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.6)] items-center justify-end opacity-0 group-hover/thread:opacity-100"><ThreadClock at={row.at_unix_ms} className="tracking-tight" /></span>
       ) : automation ? <AutomationFace /> : <MyFace />}
@@ -104,9 +107,12 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 }
 
 /**
- * A post's reply bar (Doop ReplyBar): the bot's face, then the core's status mark as a sidebar row draws it
+ * A post's reply bar (Doop ReplyBar): the thread's one status mark at its front, the core's, as a sidebar row draws it
  * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
- * session at work still, the faint ring at rest; operator 2026-12-05, final.html 3), `답글 n` in bold, a seat's
+ * session at work still, a finished reply not read green, the faint ring at rest; operator 2026-12-05 and 2026-12-06,
+ * final.html 3), then the bot's face, and while its turn runs the conversation's working line beside it (`불러오는 중`,
+ * `대기 n번째`, `생각 중`, `명령 실행 중` and the time from the send, `WorkingLine`) in place of what follows (operator
+ * 2026-12-05, mission-132); at rest, `답글 n` in bold, a seat's
  * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
  * at the face's lower-right corner, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
@@ -124,10 +130,14 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
   onFilter?: (project: string) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const preview = previewText(row, jobs, t);
+  // While its turn runs, the bar says what the thread's own conversation says at its foot, the same line from the same
+  // facts (`threadTurnLine`: the running turn the core publishes, else the row's wait), in place of its replies.
+  const live = useShellStore((s) => s.deskLive?.threads?.[String(row.number)] ?? null);
+  const turn = threadTurnLine(live, row, row.state === "asking", row.waiting_since_unix_ms ?? null);
+  const preview = turn ? null : previewText(row, jobs, t);
   const stopped = row.state === "stopped";
   const waiting = row.state === "waiting";
-  const showReplyDetails = !waiting && row.replies > 0;
+  const showReplyDetails = !waiting && !turn && row.replies > 0;
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   return (
     <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
@@ -135,13 +145,13 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
-        {row.replies > 0 ? (
+        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} /></span> : row.replies > 0 ? (
           <span className="flex shrink-0 items-center gap-xxs">
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
             {replyAt != null ? <><span aria-hidden="true">·</span><ClockWords at={replyAt} /></> : null}
           </span>
         ) : null}
-        {waiting ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
+        {waiting && !turn ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
         {waiting && onCancel ? (

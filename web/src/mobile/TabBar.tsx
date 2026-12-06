@@ -1,23 +1,19 @@
-// The phone's bottom bar (PRD mobile-companion-ui B28; mission-131): 알림, 봇, 에이전트, 미션 and PR, each with its icon and its
-// name. 알림 holds what waits on the operator, 내 차례 and 읽을 것, and alone carries a number, 내 차례's; 봇 stands only while
-// the computer sends bots (Hide Bot on), so the bar then has four places. The automations screen opens from the first line of the
-// 에이전트 tab instead of a place here. The bar is drawn on the lists only, never over a page, and Settings opens from the button
-// at the top of each list (`SettingsButton`).
+// The phone's bottom bar (PRD mobile-companion-ui B28; mission-131, operator decision 2026-12-06): 알림, 에이전트, 미션 and PR,
+// each with its icon and its name. 알림 holds what waits on the operator, 내 차례 and 읽을 것, and alone carries a number, 내
+// 차례's. The bots lead the 에이전트 tab as its bot section, as the desktop sidebar's bots stand above its task list, so the bar
+// keeps its four places whether or not Hide Bot is on. The bar is drawn on the lists only, never over a page, and Settings opens
+// from the button at the top of each list (`SettingsButton`).
 
 import { BellIcon, GitPullRequestIcon, ListIcon, Settings2Icon, WaypointsIcon } from "lucide-react";
 import type { ComponentType } from "react";
-import { BotFaceGlyph } from "../components/bot-mark";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { attentionBadge, openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
 
-type BarTab = Exclude<PhoneTab, "automations">;
-
-export const PHONE_TABS: readonly { id: BarTab; icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>; label: MessageKey }[] = [
+export const PHONE_TABS: readonly { id: PhoneTab; icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>; label: MessageKey }[] = [
   { id: "attention", icon: BellIcon, label: "mobile.tab.attention" },
-  { id: "bots", icon: BotFaceGlyph, label: "mobile.tab.bots" },
   { id: "agents", icon: ListIcon, label: "mobile.tab.agents" },
   { id: "missions", icon: WaypointsIcon, label: "mobile.tab.missions" },
   { id: "prs", icon: GitPullRequestIcon, label: "mobile.tab.prs" },
@@ -34,7 +30,7 @@ function useAttentionCount(): number {
   return usePhone((s) => s.gatheredNeedsYou) ?? here;
 }
 
-/** The top of each list's way to Settings, which left the bottom bar for the bot tab (PRD Hide Bot 2 B35, D-32). */
+/** The top of each list's way to Settings, which has no place on the bottom bar (PRD Hide Bot 2 B35, D-32). */
 export function SettingsButton() {
   const { t } = useInterfaceTranslation();
   return (
@@ -44,15 +40,12 @@ export function SettingsButton() {
   );
 }
 
-export function TabBar({ active }: { active: BarTab }) {
+export function TabBar({ active }: { active: PhoneTab }) {
   const { t } = useInterfaceTranslation();
   const attention = useAttentionCount();
-  // A Hide before Hide Bot 2 sends no `bots` frame, and one with Hide Bot off sends no bot: either way no bot tab (PRD Hide Bot 2 B35).
-  const bots = usePhone((s) => (s.bots?.bots.length ?? 0) > 0);
-  const tabs = PHONE_TABS.filter(({ id }) => id !== "bots" || bots);
   return (
     <nav aria-label={t("mobile.tabs")} className="phone-safe-bottom sticky bottom-0 mt-auto grid grid-flow-col auto-cols-fr border-t border-border bg-background" data-phone-tabs={active}>
-      {tabs.map(({ id, icon: Icon, label }) => {
+      {PHONE_TABS.map(({ id, icon: Icon, label }) => {
         const count = id === "attention" ? attention : 0;
         const here = id === active;
         return (
@@ -72,7 +65,7 @@ export function TabBar({ active }: { active: BarTab }) {
                 <Badge aria-hidden="true" className="absolute -right-md -top-xs min-w-(--size-badge-height) rounded-full bg-mission-hold px-xs font-mono text-background">{count}</Badge>
               ) : null}
             </span>
-            {/* Five places share a phone's width; a long word at a large text size ends in an ellipsis rather than meeting the next. */}
+            {/* Four places share a phone's width; a long word at a large text size ends in an ellipsis rather than meeting the next. */}
             <span className="max-w-full truncate">{t(label)}</span>
           </Button>
         );

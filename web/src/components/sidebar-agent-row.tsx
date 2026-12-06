@@ -26,7 +26,6 @@ import type { SessionPull } from "../snapshot";
 import { AgentTreePopover } from "./agent-tree-popover";
 import { Elapsed, useMinuteClock } from "./elapsed";
 import { MissionChip } from "./mission-chip";
-import { conductedBy } from "../missions";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { DeviceChip } from "./device-chip";
 import { ToolLabel } from "./tool-mark";
@@ -94,15 +93,15 @@ export type SidebarTreeSlot = {
  * sidebar-readability D-2..D-6; agent-hierarchy-screens D-12, D-37 to D-40,
  * B10 to B17), on the session row's three lines (`SessionRowBody`, mission-132 ②). Line one is the status
  * mark, the provider mark, the stable task name with its small marks (fork, star, the row's own PR icon, a
- * letter waiting) and the elapsed time; a raised descendant shows on the root's line, not as a count
+ * letter waiting), the mission chip of the mission it conducts and the elapsed time, the title cut first
+ * (operator decision 2026-12-06); a raised descendant shows on the root's line, not as a count
  * (needs-you-cleanup B7). Line two is the question while the row asks (a Needs You row's verb and what to
  * do, a person's turn, the home's turn) and the result while it is unread (`detailLine`), else nothing; a
  * disconnected device's row says so there, having no mark. Line three is the row's project (`place`), or the
  * tool or automation that owns it, then its chips: the branch when a delegated row's checkout differs from its
- * parent's, the device, the mission chip, the View to look at. In a drawn tree (`tree`) the rails and the
+ * parent's, the device, the View to look at. In a drawn tree (`tree`) the rails and the
  * chevrons stand left of the marks, a root's on its tab's guide, and the rows above say the project, so
- * Projects passes no `place`. A Needs You row (`ask`) has no PR icon, and a mission chip only when its ask is
- * that mission's decision.
+ * Projects passes no `place`. A Needs You row (`ask`) has no PR icon and no mission chip.
  *
  * Nothing here grows or moves on hover, focus, selection or an open menu:
  * those change a fill, a ring and the chevron's opacity only. The title is
@@ -168,8 +167,6 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const rename = useSessionRename(session, main);
   // Each row reads only the facts it draws, so a snapshot that moves nothing here renders nothing.
   const closing = useShellStore((s) => agentClosing(s.rest?.status?.async_operations, agent.pane_id));
-  // Whether the row conducts a mission, whose chip then stands on its third line.
-  const conducts = useShellStore((s) => conductedBy(s.rest, agent) !== null);
   // The session open beside Desk reads as the selected row while Desk is in front, and its hint says where it is (PRD desk-2-ui B4).
   const beside = useBesideDesk(agent.pane_id);
   // The agent drawn in its tab's pair view wears the pair view mark (PRD lane-desk-pair-view B22).
@@ -246,8 +243,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   const owner = tool ? <ToolLabel tool={tool} separated={false} className="pointer-events-none" />
     : origin ? <RowPlace data-agent-task={origin}>{origin}</RowPlace>
       : project ? <RowPlace data-agent-place={place!}>{project}</RowPlace> : null;
-  const missionChip = onOpenMission && !ask && conducts ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null;
-  const footShown = Boolean(owner || branch || device || (remote && !offline) || (look && lookActions) || missionChip);
+  const footShown = Boolean(owner || branch || device || (remote && !offline) || (look && lookActions));
   const foot = footShown ? <>
     {owner}
     {branch ? (
@@ -257,7 +253,6 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
     ) : null}
     {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
     {remote && !offline ? <span aria-hidden="true" data-agent-remote={remote.label} className="pointer-events-none flex min-w-0 max-w-2/5"><DeviceChip label={remote.label} /></span> : null}
-    {missionChip}
     {look && lookActions ? <LookChip look={look} onOpen={() => lookActions.openLook(agent.pane_id, look)} /> : null}
   </> : null;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -339,6 +334,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
           ) : null}
           {ask ? null : <AgentPrHover agent={agent} pulls={pulls} card={(icon) => <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} onOpenPullRequest={openPull}>{icon}</PrHoverCard>} />}
           {agent.letters_waiting || agent.notices_waiting ? <RowLetterMark /> : null}
+          {onOpenMission && !ask ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null}
           {/* A time the core never measured draws nothing, and nothing stands in for it. */}
           <Elapsed since={agent.last_prompt_at_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-agent-elapsed="true" />
           {/* Every row ends in the fold slot, so every time ends on one column (sidebar-readability D-3). */}

@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AutomationFace, BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
@@ -16,6 +16,7 @@ import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
 import type { CopyText } from "../human-turn-copy";
+import { KindIcon } from "../kind-mark";
 import { MentionChip } from "../mention-chip";
 import { MissionChipOf } from "../mission-chip";
 import { useShellStore } from "../../store";
@@ -35,6 +36,7 @@ import { messagePictures, PicturePreview, useOpenPicture } from "../conversation
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
 import { CompactionLine } from "../conversation/compaction-line";
+import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink } from "../conversation/rail";
@@ -326,15 +328,14 @@ function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, miss
   return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} mark={mark} />;
 }
 
-/** A stopped reply keeps its words. A finished command with no words shows that it finished. */
-export function DeskReply({ stopped = false, ...words }: DeskReplyWordsProps & { stopped?: boolean }) {
+/** A reply's words; a finished command with no words shows that it finished. Where a turn stopped is its own end line (`TurnEndLine`). */
+export function DeskReply(words: DeskReplyWordsProps) {
   const { t } = useInterfaceTranslation();
   const { text, live = false } = words;
   return (
-    <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
+    <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : "done"}>
       {text === "" ? null : <DeskReplyWords {...words} />}
-      {text === "" && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
-      {stopped ? <span className="text-micro text-muted-foreground">{t("desk.reply.stopped")}</span> : null}
+      {text === "" && !live ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
     </div>
   );
 }
@@ -720,11 +721,10 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     case "progress":
       return <RailProgress link={link}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
-      const last = row.key === segment.lastWords;
       const menu = context.post(source.key);
       const words = (
         <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-turn-words={row.key}>
-          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={context.found?.row === row.key ? context.found.term : null} />
+          <DeskReply text={row.line.text} live={source.live} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={context.found?.row === row.key ? context.found.term : null} />
         </div>
       );
       return menu ? <PostMenu post={menu.post} menu={menu.actions}>{words}</PostMenu> : words;
@@ -850,7 +850,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   // Each row's writer: mine, or the bot's with the agent it answered on; an answer's calls, sessions, letters, cards
   // and notices stand in the bot's message, and a model change and where the agent compacted are lines between messages.
   const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null }) | null => {
-    if (row.kind === "compaction") return null;
+    if (row.kind === "compaction" || row.kind === "turn_end") return null;
     if (row.kind !== "item") {
       const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
       const reply = replyOf.get(turn);
@@ -995,8 +995,15 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             );
           })
           : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
+          : row.kind === "turn_end" && row.source.end ? (
+            <div className="px-lg py-sm">
+              <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
+                {row.steps.map((line) => (line.kind === "tool" ? <ToolLineView key={line.at} line={line} /> : line.kind === "thought" ? <ThoughtLineView key={line.id} text={line.text} /> : null))}
+              </TurnEndLine>
+            </div>
+          )
           : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
-          : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
+          : <DeskReply text={row.source.text} />;
         return (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
           // carry their own gaps.
@@ -1038,24 +1045,37 @@ export function foundIn(rows: readonly DeskRow[], hit: DeskFound): { list: strin
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
+/** The examples an empty room offers, each a kind of work a bot takes on: its mark, its words and the kind's line under them. */
+const EXAMPLES = [
+  { kind: "look", text: "desk.empty.look", line: "desk.empty.lookKind", mark: <SearchIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /> },
+  { kind: "fix", text: "desk.empty.fix", line: "desk.empty.fixKind", mark: <WrenchIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /> },
+  { kind: "automation", text: "desk.empty.automate", line: "desk.empty.automateKind", mark: <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /> },
+  { kind: "mission", text: "desk.empty.mission", line: "desk.empty.missionKind", mark: <KindIcon kind="mission" className="size-(--size-icon-sm)" /> },
+] as const satisfies readonly { kind: string; text: MessageKey; line: MessageKey; mark: ReactNode }[];
+
 /**
- * Hide Bot with no thread yet (D-68, B2; hide-bot-threads B5): what it does
- * in a line and three examples as plain rows a press posts. It counts no
- * session: a question stands in 내 차례, where it is pressed.
+ * A bot's room with no thread yet (D-68, B2; hide-bot-threads B5; mission-137
+ * drawing ②): the room's bot's face, what to hand it and what it does, centred,
+ * over four examples, one of each kind of work, two to a row and one where the
+ * column is narrow; a press posts the example's words. It counts no session:
+ * a question stands in 내 차례, where it is pressed.
  */
-export function DeskEmpty({ onExample }: { onExample: (text: string) => void }) {
+export function DeskEmpty({ bot, onExample }: { bot: DeskBotFaceOf | null; onExample: (text: string) => void }) {
   const { t } = useInterfaceTranslation();
-  const examples = [t("desk.empty.example1"), t("desk.empty.example2"), t("desk.empty.example3")];
   return (
-    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-1 flex-col justify-center gap-xs px-lg" data-desk-empty="true">
-      <h2 className="text-title font-semibold text-foreground">{t("desk.empty.title")}</h2>
-      <p className="whitespace-normal break-keep text-caption text-muted-foreground">{t("desk.empty.body")}</p>
-      <ul className="mt-sm flex w-full min-w-0 flex-col">
-        {examples.map((example) => (
-          <li key={example}>
-            <RowButton className="group/example rounded-md px-sm py-xs text-subhead text-subtle-foreground hover:text-foreground" data-desk-example="true" onClick={() => onExample(example)}>
-              <span className="min-w-0 flex-1 truncate">{example}</span>
-              <CornerDownLeftIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground opacity-0 group-hover/example:opacity-100 group-focus-visible/example:opacity-100" />
+    <div className="@container/empty mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-1 flex-col items-center justify-center px-lg text-center" data-desk-empty="true">
+      <BotFace bot={bot ?? HIDE_FACE} size="large" />
+      <h2 className="mt-md text-headline font-semibold text-foreground">{t("desk.empty.title")}</h2>
+      <p className="mt-xs whitespace-normal break-keep text-body text-muted-foreground">{t("desk.empty.body")}</p>
+      <ul className="mt-xl grid w-full min-w-0 grid-cols-1 gap-sm @lg/empty:grid-cols-2">
+        {EXAMPLES.map((example) => (
+          <li key={example.kind} className="flex min-w-0">
+            <RowButton className="items-start gap-sm rounded-md border border-border px-md py-sm text-body text-subtle-foreground hover:text-foreground" data-desk-example={example.kind} onClick={() => onExample(t(example.text))}>
+              <span className="flex h-lh shrink-0 items-center">{example.mark}</span>
+              <span className="flex min-w-0 flex-1 flex-col gap-xxs">
+                <span className="whitespace-normal break-keep" data-desk-example-words="true">{t(example.text)}</span>
+                <span className="text-micro text-muted-foreground">{t(example.line)}</span>
+              </span>
             </RowButton>
           </li>
         ))}

@@ -1,6 +1,6 @@
 // The lines with no agent row on this computer's agent list, by kind: each is drawn in the group its core puts it in
 // (`own_groups`, operator decision 2026-12-03), which the list and the gathered view read from the frames.
-import { AutomationAskRows, AutomationLookRows } from "./AutomationsScreen";
+import { AutomationAskRows, AutomationLookRows } from "./AutomationRows";
 import { BotAskRows } from "./BotsScreen";
 import { MissionAskRows } from "./MissionsScreen";
 import type { GroupId, OwnLineKind } from "./protocol";
