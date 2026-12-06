@@ -79,7 +79,7 @@ export function useMessageHover(): { lit: (head: number) => boolean; hover: (hea
 }
 
 /** The grid every message and every aside of a conversation stands in, so their columns line up. */
-export const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[calc(var(--spacing-sm)+var(--spacing-xxs))] px-lg";
+const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[calc(var(--spacing-sm)+var(--spacing-xxs))] px-lg";
 
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
