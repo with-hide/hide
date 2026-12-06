@@ -141,17 +141,17 @@ test("a code past its ten minutes says so and gives a new one", async ({ page })
 test("the 봇 settings page holds Hide Bot's switch where Labs was, and the sidebar's bot head wears Beta", async ({ page }) => {
   const stack = await start(page, "outside-bots-page");
   try {
-    // B45: a chip that presses nothing, with its meaning on hover and for a screen reader.
+    // B45: a chip with no action of its own, its meaning on hover and for a screen reader; a press on it folds as the head does.
     const beta = page.locator("[data-sidebar-bots-beta]");
     await expect(beta).toContainText("Beta");
     await expect(beta.locator(".sr-only")).toHaveText("Beta: this may change or go away");
     const fold = page.locator("[data-sidebar-bots-fold]");
     await expect(fold).toHaveAttribute("aria-expanded", "true");
     await beta.click();
-    await expect(fold).toHaveAttribute("aria-expanded", "true");
-    await fold.click({ position: { x: 4, y: 4 } });
     await expect(fold).toHaveAttribute("aria-expanded", "false");
     await expect(beta).toBeVisible();
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
 
     // B43: Labs is gone and 봇 holds the switch, on from the start.
     await page.locator("[data-open-settings]").click();

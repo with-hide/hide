@@ -79,7 +79,7 @@ Labs is gone: every way in that opened it opens 봇.
 ## The Beta chip
 
 The sidebar's bot head carries a `Beta` chip right after `봇`, grey words in a thin outline, the same word in every language (B45, D-44; beta-chip.html candidate A).
-It sits inside the head, as beta-chip.html candidate A draws it, yet presses nothing: a press on the chip leaves the section as it is, a press on `봇` still folds it, and the chip stays while the section is folded.
+It sits inside the head's fold button, as beta-chip.html candidate A draws it, and has no action of its own: a press anywhere on `봇 Beta ▾` folds the section, so the head has no dead spot, and the chip stays while the section is folded.
 Hovered it says `베타: 바뀌거나 빠질 수 있어요`, and a screen reader hears that line in place of the word.
 The phone's bot tab and Settings › 봇 carry no chip.
 

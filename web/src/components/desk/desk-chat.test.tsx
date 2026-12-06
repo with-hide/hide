@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { DeskItem } from "../../desk";
 import { TooltipProvider } from "../ui/tooltip";
-import { DeskChat, type DeskFound } from "./desk-chat";
+import { DeskChat, noticeSettled, type DeskFound } from "./desk-chat";
 
 it("draws the bot's interim words on the rail and only the closing text in the reply body", async () => {
   const interim = "The session id was `agent-56611`; send to it by name.";
@@ -114,4 +114,44 @@ it("says on an approval that only Hide answers it while a connection reads the t
   expect(container.querySelector('[data-desk-ask-card="answered"] time')).not.toBeNull();
   await draw(false);
   expect(container.querySelector("[data-desk-approval-hide-only]")).toBeNull();
+});
+
+// S1 (PRD external-connections B44): one rule settles every notice once a later item of the thread answers it, so after a
+// failed fetch and a successful 다시 받기 neither the 받는 중 line pulses nor 받지 못했어요 offers 다시 받기 above the answer.
+it("settles a notice once a later item answers it: no action and no pulse, whatever its kind", async () => {
+  const preparing = { kind: "notice", id: 1, notice: "preparing", agent: "claude", detail: null, at_ms: 1 };
+  const failed = { kind: "notice", id: 2, notice: "install_failed", agent: "claude", detail: "npm failed", at_ms: 2 };
+  const turn = { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: null, at_ms: 4 };
+  const reply = { kind: "reply", id: 3, agent: "claude", text: "다 됐어요", at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const items = [preparing, failed, reply] as unknown as DeskItem[];
+  expect([0, 1, 2].map((index) => noticeSettled(items, index, false))).toEqual([true, true, false]);
+  expect(noticeSettled([preparing] as unknown as DeskItem[], 0, false)).toBe(false);
+  // A failed turn is settled by a message waiting to go too; another kind is not.
+  expect(noticeSettled([turn] as unknown as DeskItem[], 0, true)).toBe(true);
+  expect(noticeSettled([failed] as unknown as DeskItem[], 0, true)).toBe(false);
+
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  const draw = (shown: DeskItem[]) => act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={shown} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  const words = (kind: string) => container.querySelector<HTMLElement>(`[data-desk-notice="${kind}"] span`)!;
+  await draw([preparing, failed] as unknown as DeskItem[]);
+  expect(words("preparing").className).not.toContain("animate-pulse");
+  expect(container.querySelector('[data-desk-notice="install_failed"] [data-desk-notice-action="reinstall"]')).not.toBeNull();
+  await draw(items);
+  expect(words("preparing").className).not.toContain("animate-pulse");
+  expect(container.querySelector("[data-desk-notice-action]")).toBeNull();
+  await draw([preparing] as unknown as DeskItem[]);
+  expect(words("preparing").className).toContain("animate-pulse");
 });

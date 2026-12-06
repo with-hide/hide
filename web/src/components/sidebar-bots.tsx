@@ -95,15 +95,15 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
 
 /**
  * The bot section's Beta chip (PRD external-connections B45, D-44; beta-chip.html, candidate A): grey words in a thin
- * outline right after the head's `봇`, the same word in every language, kept while the section is folded. It presses
- * nothing: the head's press folds the section as before. Hovered it says what beta means, and a screen reader hears
+ * outline right after the head's `봇`, the same word in every language, kept while the section is folded. It has no
+ * action of its own and sits inside the fold button, so a press anywhere on `봇 Beta ▾` folds the section. Hovered it says what beta means, and a screen reader hears
  * the same line in place of the word.
  */
 function BetaChip({ onHover }: { onHover: (on: boolean) => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <Hint label={t("deskBots.beta.hint")}>
-      <Badge variant="outline" className="px-xxs font-normal text-muted-foreground" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} onClick={(event) => event.stopPropagation()} data-sidebar-bots-beta="true">
+      <Badge variant="outline" className="px-xxs font-normal text-muted-foreground" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} data-sidebar-bots-beta="true">
         <span aria-hidden="true">{t("deskBots.beta")}</span>
         <span className="sr-only">{t("deskBots.beta.hint")}</span>
       </Badge>
