@@ -695,7 +695,8 @@ it("names an automation's post by the automation in the room and the thread, and
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
     await click('[data-phone-tab="bots"]');
     await click("[data-phone-bot=deploy] button");
-    expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triage"]);
+    // The row names the automation with its chip, as the desktop's row does (PRD external-connections D-34).
+    expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triageAutomation"]);
     // A reply's line reads an automation it names by its name.
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done", line: { kind: "text", text: "Made @automation(a1 Morning triage)" } })], asks: [] });
     expect(q('[data-phone-thread-row="13"] [data-phone-thread-line]')!.textContent).toContain("Made Morning triage");
@@ -706,6 +707,26 @@ it("names an automation's post by the automation in the room and the thread, and
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
     await click("[data-phone-bot-automation=a1]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "automations", automationOpen: "a1" });
+  } finally {
+    await unmount();
+  }
+});
+
+// PRD external-connections B11, B38: an outside connection's post is the connection's on the phone too, by the name the
+// Mac sends on the row and on each post, with `외부 연결` and its letter face, never the operator's.
+it("names an outside connection's post by the connection in the room and in the thread", async () => {
+  const { q, all, serve, click, answer, unmount } = await connect();
+  try {
+    const posted = row(12, { connection: "Hermes", unread: false, state: "done", mark: "done" });
+    await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
+    await click('[data-phone-tab="bots"]');
+    await click("[data-phone-bot=deploy] button");
+    expect(all('[data-phone-thread-author="connection"]').map((one) => one.textContent)).toEqual([expect.stringContaining("Hermes")]);
+    expect(q('[data-phone-thread-row="12"] [data-connection-face]')).not.toBeNull();
+    await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
+    const reply = { kind: "user" as const, id: 41, text: "응 보내줘", at_ms: NOW - 10_000, mentions: [], files: [], connection: "Hermes" };
+    await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
+    expect(all("[data-phone-bot-connection-post]").map((one) => one.getAttribute("data-phone-bot-connection-post"))).toEqual(["Hermes", "Hermes"]);
   } finally {
     await unmount();
   }
