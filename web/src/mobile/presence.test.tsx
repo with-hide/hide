@@ -102,7 +102,7 @@ it("gives another computer's row the chip of the mission it conducts there, from
   expect(gathered().querySelector("[data-phone-row-mission]")).toBeNull();
   const conducted = mission("m-run", { conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "local", pane_id: "w1:p1" } } });
   await send({ type: "missions", failed: false, items: [conducted], asks: [] });
-  expect(gathered().querySelector('[data-session-row-foot] [data-phone-row-mission="m-run"]')).not.toBeNull();
+  expect(gathered().querySelector('[data-session-row-head] [data-phone-row-mission="m-run"]')).not.toBeNull();
 });
 
 // PRD Hide Bot 2 B37: a Hide Bot thread's question is one line of 내 차례 wherever it waits. In 모두, this computer's and another

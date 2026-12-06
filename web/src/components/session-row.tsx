@@ -6,11 +6,12 @@ import { Hint } from "./ui/tooltip";
  * A session as a row, in every list that names one (PRD session-docs-and-assistant D-72; mission-132 ②, the
  * sidebar's one row): the marks at the left, then three lines, so a session reads the same wherever it is listed.
  *
- * 1. `head`: the title and, at its end, the time; nothing else that is a chip, so a project never pushes the title out.
+ * 1. `head`: the title and, at its end, the PR chip, the mission chip of the mission it conducts and the time; no
+ *    other chip, so a project never pushes the title out, and the title is cut first, the chips and the time never.
  * 2. `detail`: the question while the row asks the operator, the result while it waits to be read, nothing
  *    otherwise (`detailLine` in `agentRow.ts` decides it from the core's line).
  * 3. `foot`: where the session belongs, its project, or a bot thread's bot, or the tool or automation that
- *    owns it, and then its chips (branch, device, mission, the View to look at). Inside the project tree the
+ *    owns it, and then its chips (branch, device, the View to look at). Inside the project tree the
  *    rows above already say the project, so it is left out there and the row is indented instead.
  *
  * Each line under the title is drawn only when it has something, and both start under the title. The row
