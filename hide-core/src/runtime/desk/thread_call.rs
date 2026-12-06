@@ -19,6 +19,7 @@ use crate::model::{
     DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
     DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
     DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
+    DeskThreadStopped,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -56,6 +57,7 @@ impl Runtime {
                     .and_then(|pane| self.desk_pane_thread(pane))
             }),
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
+            DeskThreadCall::Stop(stop) => Some(stop.thread),
             DeskThreadCall::Delete(_)
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
@@ -133,6 +135,12 @@ impl Runtime {
             DeskThreadCall::Cancel(cancel) => {
                 let cancelled = self.desk_thread_cancel(cancel.thread)?;
                 Ok((encode(serde_json::to_value(cancelled))?, true, Vec::new()))
+            }
+            DeskThreadCall::Stop(stop) => {
+                let stopped = self.desk_thread_stop(stop.thread)?;
+                let changed = stopped.is_some();
+                let back = DeskThreadStopped { back: stopped.flatten() };
+                Ok((encode(serde_json::to_value(back))?, changed, Vec::new()))
             }
             DeskThreadCall::Gone(gone) => {
                 let gone = self.desk_threads_gone(&gone.threads)?;
@@ -899,6 +907,24 @@ impl Runtime {
         Ok(gone.into_iter().collect())
     }
 
+    /// ■ in thread `thread`'s box (`desk_stop`): refused while Hide Bot is
+    /// off, as every other press but its switch is (D-76); None when no turn
+    /// was under way.
+    fn desk_thread_stop(&mut self, thread: u64) -> Result<Option<Option<DeskThreadCancelled>>, String> {
+        if !self.desk.stored.settings.enabled {
+            return Err("desk_off".into());
+        }
+        if self.desk.threads.body(thread).is_none() {
+            return Err("thread_not_found".into());
+        }
+        let stopped = self.desk_stop(thread);
+        if stopped.is_some() {
+            self.save_desk();
+            self.compose_desk();
+        }
+        Ok(stopped)
+    }
+
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
         let waits = self.desk.seats.of(thread).is_none()
             && self.desk.threads.body(thread).is_some_and(|body| {
@@ -1095,7 +1121,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
 
     use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
-    use super::super::tests::{event, opened, sent};
+    use super::super::tests::{event, opened, sent, stop};
     use super::super::worker::{Order, Report};
     use crate::desk::AdapterId;
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
@@ -1598,6 +1624,77 @@ pub(super) mod tests {
         assert_eq!(call(&mut runtime, kept), Err("attachments".into()));
     }
 
+    /// Mission-135: ■ before the agent did anything gives the operator's
+    /// post back to the box, words, chips and files, the files held for the
+    /// box's next message as a taken-back post's; the post stays in the
+    /// thread as sent, and a second ■ gives nothing more.
+    #[test]
+    fn a_stop_before_the_agent_did_anything_gives_the_post_back_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let file = json!({"name": "a.png", "bytes": 1, "path": "/desk/a.png"});
+        let mention = json!({"kind": "thread", "id": "7", "name": "지난 일"});
+        let post = json!({"send": {"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "files": [file]}});
+        call(&mut runtime, post).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+
+        let back = json!({"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "kept": [file]});
+        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": back})));
+        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        assert_eq!(page(&mut runtime, 1)["head"]["attachments"], json!([file]));
+
+        let again = json!({"send": {"thread": 1, "text": "다시", "kept": ["/desk/a.png"]}});
+        assert_eq!(call(&mut runtime, again.clone()), Ok(json!({"thread": 1})));
+        assert_eq!(call(&mut runtime, again), Err("attachments".into()));
+    }
+
+    /// Mission-135: ■ gives a reply back as it gives a first post, and
+    /// gives nothing once the agent wrote a word or made a call, or when no
+    /// turn runs.
+    #[test]
+    fn a_stop_gives_nothing_back_once_the_agent_wrote_or_called() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::Text {
+            tag: first.tag,
+            text: "보는 중".into(),
+        });
+        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
+        let reply = sent(&received);
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": {"text": "다음", "mentions": [], "kept": []}}))
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: reply.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "셋째"}})).unwrap();
+        let third = sent(&received);
+        let tool = crate::desk::kept_call(
+            &json!({"toolCallId": "t1", "title": "Read", "kind": "read", "status": "in_progress"}),
+            1,
+        );
+        assert!(runtime.test_seat_report(SeatReport::Call { tag: third.tag, call: tool }));
+        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+    }
+
     /// D-05, B40: `hide thread list|read` refuses a limit past its range and
     /// thread 0 as `hide session` refuses its own, and never shortens one.
     #[test]
@@ -1696,7 +1793,7 @@ pub(super) mod tests {
             call(&mut runtime, json!({"send": {"thread": 1, "text": "more"}})),
             Err("desk_queued_full".into())
         );
-        assert!(event(&mut runtime, "desk_stop", json!({"thread": 1})));
+        stop(&mut runtime, Some(1));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Cancelled,
@@ -2808,11 +2905,7 @@ pub(super) mod tests {
             let (_, b_seat, ..) = seats[1];
             let (c, c_seat, c_grant, c_tag) = seats[2];
 
-            assert!(event(
-                &mut runtime,
-                "desk_stop",
-                json!({"thread": seats[1].0})
-            ));
+            stop(&mut runtime, Some(seats[1].0));
             let cancelled: Vec<usize> = orders(&received)
                 .into_iter()
                 .filter_map(|(seat, order)| matches!(order, SeatOrder::Cancel).then_some(seat))

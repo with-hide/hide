@@ -4,7 +4,7 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadStopped } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
@@ -18,6 +18,8 @@ export type DeskThreadCall =
   /** `through` reaches back at least to that thread number, a find's hit on an older post. */
   | { list: { before: number; bot?: string; through?: number } }
   | { cancel: { thread: number } }
+  /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
+  | { stop: { thread: number } }
   /** `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's. */
   | { delete: { thread: number } }
   /** Which of `threads` have no thread now, at most `DESK_THREAD_GONE_MAX` a call (review round 3, C3). */
@@ -54,6 +56,8 @@ type Answer<C> = C extends { send: unknown }
       ? DeskThreadListPage
       : C extends { cancel: unknown }
         ? DeskThreadCancelled
+        : C extends { stop: unknown }
+        ? DeskThreadStopped
         : C extends { delete: unknown }
           ? { thread: number }
           : C extends { gone: unknown }
