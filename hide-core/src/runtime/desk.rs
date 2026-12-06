@@ -2856,7 +2856,7 @@ impl Runtime {
                 self.order(Order::Off);
             }
         }
-        before != self.desk.stored.settings || named.is_some()
+        before != self.desk.stored.settings
     }
 
     fn known_choices(&self, agent: AdapterId) -> Option<KnownChoices> {
