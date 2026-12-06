@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { DeskItem } from "../../desk";
 import { TooltipProvider } from "../ui/tooltip";
-import { DeskChat, noticeSettled, type DeskFound } from "./desk-chat";
+import { LinkOpenContext, type LinkOpener } from "../../linkOpen";
+import { renderMarkdown } from "../../mobile/markdown";
+import { DeskChat, FoundWords, MarkedText, noticeSettled, type DeskFound } from "./desk-chat";
 
 it("draws the bot's interim words on the rail and only the closing text in the reply body", async () => {
   const interim = "The session id was `agent-56611`; send to it by name.";
@@ -184,4 +186,77 @@ it("draws a bot thread's working line without the owl and a thread its reply nam
   expect(chip.textContent).toBe("#18 커리큘럼 정리");
   await act(async () => chip.click());
   expect(onMention).toHaveBeenCalledWith({ kind: "thread", id: "18", name: "커리큘럼 정리" });
+});
+
+// mission-135 my-links: a web address in the operator's words is the link an answer draws (the same part, the same
+// address) and a press on it reaches the same opener; a mention stays its chip, a find lights inside an address, and
+// the words stay as typed.
+it("draws a web address in the operator's words as an answer's link that opens through the link opener, keeping chips and the lit stretch", async () => {
+  const short = "https://youtu.be/dQw4w9WgXcQ";
+  const watch = "https://www.youtube.com/watch?v=9bZkp7q19f0&t=42s";
+  const reddit = "https://www.reddit.com/r/rust/comments/1h8x2kq/what_is_the_most_underrated_crate_you_have_used_in_production_this_year/";
+  const words = `이 두 영상 봐줘 ${short} 그리고 ${watch}.\n@project(proj-1 hide) 쪽 얘기는 ${reddit} 여기, 코드는 \`https://example.com/x\` 처럼 두고 javascript:alert(1) 은 링크 아님`;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const opened: [string, boolean][] = [];
+  const opener: LinkOpener = { open: (url, modifier) => opened.push([url, modifier]), modifier: (press) => press.metaKey || press.ctrlKey };
+  const draw = (found: string | null) => root.render(
+    <LinkOpenContext.Provider value={opener}>
+      <TooltipProvider>
+        <p data-words="mine"><MarkedText text={words} found={found} /></p>
+        <div data-words="answer">{renderMarkdown(short)}</div>
+      </TooltipProvider>
+    </LinkOpenContext.Provider>,
+  );
+  await act(async () => draw(null));
+  const mine = container.querySelector("[data-words='mine']")!;
+  const links = Array.from(mine.querySelectorAll("a"));
+  // Each address, and only an address the answer would link: the sentence's full stop and code stay words.
+  expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([[short, short], [watch, watch], [reddit, reddit]]);
+  // The answer's own link part: the same element, look and address as the answer drawing the same address.
+  const answer = container.querySelector("[data-words='answer'] a")!;
+  expect(links[0]!.outerHTML).toBe(answer.outerHTML);
+  // The words stay as typed around the chip, which keeps its place.
+  expect(mine.querySelector("[data-mention-chip='project']")?.textContent).toContain("hide");
+  expect(mine.textContent).toBe(words.replace("@project(proj-1 hide)", mine.querySelector("[data-mention-chip='project']")!.textContent!));
+
+  await act(async () => links[2]!.click());
+  links[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }));
+  expect(opened).toEqual([[reddit, false], [watch, true]]);
+
+  // A find's term inside an address lights inside the link, which still opens the whole address.
+  await act(async () => draw("underrated"));
+  const lit = Array.from(mine.querySelectorAll("[data-markdown-lit]"));
+  expect(lit.map((one) => one.textContent)).toEqual(["underrated"]);
+  expect(lit[0]!.closest("a")?.getAttribute("href")).toBe(reddit);
+  expect(mine.querySelector("a[href*='reddit']")?.textContent).toBe(reddit);
+});
+
+// A room's post row draws its words with the same links; a post the row holds only the start of may end inside an
+// address, which then is no link, since it would open a page the operator never named.
+it("draws a room post's addresses as links, but not one its cut end runs into", async () => {
+  const whole = "https://youtu.be/dQw4w9WgXcQ";
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const text = `영상 ${whole} 그리고 https://www.reddit.com/r/rust/comm`;
+  await act(async () => root.render(<p><FoundWords text={text} term="영상" cut /></p>));
+  expect(Array.from(container.querySelectorAll("a"), (link) => link.getAttribute("href"))).toEqual([whole]);
+  expect(container.textContent).toBe(`${text}…`);
+  expect(container.querySelector("[data-markdown-lit]")?.textContent).toBe("영상");
+  await act(async () => root.render(<p><FoundWords text={text} term={null} /></p>));
+  expect(Array.from(container.querySelectorAll("a"), (link) => link.textContent)).toEqual([whole, "https://www.reddit.com/r/rust/comm"]);
 });

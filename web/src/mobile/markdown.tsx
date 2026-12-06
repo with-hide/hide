@@ -66,6 +66,30 @@ export function renderMarkdown(text: string, options: { html?: boolean; link?: L
   return blocks(markdownSyntax.parse(text).topNode, { text, html: options.html === true, link: options.link ?? webAddress, parts: options.parts ?? NO_PARTS });
 }
 
+/** A web address in words that are no Markdown, by its offsets in them, and the address a press opens. */
+export type WordsLink = { from: number; to: number; href: string };
+
+/**
+ * The web addresses words hold, found by the parse an answer's words take and kept by the same link rule
+ * (`webAddress`), so words drawn as typed (the operator's, `MarkedWords`) draw each where an answer would draw a
+ * link: a bare address (`https://…`, `www.…`, a mail address), one between `<` and `>`, a link's target; an address in
+ * code or inside a link's words is none.
+ */
+export function wordsLinks(text: string): WordsLink[] {
+  const found: WordsLink[] = [];
+  markdownSyntax.parse(text).iterate({
+    enter: (node) => {
+      if (node.name !== "URL") return;
+      const link = enclosingLink(node.node);
+      if (!link || linkAddress(link)?.from !== node.from) return;
+      const raw = text.slice(node.from, node.to);
+      const href = webAddress(link.name === "Link" ? raw : bareAddress(raw));
+      if (href) found.push({ from: node.from, to: node.to, href });
+    },
+  });
+  return found;
+}
+
 /** A run of plain words, each part's token in it drawn as the part; `at` is where the run starts in the text, which keys each part. */
 function withParts(run: string, at: number, parts: readonly InlinePart[]): ReactNode[] {
   const out: ReactNode[] = [];
@@ -596,10 +620,11 @@ function element(tag: Tag, children: ReactNode[], key: number): ReactNode {
 
 /**
  * A web link, drawn as the desktop's Live link is (`--file-blue`, underlined): a phone has no hover to reveal it.
+ * The operator's words draw theirs with it too (`MarkedWords`, `wordsLinks`).
  * Where the app draws this text (a pull request's body, a turn's answer), a click opens it by the one link rule
  * (`LinkOpenContext`, docs/ui-behavior/terminal.md, Terminal links); the phone has none, and it leaves for its browser.
  */
-function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
+export function WebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }) {
   const opener = useContext(LinkOpenContext);
   const open = opener ? (event: MouseEvent<HTMLAnchorElement>) => { event.preventDefault(); opener.open(href, opener.modifier(event)); } : undefined;
   return <a href={href} title={title} target="_blank" rel="noopener noreferrer" onClick={open} className="text-file-blue underline underline-offset-2" data-markdown-html="a">{children}</a>;

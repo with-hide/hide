@@ -40,6 +40,7 @@ import { PageHead } from "./layout";
 import type { PhoneBot, PhoneItem, PhoneSession, PhoneThreadPage } from "./protocol";
 import { closeThread, openAutomation, openMission, openThread, setBotDraft, usePhone } from "./store";
 import { LETTER_ARROW } from "../components/letter-mark";
+import { MarkedWords } from "../components/desk/desk-chat";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 type BotReply = Extract<PhoneItem, { kind: "reply" }>;
@@ -218,7 +219,7 @@ function Mine({ text, truncated = false, files, at, automation, connection }: { 
           <span className="min-w-0 font-medium text-foreground"><AuthorName author={author} /></span>
         </span>
       ) : null}
-      <p className={OPERATOR_BUBBLE}>{text}</p>
+      <p className={OPERATOR_BUBBLE}><MarkedWords words={text} /></p>
       {truncated ? <p className="text-caption text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
       {files.length > 0 ? <p className="max-w-5/6 truncate text-caption text-muted-foreground">{files.join(" · ")}</p> : null}
       <span className="text-caption text-muted-foreground">{clock(i18n.language, at)}</span>

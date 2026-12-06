@@ -10,7 +10,7 @@ import { useElapsed } from "./components/elapsed";
 import { ProgressCells } from "./components/mission-tone";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
-import { RowButton, RowOverlayButton } from "./components/ui/row-button";
+import { RowButton, RowOverlayButton, RowOverlayPress } from "./components/ui/row-button";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { Hint } from "./components/ui/tooltip";
 import { DeviceChip } from "./components/device-chip";
@@ -411,7 +411,7 @@ function GateCount({ mission, onOpen }: { mission: Mission; onOpen?: () => void 
   if (ahead === 0) return null;
   return (
     <Hint label={t("mission.gate.planTitle", { count: ahead })}>
-      <span className={cn("flex shrink-0", onOpen && "pointer-events-auto")} onClick={onOpen}><GateAheadCount count={ahead} /></span>
+      <RowOverlayPress className="flex shrink-0" onClick={onOpen}><GateAheadCount count={ahead} /></RowOverlayPress>
     </Hint>
   );
 }

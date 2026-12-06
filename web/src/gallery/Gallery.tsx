@@ -21,7 +21,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
-import { RowButton, RowOverlayButton } from "../components/ui/row-button";
+import { RowButton, RowOverlayButton, RowOverlayPress } from "../components/ui/row-button";
 import { Textarea } from "../components/ui/textarea";
 import { Kbd, KbdGroup } from "../components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
@@ -492,6 +492,7 @@ function GalleryOverlayRow({ state }: { state?: "hover" }) {
       <RowOverlayButton aria-label="Expand card 12" data-gallery-state={state} />
       <div className="pointer-events-none relative flex min-w-0 items-center gap-xs px-xs py-sm">
         <span className="min-w-0 flex-1 truncate text-body text-foreground">답변은 한국어로</span>
+        <RowOverlayPress className="text-caption text-muted-foreground" title="12월 6일 22:10" onClick={() => undefined}>답글 3</RowOverlayPress>
         <Button variant="text" size="inline" className="pointer-events-auto text-caption">Forget</Button>
       </div>
     </div>

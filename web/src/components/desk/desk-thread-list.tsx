@@ -25,7 +25,7 @@ import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
 import { RuleLine } from "../conversation/rule-line";
 import { Button } from "../ui/button";
-import { RowOverlayButton } from "../ui/row-button";
+import { RowOverlayButton, RowOverlayPress } from "../ui/row-button";
 import { AuthorFace, AuthorName } from "./post-author";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
@@ -146,10 +146,10 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
         {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
           // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
-          <span className="pointer-events-auto flex shrink-0 items-center gap-xxs" onClick={onOpen}>
+          <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
             {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
-          </span>
+          </RowOverlayPress>
         ) : null}
         {waiting && !turn ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
@@ -187,7 +187,8 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
   };
   const unfold = () => (whole ? setWhole(false) : open());
   // A post that quotes a thread (`인용해 말하기`) shows the quote over its words, as its thread's first post does.
-  const { quote, words } = splitQuote(whole && full !== null ? full : cut ? `${text}…` : text);
+  const shownCut = cut && !(whole && full !== null);
+  const { quote, words } = splitQuote(whole && full !== null ? full : text);
   // A find's hit on a post longer than its row shows it whole, as 더 보기 does, so the term is lit where it stands.
   useEffect(() => {
     if (found !== null && long) open();
@@ -196,7 +197,7 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
     <>
       <p ref={block} className={cn("mt-xxs min-w-0 whitespace-pre-wrap break-words text-subhead leading-relaxed text-foreground", !whole && "line-clamp-6", unread && "font-semibold")} data-desk-thread-text={whole ? (full !== null || !cut ? "whole" : "reading") : long ? "folded" : "short"}>
         {quote ? <QuoteBlock quote={quote} /> : null}
-        <FoundWords text={words} term={found} />
+        <FoundWords text={words} term={found} cut={shownCut} />
       </p>
       {long || whole ? (
         <Button variant="text" size="inline" className="self-start text-caption text-muted-foreground" aria-expanded={whole} data-desk-thread-text-toggle="true" onClick={unfold}>

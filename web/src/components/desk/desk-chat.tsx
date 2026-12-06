@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
@@ -17,6 +17,7 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
+import { WebLink, wordsLinks, type WordsLink } from "../../mobile/markdown";
 import type { CopyText } from "../human-turn-copy";
 import { KindIcon } from "../kind-mark";
 import { MentionChip } from "../mention-chip";
@@ -78,12 +79,15 @@ export function MarkedText({ text, mentions = NO_MENTIONS, pressOf, found = null
 }
 
 /**
- * Unquoted words with each session or project they mark drawn as its chip, and the stretch `mark` covers lit where it
- * falls outside a chip, as a find lights the words it found (`foundMark`): the one drawing every conversation's
- * operator words take, a session's and a Hide Bot thread's alike.
+ * Unquoted words with each session or project they mark drawn as its chip, each web address they hold drawn as an
+ * answer's link (`wordsLinks`, `WebLink`), opened as a press on an answer's link opens it, and the stretch `mark`
+ * covers lit where it falls outside a chip, inside a link's words too, as a find lights the words it found
+ * (`foundMark`): the one drawing every conversation's operator words take, a session's and a Hide Bot thread's alike,
+ * on the desktop and on the phone.
  */
 export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressOf }: { words: string; mentions?: readonly DeskMention[]; mark?: MarkdownMark | null; pressOf?: MentionPress }) {
   const here = useHere();
+  const links = useMemo(() => wordsLinks(words), [words]);
   let at = 0;
   return (
     <>
@@ -94,10 +98,29 @@ export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressO
         }
         const from = at;
         at += part.length;
-        return <LitStretch key={index} text={part} mark={mark && { from: mark.from - from, to: mark.to - from }} />;
+        return <LinkedStretch key={index} text={part} from={from} links={links} mark={mark} />;
       })}
     </>
   );
+}
+
+/**
+ * A run of plain words that starts at `from` in the words `links` and `mark` count in: each link wholly inside it drawn
+ * as `WebLink` around its own letters, the rest as plain words, and the lit stretch lit across both.
+ */
+function LinkedStretch({ text, from, links, mark }: { text: string; from: number; links: readonly WordsLink[]; mark: MarkdownMark | null }) {
+  const lit = (start: number, end: number) => <LitStretch text={text.slice(start - from, end - from)} mark={mark && { from: mark.from - start, to: mark.to - start }} />;
+  const to = from + text.length;
+  const out: ReactNode[] = [];
+  let at = from;
+  for (const link of links) {
+    if (link.from < at || link.to > to) continue;
+    if (link.from > at) out.push(<Fragment key={at}>{lit(at, link.from)}</Fragment>);
+    out.push(<WebLink key={link.from} href={link.href}>{lit(link.from, link.to)}</WebLink>);
+    at = link.to;
+  }
+  if (at < to || out.length === 0) out.push(<Fragment key={at}>{lit(at, to)}</Fragment>);
+  return <>{out}</>;
 }
 
 /** This window's machine, whose threads a pane's thread reference names as a chip (`textMentions`). */
@@ -118,9 +141,19 @@ export function LitStretch({ text, mark }: { text: string; mark: MarkdownMark | 
   );
 }
 
-/** Plain words with a find's term lit where it first stands (`foundMark`), as `MarkedWords` lights it; `term` null lights nothing. */
-export function FoundWords({ text, term }: { text: string; term: string | null }) {
-  return <LitStretch text={text} mark={term === null ? null : foundMark(text, term)} />;
+/**
+ * Plain words with each web address drawn as an answer's link and a find's term lit where it first stands
+ * (`foundMark`), as `MarkedWords` draws them; `term` null lights nothing. `cut` says the words were cut short, shown
+ * with `…` after them, so an address that runs to their end may be only part of one and is no link.
+ */
+export function FoundWords({ text, term, cut = false }: { text: string; term: string | null; cut?: boolean }) {
+  const links = useMemo(() => wordsLinks(text).filter((link) => !cut || link.to < text.length), [text, cut]);
+  return (
+    <>
+      <LinkedStretch text={text} from={0} links={links} mark={term === null ? null : foundMark(text, term)} />
+      {cut ? "…" : null}
+    </>
+  );
 }
 
 /** Where `term` first stands in `text`, in any case, for a find's hit to light; null when it does not, or when changing the case moved the letters. */

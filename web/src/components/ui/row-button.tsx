@@ -30,6 +30,16 @@ function RowOverlayButton({ className, type = "button", hover = true, reach = "r
 }
 
 /**
+ * Words over a RowOverlayButton's content that take the pointer back (for a hover title of their own) and press as
+ * the row does: with `onClick` they take the pointer and show the row's hand, which a span, being no button, would
+ * not get from the shell's button rule (`index.css`), so every such span reads as the row it opens; with none they
+ * stay the content's, letting the press through to the row.
+ */
+function RowOverlayPress({ className, onClick, ...props }: ComponentProps<"span">) {
+  return <span data-slot="row-overlay-press" className={cn(onClick && "pointer-events-auto cursor-pointer", className)} onClick={onClick} {...props} />;
+}
+
+/**
  * How far an overlay reaches: the row, or on a touch screen at least `--size-touch-target` high, reaching evenly above
  * and below a row lower than that (a one-line step of a conversation's rail), so the row keeps its own height.
  */
@@ -38,4 +48,4 @@ const REACH = {
   touch: "inset-x-0 inset-y-[min(var(--spacing-none),calc((100%_-_var(--size-touch-target))_/_2))]",
 } as const;
 
-export { RowButton, RowOverlayButton };
+export { RowButton, RowOverlayButton, RowOverlayPress };
