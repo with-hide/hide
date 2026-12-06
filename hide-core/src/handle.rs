@@ -598,6 +598,7 @@ impl Core {
                 hide_kit::layout::mission_histories(directory),
                 files,
             );
+            events.announce_stills(notifier.clone());
             let logs = match &restored {
                 Restored::Read(book) | Restored::Moving(book) => {
                     if let Restored::Read(book) = &restored {
@@ -2226,6 +2227,37 @@ impl Core {
             return Err("not the owner thread".to_owned());
         }
         lock_recover(&self.runtime).phone_looks(pane_id)
+    }
+
+    /// What hided's page stills worker has to do (mission-136,
+    /// `Runtime::take_still_work`): the pictures wanted of node pages since
+    /// its last look, and the names the node links keep when they moved
+    /// since `seen`, or always when `seen` is none (a sweep that did not
+    /// finish). One short read under the lock.
+    pub fn page_still_work(&self, seen: Option<u64>) -> crate::StillWork {
+        if !check_owner_thread(self, "page_still_work") {
+            return crate::StillWork::default();
+        }
+        lock_recover(&self.runtime).take_still_work(seen)
+    }
+
+    /// The picture `name`, taken at `at_unix_ms`, of the page `ask` asked
+    /// for, which its link keeps in place of its earlier one
+    /// (`Runtime::keep_page_still`); refused when the link is gone.
+    pub fn keep_page_still(
+        &self,
+        ask: &crate::StillAsk,
+        name: &str,
+        at_unix_ms: u64,
+    ) -> Result<(), String> {
+        if !check_owner_thread(self, "keep_page_still") {
+            return Err("not the owner thread".to_owned());
+        }
+        let kept = lock_recover(&self.runtime).keep_page_still(ask, name, at_unix_ms);
+        if kept.is_ok() {
+            notify_change(self);
+        }
+        kept.map_err(str::to_owned)
     }
 
     /// Where each session a page of a thread names runs now, as the

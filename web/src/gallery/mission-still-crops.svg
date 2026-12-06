@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <rect width="1280" height="720" fill="#f3f3f5"/>
+  <text x="40" y="56" font-family="Inter, Pretendard, sans-serif" font-size="26" font-weight="600" fill="#151619">링 두께 비교 · 1px / 1.5px / 2px</text>
+  <g font-family="Inter, Pretendard, sans-serif" font-size="20" fill="#6a6c6f">
+    <rect x="40" y="96" width="384" height="384" rx="16" fill="#ffffff" stroke="#e0e1e4" stroke-width="2"/>
+    <circle cx="232" cy="288" r="96" fill="none" stroke="#2867e4" stroke-width="2"/>
+    <circle cx="232" cy="288" r="60" fill="#38bdf8"/>
+    <text x="40" y="520">1px</text>
+    <rect x="448" y="96" width="384" height="384" rx="16" fill="#ffffff" stroke="#e0e1e4" stroke-width="2"/>
+    <circle cx="640" cy="288" r="96" fill="none" stroke="#2867e4" stroke-width="3"/>
+    <circle cx="640" cy="288" r="60" fill="#38bdf8"/>
+    <text x="448" y="520">1.5px</text>
+    <rect x="856" y="96" width="384" height="384" rx="16" fill="#ffffff" stroke="#e0e1e4" stroke-width="2"/>
+    <circle cx="1048" cy="288" r="96" fill="none" stroke="#2867e4" stroke-width="4"/>
+    <circle cx="1048" cy="288" r="60" fill="#38bdf8"/>
+    <text x="856" y="520">2px</text>
+  </g>
+  <rect x="40" y="568" width="720" height="16" rx="8" fill="#e0e1e4"/>
+  <rect x="40" y="604" width="520" height="16" rx="8" fill="#e0e1e4"/>
+</svg>

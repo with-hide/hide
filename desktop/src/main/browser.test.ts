@@ -948,8 +948,40 @@ describe("pages on no desk on screen (PRD lane-desk-pair-view B32)", () => {
     const live = () => [...pages.values()].map((page) => page.id).sort();
     const pageOf = (id: string) => pages.get(`${workspace}\u0001${id}`);
     const viewOf = (id: string) => pageOf(id)?.view as (typeof views)[number]["view"] | undefined;
-    return { subject, sync, firstSync, reloadShell, resolve, release, removeChildView, views, live, viewOf, pageOf, log };
+    return { subject, sync, firstSync, reloadShell, resolve, release, removeChildView, views, live, viewOf, pageOf, log, shellContents };
   }
+
+  it("reports a page loaded off screen as shown only once a slot shows it, which a node's picture waits for", () => {
+    vi.useFakeTimers();
+    try {
+      const { sync, firstSync, viewOf, shellContents } = host();
+      const states = () => shellContents.send.mock.calls.map(([, event]) => event as { kind: string; id: string; shown?: boolean; state?: { loading: boolean } }).filter((event) => event.kind === "state" && event.id === "agent");
+      firstSync();
+      sync([row("earlier", 3)]);
+      sync([row("earlier", 3), row("agent", 4)]);
+      const page = viewOf("agent")!;
+      page.webContents.emit("did-start-loading");
+      page.webContents.emit("did-stop-loading");
+      vi.advanceTimersByTime(200);
+      // Loaded off screen: its state says it is shown by no slot, and counts the load.
+      expect(states().at(-1)).toMatchObject({ state: { loading: false }, shown: false, loads: 1 });
+      // A reload that starts and ends between two reports is told by its count.
+      page.webContents.emit("did-start-loading");
+      page.webContents.emit("did-stop-loading");
+      vi.advanceTimersByTime(200);
+      expect(states().at(-1)).toMatchObject({ state: { loading: false }, shown: false, loads: 2 });
+      // The desk shows it: a state follows that says it is shown, with no load.
+      sync([row("earlier", 3), row("agent", 4)], [{ id: "agent", load: 4, rect }]);
+      vi.advanceTimersByTime(200);
+      expect(states().at(-1)).toMatchObject({ state: { loading: false }, shown: true });
+      // Hidden again, it says so.
+      sync([row("earlier", 3), row("agent", 4)]);
+      vi.advanceTimersByTime(200);
+      expect(states().at(-1)).toMatchObject({ shown: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("loads a page the core asks for hidden, and the desk then shows that same page without loading it again", () => {
     const { sync, firstSync, resolve, views, viewOf, pageOf } = host();

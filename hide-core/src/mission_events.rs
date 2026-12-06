@@ -335,6 +335,22 @@ struct Pending {
     unsaved_shelved: std::collections::BTreeSet<String>,
     barrier: Option<std::sync::mpsc::SyncSender<Result<(), String>>>,
     stop: bool,
+    /// The node pictures the missions' files on disk name, after every
+    /// write, whole or failed partway (`MissionFiles::stills_on_disk`).
+    stills_on_disk: std::collections::BTreeSet<String>,
+    /// The pictures the book waiting to be written names, from the moment
+    /// `save_book` hands it over, and those of the book the writer holds
+    /// until it is written whole: a write may change any file it reaches.
+    /// The pictures folder keeps all three sets (`MissionEventStore::
+    /// stills_on_disk`), so no picture a file names, or is about to, goes.
+    stills_queued: std::collections::BTreeSet<String>,
+    stills_writing: std::collections::BTreeSet<String>,
+    /// Moves with any of the three, so a reader takes them only when they
+    /// moved.
+    stills_edit: u64,
+    /// Announces a move, so hided's stills worker deletes the pictures a
+    /// save let go of without waiting for another change.
+    stills_moved: Option<crate::handle::ChangeNotifier>,
 }
 
 /// An explicit read waits off the runtime lock for the save it follows.
@@ -383,7 +399,15 @@ impl MissionEventStore {
     }
 
     fn start(dir: PathBuf, book: Option<crate::mission_store::MissionFiles>) -> Self {
-        let shared = Arc::new((Mutex::new(Pending::default()), Condvar::new()));
+        let pending = Pending {
+            stills_on_disk: book
+                .as_ref()
+                .map(crate::mission_store::MissionFiles::stills_on_disk)
+                .unwrap_or_default(),
+            stills_edit: 1,
+            ..Pending::default()
+        };
+        let shared = Arc::new((Mutex::new(pending), Condvar::new()));
         let worker = {
             let shared = Arc::clone(&shared);
             let dir = dir.clone();
@@ -508,6 +532,11 @@ impl MissionEventStore {
     ) {
         let (lock, wake) = &*self.shared;
         let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let names = book.still_names();
+        if pending.stills_queued != names {
+            pending.stills_queued = names;
+            pending.stills_edit = pending.stills_edit.wrapping_add(1);
+        }
         pending.book = Some(book);
         pending
             .unsaved_shelved
@@ -515,6 +544,31 @@ impl MissionEventStore {
         pending.leaving.extend(leaving);
         drop(pending);
         wake.notify_one();
+    }
+
+    /// Announces every later move of the pictures the files on disk name
+    /// on `notifier`.
+    pub(crate) fn announce_stills(&self, notifier: crate::handle::ChangeNotifier) {
+        self.shared
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stills_moved = Some(notifier);
+    }
+
+    /// The node pictures the files on disk may name, when they moved since
+    /// edit `seen`, with their edit.
+    pub(crate) fn stills_on_disk(
+        &self,
+        seen: u64,
+    ) -> Option<(u64, std::collections::BTreeSet<String>)> {
+        let pending = self.shared.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (pending.stills_edit != seen).then(|| {
+            let mut names = pending.stills_on_disk.clone();
+            names.extend(pending.stills_queued.iter().cloned());
+            names.extend(pending.stills_writing.iter().cloned());
+            (pending.stills_edit, names)
+        })
     }
 
     pub(crate) fn unsaved_shelved(&self) -> std::collections::BTreeSet<String> {
@@ -617,6 +671,29 @@ const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 /// failure is logged once until a write succeeds. What it holds is one log
 /// per loaded mission and one latest book; shelved bodies awaiting a save
 /// remain owned here until the disk takes them.
+/// Records the pictures the files on disk name after a write, and those of
+/// the book still held (none once it is written whole), moving their edit
+/// and announcing it when they changed.
+fn note_stills(
+    lock: &Mutex<Pending>,
+    on_disk: std::collections::BTreeSet<String>,
+    writing: std::collections::BTreeSet<String>,
+) {
+    let announce = {
+        let mut pending = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if pending.stills_on_disk == on_disk && pending.stills_writing == writing {
+            return;
+        }
+        pending.stills_on_disk = on_disk;
+        pending.stills_writing = writing;
+        pending.stills_edit = pending.stills_edit.wrapping_add(1);
+        pending.stills_moved.clone()
+    };
+    if let Some(notifier) = announce {
+        notifier.notify();
+    }
+}
+
 fn run(
     shared: &(Mutex<Pending>, Condvar),
     dir: &Path,
@@ -657,6 +734,9 @@ fn run(
             }
             if let Some(newer) = pending.book.take() {
                 book = Some(newer);
+                // Its pictures stay kept while the writer holds it.
+                pending.stills_writing = std::mem::take(&mut pending.stills_queued);
+                pending.stills_edit = pending.stills_edit.wrapping_add(1);
             }
             shelving.extend(pending.leaving.iter().map(|mission| mission.id.clone()));
             leaving.append(&mut pending.leaving);
@@ -728,6 +808,7 @@ fn run(
                 book = None;
                 leaving.clear();
                 saved = true;
+                note_stills(lock, Default::default(), Default::default());
             }
             (Some(_), Some(_)) if !failing.is_empty() => {
                 if !book_held {
@@ -740,7 +821,13 @@ fn run(
             }
             (Some(waiting), Some(files)) => {
                 book_held = false;
-                match files.write(waiting, &mut leaving) {
+                let written = files.write(waiting, &mut leaving);
+                let held = match &written {
+                    Ok(()) => Default::default(),
+                    Err(_) => waiting.still_names(),
+                };
+                note_stills(lock, files.stills_on_disk(), held);
+                match written {
                     Ok(()) => {
                         book = None;
                         book_failing = false;

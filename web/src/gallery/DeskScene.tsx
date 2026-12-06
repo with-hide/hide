@@ -36,7 +36,7 @@ import { MarkdownText } from "../MarkdownText";
 import { SidebarHeader } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
-import { railDeskThread } from "./railConversationData";
+import { noticeConversation, railDeskThread } from "./railConversationData";
 import { DeskMentionMenu } from "../components/desk/desk-mention-menu";
 import { DeskCommandMenu, type DeskCommandPanel } from "../components/desk/desk-command-menu";
 import { DeskOutputs } from "../components/desk/desk-outputs";
@@ -79,6 +79,7 @@ export const DESK_SCENES = [
   { state: "s5", label: "5 세션이 물을 때: 에이전트 자신의 선택 카드 (B14, B34)" },
   { state: "s7", label: "7 결과물이 세션 옆 탭 패널에 (B16-B21)" },
   { state: "rail-same", label: "폰과 같은 대화 (mission-131 phone-rail): 레일, 새 세션, 편지 오고 감, 끝" },
+  { state: "notices", label: "Hide 알림 (mission-135): 한 통은 기록 줄, 연달아 온 세 통은 접힌 한 줄" },
   { state: "s8", label: "8 Desk 대화도 세션과 같은 줄 (글 ●, 회색 도구 줄, 새 세션, 편지 띠)" },
   { state: "s8-working", label: "8 일하는 중: 부엉이 밑 지금 도는 도구" },
   { state: "s8-focus", label: "8 일하는 중, 입력창에 focus: 한 단계 밝은 테두리와 ■ 옆 esc" },
@@ -588,6 +589,12 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       const thread = railDeskThread(now);
       sidebar = null;
       body = <div className="flex min-h-0 min-w-0 flex-1 flex-col"><ThreadColumn job={jobs.conductor!} updates={thread.updates} parts={thread.parts} bots={NO_BOTS} /></div>;
+      break;
+    }
+    case "notices": {
+      const updates = noticeConversation(now).updates.map(({ update }) => update);
+      sidebar = null;
+      body = <div className="flex min-h-0 min-w-0 flex-1 flex-col"><ThreadColumn job={jobs.conductor!} updates={updates} bots={NO_BOTS} /></div>;
       break;
     }
     case "parts": {

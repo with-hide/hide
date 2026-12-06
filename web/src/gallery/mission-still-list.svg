@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="900" viewBox="0 0 1280 900">
+  <rect width="1280" height="900" fill="#0e0f12"/>
+  <rect x="0" y="0" width="280" height="900" fill="#16171a"/>
+  <g font-family="Inter, Pretendard, sans-serif">
+    <text x="32" y="56" font-size="22" font-weight="600" fill="#f3f3f5">휴대폰 봇 탭</text>
+    <rect x="24" y="88" width="232" height="44" rx="10" fill="#26272b"/>
+    <rect x="44" y="104" width="140" height="12" rx="6" fill="#4a4b50"/>
+    <rect x="44" y="164" width="120" height="12" rx="6" fill="#34353a"/>
+    <rect x="44" y="212" width="160" height="12" rx="6" fill="#34353a"/>
+    <text x="320" y="64" font-size="30" font-weight="600" fill="#f3f3f5">esc로 닫히는 순서</text>
+    <rect x="320" y="104" width="900" height="200" rx="14" fill="#1c1d20" stroke="#343539" stroke-width="2"/>
+    <rect x="352" y="140" width="420" height="18" rx="9" fill="#2a2b2f"/>
+    <rect x="352" y="178" width="620" height="18" rx="9" fill="#2a2b2f"/>
+    <rect x="352" y="216" width="300" height="18" rx="9" fill="#2a2b2f"/>
+    <rect x="320" y="336" width="440" height="260" rx="14" fill="#1c1d20" stroke="#343539" stroke-width="2"/>
+    <rect x="780" y="336" width="440" height="260" rx="14" fill="#1c1d20" stroke="#b9ff66" stroke-width="3"/>
+    <text x="352" y="384" font-size="22" fill="#8b8c90">고치기 전</text>
+    <text x="812" y="384" font-size="22" fill="#b9ff66">고친 뒤</text>
+  </g>
+</svg>

@@ -92,6 +92,7 @@ export function onRail(row: ConversationRow): boolean {
     case "progress":
       return true;
     case "user":
+    case "notices":
     case "text":
     case "views":
     case "question":

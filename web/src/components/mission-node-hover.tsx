@@ -5,7 +5,8 @@
 // its worker (agent, model, effort, a device away), its steps, the issues it
 // works on by their whole names (issue 3466), where its
 // result goes as the whole branch line with the pull request's state, or a
-// node that changes no code its result, and who merges it. Each fact is said
+// node that changes no code its result, who merges it, and a done node's
+// newest page picture with `외 N` for its other Views (mission-136). Each fact is said
 // once; a merge the plan moved away from Settings says Settings' owner and
 // the plan's reason, and how to change it under a hairline. It holds nothing
 // to press and changes nothing: Escape or leaving the card closes it, a press
@@ -20,10 +21,13 @@ import { cn } from "../lib/utils";
 import { waitConditionWords, waitFootWords, type BranchLine, type ResultLine, type WaitCard } from "../missionLine";
 import type { NodeLook, NodePace, NodeStep } from "../missions";
 import { lookWord, type RunLabel } from "../missionParts";
+import { viewPictures } from "../linkedViewPictures";
+import { useStillDrawable } from "../pageStills";
 import { planCount } from "../plans";
 import { PR_LOOK } from "../prMark";
 import type { Mission, MissionGate, MissionNode } from "../snapshot";
 import { DeviceChip } from "./device-chip";
+import { LinkedViewPicture } from "./linked-view";
 import { OperatorBand } from "./mission-gate";
 import { issueName } from "./mission-issues";
 import { BranchLineView, ResultLineView, WaitStateMark } from "./mission-line";
@@ -168,9 +172,32 @@ function NodeHoverBody({ mission, node, facts }: { mission: Mission; node: Missi
             ) : null}
           </Row>
         ) : null}
+        <DocumentsRow node={node} />
       </dl>
       {override ? <span className="border-t border-border pt-xs text-muted-foreground" data-node-hover-change="true">{t("mission.popover.change")}</span> : null}
     </div>
+  );
+}
+
+/**
+ * A done node's newest page picture under `문서`, small at the column's width,
+ * with its name and `외 N` for the node's other Views (mission-136, Doop frame
+ * ③); none while no View has a picture to read, and nothing in it to press.
+ */
+function DocumentsRow({ node }: { node: MissionNode }) {
+  const { t } = useInterfaceTranslation();
+  const views = node.status === "done" ? (node.views ?? []) : [];
+  const latest = viewPictures(views, useStillDrawable()).pictures[0];
+  if (!latest) return null;
+  const others = views.length - 1;
+  return (
+    <Row label={t("mission.panel.documents")} data="documents" column>
+      <LinkedViewPicture picture={latest} />
+      <span className="flex min-w-0 items-baseline gap-xxs">
+        <span className="min-w-0 truncate text-foreground" data-node-hover-document={latest.view.display_id}>{latest.view.label}</span>
+        {others > 0 ? <span className="shrink-0 text-muted-foreground" data-node-hover-documents-more={others}>{t("mission.panel.more", { count: others })}</span> : null}
+      </span>
+    </Row>
   );
 }
 

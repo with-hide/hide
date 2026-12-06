@@ -16,6 +16,16 @@ pub(super) struct ReportedBrowserPage {
     pub present: bool,
     pub loading: bool,
     pub failure: Option<String>,
+    /// A slot on screen shows it.
+    pub shown: bool,
+    /// How many loads its contents started, as its window counts them.
+    pub loads: Option<u64>,
+    /// A picture of it is owed (`mission_stills.rs`): since it started a
+    /// load, or since a node linked it, no picture of it was kept.
+    pub owed: bool,
+    /// The lowest process-wide ask identity that can pay this load's debt.
+    /// A later load or a relink raises it without restarting a local counter.
+    pub still_floor: u64,
 }
 
 pub(super) struct RecordedAction {
@@ -1442,7 +1452,7 @@ pub(super) fn path_within(path: &str, root: &str) -> bool {
 
 /// An `open_external` whose grant or name is not one the desktop host makes,
 /// which only a broken hided would send.
-fn outside_file_refused() -> Refusal {
+pub(super) fn outside_file_refused() -> Refusal {
     Refusal {
         reason: "outside_file_unavailable",
         next_action: "Reconnect the Hide desktop app and retry",

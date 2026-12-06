@@ -195,6 +195,18 @@
       "sections": []
     },
     {
+      "name": "hide-notices",
+      "title": "Hide's notices in a conversation",
+      "code": [
+        "web/src/components/conversation/hide-notice.tsx",
+        "web/src/components/conversation/rows.ts",
+        "web/src/components/conversation/writers.tsx",
+        "web/src/components/desk/thread-view.tsx",
+        "web/src/mobile/messages.tsx"
+      ],
+      "sections": []
+    },
+    {
       "name": "missions",
       "title": "Mission screen and card tab",
       "code": [

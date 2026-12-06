@@ -72,7 +72,6 @@ import {
   type DeskAgentId,
   type DeskBotFilter,
   type DeskLocation,
-  type DeskMention,
   type DeskPermission,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -104,7 +103,6 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { appendMention } from "./deskComposer";
 import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
@@ -3012,28 +3010,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
     },
 
-    /**
-     * `대화창에 @로 넣기` on a thread's row or a session's tab (PRD Hide Bot 2 B13): its chip at the end of the Hide
-     * Bot box written in last, or of the room's new-post box when none was; that box's room comes forward.
-     */
-    deskMentionInBox(mention: DeskMention) {
-      const state = ui();
-      const desk = useShellStore.getState().desk;
-      // The box written in last, while its thread and its bot still are (a core before many bots has the one room): a
-      // deleted bot's box, or a thread no list knows any more, gives way to the room in front.
-      const live = (bot: string | null) => bot !== null && (desk?.bots === undefined || desk.bots.some((one) => one.id === bot));
-      const last = state.deskLastBox;
-      const box = last && live(last.kind === "thread" ? knownThreadBot(last.thread) : last.bot) ? last : null;
-      if (box?.kind === "thread") {
-        state.setDeskThreadDraft(box.thread, appendMention(state.deskThreadDrafts[box.thread] ?? { text: "", mentions: [] }, mention));
-        this.openDeskThread(box.thread);
-        return;
-      }
-      const bot = box?.bot ?? state.deskRoom.bot;
-      state.setDeskDraft(bot, appendMention(state.deskDrafts[bot] ?? { text: "", mentions: [] }, mention));
-      this.openDeskBot(bot);
-    },
-
     /** The sidebar's bot section folded to its head, or unfolded (B3): the core keeps it, the same in every window. */
     deskBotsFold(folded: boolean) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { bots_folded: folded } });
@@ -3064,17 +3040,27 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * card in front of Desk's own desk, and the desk shows; the keyboard
      * follows a file or a card there once the core shows it (`ViewAreas.tsx`).
      * A pull request no project lists opens its page as a link pressed here
-     * opens (`openLink`).
+     * opens (`openLink`). Answers the open's request id when the keyboard
+     * follows its receipt.
      */
-    deskOpen(open: DeskOpen, options: DeskOpenOptions = {}) {
-      if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+    deskOpen(open: DeskOpen, options: DeskOpenOptions = {}): string | undefined {
+      if (!deskOn(useShellStore.getState().desk)) {
+        diagnostic("desk: switched off");
+        return undefined;
+      }
       const jobs = useShellStore.getState().deskJobs;
       const same = (output: import("./snapshot").DeskOutput) => (one: import("./snapshot").DeskOutput) => one.id === output.id && one.device_id === output.device_id && one.checkout === output.checkout;
       // A View a session's card lists, or one 한눈에 lists (a file Desk's own agent opened is on Desk's desk already).
       const listed = (output: import("./snapshot").DeskOutput) => laneCards(jobs).some((job) => job.outputs.some(same(output))) || (jobs?.glance.files.some(same(output)) ?? false);
       const sent = deskOpenSend(rest(), open, listed, options);
-      if ("refused" in sent) return diagnostic(sent.refused);
-      if ("link" in sent) return this.openLink(sent.link, false);
+      if ("refused" in sent) {
+        diagnostic(sent.refused);
+        return undefined;
+      }
+      if ("link" in sent) {
+        this.openLink(sent.link, false);
+        return undefined;
+      }
       if (ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom(showDesk);
       // It opens on the desk of the thread the room shows, which the core brings in front with it (operator decision
@@ -3082,10 +3068,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const thread = deskThread(ui().deskRoom);
       const desk = deskWorkspaceOf(rest(), thread);
       let payload: Record<string, unknown> = { ...sent.send, thread };
+      let request_id: string | undefined;
       if ("card" in sent.focus) ui().setViewFocusRequest(sent.focus);
-      else if (desk && "receipt" in sent.focus) payload = { ...payload, request_id: followBrowserOpen(desk) };
-      else if (desk && "opened" in sent.focus) ui().setViewFocusRequest({ workspace: workspaceKey(desk), opened: sent.focus.opened });
+      else if (desk && "receipt" in sent.focus) {
+        request_id = followBrowserOpen(desk);
+        payload = { ...payload, request_id };
+      } else if (desk && "opened" in sent.focus) ui().setViewFocusRequest({ workspace: workspaceKey(desk), opened: sent.focus.opened });
       dispatch({ schema_version: 2, kind: "desk_view_open", payload });
+      return request_id;
     },
 
     /**
@@ -4666,9 +4656,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const bridge = hostBridge();
       if (file.kind === "outside") {
         if (!bridge) return diagnostic("file link: this host cannot open a path");
-        if (linkHere("outside", external).to === "system") return bridge.openPath(file.path);
+        const where = linkHere("outside", external);
+        if (where.to === "system") return bridge.openPath(file.path);
         // A path outside every project is a terminal's outside link, as this computer's host found it.
-        return this.openOutsideFile({ real: file.path, kind: file.folder ? "directory" : "file" }, null, null, "auto", paneId);
+        return this.openOutsideFile({ real: file.path, kind: file.folder ? "directory" : "file" }, null, null, "auto", where, paneId);
       }
       const ownsIt = bridge !== null && file.device === windowDeviceId(rest()?.navigator?.devices);
       const where = linkHere("file", external && ownsIt);
@@ -4862,8 +4853,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       void terminalPathOwner(found).then((owner) => {
         if (owner === undefined) return;
         if (owner) return this.openCheckoutPath(owner, found.kind, line, column, mode, where, openerPane, [owner.path, found.real]);
-        if (linkHere("outside", external).to === "system") return bridge.openPath(found.real);
-        this.openOutsideFile(found, line, column, mode, openerPane);
+        const outside = linkHere("outside", external);
+        if (outside.to === "system") return bridge.openPath(found.real);
+        this.openOutsideFile(found, line, column, mode, outside, openerPane);
       });
     },
 
@@ -4871,31 +4863,39 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * A file outside every checkout (PRD outside-path-in-hide B1-B3, B13): the
      * desktop host grants it to this window and the core shows a read-only
      * tab of it, by its grant alone, in the Workspace in front, or with none
-     * in front in the Workspace of the pane that printed it, brought forward.
+     * in front in the Workspace of the pane that printed it, brought forward;
+     * in a bot's room (`where` names Hide Bot's desk) on that thread's desk.
      * The host hands to the system what no viewer shows (a folder, audio, a
      * program, past the size, the grants full), and so does a window that is
      * not on the core's machine, which may not open one (D-09).
      */
-    openOutsideFile(found: FoundPath, line: number | null, column: number | null, mode: "auto" | "source", openerPane?: string) {
+    openOutsideFile(found: FoundPath, line: number | null, column: number | null, mode: "auto" | "source", where: LinkWhere, openerPane?: string) {
       const bridge = hostBridge();
       if (!bridge) return diagnostic("terminal link: this host cannot open a path");
       const external = externalBridge();
       const now = rest();
       const onCore = now !== null && windowDeviceId(now.navigator?.devices) === localDeviceId(now);
+      const onDesk = where.to === "desk";
       // The core keeps a Workspace in front while the page shows All
       // projects or an Overview; a tab opened there would land out of sight.
       const front = ui().screen?.kind === "workspace" ? frontViewWorkspace() : null;
-      const paneRoot = !front && openerPane ? (paneContext(now, openerPane, windowDeviceId(now?.navigator?.devices))?.root ?? null) : null;
+      const paneRoot = !front && !onDesk && openerPane ? (paneContext(now, openerPane, windowDeviceId(now?.navigator?.devices))?.root ?? null) : null;
       const target = front ?? (paneRoot ? { device_id: windowDeviceId(now?.navigator?.devices), path: paneRoot } : null);
-      if (!external || !onCore || found.kind !== "file" || !target) {
+      if (!external || !onCore || found.kind !== "file" || !(target || onDesk)) {
         bridge.openPath(found.real);
         return;
       }
       void external.open(found.real, mode).then((granted) => {
         if (!granted) return;
+        if (line !== null && granted.kind === "text") requestLine([externalLineKey(granted.id)], line, column);
+        if (onDesk) {
+          const request_id = this.deskOpen({ kind: "outside", grant: granted.id, name: granted.name, file_kind: granted.kind });
+          if (request_id) notePendingGrant(granted.id, request_id);
+          return;
+        }
+        if (!target) return;
         const request_id = followBrowserOpen(target);
         notePendingGrant(granted.id, request_id);
-        if (line !== null && granted.kind === "text") requestLine([externalLineKey(granted.id)], line, column);
         dispatch({
           schema_version: 2,
           kind: "external_open",
@@ -4961,12 +4961,12 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
 
-    /** What a page says (its address and title), recorded so the tab and a relaunch show it. */
-    reportBrowserState(workspace: ViewWorkspace, displayId: string, url: string, title: string, load: number, loading: boolean, failure: string | null, present: boolean) {
+    /** What a page says (its address and title), recorded so the tab and a relaunch show it, and whether a slot on screen shows it (`shown`) and how many loads it started (`loads`), which a mission node's picture waits for. */
+    reportBrowserState(workspace: ViewWorkspace, displayId: string, url: string, title: string, load: number, loading: boolean, failure: string | null, present: boolean, shown: boolean, loads: number | null) {
       dispatch({
         schema_version: 2,
         kind: "browser_state",
-        payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, url, title, load, loading, failure, present },
+        payload: { workspace: { device_id: workspace.device_id, path: workspace.path }, display_id: displayId, url, title, load, loading, failure, present, shown, ...(loads === null ? {} : { loads }) },
       });
     },
 
