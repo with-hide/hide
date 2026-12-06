@@ -29,7 +29,7 @@ export const DRAFT_ENTRY = {
       drawing: "answer",
       chapter: null,
       settings: null,
-      measure: "hide_phone_paired",
+      measure: "hide_feature_used:phone_answer",
       links: [
         { label: { en: "App Store", ko: "App Store", "zh-CN": "App Store", ja: "App Store" }, url: "https://apps.apple.com/app/hide-remote-coding-agents/id6832780181" },
         { label: { en: "Google Play", ko: "Google Play", "zh-CN": "Google Play", ja: "Google Play" }, url: "https://play.google.com/store/apps/details?id=me.grab.hide.android" },
