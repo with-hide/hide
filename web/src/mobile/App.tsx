@@ -4,7 +4,7 @@ import { ConnectionLine, OfflineText } from "./OfflineText";
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
 import { PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
@@ -49,21 +49,34 @@ import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
 import { GatheredList, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
+import { TooltipProvider } from "../components/ui/tooltip";
 import { readPhoneStill } from "./stills";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
   useAppNotices(!demo);
-  // A kept picture is read from the computer over the phone link, by the desktop's parts (`pageStills.ts`).
-  if (!demo) return <StillReaderContext.Provider value={readPhoneStill}><Screens /></StillReaderContext.Provider>;
   // The bar sits over the screen the sample host draws, which scrolls beneath it as it does alone.
   return (
-    <StillReaderContext.Provider value={readPhoneStill}>
-      <div className="flex h-full flex-col">
-        <DemoBar />
-        <div className="min-h-0 flex-1 overflow-y-auto"><Screens /></div>
-      </div>
-    </StillReaderContext.Provider>
+    <Shared>
+      {demo ? (
+        <div className="flex h-full flex-col">
+          <DemoBar />
+          <div className="min-h-0 flex-1 overflow-y-auto"><Screens /></div>
+        </div>
+      ) : <Screens />}
+    </Shared>
+  );
+}
+
+/**
+ * What the desktop's parts the phone draws with need around them: the hints of a part's buttons (`ImagePreview`'s ‹ ›, which
+ * a press never opens), and the reader of a mission step's kept pictures, over the phone link (`pageStills.ts`, `stills.ts`).
+ */
+function Shared({ children }: { children: ReactNode }) {
+  return (
+    <TooltipProvider>
+      <StillReaderContext.Provider value={readPhoneStill}>{children}</StillReaderContext.Provider>
+    </TooltipProvider>
   );
 }
 

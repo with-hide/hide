@@ -1036,3 +1036,74 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
     await unmount();
   }
 });
+
+it("shows a done step's newest kept picture beside its row with the count, opens them large from the newest and keeps the row's press", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => `blob:${blob.size}`, revokeObjectURL: () => {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const worker = { device_id: "local", pane_id: "w1:p2" };
+  const [older, newest, lone] = ["0".repeat(32), "1".repeat(32), "2".repeat(32)];
+  const page = mission("m-pic", { nodes: [
+    node("a", "done", { agent: worker, pictures: [{ still: older, label: "Before" }, { still: newest, label: "After" }] }),
+    // A step that kept no picture, as every step from a Mac before pictures: its row as before.
+    node("b", "done"),
+    node("c", "done", { pictures: [{ still: lone, label: "Lone" }] }),
+  ] });
+  const { container, click, serve, socket, unmount } = await connect([page]);
+  const opened = () => socket.sent.filter((message) => message.type === "still_open");
+  const jpeg = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3));
+  const serveImage = async (asked: Record<string, unknown>) => {
+    const [request_id, view_id] = [asked.request_id as string, asked.still as string];
+    await serve({ type: "look_head", request_id, view_id, mode: "image", size: 7, total: 7, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id, seq: 0, data: jpeg });
+    await serve({ type: "look_end", request_id, view_id });
+  };
+  try {
+    const row = {
+      kind: "agent" as const, ...worker, root_pane_id: worker.pane_id, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude",
+      title: "worker", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-pic"]');
+    // The newest picture stands at the row's right with how many there are, a frame empty while it is read.
+    const picture = (key: string) => container.querySelector(`[data-phone-step-pictured="${key}"] [data-phone-step-picture]`);
+    expect(picture("a")?.getAttribute("data-phone-step-picture")).toBe(newest);
+    expect(picture("a")?.querySelector("[data-phone-step-picture-count]")?.textContent).toBe("2");
+    expect(picture("a")?.querySelector("[data-phone-step-picture-read]")?.getAttribute("data-phone-step-picture-read")).toBe("false");
+    expect(picture("a")?.getAttribute("aria-label")).toBe("Open 2 pictures · After");
+    expect(picture("c")?.querySelector("[data-phone-step-picture-count]"), "one picture has no count").toBeNull();
+    expect(container.querySelector('[data-phone-step-pictured="b"]')).toBeNull();
+    expect(container.querySelector('[data-phone-step="b"]')?.parentElement?.tagName).toBe("LI");
+    // The picture is its own press, never inside the row's.
+    expect(picture("a")?.closest("[data-phone-step]")).toBeNull();
+    // One picture is read at a time, over the phone link by its name.
+    expect(opened().map((message) => message.still)).toEqual([newest]);
+    await serveImage(opened()[0]!);
+    expect(socket.sent.filter((message) => message.type === "look_ack")).toEqual([{ type: "look_ack", request_id: opened()[0]!.request_id, seq: 0 }]);
+    expect(picture("a")?.querySelector("img")?.getAttribute("src")).toBe("blob:7");
+    // The next one the computer no longer keeps: its step draws no small frame.
+    expect(opened().map((message) => message.still)).toEqual([newest, lone]);
+    await serve({ type: "look_result", request_id: opened()[1]!.request_id as string, view_id: lone, state: "not_found" });
+    expect(container.querySelector('[data-phone-step-pictured="c"]')).toBeNull();
+    expect(container.querySelector('[data-phone-step="c"]')).not.toBeNull();
+    // The picture opens them large at the newest, and ‹ goes back to the older one, read as it is shown.
+    await click('[data-phone-step-picture]');
+    expect(document.querySelector("[data-image-preview]")?.getAttribute("data-image-preview")).toBe("1");
+    expect(document.querySelector("[data-image-preview-count]")?.textContent).toBe("2 / 2");
+    expect(document.querySelector("[data-image-preview] img")?.getAttribute("alt")).toBe("After");
+    expect(socket.sent.some((message) => message.type === "open"), "the picture does not open the worker").toBe(false);
+    await act(async () => document.querySelector<HTMLElement>('[data-image-preview-step="-1"]')!.click());
+    expect(document.querySelector("[data-image-preview]")?.getAttribute("data-image-preview")).toBe("0");
+    expect(document.querySelector("[data-image-preview-loading]"), "an empty room while the older picture is read").not.toBeNull();
+    expect(opened().at(-1)?.still).toBe(older);
+    await serveImage(opened().at(-1)!);
+    expect(document.querySelector("[data-image-preview] img")?.getAttribute("alt")).toBe("Before");
+    await act(async () => document.querySelector<HTMLElement>('[data-image-preview] [aria-label="Close"]')!.click());
+    expect(document.querySelector("[data-image-preview]")).toBeNull();
+    // The row's own press still opens the worker's conversation.
+    await click('[data-phone-step="a"]');
+    expect(socket.sent.filter((message) => message.type === "open").map((message) => message.pane_id)).toEqual(["w1:p2"]);
+  } finally {
+    await unmount();
+  }
+});

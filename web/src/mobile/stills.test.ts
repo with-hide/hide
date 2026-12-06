@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+// The phone's reader of a done step's kept pictures (mission-136, `stills.ts`): one `still_open` at a time, the picture
+// joined from a View's image read under its name, and never asked while a View's own read is in flight.
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { PhoneMessage, ServerFrame } from "./protocol";
+import { bindStills, onStillFrame, pumpStills, readPhoneStill, stillsInterrupted } from "./stills";
+import { patch, usePhone, type Detail } from "./store";
+
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7]);
+const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...Array.from(bytes)));
+
+let sent: PhoneMessage[] = [];
+let online = true;
+let ids = 0;
+const confirmed: [string, number][] = [];
+const confirm = (requestId: string, seq: number) => void confirmed.push([requestId, seq]);
+const opens = () => sent.filter((message) => message.type === "still_open") as Extract<PhoneMessage, { type: "still_open" }>[];
+const settled = <T,>(promise: Promise<T>) => promise.then((value) => ({ value }), (error: unknown) => ({ error }));
+const bytesOf = (blob: Blob) =>
+  new Promise<Uint8Array>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.readAsArrayBuffer(blob);
+  });
+
+beforeEach(() => {
+  sent = [];
+  online = true;
+  confirmed.length = 0;
+  bindStills((message) => {
+    if (!online) return false;
+    sent.push(message);
+    return true;
+  }, () => `r${(ids += 1)}`);
+});
+
+afterEach(() => {
+  patch({ detail: null });
+});
+
+function serveImage(requestId: string, still: string, bytes: Uint8Array) {
+  const data = base64(bytes);
+  const frames: ServerFrame[] = [
+    { type: "look_head", request_id: requestId, view_id: still, mode: "image", size: bytes.length, total: bytes.length, truncated: false, chunks: 1 },
+    { type: "look_chunk", request_id: requestId, seq: 0, data },
+    { type: "look_end", request_id: requestId, view_id: still },
+  ];
+  return frames.map((frame) => onStillFrame(frame, confirm));
+}
+
+it("reads one picture at a time and joins it from an image read under its name", async () => {
+  const first = settled(readPhoneStill("a".repeat(32)));
+  const second = settled(readPhoneStill("b".repeat(32)));
+  expect(opens().map((open) => open.still)).toEqual(["a".repeat(32)]);
+  const id = opens()[0]!.request_id;
+  expect(onStillFrame({ type: "look_chunk", request_id: "someone-else", seq: 0, data: "" }, confirm), "another read's frame is not the stills'").toBe(false);
+  expect(serveImage(id, "a".repeat(32), JPEG)).toEqual([true, true, true]);
+  const read = await first;
+  expect("value" in read && read.value.type).toBe("image/jpeg");
+  expect("value" in read && (await bytesOf(read.value))).toEqual(JPEG);
+  expect(confirmed).toEqual([[id, 0]]);
+  // The next waits until the first ended; an answer that is no picture rejects.
+  expect(opens().map((open) => open.still)).toEqual(["a".repeat(32), "b".repeat(32)]);
+  const next = opens()[1]!;
+  onStillFrame({ type: "look_result", request_id: next.request_id, view_id: next.still, state: "not_found" }, confirm);
+  expect(await second).toHaveProperty("error");
+});
+
+it("rejects a read that is not an image of a format the phone draws", async () => {
+  const read = settled(readPhoneStill("c".repeat(32)));
+  const id = opens()[0]!.request_id;
+  serveImage(id, "c".repeat(32), Uint8Array.from([1, 2, 3]));
+  expect(await read).toHaveProperty("error");
+});
+
+it("waits while a View's own read is in flight, and asks again a picture whose read was cut off", async () => {
+  const loading = { row: { id: "v1", kind: "doc", name: "notes.md", unseen: false, at: 1 }, requestId: "look-1", content: { state: "loading" }, shown: false, refreshing: false } as Detail["look"];
+  patch({ detail: { key: { device_id: "local", pane_id: "w1:p1" }, look: loading } as Detail });
+  const read = settled(readPhoneStill("d".repeat(32)));
+  expect(opens(), "a picture's request would replace the View's read on the computer").toEqual([]);
+  patch({ detail: { ...usePhone.getState().detail!, look: null } });
+  pumpStills();
+  const cut = opens()[0]!;
+  // The connection is lost mid-read: the picture goes back first in line and is asked again, under a new request.
+  stillsInterrupted();
+  online = false;
+  pumpStills();
+  expect(opens()).toHaveLength(1);
+  online = true;
+  pumpStills();
+  const again = opens()[1]!;
+  expect(again.still).toBe("d".repeat(32));
+  expect(again.request_id).not.toBe(cut.request_id);
+  expect(onStillFrame({ type: "look_end", request_id: cut.request_id, view_id: cut.still }, confirm), "a late frame of the cut read is not the stills'").toBe(false);
+  serveImage(again.request_id, again.still, JPEG);
+  expect(await read).toHaveProperty("value");
+});

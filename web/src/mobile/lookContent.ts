@@ -172,7 +172,7 @@ export function assemblyImage(assembly: Assembly): Blob | null {
   if (assembly.mode !== "image" || assembly.parts.length !== assembly.chunks || assembly.bytes !== assembly.size) return null;
   const bytes = bytesOf(assembly.parts);
   const mime = IMAGE_SIGNATURES.find((candidate) => candidate.matches(bytes))?.mime;
-  return mime ? new Blob([bytes], { type: mime }) : null;
+  return mime ? new Blob([bytes as BlobPart], { type: mime }) : null;
 }
 
 /** The folder and the file name of a changed file's path: `hide-platform/src/path.rs` is `path.rs` in `hide-platform/src`. */
