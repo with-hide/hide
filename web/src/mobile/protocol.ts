@@ -488,7 +488,7 @@ export type ServerFrame =
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
   | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; asks_omitted?: number; looks_omitted?: number; own_groups?: OwnGroups; unreadable?: boolean }
   /**
-   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
+   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › 봇 is on (none while
    * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
    */
   | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }

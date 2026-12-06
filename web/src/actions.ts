@@ -2932,7 +2932,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "suggestion_action", payload: { workspace_id: workspaceId, id, action, ...(preview === undefined ? {} : { preview }) } });
     },
 
-    /** Opens Desk's room (PRD Desk 1차 B1); switched off in Settings › Labs › Desk, there is no room to open (D-76). */
+    /** Opens Desk's room (PRD Desk 1차 B1); switched off in Settings › 봇, there is no room to open (D-76). */
     openDesk() {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const state = ui();
@@ -3270,7 +3270,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_install", payload: { agent } });
     },
 
-    /** Settings › Labs › Desk (B4, B19, B21): its own fields, never the permission under Desk's box. */
+    /** Settings › 봇 (B4, B19, B21): its own fields, never the permission under Desk's box. */
     deskSettings({ enabled, default_agent, location, cap, threads_cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; threads_cap: number }) {
       dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap, threads_cap } });
     },

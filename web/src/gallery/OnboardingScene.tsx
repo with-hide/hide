@@ -161,7 +161,7 @@ export function onboardingSceneParams(params: URLSearchParams): OnboardingSceneP
 
 const HOME = "/Users/me";
 
-/** Labs' Desk section: Desk on, with the agents the Desk gallery scene draws. */
+/** Settings › 봇: Desk on, with the agents the Desk gallery scene draws. */
 const SCENE_DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,

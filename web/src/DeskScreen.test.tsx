@@ -2309,7 +2309,7 @@ describe("Hide Bot's room", () => {
       expect(document.body.querySelector("[data-desk-approval-option]")).toBeNull();
     });
 
-    it("has no permission table in Settings › Labs › Hide Bot, whose changes leave the permission under the box alone", async () => {
+    it("has no permission table in Settings › 봇, whose changes leave the permission under the box alone", async () => {
       const actions = createActions((event) => { events.push(event); return true; });
       await act(async () => {
         useShellStore.setState({ connection: "live", rest, desk: desk() });

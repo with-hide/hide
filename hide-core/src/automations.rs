@@ -468,7 +468,7 @@ pub enum SkipReason {
     PreviousRunning,
     /// The agent's account read 100% before its reset (D-16).
     UsageLimit { agent: String },
-    /// Hide Bot was off in Settings › Labs, so a bot automation's time
+    /// Hide Bot was off in Settings › Bots, so a bot automation's time
     /// wrote no post (PRD bot-automation D-17); it runs again by itself once
     /// Hide Bot is on.
     BotOff,

@@ -117,7 +117,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const missionsChord = useShellStore((s) => commandLabel("open_missions", s.rest?.ui_state));
   const startChord = useShellStore((s) => commandLabel("start_agent", s.rest?.ui_state));
   const automationsSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "automations");
-  // Hide Bot's row stands only while Settings › Labs › Hide Bot has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
+  // Hide Bot's row stands only while Settings › 봇 has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
   const deskShown = useShellStore((s) => deskOn(s.desk));
   const deskSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "desk");
   // The runs no one has looked at yet (B1).

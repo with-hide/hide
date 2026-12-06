@@ -1,6 +1,6 @@
 // Flow 8's world: one invented project with the learner's agent at work and a
-// full connection already connected. The learner makes a second connection in
-// Settings › 봇, and the world answers as the core does (`access_call`): it
+// full connection already connected. The learner makes a second one in
+// Settings › 외부 연결, and the world answers as the core does (`access_call`): it
 // waits for its AI with an invented code, and the learner copies the sentence
 // for that AI. An outside AI running `hide bot join` is something a practice
 // screen cannot run, so the join is staged: a few seconds after the learner
