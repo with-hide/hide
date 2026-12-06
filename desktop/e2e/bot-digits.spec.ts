@@ -118,9 +118,8 @@ test("⌥ numbers a bot thread's 내 차례 line with the sessions and ⌥1 open
   await press(page, "select_bot_1", 2);
   await expect(page.locator("[data-desk-head-bot]")).toHaveAttribute("data-desk-head-bot", "b1");
 
-  // Folded, the section shows no tile and ⌥⇧1 still opens Hide's room. The press lands on the head's word: its Beta chip
-  // presses nothing (PRD external-connections B45).
-  await page.locator("[data-sidebar-bots-fold]").click({ position: { x: 4, y: 4 } });
+  // Folded, the section shows no tile and ⌥⇧1 still opens Hide's room.
+  await page.locator("[data-sidebar-bots-fold]").click();
   await expect(page.locator("[data-sidebar-bot]")).toHaveCount(0);
   await press(page, "select_bot_1", 1);
   await expect(page.locator("[data-desk-head-bot]")).toHaveAttribute("data-desk-head-bot", "hide");
