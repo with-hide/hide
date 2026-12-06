@@ -2467,11 +2467,8 @@ impl Runtime {
             None
         };
         let place = self.front_place(&key);
-        if !self.shows_external(&key, &file.grant) {
-            self.make_view_room(&key, &place);
-        }
         let (display_id, load) = self
-            .put_external(&key, &place, file)
+            .put_external_with_room(&key, &place, file)
             .map_err(LayoutRefusal::from)?;
         self.apply_area_intent_to(&key, AreaIntent::Documents);
         if let Some(context) = reveal_context {
@@ -2485,8 +2482,23 @@ impl Runtime {
         Ok((key, display_id))
     }
 
+    /// `put_external` for a press: the tab that already stands on the grant,
+    /// or a new one once `place` has room for it, the View looked at longest
+    /// ago leaving. A Workspace's and Hide Bot's desks place it alike.
+    pub(super) fn put_external_with_room(
+        &mut self,
+        key: &WorkspaceKey,
+        place: &Place,
+        file: ExternalFile,
+    ) -> Result<(String, u64), LayoutError> {
+        if !self.shows_external(key, &file.grant) {
+            self.make_view_room(key, place);
+        }
+        self.put_external(key, place, file)
+    }
+
     /// Whether a display of `key` stands on `grant`.
-    pub(super) fn shows_external(&self, key: &WorkspaceKey, grant: &str) -> bool {
+    fn shows_external(&self, key: &WorkspaceKey, grant: &str) -> bool {
         self.view_displays(key).any(|display| {
             display
                 .external

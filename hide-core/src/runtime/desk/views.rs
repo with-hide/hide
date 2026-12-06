@@ -637,10 +637,7 @@ impl Runtime {
         key: &WorkspaceKey,
         file: ExternalFile,
     ) -> Result<String, LayoutRefusal> {
-        if !self.shows_external(key, &file.grant) {
-            self.make_view_room(key, &Place::Desk);
-        }
-        self.put_external(key, &Place::Desk, file)
+        self.put_external_with_room(key, &Place::Desk, file)
             .map(|(view, _)| view)
             .map_err(|error| {
                 let refusal = LayoutRefusal::from(error);
