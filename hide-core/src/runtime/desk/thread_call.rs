@@ -139,7 +139,9 @@ impl Runtime {
             DeskThreadCall::Stop(stop) => {
                 let stopped = self.desk_thread_stop(stop.thread)?;
                 let changed = stopped.is_some();
-                let back = DeskThreadStopped { back: stopped.flatten() };
+                let back = DeskThreadStopped {
+                    back: stopped.flatten(),
+                };
                 Ok((encode(serde_json::to_value(back))?, changed, Vec::new()))
             }
             DeskThreadCall::Gone(gone) => {
@@ -910,7 +912,10 @@ impl Runtime {
     /// ■ in thread `thread`'s box (`desk_stop`): refused while Hide Bot is
     /// off, as every other press but its switch is (D-76); None when no turn
     /// was under way.
-    fn desk_thread_stop(&mut self, thread: u64) -> Result<Option<Option<DeskThreadCancelled>>, String> {
+    fn desk_thread_stop(
+        &mut self,
+        thread: u64,
+    ) -> Result<Option<Option<DeskThreadCancelled>>, String> {
         if !self.desk.stored.settings.enabled {
             return Err("desk_off".into());
         }
@@ -1639,9 +1644,16 @@ pub(super) mod tests {
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
 
-        let back = json!({"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "kept": [file]});
-        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": back})));
-        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+        let back =
+            json!({"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "kept": [file]});
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": back}))
+        );
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: first.tag,
             outcome: TurnOutcome::Cancelled,
@@ -1667,12 +1679,18 @@ pub(super) mod tests {
             tag: first.tag,
             text: "보는 중".into(),
         });
-        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: first.tag,
             outcome: TurnOutcome::Cancelled,
         });
-        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
 
         call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
         let reply = sent(&received);
@@ -1691,8 +1709,14 @@ pub(super) mod tests {
             &json!({"toolCallId": "t1", "title": "Read", "kind": "read", "status": "in_progress"}),
             1,
         );
-        assert!(runtime.test_seat_report(SeatReport::Call { tag: third.tag, call: tool }));
-        assert_eq!(call(&mut runtime, json!({"stop": {"thread": 1}})), Ok(json!({"back": null})));
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: third.tag,
+            call: tool
+        }));
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
     }
 
     /// D-05, B40: `hide thread list|read` refuses a limit past its range and

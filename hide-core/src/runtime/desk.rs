@@ -2190,7 +2190,11 @@ impl Runtime {
         let turn = held.turn.as_mut()?;
         // Nothing done: no words, no call or other line, no file opened and
         // no card asked, and not given back by an earlier ■.
-        let idle = !turn.given_back && turn.answer.written() == 0 && turn.lines.lines.is_empty() && turn.files.is_empty() && held.approvals.is_empty();
+        let idle = !turn.given_back
+            && turn.answer.written() == 0
+            && turn.lines.lines.is_empty()
+            && turn.files.is_empty()
+            && held.approvals.is_empty();
         let message = turn.message.filter(|_| idle);
         if message.is_some() {
             turn.given_back = true;
@@ -2244,7 +2248,14 @@ impl Runtime {
             });
         }
         body.conversation.items.iter().find_map(|item| match item {
-            DeskItem::User { id, text, mentions, attachments, author, .. } if *id == message && author.is_operator() => Some(DeskThreadCancelled {
+            DeskItem::User {
+                id,
+                text,
+                mentions,
+                attachments,
+                author,
+                ..
+            } if *id == message && author.is_operator() => Some(DeskThreadCancelled {
                 text: text.clone(),
                 mentions: mentions.clone(),
                 kept: attachments.clone(),
