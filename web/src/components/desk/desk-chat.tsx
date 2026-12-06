@@ -1067,7 +1067,7 @@ export function DeskEmpty({ bot, onExample }: { bot: DeskBotFaceOf | null; onExa
             <RowButton className="items-start gap-sm rounded-md border border-border px-md py-sm text-body text-subtle-foreground hover:text-foreground" data-desk-example={example.kind} onClick={() => onExample(t(example.text))}>
               <span className="flex h-lh shrink-0 items-center">{example.mark}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-xxs">
-                <span className="whitespace-normal break-keep">{t(example.text)}</span>
+                <span className="whitespace-normal break-keep" data-desk-example-words="true">{t(example.text)}</span>
                 <span className="text-micro text-muted-foreground">{t(example.line)}</span>
               </span>
             </RowButton>

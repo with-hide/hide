@@ -1309,7 +1309,7 @@ describe("Hide Bot's room", () => {
 
   it("posts an example line at once, and only writes it in the box while the agent cannot take it", async () => {
     await render(desk());
-    const example = document.body.querySelector<HTMLElement>("[data-desk-example]")!.textContent!;
+    const example = document.body.querySelector<HTMLElement>("[data-desk-example] [data-desk-example-words]")!.textContent!;
     await press("[data-desk-example]");
     expect(posts()).toEqual([{ text: example, mentions: [] }]);
 
@@ -1319,6 +1319,32 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-example]");
     expect(posts()).toEqual([]);
     expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: example, mentions: [] });
+  });
+
+  it("stands the room's own bot's face over four examples of work, the mission's under the app's mission mark, and posts the one pressed word for word (mission-137 drawing ②)", async () => {
+    await render(withBots());
+    const kinds = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-empty] [data-desk-example]")].map((one) => one.dataset.deskExample);
+    const face = () => document.body.querySelector<HTMLElement>("[data-desk-empty] [data-bot-face]")!.dataset.botFace;
+    expect(kinds()).toEqual(["look", "fix", "automation", "mission"]);
+    expect(face()).toBe("hide");
+    // The mission's mark is the mission kind's own (`KindIcon`), never a flag; the others carry no mission mark.
+    expect([...document.body.querySelectorAll("[data-desk-empty] [data-kind-icon]")].map((one) => [one.closest<HTMLElement>("[data-desk-example]")!.dataset.deskExample, one.getAttribute("data-kind-icon")])).toEqual([["mission", "mission"]]);
+    // Each example says its kind under its words; the automation's and the mission's say what they become.
+    const lines = [...document.body.querySelectorAll<HTMLElement>("[data-desk-example]")].map((one) => one.textContent);
+    expect(lines).toEqual([
+      "How far along are the running tasks?Check in",
+      "Fix the failing test and open a PRFix",
+      "Every morning at 9, sum up the open PRs for meBecomes an automation",
+      "Add Google sign-in. Split it into server, screen and tests, through review and verificationRuns as a mission",
+    ]);
+    // The press posts the words alone, never the kind's line under them.
+    await press("[data-desk-example='mission']");
+    expect(posts()).toMatchObject([{ bot: "hide", text: "Add Google sign-in. Split it into server, screen and tests, through review and verification", mentions: [] }]);
+
+    // Another bot's empty room wears that bot's face.
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    expect(face()).toBe("cat:teal");
+    expect(kinds()).toHaveLength(4);
   });
 
   const session = (id: string, name: string, parent: string | null = null): DeskMentions["sessions"][number] => ({
