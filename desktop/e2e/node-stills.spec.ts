@@ -12,14 +12,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import type { HideAnswer } from "../../web/e2e/agent-pane";
-import { focusTab, tabOfPane, withControl } from "../../web/e2e/daemon-actions";
+import { focusTab, tabOfPane, untilLogged, withControl } from "../../web/e2e/daemon-actions";
 import { enterWorkspaceWithLane } from "../../web/e2e/wire";
 import { fitWindow, hostLog, launchShell, startStack, test, type Stack } from "./fixture";
 
-test.describe.configure({ timeout: 240_000 });
-
 type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
-type Row = { kind: string; closed?: boolean; still?: string };
+type Row = { display_id: string; kind: string; closed?: boolean; still?: string };
 
 let server: Server;
 let origin: string;
@@ -102,8 +100,12 @@ test("a node's page is pictured each time it draws and its newest picture reads 
     const [lead, worker] = stack.fixture.panes;
     const conductor = stack.fixture.runAs(lead);
     const asWorker = stack.fixture.runAs(worker);
-    const listed = (await ok(conductor, ["agent", "list"])).value as { items: { id: string; pane: string }[] };
-    const workerId = listed.items.find((agent) => agent.pane === worker)!.id;
+    // Both panes' agents are registered before the Conductor's first command,
+    // which is read, never made again (docs/testing/strategy.md: a poll observes).
+    type Listed = { items: { id: string; pane: string }[] };
+    const registered = async () => ((last(await conductor(["agent", "list"]))?.value as Listed | undefined)?.items ?? []);
+    await expect.poll(async () => (await registered()).filter((agent) => agent.pane === lead || agent.pane === worker).length).toBe(2);
+    const workerId = (await registered()).find((agent) => agent.pane === worker)!.id;
 
     const launched = await launchShell(stack.run.env);
     app = launched.app;
@@ -111,15 +113,14 @@ test("a node's page is pictured each time it draws and its newest picture reads 
     // The lane is up, so the page an open puts on the desk is drawn.
     await enterWorkspaceWithLane(launched.page, "fixture");
 
-    await expect.poll(async () => last(await conductor(["mission", "create", "--title", "그림 확인"]))?.ok, { timeout: 20_000 }).toBe(true);
+    await ok(conductor, ["mission", "create", "--title", "그림 확인"]);
     await ok(conductor, ["mission", "plan", "--inline", JSON.stringify({ scope: "pr", nodes: [
       { key: "make", title: "만들기", kind: "change", delivery: "pr", criteria: ["만들었다"] },
     ] })]);
     await ok(conductor, ["mission", "start"]);
     await ok(conductor, ["mission", "node", "make", "--status", "working", "--agent-id", workerId]);
 
-    // A picture that does not come leaves the core's and the host's lines about
-    // pages and pictures beside the test's other results.
+    // A picture that does not come leaves the page and picture log lines beside the results.
     const dump = (error: unknown): never => {
       const out = test.info().outputPath("stills-logs");
       fs.mkdirSync(out, { recursive: true });
@@ -130,6 +131,19 @@ test("a node's page is pictured each time it draws and its newest picture reads 
       }
       fs.writeFileSync(path.join(out, "host.json"), JSON.stringify(hostLog(stack.run.env).filter((line) => /browser|still|page/.test(line.event)), null, 1));
       throw error;
+    };
+
+    // The core's rows of the node's Views.
+    const rowsOf = (rest: Record<string, unknown>): Row[] => {
+      const missions = rest.missions as { items?: { nodes: { key: string; views?: Row[] }[] }[] } | undefined;
+      return missions?.items?.[0]?.nodes.find((node) => node.key === "make")?.views ?? [];
+    };
+    // Rows are drawn once a node is done: wait for the worker's `count`th line, name the new file.
+    const pictured = async (display: string, count: number, known: string[]): Promise<string> => {
+      await untilLogged(stack.daemon, { kind: "page_still.kept", view_id: display }, count, `picture ${count} of ${display}`);
+      const added = stills(stack.daemon.stateDir).filter((name) => !known.includes(name));
+      expect(added).toHaveLength(1);
+      return added[0]!;
     };
 
     // An agent's page loads off screen, on its worker's tab, which is not in
@@ -147,16 +161,15 @@ test("a node's page is pictured each time it draws and its newest picture reads 
     });
     await launched.page.locator(`[data-pane-views="${worker}"]`).click();
     await launched.page.locator(`[data-pane-views-list="${worker}"] [data-pane-view="${view}"]`).click();
-    await expect.poll(() => stills(stack.daemon.stateDir).length, { timeout: 30_000 }).toBe(1).catch(dump);
-    const [first] = stills(stack.daemon.stateDir);
+    const first = await pictured(view, 1, []).catch(dump);
+    expect(stills(stack.daemon.stateDir)).toEqual([first]);
 
     // The page changes and reloads while shown: a new picture replaces the first.
     version = 2;
     await ok(asWorker, ["browser", "eval", view, "location.reload()"]);
-    await expect.poll(() => stills(stack.daemon.stateDir).join(), { timeout: 30_000 }).not.toBe(first).catch(dump);
-    expect(stills(stack.daemon.stateDir)).toHaveLength(1);
-    const [second] = stills(stack.daemon.stateDir);
-    expect(fs.existsSync(path.join(stack.daemon.stateDir, "page-stills", `${first}.jpg`))).toBe(false);
+    const second = await pictured(view, 2, [first]).catch(dump);
+    // The first goes once the missions' files no longer name it.
+    await expect.poll(() => stills(stack.daemon.stateDir)).toEqual([second]);
 
     // A checkout's own HTML file, the page a worker most often makes, is
     // pictured the same way though no caller but a pane drives a file page.
@@ -165,18 +178,17 @@ test("a node's page is pictured each time it draws and its newest picture reads 
     fs.writeFileSync(path.join(made, "index.html"), `<!doctype html><meta charset="utf-8"><title>File</title><body style="margin:0;background:#15803d"><h1 style="color:white;font:700 96px sans-serif">File page</h1></body>`);
     const filed = await ok(asWorker, ["browser", "open", path.join(made, "index.html"), "--wait"]);
     expect(filed.value).toMatchObject({ page: { state: "loaded" } });
-    await expect.poll(() => stills(stack.daemon.stateDir).length, { timeout: 30_000 }).toBe(2).catch(dump);
-    const filePicture = stills(stack.daemon.stateDir).find((name) => name !== second)!;
+    const filePicture = await pictured((filed.value as { view_id: string }).view_id, 1, [second]).catch(dump);
+    expect(stills(stack.daemon.stateDir)).toEqual([second, filePicture].sort());
 
     // Closed and the node done, its row carries the newest picture's name.
     await ok(asWorker, ["view", "close", view]);
     await ok(asWorker, ["mission", "record", "make", "c1", "--pass", "--evidence", "the pages", "--summary", "만들었다"]);
     await ok(conductor, ["mission", "node", "make", "--status", "done"]);
     const rows = await withControl(stack.daemon, (control) => control.until((rest) => {
-      const missions = rest.missions as { items?: { nodes: { key: string; views?: Row[] }[] }[] } | undefined;
-      const listed = missions?.items?.[0]?.nodes.find((node) => node.key === "make")?.views ?? [];
+      const listed = rowsOf(rest);
       return listed.some((one) => one.closed) && listed;
-    }, "the done node's rows with its closed page", 30_000));
+    }, "the done node's rows with its closed page"));
     expect(rows.map((one) => ({ closed: one.closed === true, still: one.still }))).toEqual([
       { closed: true, still: second },
       { closed: false, still: filePicture },
