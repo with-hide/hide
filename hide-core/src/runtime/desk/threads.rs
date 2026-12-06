@@ -971,6 +971,18 @@ impl Runtime {
         facts
     }
 
+    /// The work thread `thread`'s agent still runs in the background, as
+    /// the record of the process its seat holds for it last said; none
+    /// while no seat holds it, since the work ends with its process.
+    fn desk_thread_running_work(&self, thread: u64) -> crate::model::DeskRunningWork {
+        self.desk
+            .seats
+            .iter()
+            .find(|(_, seat)| seat.thread == Some(thread))
+            .map(|(_, seat)| seat.running.clone())
+            .unwrap_or_default()
+    }
+
     /// Every live session each thread started, a mission's Conductor one of
     /// them became or one they handed off, and its workers among them,
     /// which keep running when the thread or its bot is deleted (PRD Hide
@@ -1322,6 +1334,7 @@ impl Runtime {
                 .unwrap_or(u32::MAX)
                 .saturating_sub(facts.spawned_cancelled),
             running: facts.running,
+            work: self.desk_thread_running_work(line.number),
             state,
             wait: (state == DeskThreadState::Waiting)
                 .then_some(facts.wait)

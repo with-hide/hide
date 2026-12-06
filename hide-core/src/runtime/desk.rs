@@ -3625,6 +3625,21 @@ impl Runtime {
                 }
                 self.desk.threads.changed(thread);
             }
+            SeatReport::Running { work, .. } => {
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
+                if held.running == work {
+                    return false;
+                }
+                held.running = work;
+                let Some(thread) = held.thread else {
+                    return false;
+                };
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+                return true;
+            }
             SeatReport::Thought { tag, text } => {
                 let Some(turn) = self.desk_turn_mut(seat, tag) else {
                     return false;
@@ -3831,6 +3846,14 @@ impl Runtime {
                 held.untold = None;
                 held.grant = None;
                 held.rss_bytes = None;
+                // Its work ended with it.
+                let ran = !std::mem::take(&mut held.running).is_empty();
+                if ran && let Some(thread) = thread {
+                    self.desk.threads.moved(thread);
+                }
+                let Some(held) = self.desk.seats.get_mut(seat) else {
+                    return false;
+                };
                 // A process opened ahead of a message that ended before any
                 // came stops nothing of its thread's (mission-132).
                 if held.turn.is_none() && held.preload.is_some() {
@@ -5983,6 +6006,46 @@ mod tests {
             assert_eq!(end.map(|end| end.reason), reason);
             assert!(end.is_none_or(|end| end.worked_ms <= elapsed));
         }
+    }
+
+    /// The work a thread's agent runs in the background is its row's, as
+    /// the record of its seat's process last listed it, so the `도는 중`
+    /// line over the thread's box lists it; a list from a process the seat
+    /// no longer holds changes nothing, and the process's end empties it,
+    /// since the work ends with the process.
+    #[test]
+    fn a_thread_s_running_work_is_its_row_s_until_its_process_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, _) = talking(root.path());
+        let grant = runtime.desk.test_seat().grant.expect("an open process");
+        let job = crate::model::SubagentRowSnapshot {
+            id: "bg:b1".into(),
+            kind: None,
+            task: Some("npm test".into()),
+            started_unix_ms: Some(1_000),
+        };
+        let work = crate::model::DeskRunningWork {
+            subagent_rows: Vec::new(),
+            background_rows: vec![job.clone()],
+        };
+        assert!(newest_row(&mut runtime).work.is_empty());
+        runtime.test_seat_report(SeatReport::Running {
+            grant,
+            work: work.clone(),
+        });
+        assert_eq!(newest_row(&mut runtime).work, work);
+        runtime.test_seat_report(SeatReport::Running {
+            grant: grant + 1,
+            work: Default::default(),
+        });
+        assert_eq!(newest_row(&mut runtime).work, work);
+        runtime.test_seat_report(SeatReport::Ended {
+            grant,
+            cause: EndCause::Asked,
+            detail: None,
+            turn: None,
+        });
+        assert!(newest_row(&mut runtime).work.is_empty());
     }
 
     /// Claude Code wakes on its own when background work ends while Desk's

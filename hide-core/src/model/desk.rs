@@ -2234,6 +2234,12 @@ pub struct DeskThreadRow {
     /// operator's own when the thread is deleted; none from a core before it.
     #[serde(default)]
     pub running: u32,
+    /// The work its agent started in the background and its record has not
+    /// said ended, while the process that runs it lives (mission-135
+    /// running-tray-bot): what the `도는 중` line over its box lists after
+    /// its sessions, as a session's conversation lists its own.
+    #[serde(flatten)]
+    pub work: DeskRunningWork,
     pub state: DeskThreadState,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
@@ -2263,6 +2269,26 @@ pub struct DeskThreadRow {
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
+}
+
+/// The work an agent runs in the background, named as a pane row names its
+/// subagents (`SidebarAgentSnapshot::subagent_rows`), with one type for
+/// each: its subagents, then its commands and watches, each oldest first.
+/// A thread's agent's comes from its record, the starts no end named since
+/// (`runtime/desk/record.rs`); an agent whose record marks no background
+/// work has none. Absent while empty.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskRunningWork {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagent_rows: Vec<crate::model::SubagentRowSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background_rows: Vec<crate::model::SubagentRowSnapshot>,
+}
+
+impl DeskRunningWork {
+    pub fn is_empty(&self) -> bool {
+        self.subagent_rows.is_empty() && self.background_rows.is_empty()
+    }
 }
 
 /// A project a thread worked in as every screen names it: the catalog's id,
