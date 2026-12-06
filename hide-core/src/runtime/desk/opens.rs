@@ -17,12 +17,19 @@
 //! other address loads on the core's machine, where Desk runs, as an address
 //! the operator types on Desk's desk does. Either is Desk's agent's open for
 //! the operator to look at, as its file is, and no agent drives it.
+//!
+//! A file outside every project Hide shows, on any machine, is a file of the
+//! core's machine, where Desk runs: hided hands its path to the desktop
+//! window there, which grants it as it grants a pane agent's outside file,
+//! and the core receives the grant alone (`open_external`) and puts it on the
+//! thread's desk as that outside file's tab.
 
 use std::collections::VecDeque;
 
 use crate::runtime::Runtime;
 use crate::runtime::desk::views::PageRefused;
-use crate::runtime::workspace_control::{DESK_REFUSAL, path_within};
+use crate::runtime::workspace_control::{DESK_REFUSAL, outside_file_refused, path_within};
+use crate::view_layout::{ExternalFile, ExternalKind};
 use crate::workspace_control::{
     Action, ActionMaterial, ActionPreparation, ActionResult, ActionSource, Context, Refusal,
 };
@@ -99,15 +106,28 @@ enum Shown<'a> {
     FilePage(String, &'a str),
     /// `hide browser open` of any other address: its page.
     Address(&'a str),
+    /// A file outside every project, which the window on the core's machine
+    /// granted: an HTML file as its page, any other in its viewer.
+    Outside(ExternalFile),
 }
 
 impl Shown<'_> {
-    /// The file a checkout's host reads before it opens; an address has none.
+    /// The file a checkout's host reads before it opens; an address and an
+    /// outside file, which the window read, have none.
     fn path(&self) -> Option<&str> {
         match self {
             Self::File(path) => Some(*path),
             Self::FilePage(path, _) => Some(path.as_str()),
-            Self::Address(_) => None,
+            Self::Address(_) | Self::Outside(_) => None,
+        }
+    }
+
+    /// Whether the open is a page, whose answer names its display and load.
+    fn page(&self) -> bool {
+        match self {
+            Self::File(_) => false,
+            Self::FilePage(..) | Self::Address(_) => true,
+            Self::Outside(file) => file.kind == ExternalKind::Html,
         }
     }
 }
@@ -139,6 +159,9 @@ fn shown_of(action: &Action) -> Result<Shown<'_>, Refusal> {
                 .map(|(path, suffix)| Shown::FilePage(path, suffix))
                 .ok_or(INVALID_ADDRESS)
         }
+        Action::OpenExternal { grant, name, kind } => ExternalFile::admitted(grant, name, *kind)
+            .map(Shown::Outside)
+            .map_err(|_| outside_file_refused()),
         Action::OpenDiff { .. } => Err(DIFF_UNSUPPORTED),
         _ => Err(DESK_REFUSAL),
     }
@@ -341,6 +364,9 @@ impl Runtime {
             (Shown::Address(url), _) => self
                 .desk_place_page(key.clone(), url, None)
                 .map_err(page_refused),
+            (Shown::Outside(file), _) => self
+                .desk_place_outside(&key, file.clone())
+                .map_err(|_| FILE_REFUSED),
             // A file's open always has its host's read (`Shown::path`).
             (_, None) => Err(CHECKOUT_UNAVAILABLE),
         }?;
@@ -359,16 +385,13 @@ impl Runtime {
             self.desk_turn_carries(grant, file);
         }
         self.note_desk_agent_open(slot);
-        let page = match shown {
-            Shown::File(_) => None,
-            _ => {
-                let load = self
-                    .desk_views_at(&key)
-                    .and_then(|layout| layout.display(&view))
-                    .map_or(0, |display| display.load);
-                Some((view, load))
-            }
-        };
+        let page = shown.page().then(|| {
+            let load = self
+                .desk_views_at(&key)
+                .and_then(|layout| layout.display(&view))
+                .map_or(0, |display| display.load);
+            (view, load)
+        });
         let answer = self.desk_open_result(request_id, page);
         let answered = &mut self.desk.opens.answered;
         if answered.len() >= OPENS_ANSWERED {
@@ -384,7 +407,8 @@ impl Runtime {
             "component": "desk",
             "kind": "desk.open",
             "open": self.desk.views_opened,
-            "page": !matches!(shown, Shown::File(_)),
+            "page": shown.page(),
+            "outside": matches!(shown, Shown::Outside(_)),
             "device": device,
         }));
         Ok(answer)

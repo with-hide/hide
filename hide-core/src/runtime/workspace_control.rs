@@ -1442,7 +1442,7 @@ pub(super) fn path_within(path: &str, root: &str) -> bool {
 
 /// An `open_external` whose grant or name is not one the desktop host makes,
 /// which only a broken hided would send.
-fn outside_file_refused() -> Refusal {
+pub(super) fn outside_file_refused() -> Refusal {
     Refusal {
         reason: "outside_file_unavailable",
         next_action: "Reconnect the Hide desktop app and retry",

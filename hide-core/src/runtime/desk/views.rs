@@ -36,7 +36,9 @@ use crate::runtime::Runtime;
 use crate::runtime::documents::OpenRequestFields;
 use crate::runtime::view_areas::LayoutRefusal;
 use crate::runtime::workspace_view::WorkspaceKey;
-use crate::view_layout::{DisplayKind, Layout, LayoutError, ViewOrigin};
+use crate::view_layout::{
+    DisplayKind, ExternalFile, ExternalKind, Layout, LayoutError, ViewOrigin,
+};
 use crate::workspace_views::Place;
 
 /// `desk_view_open`: what a press in Desk's room opens, and the thread it
@@ -120,6 +122,17 @@ pub(in crate::runtime) enum OpenPayload {
         device_id: String,
         checkout: String,
         id: String,
+        #[serde(default)]
+        request_id: Option<String>,
+    },
+    /// A file outside every project, pressed in the room, as the desktop
+    /// window on the core's machine granted it: the grant, the file's name
+    /// and its viewer (`external_open`'s `kind`), never its path.
+    /// `request_id` names the open, as an output's does.
+    Outside {
+        grant: String,
+        name: String,
+        file_kind: ExternalKind,
         #[serde(default)]
         request_id: Option<String>,
     },
@@ -594,7 +607,50 @@ impl Runtime {
                 id,
                 request_id,
             } => self.desk_open_output((device_id, checkout), &id, request_id),
+            OpenPayload::Outside {
+                grant,
+                name,
+                file_kind,
+                request_id,
+            } => {
+                let desk = self.front_desk_key();
+                let shown = ExternalFile::admitted(&grant, &name, file_kind)
+                    .map_err(|message| LayoutRefusal {
+                        kind: "view.external_invalid",
+                        message: message.to_owned(),
+                    })
+                    .and_then(|file| self.desk_place_outside(&desk, file));
+                let shown = self.show_layout_refused(shown);
+                self.desk_open_receipt(request_id, shown);
+                // A refusal sets the error the window shows, a change too.
+                true
+            }
         }
+    }
+
+    /// The outside file `file` in front of the desk `key`, as an operator's
+    /// click puts one in front of a Workspace (`place_external`): the tab
+    /// that already stands on its grant brought in front and read again, or
+    /// a new one, room made first; refused when no tab may leave for it.
+    pub(in crate::runtime) fn desk_place_outside(
+        &mut self,
+        key: &WorkspaceKey,
+        file: ExternalFile,
+    ) -> Result<String, LayoutRefusal> {
+        if !self.shows_external(key, &file.grant) {
+            self.make_view_room(key, &Place::Desk);
+        }
+        self.put_external(key, &Place::Desk, file)
+            .map(|(view, _)| view)
+            .map_err(|error| {
+                let refusal = LayoutRefusal::from(error);
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk",
+                    "kind": "desk_views.outside_refused",
+                    "reason": refusal.kind,
+                }));
+                refusal
+            })
     }
 
     /// The HTML file `path` of the checkout `workspace_id`/`checkout_id` as a
@@ -686,6 +742,18 @@ impl Runtime {
         page.map_err(|refused| {
             self.set_error(refused.shown.kind, refused.shown.message, false);
             refused.reason
+        })
+    }
+
+    /// An operator's press shows why its tab was not placed, as the window's
+    /// error, as `show_page_refused` shows a page's.
+    fn show_layout_refused(
+        &mut self,
+        shown: Result<String, LayoutRefusal>,
+    ) -> Result<String, &'static str> {
+        shown.map_err(|refused| {
+            self.set_error(refused.kind, refused.message, false);
+            refused.kind
         })
     }
 
@@ -945,12 +1013,21 @@ impl Runtime {
                     super::refused("desk_output_gone")
                 }
             },
-            // An outside file is the desktop window's grant, which only its
-            // own Workspace's tab stands on.
-            DisplayKind::External => {
-                self.desk_open_receipt(request_id, Err("desk_output_external"));
-                super::refused("desk_output_external")
-            }
+            // An outside file opens on the desk by the same grant, which then
+            // lives while either tab stands on it.
+            DisplayKind::External => match display.external.clone() {
+                Some(file) => {
+                    let shown = self.desk_place_outside(&desk, file);
+                    let shown = self.show_layout_refused(shown);
+                    let opened = shown.is_ok();
+                    self.desk_open_receipt(request_id, shown);
+                    opened
+                }
+                None => {
+                    self.desk_open_receipt(request_id, Err("desk_output_gone"));
+                    super::refused("desk_output_gone")
+                }
+            },
         };
         if opened {
             self.mark_view_seen(&key, id);
@@ -1034,16 +1111,28 @@ impl Runtime {
             return;
         }
         let stored = &mut self.desk.stored;
-        let tabs: Vec<String> = std::iter::once(&mut stored.views)
+        let mut outside = 0;
+        let mut tabs: Vec<String> = Vec::new();
+        for layout in std::iter::once(&mut stored.views)
             .chain(stored.thread_views.iter_mut().map(|desk| &mut desk.views))
-            .flat_map(|layout| layout.displays_mut())
-            .filter_map(|display| display.tab_id.take())
-            .collect();
+        {
+            // An outside file's tab goes too: its grant ends once no tab the
+            // window is told of stands on it, which no desk's is while Desk
+            // is off.
+            outside += layout.remove_external(|_| false);
+            tabs.extend(
+                layout
+                    .displays_mut()
+                    .into_iter()
+                    .filter_map(|display| display.tab_id.take()),
+            );
+        }
         let released = self.release_desk_documents(tabs);
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
             "kind": "desk_views.released",
             "documents": released,
+            "outside_files": outside,
         }));
     }
 
@@ -1117,6 +1206,8 @@ impl Runtime {
     /// The pages of Desk's desks, for the desktop host's inventory: each
     /// held on its own desk, loaded while hidden as any desk's page is, so a
     /// thread's pages are as they were when its desk comes in front again.
+    /// An outside HTML file is a page too, with no address, as a Workspace's
+    /// is.
     pub(in crate::runtime) fn desk_browser_inventory(&self) -> Vec<BrowserViewInventoryRow> {
         self.every_desk()
             .flat_map(|((device_id, path), layout)| {
@@ -1126,7 +1217,12 @@ impl Runtime {
                     .flat_map(|area| {
                         area.displays
                             .iter()
-                            .filter(|display| display.kind == DisplayKind::Browser)
+                            .filter(|display| {
+                                display.kind == DisplayKind::Browser
+                                    || display.external.as_ref().is_some_and(|file| {
+                                        file.kind == crate::view_layout::ExternalKind::Html
+                                    })
+                            })
                             .map(|display| BrowserViewInventoryRow {
                                 device_id: device_id.clone(),
                                 path: path.clone(),

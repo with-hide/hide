@@ -2874,19 +2874,19 @@ async fn scoped_client_loop(
                                     ScopedRequest::Action(action) => {
                                         // A file outside every checkout of this
                                         // machine is the window's to grant; the
-                                        // core gets the grant alone. Desk's tab
-                                        // panel shows no outside file, and its
-                                        // path may be a device's, so the core
-                                        // places or refuses it.
+                                        // core gets the grant alone. Desk's
+                                        // path may be a device's, which the core
+                                        // places there, so only one outside
+                                        // every machine's checkouts is granted.
                                         let boundary = roots.boundary();
                                         let outside = (caller_node.is_none()
-                                            && !desk
                                             && boundary
                                                 .names_this_node(Some(&cap.context.device_id)))
                                         .then(|| {
                                             crate::outside_open::outside_target(
                                                 &action,
                                                 boundary,
+                                                desk,
                                                 || crate::server::roots_current(&roots),
                                             )
                                         })

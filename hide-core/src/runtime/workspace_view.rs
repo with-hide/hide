@@ -1322,13 +1322,14 @@ impl Runtime {
                     }
                 }
             }
-            // Every Workspace's, connected or not: a grant ends only when no
-            // tab stands on it.
+            // Every Workspace's, connected or not, and Desk's desks': a grant
+            // ends only when no tab stands on it.
             self.snapshot.external_grants = store
                 .views
                 .workspaces
                 .iter()
                 .flat_map(|view| view.views())
+                .chain(self.every_desk().flat_map(|(_, layout)| layout.displays()))
                 .filter_map(|display| display.external.as_ref().map(|file| file.grant.clone()))
                 .collect();
             // Desk's pages are the operator's: held on Desk's own desk, never
