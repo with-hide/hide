@@ -113,7 +113,7 @@ it("rejects as unsent a read no connection carried or that a lost connection cut
 
 it("keeps one asker per name, the latest, reads the newest asked first, and lets the oldest go unsent past the cap however it came into line", async () => {
   const name = (n: number) => n.toString(16).padStart(32, "0");
-  const unsentRead = (read: { error?: unknown }) => "error" in read && read.error instanceof BytesUnsent;
+  const unsentRead = (read: { error: unknown } | { value: Blob }) => "error" in read && read.error instanceof BytesUnsent;
   const first = settled(readPhoneStill(name(1)));
   const again = settled(readPhoneStill(name(1)));
   expect(opens().map((open) => open.still), "a name asked again while it is read stays one read").toEqual([name(1)]);
