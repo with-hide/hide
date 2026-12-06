@@ -16,7 +16,7 @@ export default chapter<HideBotsModel>({
   id: "hide-bots",
   number: 14,
   version: 1,
-  since: "1.3.3",
+  since: "1.4.0",
   world: HIDE_BOTS_WORLD,
   quest: true,
   preview: "rows",
