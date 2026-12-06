@@ -17,6 +17,8 @@ pub(crate) use turn::*;
 pub use tally::RowMark;
 pub use tally::phone;
 pub mod notice_table;
+pub mod notices;
+pub use notices::Notices;
 pub mod push;
 pub use turn::{RowState, TabState, Tone};
 

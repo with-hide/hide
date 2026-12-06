@@ -1,0 +1,462 @@
+//! The one notice list (mission-135, operator decision 2026-12-05: "every
+//! surface the same as the desktop", one list the core builds and every
+//! surface only draws): each item the operator is shown, what it is
+//! ([`NoticeKind`]), the place it belongs to ([`NoticePlace`]), the group it
+//! stands in and how it alerts ([`Alerts`], read off its row of the notice
+//! table), with what each device's tile on the rail counts ([`Tile`]).
+//!
+//! It is built from the lists the core already keeps, never from the raw
+//! stores again: each device scope's rows by group and its own lines
+//! (`mission_asks`, `automation_asks`, ...), the Hide Bot threads section's
+//! resting lines and row states, the automations section's newest run, the
+//! paired machines' told counts. A screen reads where an item stands from
+//! here and its words from the section that holds them.
+
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use super::AgentGroup;
+use super::notice_table::{self, NoticeKind};
+use crate::automations::{AutomationSnapshot, AutomationsSnapshot, RecordSnapshot, Schedule};
+use crate::model::{DeskThreadState, DeskThreadsSection, Snapshot};
+
+/// The list and each device's tile, published as `navigator.notices`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Notices {
+    /// Device by device in the navigator's order; inside a device its agent
+    /// rows by group, then its own lines in the scope's order, then what
+    /// rests and what works.
+    pub items: Vec<Notice>,
+    /// What each device's tile counts, one per device in the navigator's
+    /// order.
+    pub tiles: Vec<Tile>,
+}
+
+/// One item the operator is shown.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub place: NoticePlace,
+    pub group: AgentGroup,
+    pub alerts: Alerts,
+}
+
+/// Where an item belongs: the pane, mission, automation, Hide Bot thread or
+/// connection request it is about, on the device whose list holds it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NoticePlace {
+    Pane {
+        device: String,
+        pane_id: String,
+    },
+    Mission {
+        device: String,
+        id: String,
+    },
+    /// `run` is the run a resting line names.
+    Automation {
+        device: String,
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+    },
+    /// `bot` is the bot whose room the thread is in, absent for a thread
+    /// the section names by number alone (a read thread past its rows).
+    Bot {
+        device: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        thread: u64,
+    },
+    Request {
+        device: String,
+        id: String,
+    },
+}
+
+impl NoticePlace {
+    pub fn device(&self) -> &str {
+        match self {
+            Self::Pane { device, .. }
+            | Self::Mission { device, .. }
+            | Self::Automation { device, .. }
+            | Self::Bot { device, .. }
+            | Self::Request { device, .. } => device,
+        }
+    }
+}
+
+/// How an item alerts, as its kind's row of the notice table says: a dot or
+/// mark on its own place (its row, a mission's chip, a bot's tile or group
+/// head), a count on its device's tile, and a notice that rings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct Alerts {
+    pub dot: bool,
+    pub count: bool,
+    pub push: bool,
+}
+
+impl Alerts {
+    pub fn of(kind: NoticeKind) -> Self {
+        let row = notice_table::row(kind);
+        Self {
+            dot: row.row_mark.is_some() || row.bot_tile.is_some(),
+            count: row.device_tile.is_some(),
+            push: row.push.is_some(),
+        }
+    }
+}
+
+/// What a device's tile on the rail counts: its Needs You number and the
+/// unseen Done its dot says.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Tile {
+    pub device: String,
+    pub needs_you: usize,
+    pub done: usize,
+}
+
+fn item(kind: NoticeKind, place: NoticePlace, group: AgentGroup) -> Notice {
+    Notice {
+        kind,
+        place,
+        group,
+        alerts: Alerts::of(kind),
+    }
+}
+
+/// The items read off a section, kept while the section is the same `Arc`,
+/// so a publish whose section did not move reads it no more.
+#[derive(Debug, Default)]
+struct Read<S> {
+    from: Option<Arc<S>>,
+    on: bool,
+    items: Vec<Notice>,
+}
+
+impl<S> Read<S> {
+    fn of(
+        &mut self,
+        section: Option<&Arc<S>>,
+        on: bool,
+        read: impl FnOnce(&S) -> Vec<Notice>,
+    ) -> &[Notice] {
+        let same = match (&self.from, section) {
+            (Some(before), Some(now)) => Arc::ptr_eq(before, now),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same || self.on != on {
+            self.items = section.filter(|_| on).map_or_else(Vec::new, |s| read(s));
+            self.from = section.cloned();
+            self.on = on;
+        }
+        &self.items
+    }
+}
+
+/// What the list read off the automations and Hide Bot threads sections
+/// last time, by their identity.
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    rests: Read<AutomationsSnapshot>,
+    threads: Read<DeskThreadsSection>,
+}
+
+impl Memo {
+    /// Lays the list on `snapshot.navigator.notices`; true when it moved.
+    /// Run after every list it reads was laid: the scopes, the missions,
+    /// the automations and Hide Bot's sections.
+    pub(crate) fn publish(&mut self, snapshot: &mut Snapshot) -> bool {
+        let next = self.compose(snapshot);
+        if snapshot.navigator.notices == next {
+            return false;
+        }
+        snapshot.navigator.notices = next;
+        true
+    }
+
+    pub(crate) fn compose(&mut self, snapshot: &Snapshot) -> Notices {
+        let devices = &snapshot.navigator.devices;
+        // The core's own machine, which runs its automations and Hide Bot.
+        let here = devices
+            .iter()
+            .find(|device| device.kind != "remote")
+            .map(|device| device.id.clone());
+        let automations = snapshot.automations.as_deref();
+        let bot_of = |id: &str| {
+            automations
+                .and_then(|section| section.items.iter().find(|one| one.id == id))
+                .is_some_and(|one| one.bot.is_some())
+        };
+        let finished = |id: &str| {
+            snapshot
+                .missions
+                .items
+                .iter()
+                .find(|mission| mission.id == id)
+                .is_some_and(|mission| !mission.status.open())
+        };
+        // Off, Hide Bot calls no one (PRD bot-automation D-17): its threads
+        // are on no list (the scope's own lines are laid on only while it
+        // is on, `publish_desk_asks`).
+        let bots_on = snapshot
+            .desk
+            .as_deref()
+            .is_some_and(|desk| desk.settings.enabled);
+        let mut items = Vec::new();
+        for device in devices {
+            let id = &device.id;
+            let scope = &device.agent_scope;
+            let pane = |pane_id: &str| NoticePlace::Pane {
+                device: id.clone(),
+                pane_id: pane_id.to_owned(),
+            };
+            // Every row the device's numbers count, as `groups` counts them.
+            for rows in &scope.group_rows {
+                let (kind, group) = match rows.group.as_str() {
+                    "needs_you" if Some(id) == here.as_ref() => {
+                        (NoticeKind::AgentTurn, AgentGroup::NeedsYou)
+                    }
+                    "needs_you" => (NoticeKind::DeviceAgentTurn, AgentGroup::NeedsYou),
+                    "done" => (NoticeKind::AgentDone, AgentGroup::Done),
+                    _ => continue,
+                };
+                items.extend(
+                    rows.rows
+                        .iter()
+                        .map(|row| item(kind, pane(&row.pane_id), group)),
+                );
+            }
+            let groups = scope.own_groups;
+            items.extend(scope.mission_asks.iter().map(|mission| {
+                let kind = if finished(mission) {
+                    NoticeKind::FinishedMissionAsk
+                } else {
+                    NoticeKind::MissionAsk
+                };
+                let place = NoticePlace::Mission {
+                    device: id.clone(),
+                    id: mission.clone(),
+                };
+                item(kind, place, groups.mission_asks)
+            }));
+            let automation = |automation: &String| NoticePlace::Automation {
+                device: id.clone(),
+                id: automation.clone(),
+                run: None,
+            };
+            items.extend(scope.automation_asks.iter().map(|one| {
+                let kind = if bot_of(one) {
+                    NoticeKind::BotAutomationPaused
+                } else {
+                    NoticeKind::AutomationPaused
+                };
+                item(kind, automation(one), groups.automation_asks)
+            }));
+            items.extend(scope.automation_looks.iter().map(|one| {
+                let kind = if bot_of(one) {
+                    NoticeKind::BotAutomationNoPost
+                } else {
+                    NoticeKind::AutomationLook
+                };
+                item(kind, automation(one), groups.automation_looks)
+            }));
+            let threads = snapshot.desk_threads.as_deref();
+            let thread = |number: u64| NoticePlace::Bot {
+                device: id.clone(),
+                bot: threads.and_then(|section| thread_bot(section, number)),
+                thread: number,
+            };
+            items.extend(
+                scope.desk_asks.iter().map(|&number| {
+                    item(NoticeKind::BotThreadAsks, thread(number), groups.desk_asks)
+                }),
+            );
+            items.extend(scope.desk_reads.iter().map(|&number| {
+                item(
+                    NoticeKind::BotThreadUnreadReply,
+                    thread(number),
+                    groups.desk_reads,
+                )
+            }));
+            items.extend(scope.connection_requests.iter().map(|request| {
+                let place = NoticePlace::Request {
+                    device: id.clone(),
+                    id: request.id.clone(),
+                };
+                item(
+                    NoticeKind::ConnectionRequest,
+                    place,
+                    groups.connection_requests,
+                )
+            }));
+            if Some(id) == here.as_ref() {
+                items.extend_from_slice(self.rests.of(
+                    snapshot.automations.as_ref(),
+                    true,
+                    |section| automation_rests(section, id),
+                ));
+                items.extend_from_slice(self.threads.of(
+                    snapshot.desk_threads.as_ref(),
+                    bots_on,
+                    |section| thread_items(section, id),
+                ));
+            }
+        }
+        let tiles = devices
+            .iter()
+            .map(|device| tile(snapshot, &items, &device.id, here.as_deref()))
+            .collect();
+        Notices { items, tiles }
+    }
+}
+
+/// The bot whose room thread `number` is in, as its row or its line names it.
+fn thread_bot(section: &DeskThreadsSection, number: u64) -> Option<String> {
+    section
+        .rows
+        .iter()
+        .chain(&section.live_rows)
+        .find(|row| row.number == number)
+        .map(|row| row.bot.clone())
+        .or_else(|| {
+            section
+                .asks
+                .iter()
+                .chain(&section.resting)
+                .find(|ask| ask.thread == number)
+                .map(|ask| ask.bot.clone())
+        })
+}
+
+/// Each automation's last run the operator looked at after it came to
+/// Needs You or 읽을 것, resting in the 태스크 list's 쉬는 중: its newest
+/// finished run that is seen and that came there, a once automation's by
+/// its end and another's by what its agent opened (`has_results`, B15). A
+/// newer one looked at takes its place. A run told in a bot (its post is a
+/// thread, PRD bot-automation D-18) takes the older runs' place too and
+/// rests nothing.
+fn automation_rests(section: &AutomationsSnapshot, device: &str) -> Vec<Notice> {
+    section
+        .items
+        .iter()
+        .filter_map(|automation| {
+            let run = rested_run(automation)?;
+            let place = NoticePlace::Automation {
+                device: device.to_owned(),
+                id: automation.id.clone(),
+                run: Some(run),
+            };
+            Some(item(NoticeKind::AutomationRest, place, AgentGroup::Seen))
+        })
+        .collect()
+}
+
+fn rested_run(automation: &AutomationSnapshot) -> Option<u64> {
+    let once = matches!(automation.schedule, Schedule::Once { .. });
+    let run = automation.records.iter().find_map(|record| match record {
+        RecordSnapshot::Run(run)
+            if run.thread.is_some()
+                || (run.seen && run.ended_at_unix_ms.is_some() && (once || run.has_results)) =>
+        {
+            Some(run)
+        }
+        _ => None,
+    })?;
+    run.thread.is_none().then_some(run.number)
+}
+
+/// A Hide Bot thread's lines that are not its scope's: the read question it
+/// rests on in the 태스크 list's 쉬는 중, and its work in progress, which its
+/// bot's tile and its row mark draw.
+fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
+    let place = |bot: &str, thread: u64| NoticePlace::Bot {
+        device: device.to_owned(),
+        bot: Some(bot.to_owned()),
+        thread,
+    };
+    let resting = section.resting.iter().map(|ask| {
+        item(
+            NoticeKind::BotThreadReadQuestion,
+            place(&ask.bot, ask.thread),
+            AgentGroup::Seen,
+        )
+    });
+    // A thread works while it thinks or a session it started works (the
+    // second its reply bar draws as the still dot of a parent waiting on its
+    // child); a wait for a seat is not work.
+    let working = section
+        .rows
+        .iter()
+        .chain(&section.live_rows)
+        .filter(|row| {
+            matches!(
+                row.state,
+                DeskThreadState::Thinking | DeskThreadState::Working
+            )
+        })
+        .map(|row| {
+            item(
+                NoticeKind::BotThreadWorking,
+                place(&row.bot, row.number),
+                AgentGroup::Working,
+            )
+        });
+    resting.chain(working).collect()
+}
+
+/// What `device`'s tile counts (PRD device-connect-iroh D-50, D-55): a
+/// paired machine's tile is that machine's own screen and counts what it
+/// told of its own work; this computer's tile counts its own items and those
+/// of its work on each connected paired machine; any other device's tile
+/// its own items.
+fn tile(snapshot: &Snapshot, items: &[Notice], device: &str, here: Option<&str>) -> Tile {
+    let navigator = &snapshot.navigator;
+    let peer_key = navigator
+        .devices
+        .iter()
+        .find(|one| one.id == device)
+        .and_then(|one| one.peer_key.as_deref());
+    if let Some(key) = peer_key {
+        let told = navigator.peer_work.iter().find(|work| work.key == key);
+        return Tile {
+            device: device.to_owned(),
+            needs_you: told.map_or(0, |work| work.told.needs_you as usize),
+            done: told.map_or(0, |work| work.told.done as usize),
+        };
+    }
+    let connected = |id: &str| {
+        snapshot
+            .status
+            .remote
+            .iter()
+            .any(|remote| remote.target_id == id && remote.state == "connected")
+    };
+    let counted = |id: &str| {
+        id == device
+            || (Some(device) == here
+                && navigator
+                    .devices
+                    .iter()
+                    .any(|one| one.id == id && one.peer_key.is_some())
+                && connected(id))
+    };
+    let mut tile = Tile {
+        device: device.to_owned(),
+        ..Tile::default()
+    };
+    for notice in items {
+        if !notice.alerts.count || !counted(notice.place.device()) {
+            continue;
+        }
+        match notice.group {
+            AgentGroup::NeedsYou => tile.needs_you += 1,
+            AgentGroup::Done => tile.done += 1,
+            AgentGroup::Working | AgentGroup::Seen => {}
+        }
+    }
+    tile
+}

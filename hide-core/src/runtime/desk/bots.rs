@@ -1233,6 +1233,7 @@ impl Runtime {
                 ..DeskBotThreads::default()
             })
             .collect();
+        let on = self.desk.stored.settings.enabled;
         let mut states_by_bot: Vec<Vec<DeskThreadState>> = vec![Vec::new(); by_bot.len()];
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
@@ -1249,8 +1250,10 @@ impl Runtime {
             };
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
-            entry.unread |= line.unread();
-            entry.turn |= asking.contains(&line.number);
+            // Off, Hide Bot calls no one (PRD bot-automation D-17): its
+            // tiles' dots stand for nothing.
+            entry.unread |= on && line.unread();
+            entry.turn |= on && asking.contains(&line.number);
             entry.more |= at < newest;
             states_by_bot[index].push(*state);
             parts_by_bot[index].add(line);

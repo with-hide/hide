@@ -230,6 +230,8 @@ impl Runtime {
         self.refresh_pane_floor();
         // Every published row names its machine and its own pane id.
         self.stamp_row_addresses();
+        // The one notice list, from the scopes and sections laid above.
+        self.agent_scope_cache.notices.publish(&mut self.snapshot);
         self.note_snapshot_sent();
         if self.delta.usage_edit != self.usage_edit {
             self.delta.revision += 1;

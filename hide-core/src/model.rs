@@ -1067,6 +1067,10 @@ pub enum PaneFindRoute {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NavigatorSnapshot {
     pub agent_scope: crate::agent_state::Scope,
+    /// The one notice list every screen draws and what each device's tile
+    /// counts (`agent_state::notices`, mission-135), built from the scopes
+    /// and the sections above at every publish.
+    pub notices: crate::agent_state::Notices,
     /// How many siblings a tree draws under one parent before its "N more"
     /// (PRD agent-hierarchy-screens B12). The core holds the number once; the
     /// sidebar, its popover and the phone's list all apply it.
@@ -9498,6 +9502,7 @@ impl Snapshot {
             plans: Default::default(),
             navigator: NavigatorSnapshot {
                 agent_scope: Default::default(),
+                notices: Default::default(),
                 siblings_shown: crate::agent_state::tally::lineage::SIBLINGS_SHOWN,
                 root_path: None,
                 changes_root_path: None,

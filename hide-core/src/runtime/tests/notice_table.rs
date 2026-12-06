@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::agent_state::notice_table::{self, Decider, NoticeKind, Place, Surface};
+use crate::agent_state::notices::{NoticePlace, Notices};
 use crate::agent_state::phone::{PhoneAutomations, PhoneBots, PhoneMissions, Projection};
 use crate::agent_state::push::{OwnAsks, TurnList};
 use crate::agent_state::sessions::Revisit;
@@ -30,16 +31,6 @@ enum Item {
 
 /// Where the core put the item on each surface it decides.
 type Cells = BTreeMap<Surface, Option<Place>>;
-
-/// The cells a screen derives from the raw sections, not from a list of
-/// the core's, which `web/src/noticeSurfaces.test.ts` checks: the core holds
-/// no list to read them from (the notice map's S keys).
-const SCREEN_DERIVED: &[(NoticeKind, Surface)] = &[
-    // S1: `automationRests` reads the run records.
-    (NoticeKind::AutomationRest, Surface::Tasks),
-    // S2: `botTiles` reads the thread rows' states.
-    (NoticeKind::BotThreadWorking, Surface::BotTile),
-];
 
 fn group(name: &str) -> Option<Place> {
     match name {
@@ -120,27 +111,36 @@ fn turn_list(runtime: &Runtime) -> TurnList {
     )
 }
 
+/// The one notice list as the core lays it on the snapshot at a publish
+/// (`agent_state::notices`).
+fn notices(runtime: &Runtime) -> Notices {
+    crate::agent_state::notices::Memo::default().compose(&runtime.snapshot)
+}
+
+/// Whether the notice list holds a `group` item of `kind` at `place`.
+fn listed(
+    list: &Notices,
+    kind: NoticeKind,
+    group: AgentGroup,
+    place: impl Fn(&NoticePlace) -> bool,
+) -> bool {
+    list.items
+        .iter()
+        .any(|item| item.kind == kind && item.group == group && place(&item.place))
+}
+
 /// Where the core's counts and tiles stand in a settled `runtime`, which
 /// holds one item.
 fn counts(runtime: &Runtime) -> Cells {
     let scope = &runtime.snapshot.navigator.agent_scope;
     let threads = runtime.snapshot.desk_threads.as_deref();
+    let list = notices(runtime);
     let mut cells = Cells::new();
-    let (needs_you, done) =
-        runtime
-            .snapshot
-            .navigator
-            .devices
-            .iter()
-            .fold((0, 0), |(needs_you, done), device| {
-                let groups = device.agent_scope.groups;
-                (needs_you + groups.needs_you, done + groups.done)
-            });
     cells.insert(
         Surface::DeviceTile,
-        if needs_you > 0 {
+        if list.tiles.iter().any(|tile| tile.needs_you > 0) {
             Some(Place::NEEDS_YOU)
-        } else if done > 0 {
+        } else if list.tiles.iter().any(|tile| tile.done > 0) {
             Some(Place::DONE)
         } else {
             None
@@ -160,12 +160,18 @@ fn counts(runtime: &Runtime) -> Cells {
     let tiles = threads
         .map(|section| section.bots.as_slice())
         .unwrap_or_default();
+    let working = list
+        .items
+        .iter()
+        .any(|item| item.kind == NoticeKind::BotThreadWorking && item.group == AgentGroup::Working);
     cells.insert(
         Surface::BotTile,
         if tiles.iter().any(|bot| bot.turn) {
             Some(Place::NEEDS_YOU)
         } else if tiles.iter().any(|bot| bot.unread) {
             Some(Place::DONE)
+        } else if working {
+            Some(Place::WORKING)
         } else {
             None
         },
@@ -271,7 +277,13 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 None
             };
             cells.insert(Surface::Sidebar, line);
-            cells.insert(Surface::Tasks, line);
+            let rests = listed(
+                &notices(runtime),
+                NoticeKind::AutomationRest,
+                AgentGroup::Seen,
+                |place| matches!(place, NoticePlace::Automation { id: listed, run: Some(_), .. } if listed == id),
+            );
+            cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
             let frame = PhoneAutomations::project(
                 runtime.snapshot.automations.as_deref(),
                 &scope.automation_asks,
@@ -309,7 +321,12 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 None
             };
             cells.insert(Surface::Sidebar, line);
-            let rests = section.resting.iter().any(|ask| ask.thread == *number);
+            let rests = listed(
+                &notices(runtime),
+                NoticeKind::BotThreadReadQuestion,
+                AgentGroup::Seen,
+                |place| matches!(place, NoticePlace::Bot { thread, .. } if thread == number),
+            );
             cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
             let row = section
                 .rows
@@ -391,9 +408,15 @@ fn agent_turn() -> Cells {
     observe(&runtime, &Item::Agent("item"))
 }
 
+const AWAY: &str = "remote:mini:pane:p1";
+
 /// The same turn on a connected device, as `phone_task_list.rs` places one.
 fn device_agent_turn() -> Cells {
-    let away = "remote:mini:pane:p1";
+    observe(&device_turn(), &Item::Agent(AWAY))
+}
+
+fn device_turn() -> Runtime {
+    let away = AWAY;
     let mut runtime = runtime();
     let mut device = crate::workspace::local_device(&crate::node::test_node(), None, None);
     device.id = "mini".into();
@@ -440,7 +463,7 @@ fn device_agent_turn() -> Cells {
         }),
     }];
     assert!(runtime.refresh_agent_scopes());
-    observe(&runtime, &Item::Agent(away))
+    runtime
 }
 
 fn agent_done() -> Cells {
@@ -784,10 +807,10 @@ fn bot_thread_read_question() -> Cells {
     })
 }
 
-/// A post waits in the thread for Hide Bot's seat: its work in progress,
-/// short of a seat's turn, which a runtime test does not run.
+/// A turn under way in the thread's seat: Hide Bot writes its answer. A
+/// post that only waits for a seat is no work on the tile.
 fn bot_thread_working() -> Cells {
-    thread(|runtime, thread| runtime.test_thread_waits(thread))
+    thread(|runtime, _| runtime.test_turn_start())
 }
 
 fn bot_thread_asks_while_off() -> Cells {
@@ -935,9 +958,6 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
     for &kind in NoticeKind::ALL {
         let row = notice_table::row(kind);
         for (surface, shows) in observed(kind) {
-            if SCREEN_DERIVED.contains(&(kind, surface)) {
-                continue;
-            }
             let gap = notice_table::known_gap(kind, surface);
             let expected = match gap {
                 Some(gap) if gap.decider == Decider::Core => gap.today,
@@ -969,4 +989,70 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
             );
         }
     }
+}
+
+/// mission-135 desktop: a pane of a connected device stands in the one
+/// notice list as a pane of this Mac does, in the same group with the same
+/// alerts, and is counted on its own device's tile as the local one is on
+/// this Mac's.
+#[test]
+fn a_device_pane_stands_in_the_notice_list_as_a_local_pane_does() {
+    let here = agent(|row| {
+        stand(row, "needs_you", "question", "stopped");
+        row.state.request_since = Some(30);
+    });
+    let away = device_turn();
+    let pane = |list: &Notices, id: &str| {
+        list.items
+            .iter()
+            .find(|item| matches!(&item.place, NoticePlace::Pane { pane_id, .. } if pane_id == id))
+            .map(|item| (item.group, item.alerts))
+            .expect("the pane's item")
+    };
+    let (here_list, away_list) = (notices(&here), notices(&away));
+    assert_eq!(pane(&here_list, "item"), pane(&away_list, AWAY));
+    let tile = |list: &Notices, device: &str| {
+        list.tiles
+            .iter()
+            .find(|tile| tile.device == device)
+            .map(|tile| (tile.needs_you, tile.done))
+            .expect("the device's tile")
+    };
+    assert_eq!(tile(&here_list, &local(&here)), (1, 0));
+    assert_eq!(tile(&away_list, "mini"), (1, 0));
+    assert_eq!(tile(&away_list, &local(&away)), (0, 0));
+}
+
+/// The list rides the snapshot: a publish lays it, each tile counting what
+/// its device's scope counts, and a publish that moved nothing lays nothing
+/// again (hide-core/AGENTS.md, Performance Guide).
+#[test]
+fn a_publish_lays_the_notice_list_once_and_the_tiles_count_what_the_scopes_count() {
+    mission(
+        |_| {},
+        |runtime| {
+            let list = &runtime.snapshot.navigator.notices;
+            assert!(list.items.iter().any(|item| {
+                item.kind == NoticeKind::MissionAsk
+                    && item.group == AgentGroup::NeedsYou
+                    && matches!(&item.place, NoticePlace::Mission { id, .. } if id == "mission-1")
+            }));
+            for device in &runtime.snapshot.navigator.devices {
+                let tile = list
+                    .tiles
+                    .iter()
+                    .find(|tile| tile.device == device.id)
+                    .expect("one tile per device");
+                let groups = device.agent_scope.groups;
+                assert_eq!((tile.needs_you, tile.done), (groups.needs_you, groups.done));
+            }
+            let mut snapshot = runtime.snapshot.clone();
+            let mut memo = crate::agent_state::notices::Memo::default();
+            assert!(
+                !memo.publish(&mut snapshot),
+                "nothing moved since the publish"
+            );
+            Cells::new()
+        },
+    );
 }

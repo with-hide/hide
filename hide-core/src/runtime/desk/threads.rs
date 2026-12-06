@@ -1344,9 +1344,12 @@ impl Runtime {
                 .flatten(),
             unread: line.unread(),
             mark: thread_mark(state, line.unread()),
+            // Off, Hide Bot calls no one (PRD bot-automation D-17): a thread
+            // that asks is drawn as a read one, and stands on no list.
             mark_read: state == DeskThreadState::Asking
-                && !(facts.spawned_calling
-                    || ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
+                && (!self.desk.stored.settings.enabled
+                    || !(facts.spawned_calling
+                        || ask.is_some_and(|(_, read_reply)| read_reply.is_none()))),
             blocked: self.desk_thread_blocked(line),
             rev: self.desk.threads.rev(line.number),
         }
