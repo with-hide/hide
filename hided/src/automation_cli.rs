@@ -612,7 +612,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Name a bot of this machine with --bot, by its id or its name (hide thread list prints them); a deleted bot's automation runs again after hide automation edit <id> --bot <bot>"
         }
         "automation_bot_off" => {
-            "Hide Bot is off in Settings > Labs; ask the operator to turn it on, or run an agent instead with --kind"
+            "Hide Bot is off in Settings > Bots; ask the operator to turn it on, or run an agent instead with --kind"
         }
         "automation_bot_deleted" => {
             "The bot it wrote to was deleted: give it another with hide automation edit <id> --bot <bot>, or run an agent with --no-bot --kind <kind>, then run hide automation resume <id>"

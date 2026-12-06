@@ -114,7 +114,7 @@ test("Desk's session panel scrolls up to the session's first message the same wa
   const { pane, session, stop } = await piOnLongSession(page, "thread-older-desk");
   try {
     await page.locator("[data-open-settings]").click();
-    await page.locator('[data-settings-tab="labs"]').click();
+    await page.locator('[data-settings-tab="bots"]').click();
     const use = page.locator("[data-desk-use]");
     // Hide Bot is on in a new install (PRD external-connections B43); the switch turns it on only where it is off.
     if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();

@@ -550,6 +550,16 @@ impl Runtime {
             && !self.desk.bots.list.live().any(|live| live.id == bot)
     }
 
+    /// The name Hide Bot's rooms list the live bot `id` with.
+    pub(in crate::runtime) fn desk_bot_name(&self, id: &str) -> Option<String> {
+        self.desk
+            .bots
+            .list
+            .live()
+            .find(|bot| bot.id == id)
+            .map(|bot| bot.name.clone())
+    }
+
     pub(in crate::runtime) fn desk_bot_named(&self, key: &str) -> Option<String> {
         let live = || self.desk.bots.list.live();
         live()

@@ -202,25 +202,37 @@
     "line": "Starts a new attempt to connect a device, which may ask the operator; a device that is connected, connecting or waiting on the operator gets no new attempt, and only the machine that runs Hide may ask. With --wait it waits until the device connects, needs the operator, the attempt fails or five minutes pass.",
     "example": "hide device retry mini --wait"
   },
+  "bot list": {
+    "line": "Lists the Hide Bot bots this connection talks with (a bot connection sees its own), or with a bot's id or name, that bot's threads, newest first, as hide thread list draws them; 20 by default and up to 100 with --limit.",
+    "example": "hide bot list hide --limit 50"
+  },
+  "bot send": {
+    "line": "Opens a new thread in a bot's room with these words and up to 8 files of this machine, and answers the thread's number and the message's item; the same --intent sent again answers the first result and posts nothing twice.",
+    "example": "hide bot send hide --body \"Sum up today's open pull requests\" --intent pr-summary-1206"
+  },
+  "bot reply": {
+    "line": "Writes on in a Hide Bot thread, answering its question card when one waits; a card that asks to run a command or edit a file is the operator's alone, and the same --intent sent again posts nothing twice.",
+    "example": "hide bot reply 12 --body \"Yes, send it\" --intent pr-summary-yes"
+  },
+  "bot read": {
+    "line": "Reads a Hide Bot thread as hide thread read does, each item with its id and each reply file as a path on this machine; --after reads what came after an item, and --wait waits up to ten minutes for a reply, a question, a card for the operator or the thread's end, and says which in ended.",
+    "example": "hide bot read 12 --after 7 --wait --json"
+  },
   "bot join": {
-    "line": "Connects this program, outside Hide's panes, as a bot the operator made in Settings > Bots, with the one-time code from the sentence the operator sent; the code works once, within ten minutes, and the program's later hide commands then run as that bot, in the mode the operator chose. Run again after a lost answer, it finishes with the same key.",
+    "line": "Connects this program, outside Hide's panes, as the connection the operator made, a bot connection or a full one, with the one-time code from the sentence the operator sent; the code works once, within ten minutes, and the program's later hide commands then run as that connection. Run again after a lost answer, it finishes with the same key.",
     "example": "hide bot join K7Q4-MZ2P-X3RD"
   },
   "bot request": {
-    "line": "Asks the operator to let this program, outside Hide's panes, use hide, and waits up to ten minutes for the answer in Settings > Bots (--no-wait answers at once); once approved the program's later hide commands run as this bot, in the mode the operator chose, the whole Hide or its own work, with no second request.",
-    "example": "hide bot request --name nightly-bot"
+    "line": "Asks the operator to let this program, outside Hide's panes, talk with one bot (--bot) or run every command as the operator does (--full), and waits up to ten minutes for the answer in Settings > External connections (--no-wait answers at once); once approved the program's later hide commands run as this connection, with no second request.",
+    "example": "hide bot request --name hermes --bot hide"
   },
   "bot status": {
-    "line": "Says where this program's connection stands (not connected, waiting, connected and in which mode, refused or disconnected) without asking anything new.",
-    "example": "hide bot status --json"
+    "line": "Says where this program's connection stands (not connected, waiting, connected and of which kind, refused or disconnected) without asking anything new; --all lists every connection and the requests waiting for the operator, which a full connection or the operator runs.",
+    "example": "hide bot status --all --json"
   },
   "bot leave": {
-    "line": "Disconnects this bot, as the operator's Disconnect does, and removes its key; the agents it started run on as the operator's.",
+    "line": "Disconnects this connection, as the operator's Disconnect does, and removes its key; the agents it started run on as the operator's.",
     "example": "hide bot leave"
-  },
-  "bot list": {
-    "line": "Lists the connected bots with their mode, last use and the agents and missions they started, and the requests waiting for the operator; a bot of the whole Hide runs it.",
-    "example": "hide bot list --json"
   },
   "mission help": {
     "line": "Prints the guide for a mission's Conductor, the agent that plans a mission and starts the agents that do its work.",

@@ -1,4 +1,4 @@
-import type { AgentScope, ToolCell } from "./agentScope";
+import type { AgentScope } from "./agentScope";
 import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // The parts of the core's `rest` section the web shell reads, typed as the
 // core serializes them (hide-core/src/model.rs), plus the pure selectors that
@@ -125,13 +125,12 @@ export type HomeTurn = { kind: "pr_review" | "ci_failed"; pr_number: number } | 
 export type HideAi = { task?: HideAiTask; home?: HideAiHome; workspace_id?: string; turn?: HomeTurn; once?: boolean };
 
 /**
- * An external tool's work (PRD hide-external-control D-09, D-15): an agent the tool started, or one started under it.
- * `owns` says the tool keeps it now (its connection stands at Act); the core decides it and the lists it leaves.
+ * The connection that started a row's root (PRD hide-external-control D-09, D-15): it names where the work came from and owns nothing, since every connection's work is the operator's (PRD external-connections D-12).
  */
-export type ToolWork = { connection: string; name: string; owns: boolean };
+export type ToolWork = { connection: string; name: string };
 
 /** A checkout Hide AI made for an agent it started, joined to a checkout by device and path. */
-/** A checkout Hide made for Hide AI's agent, or for an external tool's while the tool keeps its work (`tool`, its name). */
+/** A checkout Hide made for Hide AI's agent, or for one a connection started (`tool`, its name). */
 export type HideAiCheckout = { device_id: string; path: string; task?: HideAiTask; tool?: string };
 
 export type ThreadCapability = "none" | "pending" | "ready";
@@ -2104,8 +2103,7 @@ export type GraphProjectKey = { device_id: string; workspace_id: string };
 /** A session by machine, engine pane and session digest (or native id), so a reused pane is never taken for it. */
 export type GraphSessionKey = { device_id: string; pane_id: string; session: string | null };
 /** One device's map of every project, or one project's own map (PRD overview-graph-remembered D-07). */
-/** `tool`: the external tool whose map it is, by connection id, whose places are its own; absent on a device's map (PRD hide-external-control B40). */
-export type GraphScope = { kind: "all"; device_id: string; tool?: string } | { kind: "project"; device_id: string; workspace_id: string; tool?: string };
+export type GraphScope = { kind: "all"; device_id: string } | { kind: "project"; device_id: string; workspace_id: string };
 /** A dropped place in map units at interface scale one (D-08). */
 export type GraphPlace<K> = { scope: GraphScope; key: K; x: number; y: number };
 /** The Overview Work map's remembered choices (`ui_state.overview_graph`, D-05); each list keeps the most recently changed last. */
@@ -3887,7 +3885,7 @@ export type DeskSection = {
   /** `profile` is the agent's profile by id, absent for its built-in one (mission-132). */
   selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
-  /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
+  /** `enabled` is Settings › 봇's Hide Bot switch, on by default (PRD external-connections B43): off, no entry to Desk is drawn. */
   settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
@@ -4600,8 +4598,6 @@ export type SnapshotRest = {
     /** Each connected machine this one opens, with its own Needs You and Done (hide-core `peer_work`); absent while none told any. */
     peer_work?: PeerWork[];
     focused_device_id?: string | null;
-    /** One cell per external tool connected at Act, beside the devices (PRD hide-external-control D-45). */
-    tools?: ToolCell[];
   };
   connection?: { kind: string; state: string; target_id: string | null };
   task_operation?: TaskOperation | null;

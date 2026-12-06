@@ -15,6 +15,7 @@ import type { AgentLogoMode, AgentLogoModeSetPayload, DesktopActivityPayload, Hu
 import type { MessageKey } from "./i18n/catalogs";
 import type { AddProjectOpener } from "./addProject";
 import { translate } from "./i18n/client";
+import { showRequestChanged, waitingRequests } from "./connectionRequests";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { ThemeChoice } from "./theme";
 import { hostBridge, type HostKind } from "./host";
@@ -47,7 +48,6 @@ import { planOfPane } from "./plans";
 import { backlogIntent } from "./overviewBacklog";
 import { MISSED_FOLD, sessionOfAgent, workKey } from "./sessionWork";
 import { expectSurface, recentPanes, type Surface } from "./recent";
-import { frontTool, keptBy, toolKeeps } from "./toolCells";
 import { callGuestClose, guestCloseFailure } from "./guestCloseCall";
 import { afterGuestClose, guestPanes } from "./guestWork";
 import { useStartPanel, useInlineStarts } from "./startDraft";
@@ -108,7 +108,7 @@ import { appendMention } from "./deskComposer";
 import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
-import { focusedPaneOf, useShellStore } from "./store";
+import { useShellStore } from "./store";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
@@ -797,25 +797,20 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
-   * A device's tile pressed while a tool's cell is in front, or a screen the
-   * device has no part in: the cell in
-   * front is read from what the center shows (`frontTool`), so the center
-   * comes back to the device on something no tool keeps. The device's
-   * Workspace as the core holds it, unless the pane it focuses is a tool's;
-   * else that device's pane the keyboard was in last that no tool keeps;
-   * else its Overview. True when the pane's own open brings the device
-   * forward, so nothing more is sent.
+   * A device's tile pressed while a screen the device has no part in is in
+   * front: the device's Workspace as the core holds it; else that device's
+   * pane the keyboard was in last; else its Overview. True when the pane's
+   * own open brings the device forward, so nothing more is sent.
    */
   const showDeviceWork = (deviceId: string): boolean => {
     const now = rest();
     ui().setOverview({ deviceId: null, projectId: null, panel: null });
-    const focused = now ? focusedPaneOf(now) : null;
-    if (frontDeviceId(now) === deviceId && frontCheckout(now) && workspaceViewOf(now) && !(focused && toolKeeps(now, deviceId, focused))) {
+    if (frontDeviceId(now) === deviceId && frontCheckout(now) && workspaceViewOf(now)) {
       ui().setScreen({ kind: "workspace" });
       return false;
     }
     const agents = allPaneAgents(useShellStore.getState().agents, now?.status?.remote);
-    const pane = recentPanes(now).find((id) => agents.some((row) => row.pane_id === id && (row.device_id ?? localDeviceId(now)) === deviceId) && !toolKeeps(now, deviceId, id));
+    const pane = recentPanes(now).find((id) => agents.some((row) => row.pane_id === id && (row.device_id ?? localDeviceId(now)) === deviceId));
     if (pane) {
       openAgent(pane);
       return true;
@@ -1773,6 +1768,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     revokeAccess(id: string) {
       dispatch({ schema_version: 2, kind: "access_revoke", payload: { id } });
     },
+    /** A press on a notice of request line `line` (PRD external-connections B23): Settings › 외부 연결, saying so when that request has since been cancelled or replaced. */
+    openConnectionRequest(line: string) {
+      if (!waitingRequests(rest()).some((request) => request.line === line && request.id === line)) showRequestChanged(ui().showNotice);
+      ui().openSettings("externalTools");
+    },
+    /** 거절 in a request row's menu (B21, B23): refuses it, and says so when it was cancelled or replaced first. */
+    refuseRequestLine({ id, name }: { id: string; name: string }) {
+      if (!waitingRequests(rest()).some((request) => request.id === id)) return showRequestChanged(ui().showNotice);
+      ui().setRefusedRequest({ id, name, verb: "refuse" });
+      this.refuseAccess(id);
+    },
     /** Takes back a bot the operator made that no program joined yet; its code joins nothing more. */
     cancelAccessInvite(id: string) {
       dispatch({ schema_version: 2, kind: "access_invite_cancel", payload: { id } });
@@ -2089,9 +2095,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /**
      * A rail tile (PRD home-device-rail D-09): that device in front. A device
      * Overview on screen follows the device, so the sidebar and the center
-     * keep naming the same one. From a tool's cell the center comes back to
-     * the device on something no tool keeps (`showDeviceFromTool`), since
-     * the cell in front is read from what the center shows.
+     * keep naming the same one.
      */
     focusDevice(deviceId: string) {
       // The window shows its own screen again, told once the device it chose is sent.
@@ -2101,12 +2105,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         if ((screen?.kind === "desk" || screen?.kind === "missions" || screen?.kind === "automations") && directDevice(rest()?.navigator?.devices, deviceId)) {
           ui().setMissions({ deviceId: null });
           if (showDeviceWork(deviceId)) return;
-        // The mission screen follows the rail to the device chosen (PRD mission-screen D-06), a tool's mission screen too (B40).
+        // The mission screen follows the rail to the device chosen (PRD mission-screen D-06).
         } else if (screen?.kind === "missions") {
           ui().setMissions({ deviceId: null });
-          if (screen.tool !== undefined) ui().setScreen({ kind: "missions" });
-        } else if (frontTool(rest(), screen) !== null) {
-          if (showDeviceWork(deviceId)) return;
         } else if (screen?.kind === "main" && screen.deviceId !== deviceId) {
           // The rail's choice replaces a device the Overview's own switch picked earlier (D-02, D-17).
           ui().setOverview({ deviceId: null, projectId: null, panel: null });
@@ -2117,13 +2118,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       });
     },
 
-    /**
-     * A tool's tile (PRD hide-external-control D-45, D-54, B40, B47): the
-     * tool's Overview as the center's page, which names the tool, so its
-     * cell is in front (`frontTool`) until the center shows something else.
-     * This machine comes to the front under it, so the cell gone (a
-     * disconnect, a leave, View only) leaves the window on This Mac (B44).
-     */
     /**
      * A computer tile or ⌥⌘n (PRD device-connect-iroh D-37, B17, B47): a
      * paired machine's own Hide screen where the desktop app can draw it,
@@ -2162,22 +2156,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A line of a paired computer's 내 차례 no agent row carries, opened on that computer's screen as its notice opens there; its tile where none can be drawn. */
     openComputerLine(deviceId: string, line: OwnLine) {
       if (this.openComputerWork(deviceId, { op: "open", line }) !== "handed") this.focusDevice(deviceId);
-    },
-
-    focusTool(connection: string) {
-      showScreen(null, () => {
-        const screen = ui().screen;
-        if (screen?.kind === "missions") ui().setMissions({ deviceId: null });
-        // Under the cell stands this window's own machine, which the window shows again once the cell goes (B44).
-        const own = windowDeviceId(rest()?.navigator?.devices);
-        // The Overview's own pick and the page's named device both give way, as a rail tile's choice does, so the cell gone leaves the Overview on the rail's machine.
-        ui().setOverview({ deviceId: null, projectId: null, panel: null });
-        // The tool's Overview is the center's page, not a layer over the Workspace (D-54, B47): its agents, its missions
-        // and the Views it opened, each one press from its pane or View. A device tile takes the center back (`focusDevice`).
-        // It names this window's own machine, which the page shows again once the cell goes.
-        useUiStore.setState({ screen: { kind: "main", deviceId: own, tool: connection }, overviewOpen: false, overviewReturnFocus: null, overviewReveal: null, overlay: "none", opening: null });
-        if (frontDeviceId(rest()) !== own) dispatch({ schema_version: 2, kind: "focus_device", payload: { device_id: own } });
-      });
     },
 
     /** Every entry point of Add device (the rail's `+`, the hidden rail's menu, Add project's Host list) opens the one dialog on its three choices (D-11; mission-127). */
@@ -2447,12 +2425,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * screen on its table, whatever the center showed (D-04), the device the
      * rail has in front, every project and 끝남 folded (B3, B4).
      */
-    /** The mission screen of the scope in front: a tool's cell's lists the tool's missions (PRD hide-external-control B40). */
     openMissions() {
-      const tool = frontTool(rest(), ui().screen);
       leaveDirectDevice();
       ui().setMissions(MISSION_ENTRY);
-      ui().setScreen(tool ? { kind: "missions", tool: tool.connection } : { kind: "missions" });
+      ui().setScreen({ kind: "missions" });
     },
 
     /**
@@ -2585,13 +2561,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const state = ui();
       if (state.overviewOpen) state.setOverviewOpen(false);
       const projectId = state.missions.projectId === mission.workspace_id ? state.missions.projectId : null;
-      // A tool's mission screen lists the tool's missions on every device, so its row opens beside the list and the cell stays (B40).
-      if (state.screen?.kind === "missions" && state.screen.tool !== undefined && keptBy(mission, state.screen.tool)) return state.setMissions({ selected: missionId, projectId });
-      // A mission a tool keeps is listed only in its tool's cell (B30, D-36), so from anywhere else its detail opens there.
-      if (mission.tool?.owns === true) {
-        state.setMissions({ selected: missionId, projectId: null });
-        return state.setScreen({ kind: "missions", tool: mission.tool.connection });
-      }
       const home = missionHome(rest()?.navigator?.devices, mission.device_id);
       if (home !== frontDeviceId(rest())) this.focusDevice(home);
       // A chip that leaves this mission out lets go, so the list beside it holds the mission (B10).
@@ -2975,7 +2944,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "suggestion_action", payload: { workspace_id: workspaceId, id, action, ...(preview === undefined ? {} : { preview }) } });
     },
 
-    /** Opens Desk's room (PRD Desk 1차 B1); switched off in Settings › Labs › Desk, there is no room to open (D-76). */
+    /** Opens Desk's room (PRD Desk 1차 B1); switched off in Settings › 봇, there is no room to open (D-76). */
     openDesk() {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const state = ui();
@@ -3313,7 +3282,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_install", payload: { agent } });
     },
 
-    /** Settings › Labs › Desk (B4, B19, B21): its own fields, never the permission under Desk's box. */
+    /** Settings › 봇 (B4, B19, B21): its own fields, never the permission under Desk's box. */
     deskSettings({ enabled, default_agent, location, cap, threads_cap }: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; threads_cap: number }) {
       dispatch({ schema_version: 2, kind: "desk_settings_set", payload: { enabled, default_agent, location, cap, threads_cap } });
     },
@@ -4197,13 +4166,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         if (frontCheckout(rest()) && rest()?.workspace_view) state.setScreen({ kind: "workspace" });
         return;
       }
-      // Every open starts on the scope in front, the rail's device or a tool's cell, with no project chosen (B1), as a page or as a layer.
+      // Every open starts on the scope in front, the rail's device, with no project chosen (B1), as a page or as a layer.
       state.setOverview({ deviceId: null, projectId: null, panel: null });
       useUiStore.setState({ overviewReveal: null });
       if (state.screen?.kind !== "workspace" || !frontCheckout(rest()) || !rest()?.workspace_view) {
-        // A layer over a tool's pane reads the tool from the pane; the page names it, as the tool's tile does.
-        const tool = frontTool(rest(), state.screen);
-        state.setScreen(tool ? { kind: "main", tool: tool.connection } : { kind: "main" });
+        state.setScreen({ kind: "main" });
         return;
       }
       const target = state.overlay === "search" ? state.searchReturnFocus : document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -4258,13 +4225,6 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openSessionRecord(session: import("./snapshot").WorkSession, at: import("./snapshot").DetailPlace = "owner", keyboard = true) {
       if (workspaceInFront() && !ui().overviewOpen) return openDetail({ kind: "record", session }, at, keyboard);
-      // A tool's Overview page opens its own session's record in its own panel, so the press stays in the tool's cell (PRD hide-external-control B40).
-      const screen = ui().screen;
-      if (screen?.kind === "main" && screen.tool !== undefined && !ui().overviewOpen) {
-        const tool = screen.tool;
-        const own = allPaneAgents(useShellStore.getState().agents, rest()?.status?.remote).some((row) => row.session_id === session.session_id && toolKeeps(rest(), session.device_id, row.pane_id, tool));
-        if (own) return ui().setOverview({ panel: { kind: "record", session } });
-      }
       this.openOverview(session.device_id, { panel: { kind: "record", session } });
     },
     /**

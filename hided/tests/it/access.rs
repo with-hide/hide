@@ -578,7 +578,9 @@ async fn a_bot_asks_is_approved_for_the_whole_hide_and_runs_what_the_operator_do
             ran.out
         );
     }
-    let list = tool.run(&["access", "list", "--json"]).json();
+    // The connections, which `bot list` listed before it listed bots
+    // (PRD external-connections B33).
+    let list = tool.run(&["bot", "status", "--all", "--json"]).json();
     assert_eq!(list["value"]["connections"][0]["name"], "nightly");
     assert_eq!(
         list["value"]["connections"][0]["mode"],
@@ -643,6 +645,24 @@ async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_d
         refused.run(args).refused("access_refused");
     }
     assert!(refused.key_file("refused", "request").exists());
+    // A new request the core refuses (a bot it does not know) keeps the
+    // ended key, so the next command still says why it ended.
+    let unknown_bot = |tool: &Tool, name: &str| {
+        tool.run(&[
+            "access",
+            "request",
+            "--name",
+            name,
+            "--bot",
+            "no-such-bot",
+            "--no-wait",
+            "--json",
+        ])
+    };
+    let bad = unknown_bot(&refused, "refused");
+    assert!(!bad.ok, "{}", bad.out);
+    assert!(refused.key_file("refused", "request").exists());
+    refused.run(&["ps"]).refused("access_refused");
     assert_ne!(refused.put_up("refused"), first, "a new request");
 
     // B13: disconnected, its next command is refused as such.
@@ -652,6 +672,13 @@ async fn refusals_disconnects_leave_restart_and_a_damaged_key_each_say_what_to_d
     assert!(revoked.request_until_answered("revoked").await.ok);
     window.send("access_revoke", json!({"id": id})).await;
     revoked.until_refused(&["inbox"], "access_revoked").await;
+    // The ended key of an approved connection stays when its new request is
+    // refused, and stays beside nothing else.
+    let bad = unknown_bot(&revoked, "revoked");
+    assert!(!bad.ok, "{}", bad.out);
+    assert!(revoked.key_file("revoked", "key").exists());
+    assert!(!revoked.key_file("revoked", "request").exists());
+    revoked.run(&["inbox"]).refused("access_revoked");
 
     // B14: the tool leaves on its own; its key goes and so does its row.
     let leaving = Tool::new(root.path(), "leaving-home");
@@ -922,6 +949,27 @@ async fn a_pane_programs_child_is_never_a_tool() {
     tool.in_a_pane(&["access", "request", "--name", "paned", "--full", "--json"])
         .finish()
         .refused("access_from_pane");
+    // `hide bot`'s talk is the outside program's: an agent in a pane reads
+    // Hide Bot's threads with `hide thread` (PRD external-connections B32).
+    // One that carries its pane is refused before it asks; one whose
+    // environment was cleared is the pane all the same, never the tool.
+    for args in [
+        &["bot", "list", "--json"][..],
+        &["bot", "list", "hide"],
+        &["bot", "read", "1", "--wait"],
+        &["bot", "send", "hide", "--body", "hi", "--intent", "k"],
+        &["bot", "reply", "1", "--body", "hi", "--intent", "k"],
+    ] {
+        tool.run_with(args, &[(hided::env::HIDE_PANE_ID, "w1:p1")])
+            .refused("access_from_pane");
+        let cleared = tool.in_a_pane(args).finish();
+        assert!(!cleared.ok, "{args:?}: {}", cleared.out);
+        assert!(
+            !cleared.out.contains("\"bots\""),
+            "{args:?}: {}",
+            cleared.out
+        );
+    }
     running.stop();
 }
 

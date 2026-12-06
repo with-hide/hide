@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import type { RequestPress } from "./externalTools";
 import type { DeskQuote } from "./deskQuote";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
@@ -91,16 +92,14 @@ export type PendingViewsClose = {
  */
 /**
  * The center's page. The Overview (`main`) and the mission screen show one
- * scope: a device, the one they name or else the core's front device, or
- * the external tool `tool` names, whose cell is then in front
- * (`frontTool`, PRD hide-external-control D-54, B40).
+ * device, the one they name or else the core's front device.
  */
 /**
  * `guest` is a pane of another machine's work on this computer (PRD
  * device-connect-iroh B10): the window's own page, since that pane is no
  * tab of this core's. It is read, typed into, sized and closed here.
  */
-export type Screen = { kind: "main"; deviceId?: string; tool?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions"; tool?: string } | { kind: "automations" } | { kind: "guest"; paneId: string };
+export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions" } | { kind: "automations" } | { kind: "guest"; paneId: string };
 
 /**
  * The mission screen's page state (PRD mission-screen D-10): the device it
@@ -636,6 +635,9 @@ type UiStore = {
   setPendingArchiveDelete: (pending: { id: string } | null) => void;
   setCycle: (cycle: Cycle | null) => void;
   showNotice: (notice: Notice) => void;
+  /** The request this window last refused from its 내 차례 row, until the core's `access` section answers it (`pressOutcome`). */
+  refusedRequest: RequestPress | null;
+  setRefusedRequest: (press: RequestPress | null) => void;
   dismissNotice: (id: number) => void;
   /** Dismisses every notice `match` accepts, or every notice. */
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
@@ -912,6 +914,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setPendingArchiveDelete: (pendingArchiveDelete) => set({ pendingArchiveDelete }),
   setCycle: (cycle) => set({ cycle }),
   showNotice: (notice) => set((state) => ({ notices: withNotice(state.notices, notice) })),
+  refusedRequest: null,
+  setRefusedRequest: (refusedRequest) => set({ refusedRequest }),
   dismissNotice: (id) => set((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) })),
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),

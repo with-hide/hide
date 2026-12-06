@@ -976,7 +976,7 @@
               "pane_id": { "type": "string" },
               "title": { "type": "string" },
               "state": { "description": "`needs_you`; `done` only on a notice an older machine handed over, which the window does not show.", "type": "string", "enum": ["needs_you", "done"] },
-              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "list"] },
+              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "connection", "list"] },
               "count": { "description": "How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.", "type": "integer", "minimum": 1 },
               "place": { "type": "string" },
               "status_code": { "description": "The root row's status word code, or `look` for a View the operator has not looked at, worded as the eye mark (`To look at`, `볼 것`) with the View's name as detail. Optional for older frames.", "type": ["string", "null"], "enum": ["error", "question", "approval", "working", "done", "idle", "unknown", "starting", "waiting", "unfinished", "stopped", "attached", "sleeping", "waking", "sleep_failed", "look", null] },
@@ -1208,14 +1208,13 @@
       ]
     },
     "botStarter": {
-      "description": "The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's, so `owns` is always false (PRD external-connections D-12); the same release's screens change takes it away.",
+      "description": "The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's (PRD external-connections D-12).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["connection", "name", "owns"],
+      "required": ["connection", "name"],
       "properties": {
         "connection": { "description": "The bot's connection id (`accessConnection.id`); a new connection of the same name is another id.", "type": "string" },
-        "name": { "description": "The name the bot connected with.", "type": "string" },
-        "owns": { "type": "boolean" }
+        "name": { "description": "The name the bot connected with.", "type": "string" }
       }
     },
     "accessSnapshot": {

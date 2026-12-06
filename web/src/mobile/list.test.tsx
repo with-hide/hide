@@ -38,9 +38,9 @@ it("dims an unknown row on the phone's list and leaves a sleeping one bright", a
   }
 });
 
-// PRD hide-external-control B46: the phone has no tool's cell, so a tool's person's turn or View reaches the
-// list named, its second line led by the tool's name as the desktop's sidebar row is; the operator's own row is not.
-it("leads a tool's row's second line with the tool's name, and the operator's row with none", async () => {
+// PRD external-connections D-12 (mission-87): an agent a full connection started is the operator's, and its row's second
+// line leads with the connection's name as the desktop's sidebar row does; the operator's own row names no one.
+it("leads a connection's row's second line with the connection's name, and the operator's row with none", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   patch({ screen: "app", groups: [{ group: "needs_you", count: 3, rows: [
     agent("asking", { group: "needs_you", mark: "turn", tool: "nightly", place: "fixture · main", project: "fixture" }),

@@ -299,9 +299,6 @@ fn ask_of(agent: &SidebarAgentSnapshot, needs_you: bool) -> Option<Ask> {
     }
     let own = demand_verb(agent);
     let declared = agent.declared_human_turn.as_ref();
-    if ownership_of(agent) == Ownership::Tool {
-        return tool_ask(agent);
-    }
     // Everything else that waits on the operator under this root is counted
     // behind the lead, `외 N건` (D-13), the row's own question included
     // while its person's turn leads (PRD ask-human D-21).
@@ -344,38 +341,6 @@ fn ask_of(agent: &SidebarAgentSnapshot, needs_you: bool) -> Option<Ask> {
         verb: lead.verb,
         what: lead.what.clone(),
         more: total - 1,
-        subject: lead.subject.clone(),
-        key: raised_key(lead),
-    })
-}
-
-/// What a tool's agent asks the operator: only a person's turn, its own or
-/// the lead one raised to it, and `외 N건` counts only the other persons'
-/// turns under it; the agent's question and every other raise are the
-/// tool's (PRD hide-external-control B28, B29). In Needs You for a View
-/// alone, it asks nothing, and the row says the View.
-fn tool_ask(agent: &SidebarAgentSnapshot) -> Option<Ask> {
-    let lead = agent.human_turn.as_ref()?;
-    let raised = agent
-        .raised
-        .iter()
-        .filter(|raised| raised.human_turn())
-        .collect::<Vec<_>>();
-    let more = raised.len() + usize::from(agent.declared_human_turn.is_some()) - 1;
-    if lead.own {
-        let declared = agent.declared_human_turn.as_ref()?;
-        return Some(Ask {
-            verb: super::escalation::Verb::Answer,
-            what: first_line_cut(&declared.place),
-            more,
-            subject: Some(declared.subject()),
-            key: human_key(&declared.id),
-        });
-    }
-    raised.first().map(|lead| Ask {
-        verb: lead.verb,
-        what: lead.what.clone(),
-        more,
         subject: lead.subject.clone(),
         key: raised_key(lead),
     })
@@ -808,16 +773,12 @@ pub fn agent_group_for(
             AgentGroup::Seen
         };
     }
-    if matches!(ownership, Ownership::Tool | Ownership::Bot) {
-        // The tool reads its agent's state and answers it itself (PRD
-        // hide-external-control D-09, B28), so the agent's own question,
-        // approval or block calls no one here, and neither does a View it
-        // opened: the eye is drawn in the tool's cell and no list of the
-        // operator's counts it (D-38); only a person's turn, laid over the
-        // group as on every root, reaches the operator (B29). A Hide Bot
-        // thread is its session's parent seat and answers it the same way
-        // (PRD Hide Bot 2 D-22, D-33), and not even a person's turn calls
-        // from the row: the thread's own line does (B17).
+    if ownership == Ownership::Bot {
+        // A Hide Bot thread is its session's parent seat and answers it
+        // itself (PRD Hide Bot 2 D-22, D-33), so the agent's own question,
+        // approval or block calls no one here, nor does a View it opened,
+        // and not even a person's turn calls from the row: the thread's own
+        // line does (B17).
         return AgentGroup::Seen;
     }
     // Running work is never the operator's to read yet, whatever it opened:
@@ -869,35 +830,6 @@ pub fn agent_group_for(
     } else {
         AgentGroup::Seen
     }
-}
-
-/// Where an external tool's row stands in the tool's own cell (PRD
-/// hide-external-control D-45, D-46, B40): its agent's question, approval or
-/// block is the tool's turn to answer, read or not, since the tool reads it
-/// and not the operator; while it waits on a person, its own step or one
-/// raised to it, its work is in progress, never finished, since the step is
-/// the operator's, in their own Needs You (B29); otherwise it stands as the
-/// operator's own row would, with nothing of the operator's laid over it (a
-/// View to look at is the operator's too). An answer typed into its pane
-/// clears the demand, and with it the tool's turn (B43).
-pub(crate) fn tool_cell_group(agent: &SidebarAgentSnapshot) -> AgentGroup {
-    let (demand, activity, unread) = axes_of(agent);
-    if agent.blocked || demand != AgentDemand::None {
-        return AgentGroup::NeedsYou;
-    }
-    if agent.human_turn.is_some() {
-        return AgentGroup::Working;
-    }
-    agent_group_for(
-        demand,
-        activity,
-        agent.completed,
-        unread,
-        false,
-        Ownership::Operator,
-        agent.wait.is_some(),
-        false,
-    )
 }
 
 /// An intentionally closed execution has no live parent or unread demand.
@@ -1269,16 +1201,9 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
     agent.state = row_state(agent);
 }
 
-/// Whether the descendants raised to this root call the operator. A raise
-/// is the parent's failure to handle its child, which on a tool's root is
-/// the tool's to see; only a person's turn, which no tool can take, reaches
-/// the operator through it (PRD hide-external-control B29).
+/// Whether the descendants raised to this root call the operator.
 fn raise_calls(agent: &SidebarAgentSnapshot) -> bool {
     match ownership_of(agent) {
-        Ownership::Tool => agent
-            .raised
-            .iter()
-            .any(super::escalation::RaisedAsk::human_turn),
         // What rises to a Hide Bot thread's session is the thread's to
         // answer, a person's turn through the thread's own line (PRD Hide
         // Bot 2 B17, B19).
@@ -1288,16 +1213,13 @@ fn raise_calls(agent: &SidebarAgentSnapshot) -> bool {
 }
 
 /// What an operator's own row says about the Views it opened that they have
-/// not seen (PRD unseen-agent-views D-05, D-14), and a tool's row, whose
-/// agent opened them to be looked at, which the tool's cell draws as the
-/// eye and no list of the operator's counts (PRD hide-external-control
-/// D-38). A delegated row's go up as its ancestors' signals instead (D-10),
+/// not seen (PRD unseen-agent-views D-05, D-14). A delegated row's go up as its ancestors' signals instead (D-10),
 /// and a home's row has none (D-18).
 fn look_of(
     agent: &SidebarAgentSnapshot,
     otherwise: impl FnOnce(&SidebarAgentSnapshot) -> AgentGroup,
 ) -> Option<crate::model::LookSnapshot> {
-    if !matches!(ownership_of(agent), Ownership::Operator | Ownership::Tool) {
+    if ownership_of(agent) != Ownership::Operator {
         return None;
     }
     let newest = agent.unseen_views.first()?;

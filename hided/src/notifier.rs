@@ -23,6 +23,9 @@
 //! that stand are never more than the lines listed and those in their
 //! grace: an older one left standing for no line is withdrawn.
 //!
+//! A connection request's line rings on its own, outside any batch: it stays
+//! on this machine (`LineKind::stays_here`).
+//!
 //! Lines that enter within one settle window go as one notice
 //! (`LineKind::List`, "내 차례 N건 · <first> 외 N-1건"), whose tap opens 내
 //! 차례; a single line keeps its own words and tap target. Where a notice
@@ -555,14 +558,31 @@ impl Notifier {
         if rows.is_empty() {
             return;
         }
-        let age = rows
+        // A line that stays on this machine goes alone; the others as one.
+        let mut batch = Vec::new();
+        for (row, word) in rows.into_iter().zip(words) {
+            if word.kind.stays_here() {
+                self.send(vec![(row, word)], unix_ms, pass);
+            } else {
+                batch.push((row, word));
+            }
+        }
+        if !batch.is_empty() {
+            self.send(batch, unix_ms, pass);
+        }
+    }
+
+    /// One notice for `lines`, each already kept rung: a line's own, or a
+    /// batch of them.
+    fn send(&mut self, lines: Vec<(&TurnRow, Notice)>, unix_ms: u64, pass: &mut Pass) {
+        let age = lines
             .iter()
-            .filter_map(|row| row.since_unix_ms)
+            .filter_map(|(row, _)| row.since_unix_ms)
             .min()
             .map(|since| Duration::from_millis(unix_ms.saturating_sub(since)));
-        let lead = words[0].clone();
-        let keys: Vec<AgentKey> = rows.iter().map(|row| row.key().clone()).collect();
-        let notice = if rows.len() == 1 {
+        let lead = lines[0].1.clone();
+        let keys: Vec<AgentKey> = lines.iter().map(|(row, _)| row.key().clone()).collect();
+        let notice = if lines.len() == 1 {
             lead.clone()
         } else {
             self.batches += 1;
@@ -572,7 +592,7 @@ impl Notifier {
                     pane_id: format!("{unix_ms}-{}", self.batches),
                 },
                 kind: LineKind::List,
-                count: rows.len(),
+                count: lines.len(),
                 ..lead.clone()
             }
         };

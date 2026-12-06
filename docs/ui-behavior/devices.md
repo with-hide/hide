@@ -1,6 +1,6 @@
 # Device rail, other machines and the phone companion
 
-- Code: `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx`, `web/src/settings/PhoneRows.tsx`, `web/src/settings/ExternalToolsTab.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
+- Code: `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx`, `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 This guide is kept as pieces under [docs/ui-behavior/devices/](devices/), one file per subject, each naming the code it covers.
@@ -10,7 +10,7 @@ The headings after the table keep every section name and anchor this file had, s
 | Piece | Code |
 | --- | --- |
 | [Device rail and another machine's work](devices/rail.md) | `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx` |
-| [The phone companion](devices/phone.md) | `web/src/settings/PhoneRows.tsx`, `web/src/settings/ExternalToolsTab.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts` |
+| [The phone companion](devices/phone.md) | `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts` |
 
 ## Device rail
 

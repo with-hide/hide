@@ -79,10 +79,9 @@ export function deskBotFace(bot: { default: boolean; name: string; look: BotLook
 export type BotModeKind = AccessMode["kind"];
 
 /**
- * The connection that started an agent the operator keeps, by its name, or
- * null: such a row carries `tool` only to name its starter (`owns` false).
+ * The connection that started an agent, by its name, or null: the row's
+ * `tool` only names its starter, since every connection's work is the operator's.
  */
 export function botStarter(row: { tool?: ToolWork | null } | null | undefined): string | null {
-  const tool = row?.tool;
-  return tool && !tool.owns ? tool.name : null;
+  return row?.tool?.name ?? null;
 }

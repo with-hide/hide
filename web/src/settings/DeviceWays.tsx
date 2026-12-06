@@ -171,7 +171,7 @@ export function Headline({ lead, turn, tone }: { lead: string; turn: string; ton
 const PICTURE_NAME_UNITS = 16;
 
 /** `name` cut to what fits under the drawn machine, ending in `…` when cut. */
-function pictureName(name: string): string {
+export function pictureName(name: string): string {
   let units = 0;
   let kept = "";
   for (const character of name) {
@@ -183,7 +183,7 @@ function pictureName(name: string): string {
 }
 
 /** The labels' size in the drawing's units. */
-const LABEL = 10;
+export const LABEL = 10;
 
 /**
  * Where Hide runs in this way, and what is left of it while this computer

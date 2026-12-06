@@ -967,9 +967,9 @@ export interface AgentNotice {
      */
     state: "needs_you" | "done";
     /**
-     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
+     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
      */
-    kind?: "agent" | "mission" | "bot" | "automation" | "list";
+    kind?: "agent" | "mission" | "bot" | "automation" | "connection" | "list";
     /**
      * How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.
      */
@@ -1234,7 +1234,7 @@ export interface AccessIdPayload {
   id: string;
 }
 /**
- * The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's, so `owns` is always false (PRD external-connections D-12); the same release's screens change takes it away.
+ * The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's (PRD external-connections D-12).
  */
 export interface BotStarter {
   /**
@@ -1245,7 +1245,6 @@ export interface BotStarter {
    * The name the bot connected with.
    */
   name: string;
-  owns: boolean;
 }
 /**
  * Payload of the `guest_pane_close` client event, taken from a window, this machine's or the screen another machine shows of it, and never sent to the core: the window ends a pane another machine's work runs in on this computer, named by its address here (`guest:<device>:pane:<pane>`), which that window can already type into. The daemon ends it through that machine's node on this computer whether or not the machine is connected and answers that window alone with a guest_pane_close_result frame under the same `request_id`. A page loaded before its machine updated sends `{pane_id}` alone; the daemon still closes that pane and answers it as before, with nothing, or an error frame naming the refusal. PRD device-connect-iroh B10, D-74.

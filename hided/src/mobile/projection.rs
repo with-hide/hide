@@ -71,6 +71,9 @@ pub fn update_inputs(
             "automation_asks": scope.automation_asks,
             "automation_looks": scope.automation_looks,
             "mission_asks": scope.mission_asks,
+            // The notifier's alone: no phone frame names them (PRD
+            // external-connections B21).
+            "connection_requests": scope.connection_requests,
         });
         changed |= replace(&mut kept["navigator"]["agent_scope"], lists);
     }

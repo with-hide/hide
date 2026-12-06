@@ -77,7 +77,7 @@ function Make({ at }: { at: number }) {
   const { t } = useInterfaceTranslation();
   return (
     <div className="wns-rise flex flex-col gap-sm border-b border-border px-md py-sm">
-      <span className="text-micro text-muted-foreground">{t("externalTools.create.title")}</span>
+      <span className="text-micro text-muted-foreground">{t("externalTools.full.create")}</span>
       <span className="flex items-center gap-sm">
         <BotFace name={MADE} size="row" />
         <span className="flex-1 rounded-md border border-border px-sm py-xxs font-mono text-caption">{MADE}</span>
@@ -91,7 +91,7 @@ function Make({ at }: { at: number }) {
         ))}
       </span>
       <span className="flex justify-end text-micro">
-        <span className={cn("rounded-md px-sm py-xxs font-medium transition-colors", "bg-primary text-primary-foreground", at >= MAKE && "opacity-(--opacity-dimmed)")}>{t("externalTools.create.submit")}</span>
+        <span className={cn("rounded-md px-sm py-xxs font-medium transition-colors", "bg-primary text-primary-foreground", at >= MAKE && "opacity-(--opacity-dimmed)")}>{t("externalTools.dialog.full.submit")}</span>
       </span>
     </div>
   );
@@ -105,7 +105,7 @@ function Waiting() {
       <BotFace name={MADE} size="row" className="opacity-(--opacity-dimmed)" />
       <span className="text-caption font-medium">{MADE}</span>
       <Badge variant="secondary">{t("externalTools.mode.bot")}</Badge>
-      <span className="ml-auto text-micro text-muted-foreground">{t("externalTools.invites.title")}</span>
+      <span className="ml-auto text-micro text-muted-foreground">{t("externalTools.invites.waiting")}</span>
     </span>
   );
 }

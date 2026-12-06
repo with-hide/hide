@@ -536,6 +536,28 @@ mod tests {
         assert_ne!(theirs["thread"], first["thread"]);
     }
 
+    /// B10: a post sent again with its key answers the same thread and the
+    /// same item after its thread's body left memory, as it did before.
+    #[test]
+    fn a_post_sent_again_after_its_body_left_memory_answers_the_same_item() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let tool = bot_connection(&mut runtime, "hide");
+        let post = json!({"text": "post", "intent": "k1"});
+        let first = talk(&mut runtime, &tool, post.clone()).unwrap();
+        let thread = first["thread"].as_u64().unwrap();
+        runtime.desk.threads.test_saved();
+        runtime.desk.threads.drop_body(thread);
+        assert!(runtime.desk.threads.body(thread).is_none());
+        let again = talk(&mut runtime, &tool, post).unwrap();
+        assert_eq!(again["thread"], first["thread"]);
+        assert_eq!(again["item"], first["item"]);
+        assert!(
+            runtime.desk.threads.body(thread).is_none(),
+            "a retry reads no body"
+        );
+    }
+
     /// D-30, B17: a connection's posts past its cap are refused, a retry of
     /// one it made still answers, and one taken back makes room again.
     #[test]

@@ -1408,7 +1408,7 @@ impl Runtime {
     }
 
     /// Whether Hide Bot takes posts on this machine, the one answer every
-    /// automation post reads (ADR 0031): off in Settings › Labs, on with its
+    /// automation post reads (ADR 0031): off in Settings › Bots, on with its
     /// worker not started yet (a launch, or a start that failed), or on and
     /// taking posts.
     pub(in crate::runtime) fn desk_posts(&self) -> DeskPosts {
@@ -1535,7 +1535,11 @@ impl Runtime {
         let mut line = ThreadLine {
             bot: named_bot,
             intent,
+            // The head message is the source of its author and its number;
+            // the line holds the index's copy of both, so a listing and a
+            // post sent again read no body (D-29).
             opener: opener.clone(),
+            head_item: Some(id),
             model: selection.model,
             effort: selection.effort,
             profile: selection.profile,
@@ -1555,8 +1559,9 @@ impl Runtime {
                 |_| false,
             );
         }
-        // The first post's author is the thread's opener, which the index
-        // keeps beside its title (D-29).
+        // The first post's author is the head message's, written here from
+        // the one `opener` that the line's `opener` above copies for the
+        // index, so the two never differ (D-29).
         body.queued.push(DeskQueuedMessage {
             id,
             text: text.to_owned(),
@@ -2720,7 +2725,7 @@ impl Runtime {
             .collect()
     }
 
-    /// Whether Desk is on (Settings › Labs); `None` where this machine runs
+    /// Whether Desk is on (Settings › Bots); `None` where this machine runs
     /// no Desk.
     pub(super) fn desk_enabled(&self) -> Option<bool> {
         self.desk
@@ -2729,7 +2734,7 @@ impl Runtime {
             .then_some(self.desk.stored.settings.enabled)
     }
 
-    /// Turns Desk on or off, as Settings › Labs does.
+    /// Turns Desk on or off, as Settings › Bots does.
     pub(super) fn set_desk_enabled(&mut self, enabled: bool) -> bool {
         self.desk_event(DeskEvent::SettingsSet(SettingsPayload {
             enabled: Some(enabled),

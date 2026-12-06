@@ -17,7 +17,7 @@ export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalSt
 
 export type DeskSelection = DeskSection["selection"];
 
-/** Whether Desk is switched on in Settings › Labs › Desk (D-76, B41); before the section arrives it is not. */
+/** Whether Desk is switched on in Settings › 봇 (D-76, B41); before the section arrives it is not. */
 export function deskOn(desk: DeskSection | null | undefined): boolean {
   return desk?.settings.enabled === true;
 }

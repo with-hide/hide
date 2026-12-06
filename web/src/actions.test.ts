@@ -4,9 +4,6 @@ import { createActions } from "./actions";
 import { clearProbeCache } from "./terminalLinkProvider";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { frontDeviceId } from "./devices";
-import { overviewDeviceOf } from "./overviewTasks";
-import { frontTool } from "./toolCells";
 import { workspaceKey } from "./viewLayout";
 import type { DispatchFn } from "./ws";
 import { SHOW_ANSWER_MS } from "./remoteView";
@@ -676,116 +673,6 @@ describe("input after a confirmed View close", () => {
   });
 });
 
-// PRD hide-external-control B44: a tool's cell stands over this window's own
-// machine, which the window shows again once the cell goes (disconnect, leave
-// or View only), whether the window is a node's or the Overview showed another device.
-describe("selecting a tool's cell", () => {
-  const TOOL = "c0ffee00c0ffee00";
-  afterEach(() => {
-    window.location.hash = "";
-    useShellStore.setState({ rest: null });
-    useUiStore.setState({ screen: null, overviewOpen: false });
-  });
-  // The tool whose cell is in front, read from what the center shows.
-  const cellInFront = () => frontTool(useShellStore.getState().rest, useUiStore.getState().screen)?.connection ?? null;
-  // `named` is the device a main page names, as a rail tile or a device's Overview opened as the page leaves it.
-  const select = (hash: string, front: string, overview: string | null = null, named?: string) => {
-    window.location.hash = hash;
-    useShellStore.setState({ rest: { navigator: { focused_device_id: front, devices: [{ id: "core", kind: "local" }, { id: "node-window", kind: "remote" }, { id: "mini", kind: "remote" }], workspaces: [], tools: [{ connection: TOOL, name: "nightly", turn: 0, devices: [] }] }, status: { remote: [] } } as never });
-    useUiStore.setState({ screen: { kind: "main", deviceId: named } } as never);
-    useUiStore.getState().setOverview({ deviceId: overview });
-    const sent: Parameters<DispatchFn>[0][] = [];
-    createActions((event) => { sent.push(event); return true; }).focusTool(TOOL);
-    return { focus: sent.filter((event) => event.kind === "focus_device").map((event) => (event.payload as { device_id: string }).device_id), overview: useUiStore.getState().overview.deviceId, cell: cellInFront() };
-  };
-  // The machine the Overview shows, as `useOverviewDevice` reads it, beside the one the rail and the sidebar show once no cell stands.
-  const shown = () => {
-    const { overview, screen } = useUiStore.getState();
-    const now = useShellStore.getState().rest;
-    return { overview: overviewDeviceOf(now, overview.deviceId, screen?.kind === "main" ? screen.deviceId : undefined), rail: frontDeviceId(now) };
-  };
-  // The core takes the focus the window asked for, then the tool leaves Act (a disconnect, a leave, View only) and its cell goes.
-  const cellGoes = (focused: string) => {
-    const now = useShellStore.getState().rest!;
-    useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, focused_device_id: focused, tools: [] } } });
-  };
-
-  it("brings this window's own machine to the front under the cell, never the core's from a node's window", () => {
-    expect(select("#node=node-window", "core"), "a node's window").toEqual({ focus: ["node-window"], overview: null, cell: TOOL });
-    expect(select("#node=node-window", "node-window"), "already in front").toEqual({ focus: [], overview: null, cell: TOOL });
-    expect(select("", "mini", "mini"), "the core's window on a device's Overview").toEqual({ focus: ["core"], overview: null, cell: TOOL });
-  });
-
-  it("leaves the Overview on the machine the rail and the sidebar show once the cell goes, from a device's Overview page", () => {
-    for (const [hash, own] of [["", "core"], ["#node=node-window", "node-window"]] as const) {
-      expect(select(hash, "mini", null, "mini").focus, hash).toEqual([own]);
-      cellGoes(own);
-      expect(cellInFront(), hash).toBeNull();
-      expect(useUiStore.getState().screen, hash).toEqual({ kind: "main" });
-      expect(shown(), hash).toEqual({ overview: own, rail: own });
-    }
-  });
-
-  it("names this window's own machine for the Overview under the cell, before the core answers the focus", () => {
-    select("#node=node-window", "mini", null, "mini");
-    expect(shown().overview).toBe("node-window");
-  });
-
-  it("drops a device the Overview named while the cell stood once the cell goes", () => {
-    select("", "core");
-    useUiStore.getState().setOverview({ deviceId: "mini" });
-    cellGoes("core");
-    expect(shown()).toEqual({ overview: "core", rail: "core" });
-  });
-
-  // PRD hide-external-control D-54, B47: the tile shows the tool's Overview as the center's page, never as a layer over
-  // the Workspace or as This Mac's panes left in place; a device tile gives the center back.
-  it("shows the tool's Overview as the center's page, from a Workspace and from its Overview layer, and a device tile takes the center back", () => {
-    for (const layer of [false, true]) {
-      select("", "core");
-      useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: layer });
-      createActions(() => true).focusTool(TOOL);
-      const { screen, overviewOpen } = useUiStore.getState();
-      expect({ screen: screen?.kind, overviewOpen, cell: cellInFront() }, `layer ${layer}`).toEqual({ screen: "main", overviewOpen: false, cell: TOOL });
-    }
-    // This Mac's Workspace, an operator's pane in front, is where the center goes back to.
-    const now = useShellStore.getState().rest!;
-    const checkout = { id: "c", workspace_id: "w", path: "/fixture", label: "fixture", tabs: [{ id: "t", panes: [{ id: "mine" }] }], agent_scope: emptyScope() };
-    useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, focused_checkout_id: "c", workspaces: [{ id: "w", device_id: "core", checkouts: [checkout] }] }, focused: { pane_id: "mine" }, workspace_view: { device_id: "core", path: "/fixture" } } as never });
-    const sent: Parameters<DispatchFn>[0][] = [];
-    createActions((event) => { sent.push(event); return true; }).focusDevice("core");
-    expect({ screen: useUiStore.getState().screen?.kind, cell: cellInFront() }).toEqual({ screen: "workspace", cell: null });
-    expect(sent).toEqual([]);
-  });
-
-  it("opens on the tool's Overview page its own session's record in its own panel, and another's on the device's Overview", () => {
-    const actions = createActions(() => true);
-    select("", "core");
-    const now = useShellStore.getState().rest!;
-    const cell = { connection: TOOL, name: "nightly", turn: 0, devices: [{ device_id: "core", tasks: { cards: [], needs_you: 0, recency: "" }, members: [{ pane_id: "tool-pane", project_id: "w", checkout_id: "c" }] }] };
-    useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, tools: [cell] } } as never, agents: [{ pane_id: "tool-pane", session_id: "s-tool" }, { pane_id: "mine", session_id: "s-mine" }] as never });
-    actions.openSessionRecord({ device_id: "core", agent: "claude", session_id: "s-tool" });
-    expect({ screen: useUiStore.getState().screen, panel: useUiStore.getState().overview.panel?.kind, cell: cellInFront() }).toEqual({ screen: { kind: "main", deviceId: "core", tool: TOOL }, panel: "record", cell: TOOL });
-    actions.openSessionRecord({ device_id: "core", agent: "claude", session_id: "s-mine" });
-    expect({ screen: useUiStore.getState().screen, cell: cellInFront() }).toEqual({ screen: { kind: "main", deviceId: "core" }, cell: null });
-  });
-
-  it("opens the 개요 and 미션 rows of a tool's cell on the tool's own pages, from the page and from a pane it keeps", () => {
-    const actions = createActions(() => true);
-    select("", "core");
-    actions.openMissions();
-    expect(useUiStore.getState().screen).toEqual({ kind: "missions", tool: TOOL });
-    actions.toggleOverview();
-    expect(useUiStore.getState().screen).toEqual({ kind: "main", tool: TOOL });
-    // A device's tile from the tool's mission screen shows the device's missions.
-    actions.openMissions();
-    actions.focusDevice("core");
-    expect({ screen: useUiStore.getState().screen, cell: cellInFront() }).toEqual({ screen: { kind: "missions" }, cell: null });
-    actions.openMissions();
-    expect(useUiStore.getState().screen).toEqual({ kind: "missions" });
-  });
-});
-
 // Hide Bot, the mission screen and automations are the core's machine's; a device reached over SSH alone has none.
 describe("a device reached over SSH alone", () => {
   const mission = { id: "mission-1", device_id: "box", workspace_id: "w", nodes: [] };
@@ -798,7 +685,6 @@ describe("a device reached over SSH alone", () => {
           focused_device_id: id,
           devices: [{ id: "core", kind: "local" }, { id: "box", kind: "remote", ssh_alias: "box" }, { id: "mini", kind: "remote", ssh_alias: "mini", peer_key: "k" }],
           workspaces: [],
-          tools: [],
         },
         status: { remote: [] },
         missions: { items: [mission] },
@@ -885,7 +771,6 @@ describe("which machine's screen this window shows", () => {
           focused_device_id: "core",
           devices: [{ id: "core", kind: "local" }, { id: "ssh-box", kind: "remote" }],
           workspaces: [],
-          tools: [],
           peers: [{ key: "k".repeat(64), device_id: mini, name: "mini", opens: "open" }],
         },
         status: { remote: [] },
@@ -916,7 +801,7 @@ describe("which machine's screen this window shows", () => {
     expect(told(sent)).toEqual(["screen:computer", "screen:own"]);
   });
 
-  it("says another computer's screen when its tile or its work shows it, and this machine's again from a tool's tile", () => {
+  it("says another computer's screen when its tile or its work shows it, and this machine's again from its own tile", () => {
     live(null);
     const go = vi.fn();
     window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: () => () => {} } } as never;
@@ -925,7 +810,7 @@ describe("which machine's screen this window shows", () => {
     actions.noteWindowScreen();
     actions.selectComputer(mini);
     expect(useUiStore.getState().remoteScreen).toBe(mini);
-    actions.focusTool("tool-connection");
+    actions.focusDevice("core");
     expect(actions.openComputerWork(mini, { op: "show", pane: "p" })).toBe("handed");
     expect(go).toHaveBeenCalledOnce();
     expect(told(sent)).toEqual(["screen:own", "screen:computer", "screen:own", "screen:computer"]);
@@ -1016,7 +901,6 @@ describe("this computer's work that runs on a paired machine", () => {
           focused_device_id: "core",
           devices: [{ id: "core", kind: "local" }, { id: mini, kind: "remote", peer_key: KEY }],
           workspaces: [],
-          tools: [],
           peers: [{ key: KEY, device_id: mini, name: "mini", opens: "active", connected: true, ...peer }],
         },
         status: { remote: [{ target_id: mini, state: "connected", session: { agents: [{ pane_id: PANE, device_id: mini, device_pane_id: "w1:p3" }], workspaces: [], pane_layouts: [] } }] },
