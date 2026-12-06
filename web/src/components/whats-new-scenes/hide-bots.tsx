@@ -121,9 +121,14 @@ function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
   return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
 }
 
-function row(number: number, text: string, at: number, part: Partial<DeskThreadRow>): DeskThreadRow {
+/**
+ * A post in the room at the scene's clock time `at`, its reply a minute after it. A reply bar says how long ago on the
+ * reader's own clock (`AgoWords`), so the reply's time is moved by `shift`, which puts the scene's last moment (08:31)
+ * at the reader's now: the bar reads 방금 or minutes ago for this morning's replies and a day ago for yesterday's.
+ */
+function row(number: number, text: string, at: number, part: Partial<DeskThreadRow>, shift: number): DeskThreadRow {
   return {
-    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: part.preview ? at + MINUTE : undefined, agent: "claude", title: text, text, text_cut: false,
+    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: part.preview ? at + MINUTE + shift : undefined, agent: "claude", title: text, text, text_cut: false,
     files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1, bot: INVEST_ID, ...part,
   };
 }
@@ -156,6 +161,7 @@ function story(t: Translate) {
   due.setHours(8, 30, 0, 0);
   return {
     due: due.getTime(),
+    shift: Date.now() - (BRIEFING_AT + MINUTE),
     hide: bot("hide", "Hide", { default: true }),
     marketing: bot("marketing", t("whatsNewScene.hideBots.marketing"), { look: { animal: "otter", color: "coral" }, look_picked: true }),
     invest, session, report,
@@ -326,16 +332,16 @@ function typed(words: string, at: number): string {
  */
 function postsAt(at: number, told: Story): DeskThreadRow[] {
   // Yesterday's post ran on Claude Code; the posts after the switch run on Codex.
-  const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } });
+  const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } }, told.shift);
   const opener = { ...AUTOMATION, name: told.autoName };
   const codex = { agent: "codex" as const };
   const briefing = at < AUTOMATED ? null
-    : at < BRIEFED ? row(10, told.autoPost, BRIEFING_AT, { ...codex, opener })
-      : row(10, told.autoPost, BRIEFING_AT, { ...codex, opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } });
+    : at < BRIEFED ? row(10, told.autoPost, BRIEFING_AT, { ...codex, opener }, told.shift)
+      : row(10, told.autoPost, BRIEFING_AT, { ...codex, opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } }, told.shift);
   const post = at < SENT ? null
-    : at < STARTED ? row(9, told.post, NOW, codex)
-      : at < ASKS ? row(9, told.post, NOW, { ...codex, state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
-        : row(9, told.post, NOW, { ...codex, state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
+    : at < STARTED ? row(9, told.post, NOW, codex, told.shift)
+      : at < ASKS ? row(9, told.post, NOW, { ...codex, state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } }, told.shift)
+        : row(9, told.post, NOW, { ...codex, state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } }, told.shift);
   return [earlier, post, briefing].filter((one): one is DeskThreadRow => one !== null);
 }
 
