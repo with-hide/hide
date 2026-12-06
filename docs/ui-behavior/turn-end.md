@@ -1,6 +1,6 @@
 # A turn's end in a conversation
 
-- Code: `web/src/components/conversation/turn-end-line.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/conversation/session-end-line.tsx`, `hide-session/src/thread/build.rs`, `hided/src/mobile/conversation.rs`
+- Code: `web/src/components/conversation/turn-end-line.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/desk/desk-turns.ts`, `web/src/components/conversation/session-end-line.tsx`, `hide-session/src/thread/build.rs`, `hided/src/mobile/conversation.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Rule
@@ -18,7 +18,7 @@ The session reader turns each record of a cut into one `tool_call_update` of its
 | --- | --- | --- |
 | Claude Code | a `user` record `[Request interrupted by user]` or `… for tool use]` | a synthetic reply marked `isApiErrorMessage`, `limit` when its `error` is `rate_limit` |
 | Codex | `event_msg` `turn_aborted` with `reason` `interrupted` | `event_msg` `task_complete` carrying an `error`, `limit` when its `codex_error_info` is `usage_limit_exceeded` |
-| Pi, omp | a reply with `stopReason` `aborted` | a reply with `stopReason` `error`; no limit kind |
+| Pi, omp | a reply with `stopReason` `aborted`; Pi 1.0.4 writes an Esc during a tool call as `error`, drawn as recorded | a reply with `stopReason` `error`; no limit kind |
 | Grok | `turn_completed` with `stop_reason` `cancelled` | `turn_completed` with `stop_reason` `rate_limit` (`limit`) or carrying an `error` |
 | Antigravity | a response step with `status` `CANCELED`, with no time | a response step with `status` `ERROR`, with no time; no limit kind |
 
@@ -27,6 +27,8 @@ An end the agent wrote more after in the same turn was retried (Pi and agy write
 An agent that records nothing of a stop gets no line, never a guess, and one that records no limit kind reads its limit as `오류`; [INSTALL.md: What each system supports](../INSTALL.md#what-each-system-supports) holds those gaps.
 
 A phone that reads the thread is sent the mark as it is (`call_meta`), and an older phone that reads words alone is sent the stop as its `stopped` message.
+
+A Hide Bot thread's reply the operator stopped (`state` `stopped`) ends in the same line, `중단됨` with the time from the post it answered to the stop (`deskRows`, `web/src/components/desk/desk-turns.ts`), on the desktop with the turn's calls to unfold and on the phone (`BotThread.tsx`) with nothing to unfold; a turn the bot's agent failed says so once in its notice, as before.
 
 ## Why
 
