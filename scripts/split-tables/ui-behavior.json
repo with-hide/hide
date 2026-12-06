@@ -147,9 +147,22 @@
         "web/src/components/sidebar-desk-ask-row.tsx",
         "web/src/ownAsks.ts",
         "web/src/agentNotices.ts",
-        "web/src/settings/ExternalToolsTab.tsx",
         "hide-core/src/runtime/desk/threads.rs",
         "hide-core/src/runtime/desk/thread_call.rs"
+      ],
+      "sections": []
+    },
+    {
+      "name": "external-connections",
+      "title": "Outside connections: Settings › 외부 연결, Settings › 봇, a bot's 외부 연결 part and post authors",
+      "code": [
+        "web/src/settings/ExternalToolsTab.tsx",
+        "web/src/settings/ConnectDialog.tsx",
+        "web/src/settings/BotsTab.tsx",
+        "web/src/externalTools.ts",
+        "web/src/components/desk/glance-connections.tsx",
+        "web/src/components/desk/post-author.tsx",
+        "hide-core/src/runtime/access.rs"
       ],
       "sections": []
     },
@@ -344,7 +357,6 @@
         "web/src/guestWork.ts",
         "web/src/GuestWorkRows.tsx",
         "web/src/settings/PhoneRows.tsx",
-        "web/src/settings/ExternalToolsTab.tsx",
         "web/src/mobile/HostList.tsx",
         "web/src/mobile/demoSocket.ts"
       ],
