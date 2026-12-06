@@ -106,7 +106,7 @@ it("names the part once with the automation icon, books a once automation not ye
   expect(booked.dataset.deskGlanceAutomationOnce).toBe("booked");
   expect(booked.querySelector("[data-desk-glance-automation-booked]")?.textContent).toBe("Scheduled");
   expect(booked.textContent).toContain("Once · Tue 12-08 15:00");
-  expect(document.querySelector("[data-desk-glance-automation='daily'] [data-desk-glance-automation-booked]")).toBeNull();
+  for (const id of ["daily", "going"]) expect(document.querySelector(`[data-desk-glance-automation='${id}'] [data-desk-glance-automation-booked]`)).toBeNull();
   const more = document.querySelector<HTMLElement>("[data-desk-glance-more='automations']")!;
   expect(more.textContent).toBe("Ended 1");
   await act(async () => more.click());

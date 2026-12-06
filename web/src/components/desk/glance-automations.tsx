@@ -2,7 +2,7 @@ import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { useState } from "react";
 import { deskAgentText } from "../../AutomationBotFields";
 import { ToneMark, useWords } from "../../automationMarks";
-import { isOnce, onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
+import { onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
@@ -39,7 +39,7 @@ export function botAutomations(items: readonly Automation[] | undefined, bot: st
 }
 
 /** A once automation whose one time was taken and whose run is over: it folds behind `› 끝남 n`. */
-export function onceEnded(automation: Automation): boolean {
+function onceEnded(automation: Automation): boolean {
   return onceTaken(automation) && !automation.running;
 }
 
@@ -118,8 +118,9 @@ function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Aut
   const last = automation.records.flatMap((record) => (record.kind === "run" && record.thread ? [record.thread.number] : []))[0];
   const next = automation.paused ? null : automation.next_run_at_unix_ms;
   const ended = onceEnded(automation);
-  // A once automation not yet run is a booking: `예약`, its time in the name's ink, and its date under it.
-  const booked = isOnce(automation) && !ended && automation.schedule.kind === "once" ? automation.schedule : null;
+  // A once automation whose time is still ahead is a booking: `예약`, its time in the name's ink, and its date under it;
+  // one whose run is going now is neither booked nor ended.
+  const booked = automation.schedule.kind === "once" && !onceTaken(automation) ? automation.schedule : null;
   // An ended one says when its run started and the thread it posted in.
   const ran = ended ? automation.records.find((record) => record.kind === "run") ?? null : null;
   const newest = ended ? automation.records[0] ?? null : null;
