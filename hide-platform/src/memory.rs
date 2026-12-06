@@ -194,7 +194,9 @@ mod size {
         let info = unsafe { info.assume_init() };
         u64::from(info.totalram)
             .checked_mul(u64::from(info.mem_unit))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the machine's memory overflows"))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "the machine's memory overflows")
+            })
     }
 }
 

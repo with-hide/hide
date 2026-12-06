@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection,
-    DeskSettings, DeskTurnLine,
+    DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection, DeskSettings,
+    DeskTurnLine,
 };
 
 pub(crate) mod bots;
@@ -3618,13 +3618,21 @@ mod tests {
             let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             let settings = &written["settings"];
             assert_eq!(
-                (&settings["cap"], &settings["threads_cap"], &settings["threads_limit"]),
+                (
+                    &settings["cap"],
+                    &settings["threads_cap"],
+                    &settings["threads_limit"]
+                ),
                 (&serde_json::json!(8), &serde_json::json!(older), &own),
                 "{cap:?}"
             );
             assert_eq!(decode(&bytes).unwrap().settings.threads_cap, cap);
         }
-        assert_eq!(Stored::default().settings.threads_cap, None, "no limit by default");
+        assert_eq!(
+            Stored::default().settings.threads_cap,
+            None,
+            "no limit by default"
+        );
         for (older, read) in [(8, None), (3, Some(3)), (1, Some(1))] {
             let mut written: serde_json::Value =
                 serde_json::from_slice(&encode(&Stored::default()).unwrap()).unwrap();
@@ -3632,7 +3640,11 @@ mod tests {
             settings.remove("threads_limit");
             settings.insert("threads_cap".into(), older.into());
             let bytes = serde_json::to_vec(&written).unwrap();
-            assert_eq!(decode(&bytes).unwrap().settings.threads_cap, read, "{older}");
+            assert_eq!(
+                decode(&bytes).unwrap().settings.threads_cap,
+                read,
+                "{older}"
+            );
         }
     }
 

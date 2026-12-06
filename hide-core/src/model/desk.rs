@@ -1886,7 +1886,11 @@ pub(crate) mod settings_file {
             threads_cap: settings.threads_cap.map_or(OLDER_MOST, |cap| {
                 u8::try_from(cap).map_or(OLDER_MOST, |cap| cap.min(OLDER_MOST))
             }),
-            threads_limit: Some(settings.threads_cap.map_or(Limit::Word(NoLimit::None), Limit::At)),
+            threads_limit: Some(
+                settings
+                    .threads_cap
+                    .map_or(Limit::Word(NoLimit::None), Limit::At),
+            ),
         }
         .serialize(serializer)
     }

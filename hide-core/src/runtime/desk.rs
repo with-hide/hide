@@ -56,10 +56,10 @@ use crate::desk::{
 };
 use crate::handle::ChangeNotifier;
 use crate::model::{
-    DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState,
-    DeskApprovalState, DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem,
-    DeskLiveSnapshot, DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission,
-    DeskQueuedMessage, DeskReplyState, DeskSnapshot, DeskThreadCancelled, SessionEnd,
+    DESK_QUEUED_MAX, DESK_THREADS_CAP_MAX, DeskAgentSnapshot, DeskAgentState, DeskApprovalState,
+    DeskAttachment, DeskCardKind, DeskChoiceSnapshot, DeskHostState, DeskItem, DeskLiveSnapshot,
+    DeskLiveTurn, DeskLocation, DeskMention, DeskNotice, DeskPermission, DeskQueuedMessage,
+    DeskReplyState, DeskSnapshot, DeskThreadCancelled, SessionEnd,
 };
 use hide_desk::permission;
 use hide_desk::session::{Choice, Choices, OpenError};

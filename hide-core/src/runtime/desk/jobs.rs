@@ -2202,10 +2202,7 @@ pub(super) mod tests {
 
     /// A runtime whose Desk has started a session for each branch, each
     /// still working.
-    pub(in crate::runtime::desk) fn desk(
-        root: &std::path::Path,
-        branches: &[&str],
-    ) -> Runtime {
+    pub(in crate::runtime::desk) fn desk(root: &std::path::Path, branches: &[&str]) -> Runtime {
         let (mut runtime, _orders) = super::super::tests::runtime(root);
         let mut ledger = Ledger::default();
         let desk = Actor::hide(HIDE_DESK_ROLE, NODE);
@@ -2382,7 +2379,11 @@ pub(super) mod tests {
         // Asking again answers the same place and queues nothing twice.
         assert_eq!(admit(&mut runtime, "c").unwrap()["position"], 1);
         assert_eq!(card(&runtime, "d").queue_position, Some(2));
-        assert_eq!(runtime.desk.stored.queue.len(), 3, "z, starting, and the two waiting");
+        assert_eq!(
+            runtime.desk.stored.queue.len(),
+            3,
+            "z, starting, and the two waiting"
+        );
 
         assert!(runtime.desk_job_cancel("intent-c"));
         assert_eq!(card(&runtime, "c").state, DeskJobState::Cancelled);
@@ -2578,7 +2579,11 @@ pub(super) mod tests {
     fn a_spawn_beside_working_sessions_starts_at_once() {
         let root = tempfile::tempdir().unwrap();
         let mut runtime = desk(root.path(), &["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
-        assert_eq!(admit(&mut runtime, "j"), None, "admitted to start, not queued");
+        assert_eq!(
+            admit(&mut runtime, "j"),
+            None,
+            "admitted to start, not queued"
+        );
         assert!(runtime.desk.stored.queue.is_empty());
     }
 
