@@ -5,6 +5,8 @@ import type { Catalog, Catalogs } from "../schema";
 // the drawings' own words.
 export const deskBotsEnglish = {
   "deskBots.section": "Bots",
+  "deskBots.beta": "Beta",
+  "deskBots.beta.hint": "Beta: this may change or go away",
   "deskBots.fold": "Fold the bots",
   "deskBots.unfold": "Show every bot",
   "deskBots.add": "New bot",
@@ -120,6 +122,8 @@ export const deskBotsEnglish = {
 
 const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.section": "봇",
+  "deskBots.beta": "Beta",
+  "deskBots.beta.hint": "베타: 바뀌거나 빠질 수 있어요",
   "deskBots.fold": "봇 접기",
   "deskBots.unfold": "모든 봇 보기",
   "deskBots.add": "새 봇",
@@ -235,6 +239,8 @@ const ko: Catalog<typeof deskBotsEnglish> = {
 
 const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.section": "机器人",
+  "deskBots.beta": "Beta",
+  "deskBots.beta.hint": "测试版：可能会变化或移除",
   "deskBots.fold": "折叠机器人",
   "deskBots.unfold": "显示所有机器人",
   "deskBots.add": "新机器人",
@@ -350,6 +356,8 @@ const zh: Catalog<typeof deskBotsEnglish> = {
 
 const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.section": "ボット",
+  "deskBots.beta": "Beta",
+  "deskBots.beta.hint": "ベータ: 変わったりなくなったりすることがあります",
   "deskBots.fold": "ボットを畳む",
   "deskBots.unfold": "すべてのボットを表示",
   "deskBots.add": "新しいボット",
