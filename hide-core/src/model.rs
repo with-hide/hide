@@ -1177,8 +1177,8 @@ pub enum HomeTurn {
     BranchReady,
 }
 
-/// A checkout Hide made for an agent Hide AI started, or for one an external
-/// tool started while the tool keeps its work.
+/// A checkout Hide made for an agent Hide AI started, or for one a full
+/// connection started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HideAiCheckoutSnapshot {
     pub device_id: String,
