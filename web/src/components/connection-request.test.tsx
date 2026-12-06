@@ -136,6 +136,6 @@ it("words the operating system's notice as the corner's, and offers no 거절 in
   await act(async () => { useShellStore.setState({ pairing: null } as never); });
   expect(page.q("[data-connection-ask-more]")).toBeNull();
   expect(await page.menu()).toEqual([]);
-  const notice = { tag: "hide:connection|r1", kind: "connection", state: "needs_you", title: "claude-code", detail: "강의준비" } as const;
+  const notice = { tag: "hide:connection|r1", device_id: "local", pane_id: "", kind: "connection", state: "needs_you", title: "claude-code", detail: "강의준비" } as const;
   expect(noticeWords(translate, notice)).toEqual({ title: "claude-code에서 연결을 요청했어요", body: "강의준비 봇과 대화하려고 해요" });
 });
