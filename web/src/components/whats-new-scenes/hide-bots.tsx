@@ -1,55 +1,67 @@
-// What's new scene for Hide Bot (beta): a bot takes work on a schedule and
-// from the operator. The room of 버그 담당 is open beside Hide and 리뷰 in the
-// sidebar's bot tiles, with an earlier post and its 개요 at the right. At
-// 09:00 an automation posts 어제 PR 정리해 줘 under its own name, and the bot
-// answers it. Then the operator's post, 로그인 오류 고쳐 줘, goes in
-// and the bot thinks; it starts a session and a mission, its reply
-// naming where they went; 개요 gathers the mission, then its last seven days
-// grow; the bot answers that it fixed it and asks to merge, and its tile's dot
-// turns to the operator's turn. One thing changes at a time and nothing is
-// pressed, since a post is only written. It is drawn from the room's
-// own parts and words (`SidebarBots`, `BotFace`, `DeskThreadRowView`,
-// `GlancePanel`, `BotWeekLine`), and the bots, posts and work are examples,
-// never the operator's.
+// What's new scene for Hide Bot (beta): the operator hands work to a bot, and
+// the bot also takes work on a schedule, one readable step at a time. The room
+// of 버그 담당 is open beside Hide and 리뷰 in the sidebar's bot tiles, an
+// earlier post in it and its 개요 at the right. The operator writes 로그인 오류
+// 고쳐 줘 in the room's box and sends it; the post's reply is in progress for
+// about three seconds, then the bot's reply says it started a session and a
+// mission. At 09:00 an automation, 아침
+// 정리, posts 어제 PR 정리해 줘 under its own outlined face, and the bot
+// answers it. Then 개요 gathers the mission and its last seven days grow, and
+// the bot answers that it fixed the login error and asks to merge, its tile's
+// dot turning to the operator's turn. Nothing is pressed, since a post is
+// only written. The working line's owl is left out of the reply bar (another
+// change removes it there); its words stay. So a reply reads whole at the
+// picture's width, the bar names no project (개요 does) and the box shows its
+// agent bar without the permission menu. Drawn from the room's own parts
+// and words (`SidebarBots`, `DeskChatHead`, `DeskThreadRowView`,
+// `DeskComposer`, `GlancePanel`, `BotWeekLine`); the bots, posts and work are
+// examples, never the operator's.
 
 import { useMemo } from "react";
 import type { DeskJob } from "../../desk";
 import type { BotWeek } from "../../generated/hided-ws";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
-import type { DeskBot, DeskBotPart, DeskMission, DeskThreadProject, DeskThreadRow } from "../../snapshot";
+import type { DeskAgent, DeskBot, DeskBotPart, DeskMission, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { BotWeekLine } from "../desk/bot-week";
 import { DeskChatHead } from "../desk/desk-room";
 import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
+import { DeskAgentBar, DeskComposer } from "../desk/desk-composer";
 import { DeskThreadRowView } from "../desk/desk-thread-list";
 import { SidebarBots } from "../sidebar-bots";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
-export const HIDE_BOTS_LOOP_MS = 12_500;
+export const HIDE_BOTS_LOOP_MS = 13_500;
+/** The operator's words come into the box a letter at a time, then are sent: the post goes in, its reply in progress. */
+const TYPE = 400;
+const TYPED = 1_500;
+const SENT = 1_800;
+/** About three seconds on, the bot's reply says it started a session and a mission. */
+const STARTED = 4_800;
 /** The automation's 09:00 post goes in, and the bot works on it. */
-const AUTOMATED = 600;
+const AUTOMATED = 6_000;
 /** The bot has answered the automation's post. */
-const TIDIED = 1_800;
-/** The operator's post goes in, and the bot thinks about it. */
-const POSTED = 3_000;
-/** It has started a session and a mission: its reply names the project they went to. */
-const STARTED = 4_600;
+const TIDIED = 7_200;
 /** 개요 gathers the mission. */
-const GATHERED = 5_800;
+const GATHERED = 8_400;
 /** 개요's last seven days count the new work. */
-const COUNTED = 6_800;
+const COUNTED = 9_200;
 /** The bot answers that it fixed it and asks to merge; its tile's dot is the operator's turn. */
-const ASKS = 8_200;
+const ASKS = 10_200;
 /** The moment a still picture shows: both posts, the operator's asking, 개요 with the mission and the grown week, the tile's turn dot. */
-export const HIDE_BOTS_STILL_MS = 10_000;
+export const HIDE_BOTS_STILL_MS = 11_500;
 
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-/** The scene's clock in the reader's own time, so a still picture says the same times and the automation posts at 09:00. */
-const NOW = new Date(2026, 11, 6, 15, 10).getTime();
+/** The scene's clock in the reader's own time, so a still picture says the same times: the operator posts at 08:50 and the automation at 09:00. */
+const NOW = new Date(2026, 11, 6, 8, 50).getTime();
 const NINE = new Date(2026, 11, 6, 9, 0).getTime();
+/** The one agent the room's box offers, as the box's agent bar names it. */
+const AGENTS: DeskAgent[] = [{ id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] }];
+/** The reply bar's working line keeps its words and leaves out its owl, which another change takes off the bar. */
+const NO_OWL = `[data-whats-new-scene="hide-bots"] [data-working-owl] { display: none; }`;
 const AUTOMATION = { kind: "automation" as const, id: "tidy-prs", day: "2026-12-06" };
 const BUGS_ID = "bugs";
 const MISSION_ID = "mission-201";
@@ -86,7 +98,7 @@ function story(t: Translate) {
   const conductor: DeskJob = {
     id: "pane:c1", agent_id: null, pane_id: "c1", title: t("whatsNewScene.hideBots.mission"), agent_kind: "claude", project: { workspace_id: PROJECT.id, label: PROJECT.label }, location: { kind: "checkout", label: "main" },
     state: "open", activity: "working", queue_position: null, now: t("whatsNewScene.hideBots.conductorNow"), plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false,
-    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW - 2 * MINUTE, read: true, mission, workers: [], bot: BUGS_ID, thread: 10,
+    reason: null, failure: null, ask: null, mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: NOW - 2 * MINUTE, read: true, mission, workers: [], bot: BUGS_ID, thread: 9,
   };
   return {
     hide: bot("hide", "Hide", { default: true }),
@@ -104,10 +116,11 @@ function beatOf(at: number): string {
   if (at >= ASKS) return "asks";
   if (at >= COUNTED) return "counted";
   if (at >= GATHERED) return "gathered";
-  if (at >= STARTED) return "started";
-  if (at >= POSTED) return "posted";
   if (at >= TIDIED) return "tidied";
   if (at >= AUTOMATED) return "automated";
+  if (at >= STARTED) return "started";
+  if (at >= SENT) return "posted";
+  if (at >= TYPE) return "typing";
   return "room";
 }
 
@@ -115,30 +128,36 @@ export function HideBotsScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const told = useMemo(() => story(t), [t]);
   const asks = at >= ASKS;
-  const working = (at >= AUTOMATED && at < TIDIED) || (at >= POSTED && !asks);
+  const working = at >= SENT && !asks;
+  const active = (at >= SENT && !asks ? 1 : 0) + (at >= AUTOMATED && at < TIDIED ? 1 : 0);
   const tiles = [told.hide, told.review, told.bugs].map((one) => ({ bot: one, unread: false, turn: asks && one.id === BUGS_ID, working: working && one.id === BUGS_ID }));
   const glance = useMemo(() => botGlance({ files: [] }, at >= GATHERED ? [told.conductor] : [], BUGS_ID), [at, told]);
-  const threads = at >= POSTED ? 3 : at >= AUTOMATED ? 2 : 1;
+  const threads = at >= AUTOMATED ? 3 : at >= SENT ? 2 : 1;
   const parts: DeskBotPart[] = [{ project: PROJECT, start: false, threads, recent: [] }];
-  const titles: Record<number, string> = { 8: told.oldPost, 9: told.autoPost, 10: told.post };
+  const titles: Record<number, string> = { 8: told.oldPost, 9: told.post, 10: told.autoPost };
   return (
     <div className={cn("relative flex overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="hide-bots" data-scene-beat={beatOf(at)} aria-hidden inert>
-      <style>{SCENE_CSS}</style>
+      <style>{SCENE_CSS}{NO_OWL}</style>
       {/* The sidebar's bots as one column of tiles, so the room beside it keeps a post's whole bar at the picture's width. */}
       <div className="flex w-(--size-bot-tile) shrink-0 flex-col border-r border-border bg-sidebar pt-sm">
         <SidebarBots tiles={tiles} selected={BUGS_ID} folded={false} onOpen={noop} onFold={noop} onAdd={noop} onAction={noop} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col" data-scene-room={BUGS_ID}>
         <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
-          <DeskChatHead bot={told.bugs} counts={{ active: working ? 1 : 0, asking: asks ? 1 : 0 }} />
+          <DeskChatHead bot={told.bugs} counts={{ active, asking: asks ? 1 : 0 }} />
         </div>
-        <ol className="flex min-h-0 flex-1 flex-col">
+        <ol className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {postsAt(at, told).map((one) => (
             <li key={one.number} className={one.number === 8 ? undefined : "wns-rise"} data-scene-post={one.number}>
-              <DeskThreadRowView row={one} selected={false} jobs={NO_JOBS} bot={told.bugs} places={one.number === 10 && at >= STARTED ? WENT : undefined} onOpen={noop} />
+              <DeskThreadRowView row={one} selected={false} jobs={NO_JOBS} bot={told.bugs} onOpen={noop} />
             </li>
           ))}
         </ol>
+        <div className="shrink-0 px-md pb-md" data-scene-box={typed(told.post, at) === "" ? "empty" : "typing"}>
+          <DeskComposer value={typed(told.post, at)} draft={{ text: typed(told.post, at), mentions: [] }} label={t("desk.composer.labelOf", { name: told.bugs.name })} placeholder={t("desk.composer.placeholderOf", { name: told.bugs.name })} onChange={noop} onSend={noop}>
+            <DeskAgentBar agents={AGENTS} selection={SELECTION} onAgent={noop} onModel={noop} onEffort={noop} />
+          </DeskComposer>
+        </div>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance={glance.missions.length} data-scene-week={at >= COUNTED ? "grown" : "before"}>
         <GlancePanel
@@ -158,22 +177,27 @@ export function HideBotsScene({ at }: SceneProps) {
 
 const noop = () => undefined;
 const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
-/** Where the new post's sessions went, which its reply bar names at its right end. */
-const WENT = { add: false, projects: [PROJECT] };
+
+/** The operator's words as typed by `at`, a whole letter at a time; empty before typing and once sent. */
+function typed(words: string, at: number): string {
+  if (at < TYPE || at >= SENT) return "";
+  const letters = Array.from(words);
+  return letters.slice(0, Math.round(letters.length * Math.min(1, (at - TYPE) / (TYPED - TYPE)))).join("");
+}
 
 /**
- * The room's posts at `at`, newest first: the operator's post thought about, at work, then asking; under it the
- * automation's 09:00 post, worked on and answered; under that the earlier one, answered.
+ * The room's posts at `at`, newest first: the automation's 09:00 post, worked on and answered; under it the
+ * operator's post, in progress, at work, then asking; under that the earlier one, answered.
  */
 function postsAt(at: number, told: Story): DeskThreadRow[] {
   const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } });
   const opener = { ...AUTOMATION, name: told.autoName };
   const automated = at < AUTOMATED ? null
-    : at < TIDIED ? row(9, told.autoPost, NINE, { opener, state: "working" })
-      : row(9, told.autoPost, NINE, { opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } });
-  const post = at < POSTED ? null
-    : at < STARTED ? row(10, told.post, NOW, {})
-      : at < ASKS ? row(10, told.post, NOW, { state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
-        : row(10, told.post, NOW, { state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
-  return [post, automated, earlier].filter((one): one is DeskThreadRow => one !== null);
+    : at < TIDIED ? row(10, told.autoPost, NINE, { opener })
+      : row(10, told.autoPost, NINE, { opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } });
+  const post = at < SENT ? null
+    : at < STARTED ? row(9, told.post, NOW, {})
+      : at < ASKS ? row(9, told.post, NOW, { state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } })
+        : row(9, told.post, NOW, { state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } });
+  return [automated, post, earlier].filter((one): one is DeskThreadRow => one !== null);
 }
