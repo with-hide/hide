@@ -459,10 +459,10 @@ impl Runtime {
                 line: pending.line.clone(),
                 name: pending.name.clone(),
                 // A bot's name, or its id while Hide Bot's rooms are unread.
-                bot: pending.mode.bot().map(|id| {
-                    self.desk_bot_name(id)
-                        .unwrap_or_else(|| id.to_owned())
-                }),
+                bot: pending
+                    .mode
+                    .bot()
+                    .map(|id| self.desk_bot_name(id).unwrap_or_else(|| id.to_owned())),
                 since_unix_ms: pending.requested_ms,
             })
             .collect();

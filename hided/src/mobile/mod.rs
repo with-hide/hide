@@ -4030,11 +4030,7 @@ mod tests {
             ]}}}),
             None,
         );
-        let lists = [
-            hide_core::agent_state::push::OwnAsks::default(),
-            request,
-        ]
-        .map(|own| {
+        let lists = [hide_core::agent_state::push::OwnAsks::default(), request].map(|own| {
             hide_core::agent_state::push::TurnList::of(
                 &projected("working", "none"),
                 &PhoneBots::default(),
