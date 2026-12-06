@@ -196,11 +196,9 @@ mod size {
         // conversion does nothing, but u32 on 32-bit Linux, where it widens.
         #[allow(clippy::useless_conversion)]
         let total = u64::from(info.totalram);
-        total
-            .checked_mul(u64::from(info.mem_unit))
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "the machine's memory overflows")
-            })
+        total.checked_mul(u64::from(info.mem_unit)).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "the machine's memory overflows")
+        })
     }
 }
 
