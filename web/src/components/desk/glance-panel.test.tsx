@@ -127,7 +127,7 @@ it("names each part once with its kind's icon and its count dim, and leads a mis
   const cards = [
     card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") }),
     card("c2", "끝난 Conductor", "done", { bot: "b2", thread: 4, mission: mission("mission-120", "done") }),
-    card("c3", "계획 Conductor", "working", { bot: "b2", thread: 5, mission: { ...mission("mission-121", "planning"), turn: "plan_review" } }),
+    card("c3", "계획 Conductor", "working", { bot: "b2", thread: 5, mission: { ...mission("mission-121", "planning"), turn: "attention" } }),
   ];
   const gathered = botGlance({ files: [file("a", "c1", true, { bot: "b2" })] }, cards, "b2");
   await render(panel(gathered, sceneProjects(gathered, [part({ id: "w", label: "w", gone: false }, false, 2)])));
