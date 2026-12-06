@@ -110,6 +110,14 @@ it("↑ on a later line moves the caret, and ↓ before any ↑ calls nothing ba
   expect(box.text()).toBe("보낸 말");
 });
 
+it("↑ on an empty first line calls back, and ↓ brings the lines written back whole", async () => {
+  const box = await mount(words("보낸 말"), "\n둘째 줄");
+  expect(await box.press("ArrowUp", 0)).toBe(true);
+  expect(box.text()).toBe("보낸 말");
+  await box.press("ArrowDown");
+  expect(box.text()).toBe("\n둘째 줄");
+});
+
 it("a message called back and then edited is the operator's words, which ↓ leaves and the next ↑ comes back to", async () => {
   const box = await mount(words("첫 말", "둘째 말"), "");
   await box.press("ArrowUp");

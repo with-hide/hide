@@ -33,12 +33,12 @@ export function recallList(sent: Iterable<Recalled>): Recalled[] {
 export function recallStep(key: "ArrowUp" | "ArrowDown", box: { text: string; mentions: readonly DeskMention[]; start: number; end: number }, sent: readonly Recalled[], place: RecallPlace | null): { place: RecallPlace | null; show: Recalled } | null {
   const held = place !== null && sent[place.index]?.text === box.text ? place : null;
   if (key === "ArrowUp") {
-    if (box.text.lastIndexOf("\n", box.start - 1) !== -1) return null;
+    if (box.text.slice(0, box.start).includes("\n")) return null;
     const index = held ? held.index - 1 : sent.length - 1;
     if (index < 0) return null;
     return { place: { index, draft: held ? held.draft : { text: box.text, mentions: box.mentions } }, show: sent[index]! };
   }
-  if (!held || box.text.indexOf("\n", box.end) !== -1) return null;
+  if (!held || box.text.slice(box.end).includes("\n")) return null;
   const index = held.index + 1;
   if (index >= sent.length) return { place: null, show: held.draft };
   return { place: { index, draft: held.draft }, show: sent[index]! };
