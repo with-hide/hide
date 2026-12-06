@@ -77,6 +77,14 @@ export function threadTabTitle(tab: Pick<ThreadTab, "title">, row: Pick<DeskThre
   return tab.title ?? row?.title ?? null;
 }
 
+/**
+ * The mark a thread tab's head wears, the core's for its thread (`desk_threads.rows[].mark`), and none while the thread
+ * rests on the quiet ring: a head says a state the thread has, never that it has none (final.html ⑤, operator 2026-12-06).
+ */
+export function threadTabMark(row: Pick<DeskThreadRow, "mark"> | null): DeskThreadRow["mark"] | null {
+  return row && row.mark !== "quiet" ? row.mark : null;
+}
+
 /** Whether one of a bot group's threads stands in 내 차례 and its ask is not read: the group's dot, which a folded group keeps showing. */
 export function botGroupTurn(group: Pick<AgentGroup, "threads">, section: DeskThreadsSection | null | undefined): boolean {
   return (group.threads ?? []).some((entry) => {

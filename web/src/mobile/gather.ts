@@ -102,6 +102,14 @@ export type GatheredAsk = { id: string; name: string; once: boolean; reason: Non
 /** What a bot's line of 내 차례 draws of the bot that asks: its face and name. */
 export type BotFaceOf = Pick<PhoneBot, "id" | "name" | "default" | "look">;
 
+/** What a bot's tile in the 에이전트 tab's bot section draws: its face, its name and its dot (`BotTile`). */
+export type BotTileOf = BotFaceOf & Pick<PhoneBot, "turn" | "unread">;
+
+/** A computer's bots as its `bots` frame lists them, in its order, each only with what its tile draws. */
+export function botTilesOf(bots: readonly PhoneBot[]): BotTileOf[] {
+  return bots.map(({ id, name, default: own, look, turn, unread }) => ({ id, name, default: own, look, turn, unread }));
+}
+
 /** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
 export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf };
 

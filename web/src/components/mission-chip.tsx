@@ -151,9 +151,11 @@ function missionNow(mission: Mission): string | null {
 }
 
 /**
- * A mission as a plain row of 개요 (Hide Bot 2 B50, Doop ⑬), drawn as a session row is, with no box: its mark, its
- * number and name, then under them its cells, `k/n`, `확인하기` while it waits on the operator and what it does now.
- * The row around it is the press; `end` stands at the first line's end (the thread it came from).
+ * A mission as a plain row of 개요 (Hide Bot 2 B50, Doop ⑬), drawn as a session row is, with no box. The part's name
+ * carries the mission icon once (operator 2026-12-06, Doop `YGr_N3Z_iL` A), so the row leads with a dot in its state's
+ * colour, ✓ once done, in the column under that icon; then its number and name, and under them its cells, `k/n`,
+ * `확인하기` while it waits on the operator and what it does now. The row around it is the press; `end` stands at the
+ * first line's end (the thread it came from).
  */
 export function MissionRowFace({ mission, end = null }: { mission: DeskMission; end?: ReactNode }) {
   const { t } = useInterfaceTranslation();
@@ -166,16 +168,17 @@ export function MissionRowFace({ mission, end = null }: { mission: DeskMission; 
   const line = chipLine(status, counts, turn !== null);
   const now = held ? missionNow(held) : null;
   const number = missionNumber(mission.id);
-  const Mark = status === "done" ? CheckIcon : WaypointsIcon;
   return (
-    <span className="flex min-w-0 flex-1 flex-col gap-xxs" data-mission-row={mission.id} data-mission-row-turn={turn ?? undefined}>
+    <span className="grid min-w-0 flex-1 grid-cols-[var(--size-icon)_minmax(0,1fr)] items-center gap-x-sm gap-y-xxs" data-mission-row={mission.id} data-mission-row-turn={turn ?? undefined}>
+      <span className={cn("flex justify-center", TONE_TEXT[tone])} data-mission-row-state={status === "done" ? "done" : tone}>
+        {status === "done" ? <CheckIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <span aria-hidden="true" className="size-(--size-status-mark) rounded-full bg-current" />}
+      </span>
       <span className="flex min-w-0 items-center gap-xs">
-        <Mark aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0", TONE_TEXT[tone])} />
         {number ? <span className="shrink-0 font-mono text-micro text-muted-foreground">{number}</span> : null}
         <span className={cn("min-w-0 flex-1 truncate text-body font-semibold", status === "done" ? "text-mission-done" : "text-foreground")}>{mission.title}</span>
         {end}
       </span>
-      <span className="flex min-w-0 items-center gap-xs pl-[calc(var(--size-icon-sm)_+_var(--spacing-xs))] text-caption text-muted-foreground" data-mission-row-line="true">
+      <span className="col-start-2 flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-mission-row-line="true">
         {line.cells ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
         {line.counts ? <span className="shrink-0 font-mono tabular-nums">{line.counts}</span> : null}
         {turn ? <span className="shrink-0 rounded-xs bg-warning/15 px-xxs text-micro font-medium text-warning" data-mission-row-ask="true">{t("missionScreen.pill.attention")}</span> : null}

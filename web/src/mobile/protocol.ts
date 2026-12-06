@@ -15,7 +15,7 @@ import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, D
 import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
-import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -467,7 +467,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -557,9 +557,10 @@ export type PhoneMessage =
   /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
   /**
    * `thread`: the bundle draws the session's thread with the desktop's rows; `background_end`: it also draws where
-   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call).
+   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call);
+   * `turn_end`: it draws a turn's end line from its mark, where an older bundle is sent the stop as `interrupted` words.
    */
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean }
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean; turn_end?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }
@@ -706,7 +707,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
   | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */
@@ -1255,11 +1256,14 @@ function namedBy(updates: readonly PhoneThreadUpdate[], held: Conversation): Pic
 
 /**
  * A computer before the thread sends words alone: its messages as the thread's updates, so the phone draws them with the same
- * rule and parts, an interruption as one, an operator's images and named files as their pieces.
+ * rule and parts, an interruption as the turn's end, an operator's images and named files as their pieces.
  */
 export function messageUpdates(messages: readonly ConversationMessage[]): PhoneThreadUpdate[] {
   return messages.flatMap((message): PhoneThreadUpdate[] => {
-    const meta = { hide: { at_ms: message.at_ms, ...(message.who === "stopped" ? { origin: "interrupted" as const } : {}) } };
+    if (message.who === "stopped") {
+      return [{ id: message.id, update: { sessionUpdate: "tool_call_update", toolCallId: `turn_end:m${message.id}`, _meta: { hide: { at_ms: message.at_ms, turn_end: { reason: "interrupted" } } } } }];
+    }
+    const meta = { hide: { at_ms: message.at_ms } };
     const text = message.truncated ? `${message.text}…` : message.text;
     const kind = message.who === "agent" ? "agent_message_chunk" : "user_message_chunk";
     const messageId = `m${message.id}`;

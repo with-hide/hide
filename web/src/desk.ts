@@ -366,6 +366,7 @@ export type AcpContentBlock =
  */
 export type AcpMeta = {
   hide?: {
+    /** `interrupted`: an older computer's or device's mark for a turn the operator stopped, read as that turn's end. */
     origin?: "letter" | "interrupted";
     from?: string;
     kind?: string;
@@ -379,6 +380,8 @@ export type AcpMeta = {
     background_start?: BackgroundStart;
     /** Where the agent compacted its conversation (`Thread::compacted`), on a `tool_call_update` of its own. */
     compaction?: true;
+    /** Where a turn was cut short and why (`Thread::turn_cut`), on a `tool_call_update` of its own. */
+    turn_end?: { reason: TurnEndReason };
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
   };
@@ -484,6 +487,10 @@ export type ThreadHidePart = (
   target: string;
 };
 
+/** Why a turn was cut short, in the core's words for a session's end (`SessionEndKind`): the operator's stop, an error, a usage limit. */
+/** A session's end words for a turn cut short; `exited` only on a bot reply whose program ended under it. */
+export type TurnEndReason = "interrupted" | "error" | "limit" | "exited";
+
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
   /**
@@ -491,7 +498,7 @@ export type ThreadLine =
    * `letterKind` is the kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null; progress?: boolean }
   | { kind: "thought"; id: string; message: string | null; text: string }
@@ -503,7 +510,7 @@ export type ThreadLine =
    * `awaitingInput` is a call whose agent sent its input empty, as an input still streaming starts
    * (claude-agent-acp titles such a command `Terminal`), until the input comes.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
@@ -524,7 +531,12 @@ export type ThreadLine =
    * Where the agent compacted its conversation, at the place its record says: a divider between messages, the messages
    * before it kept as they were. `atMs` is when its record was written, when the record says.
    */
-  | { kind: "compaction"; id: string; at: string; atMs: number | null };
+  | { kind: "compaction"; id: string; at: string; atMs: number | null }
+  /**
+   * Where a turn was cut short (operator 2026-12-06): the operator stopped it, or an error or the usage limit refused it,
+   * as the agent recorded it. `atMs` is when its record says the turn ended, `null` where it says nothing of it (agy).
+   */
+  | { kind: "turn_end"; id: string; at: string; reason: TurnEndReason; atMs: number | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -649,6 +661,12 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     switch (update.sessionUpdate) {
       case "user_message_chunk": {
         const hide = update._meta?.hide;
+        // A computer or a device from before the end mark sends the stop as the agent's own words marked
+        // `interrupted`: it is the same turn's end, never the operator's message.
+        if (hide?.origin === "interrupted") {
+          lines.push({ kind: "turn_end", id: `turn_end:${id}`, at: id, reason: "interrupted", atMs: hide.at_ms ?? null });
+          return;
+        }
         const origin = hide?.origin ?? "operator";
         const from = hide?.from ?? undefined;
         if (last?.kind === "user" && last.origin === origin && last.message === message && last.from === from) {
@@ -719,6 +737,12 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
         // A compaction is an update of no call: a screen that does not know the mark finds no call for it and draws nothing.
         if (update._meta?.hide?.compaction) {
           lines.push({ kind: "compaction", id: update.toolCallId, at: id, atMs: update._meta.hide.at_ms ?? null });
+          return;
+        }
+        // A turn's cut is an update of no call too, so a screen that does not know the mark draws nothing for it.
+        const cut = update._meta?.hide?.turn_end;
+        if (cut) {
+          lines.push({ kind: "turn_end", id: update.toolCallId, at: id, reason: cut.reason, atMs: update._meta?.hide?.at_ms ?? null });
           return;
         }
         const start = update._meta?.hide?.background_start;

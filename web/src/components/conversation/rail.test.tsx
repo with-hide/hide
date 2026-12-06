@@ -194,7 +194,7 @@ describe("RailEnd", () => {
     expect(ends.map((end) => [end.dataset.conversationEnd, end.dataset.railMark])).toEqual([["done", "done"], ["cut", "step"], ["cut", "step"], ["cut", "step"], ["exited", "stopped"]]);
     expect(ends[0]?.textContent).toMatch(/^release-checkEnded\d\d:\d\d$/);
     expect(ends[0]?.querySelector("[data-rail-gutter] svg")?.getAttribute("class")).toContain("text-success");
-    expect(ends[1]?.textContent).toMatch(/^release-checkTurn cut off\d\d:\d\d$/);
+    expect(ends[1]?.textContent).toMatch(/^release-checkInterrupted\d\d:\d\d$/);
     expect(ends[1]?.querySelector("time")?.className).toBe("shrink-0");
     expect(ends[2]?.textContent).toBe("release-checkTurn cut off · error");
     expect(ends[3]?.textContent).toBe("release-checkTurn cut off");

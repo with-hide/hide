@@ -52,6 +52,9 @@ export const conversationEnglish = {
   "conversation.compacted": "Conversation summarized",
   "conversation.end.reason.error": "error",
   "conversation.end.reason.limit": "usage limit",
+  "conversation.end.interrupted": "Interrupted",
+  "conversation.end.worked": "worked {{time}}",
+  "conversation.end.steps": "What the turn did",
 };
 
 const ko: Catalog<typeof conversationEnglish> = {
@@ -103,6 +106,9 @@ const ko: Catalog<typeof conversationEnglish> = {
   "conversation.compacted": "대화를 요약함",
   "conversation.end.reason.error": "오류",
   "conversation.end.reason.limit": "사용 한도",
+  "conversation.end.interrupted": "중단됨",
+  "conversation.end.worked": "{{time}} 일함",
+  "conversation.end.steps": "이 차례에 한 일",
 };
 
 const zh: Catalog<typeof conversationEnglish> = {
@@ -154,6 +160,9 @@ const zh: Catalog<typeof conversationEnglish> = {
   "conversation.compacted": "已总结对话",
   "conversation.end.reason.error": "出错",
   "conversation.end.reason.limit": "用量上限",
+  "conversation.end.interrupted": "已中断",
+  "conversation.end.worked": "工作 {{time}}",
+  "conversation.end.steps": "这一回合做的事",
 };
 
 const ja: Catalog<typeof conversationEnglish> = {
@@ -205,6 +214,9 @@ const ja: Catalog<typeof conversationEnglish> = {
   "conversation.compacted": "会話を要約",
   "conversation.end.reason.error": "エラー",
   "conversation.end.reason.limit": "使用上限",
+  "conversation.end.interrupted": "中断",
+  "conversation.end.worked": "{{time}} 作業",
+  "conversation.end.steps": "このターンでしたこと",
 };
 
 export const conversationCatalogs = { en: conversationEnglish, ko, "zh-CN": zh, ja } satisfies Catalogs<typeof conversationEnglish>;

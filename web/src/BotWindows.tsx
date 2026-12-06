@@ -165,10 +165,6 @@ export function BotSettingsPanel({ open, actions, onClose, standing }: { open: B
       onDelete={() => bot && useUiStore.getState().setBotDelete(bot.id)}
       // The room's right goes back to 개요; a window has its own ✕ and title.
       onBack={open ? close : undefined}
-      onAgentSettings={() => {
-        close();
-        actions.openSettings("agents");
-      }}
     />
   );
 }

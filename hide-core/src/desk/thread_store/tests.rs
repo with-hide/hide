@@ -15,6 +15,7 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
 
 fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
     DeskItem::Reply {
+        end: None,
         id,
         agent: AdapterId::CODEX,
         text: text.into(),

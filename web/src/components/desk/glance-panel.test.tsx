@@ -78,7 +78,7 @@ it("stands the week line, projects, the bot's automations with its connections u
   const settings = vi.fn();
   await render(panel(botGlance({ files }, cards, "b2"), undefined, { settings }));
   const order = all("[data-test-week], [data-desk-glance-part], [data-desk-glance-automations-empty], [data-test-connections]").map((one) => one.dataset.deskGlancePart ?? Object.keys(one.dataset)[0]);
-  expect(order).toEqual(["testWeek", "projects", "bot", "automations", "deskGlanceAutomationsEmpty", "testConnections", "results", "missions", "files"]);
+  expect(order).toEqual(["testWeek", "projects", "bot", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
   expect(document.querySelector("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions'], [data-desk-glance-part='threads']")).toBeNull();
   // `⚙` stands in 개요's head (decision 7) and opens the bot's settings.
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance] [data-desk-glance-settings]")!.click());
@@ -118,6 +118,37 @@ it("gathers the room's bot's missions and files, a Conductor as its mission's ro
   expect(document.querySelector("[data-desk-glance-mission] [data-mission-chip]")).toBeNull();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-mission='mission-126']")!.click());
   expect(opened).toEqual(["c1 mission-126"]);
+});
+
+// Operator 2026-12-06 (Doop `YGr_N3Z_iL` A): each part's name carries its kind's icon once, the mission's in the mission
+// colour and never a flag, with its count dim; no row under it repeats the kind's icon, and a mission row leads with a dot
+// in its state's colour, ✓ once done.
+it("names each part once with its kind's icon and its count dim, and leads a mission row with its state's dot, ✓ once done", async () => {
+  const cards = [
+    card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") }),
+    card("c2", "끝난 Conductor", "done", { bot: "b2", thread: 4, mission: mission("mission-120", "done") }),
+    card("c3", "계획 Conductor", "working", { bot: "b2", thread: 5, mission: { ...mission("mission-121", "planning"), turn: "attention" } }),
+  ];
+  const gathered = botGlance({ files: [file("a", "c1", true, { bot: "b2" })] }, cards, "b2");
+  await render(panel(gathered, sceneProjects(gathered, [part({ id: "w", label: "w", gone: false }, false, 2)])));
+  const head = (kind: string) => document.querySelector(`[data-desk-glance-part='${kind}'] > h3`)!;
+  expect(head("projects").querySelector(".lucide-folder")).not.toBeNull();
+  expect(head("missions").querySelector("[data-kind-icon='mission']")).not.toBeNull();
+  expect(document.querySelector("[data-desk-glance] .lucide-flag")).toBeNull();
+  expect(head("missions").querySelector("[data-desk-glance-count]")?.className).toContain("text-muted-foreground");
+  expect(head("missions").textContent).toBe("Missions 3");
+  // The rows keep the icon's column for their own state, never the kind's icon again.
+  await act(async () => document.querySelector<HTMLElement>("[data-desk-glance-more='missions']")!.click());
+  for (const row of all("[data-desk-glance-mission], [data-desk-glance-project]")) {
+    expect(row.querySelector("[data-kind-icon], .lucide-waypoints, .lucide-folder:not([data-desk-glance-project-files] *)")).toBeNull();
+  }
+  const state = (id: string) => document.querySelector<HTMLElement>(`[data-mission-row='${id}'] [data-mission-row-state]`)!;
+  expect(state("mission-126").dataset.missionRowState).toBe("working");
+  expect(state("mission-126").className).toContain("text-mission-working");
+  expect(state("mission-126").querySelector("svg")).toBeNull();
+  expect(state("mission-121").dataset.missionRowState).toBe("hold");
+  expect(state("mission-120").dataset.missionRowState).toBe("done");
+  expect(state("mission-120").querySelector(".lucide-check")).not.toBeNull();
 });
 
 it("stands one row per project, the core's order, each with its threads and 📁 Files; a press is the room's filter and every row stays (decision 2)", async () => {

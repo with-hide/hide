@@ -42,6 +42,7 @@ export const DESK_THREAD_SCENES = [
   { state: "background", label: "Thread from the store: where background work ended, each its own gray line above the words after it, a failed command in red with its exit code, a subagent with its length and tool calls, a monitor, a stopped command (operator decision 2026-12-01, option A)" },
   { state: "background-open", label: "Thread from the store: a background command's line and a subagent's line opened, its command and exit code, what it handed back (operator decision 2026-12-01, option A)" },
   { state: "compaction", label: "Thread from the store: where the agent compacted its conversation, one gray divider between its messages, the ones before it kept (operator 2026-12-04)" },
+  { state: "turn-end", label: "Thread from the store: turns cut short, each one gray divider with its caption first, the operator's stop with how long it worked and its steps to unfold, a usage limit and an error in the warning colour (operator 2026-12-06)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -253,6 +254,29 @@ function compactionPage(now: number): ThreadPage {
   };
 }
 
+/** Three turns cut short: the operator's stop after a command, a usage limit, an error with no steps. */
+function turnEndPage(now: number): ThreadPage {
+  const at = (ms: number) => ({ _meta: { hide: { at_ms: ms } } });
+  const end = (id: string, reason: string, ms: number) => ({ sessionUpdate: "tool_call_update", toolCallId: `turn_end:${id}`, _meta: { hide: { at_ms: ms, turn_end: { reason } } } });
+  const first = now - 30 * 60_000;
+  return {
+    record: "r1", start: 0, updates: [
+      { ...asked("로그인 화면 다크 모드 깨지는 거 고쳐 줘."), ...at(first) },
+      said("헤더 색부터 볼게요."),
+      shell("c1", "rg -n 'bg-white' web/src/login", "completed", at(first + 2_000)),
+      end("u1", "interrupted", first + 4_000),
+      { ...asked("PR 목록 정리해 줘."), ...at(first + 60_000) },
+      shell("c2", "gh pr list --state open", "completed", at(first + 70_000)),
+      said("열린 PR 12개를 읽고 있어요."),
+      end("u2", "limit", first + 60_000 + 4 * 60_000 + 12_000),
+      { ...asked("다시 해 줘."), ...at(now - 2 * 60_000) },
+      end("u3", "error", now - 2 * 60_000 + 3_000),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
 function thread(pane: string, page: ThreadPage | null, extra: Partial<SessionThreadSection> = {}): SessionThreadSection {
   return { generation: 1, state: "ready", pane_id: pane, machine: "mac", failure: null, pane: "same", connected: true, has_older: false, older: "idle", tail: page, input: null, queue: null, choice: {}, ...extra };
 }
@@ -306,6 +330,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       background: thread(job.pane_id!, backgroundPage(now)),
       "background-open": thread(job.pane_id!, backgroundPage(now)),
       compaction: thread(job.pane_id!, compactionPage(now)),
+      "turn-end": thread(job.pane_id!, turnEndPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };

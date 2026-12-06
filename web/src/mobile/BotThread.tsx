@@ -9,6 +9,7 @@
 
 import { goBack } from "./connection";
 import { CornerDownRightIcon, MailIcon, PlusIcon, RepeatIcon } from "lucide-react";
+import { TurnEndLine } from "../components/conversation/turn-end-line";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
@@ -374,10 +375,9 @@ function Reply({ item, language, t }: { item: BotReply; language: string; t: T }
     <div className="flex min-w-0 flex-col gap-xxs" data-phone-bot-item="reply" data-phone-bot-reply={item.state}>
       {item.text ? <div className="min-w-0 space-y-sm break-keep text-body text-foreground wrap-anywhere">{renderMarkdown(item.text, { parts: replyParts(item) })}</div> : commandFinished ? <p className="text-body text-subtle-foreground">{t("desk.reply.commandDone")}</p> : null}
       {truncated ? <p className="text-body text-muted-foreground" data-phone-bot-truncated="true">{t("mobile.truncated")}</p> : null}
-      <span className="text-caption text-muted-foreground">
-        {clock(language, item.at_ms)}
-        {stopped ? ` · ${t("desk.reply.stopped")}` : null}
-      </span>
+      <span className="text-caption text-muted-foreground">{clock(language, item.at_ms)}</span>
+      {/* Where the turn was stopped or its program ended: the desktop's end line, with nothing to unfold, as the phone opens no run. */}
+      {item.end ? <TurnEndLine reason={item.end.reason} workedMs={item.end.worked_ms} /> : null}
     </div>
   );
 }

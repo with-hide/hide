@@ -1172,6 +1172,12 @@ pub enum DeskItem {
         /// From the message to the reply's first words: `생각 8초`.
         #[serde(default)]
         thought_ms: Option<u64>,
+        /// Why a reply that is `stopped` ended short and how long its turn
+        /// worked, which its thread draws as the turn's end line
+        /// (mission-132); none for a reply that finished, one a size cap
+        /// cut, one whose failure its notice says, and one kept before it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end: Option<DeskReplyEnd>,
         /// What the agent did in the turn besides its words, in the order it
         /// came: its tool calls, its thoughts and the conversation's own items
         /// that came while it ran (mockup v3 section 8). A reply kept before
@@ -1635,6 +1641,15 @@ pub enum DeskMentionKind {
     Project,
     /// A Hide Bot thread, `@thread(<number> <title>)` (D-14).
     Thread,
+}
+
+/// How a stopped reply's turn ended: the operator's stop (`interrupted`) or
+/// its program ending under it (`exited`), and how long it worked, from the
+/// message that began it, else its start, to the end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskReplyEnd {
+    pub reason: crate::model::SessionEnd,
+    pub worked_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -2132,14 +2147,21 @@ pub struct DeskThreadRow {
     pub state: DeskThreadState,
     /// Its place in the seat line, from 1, while `waiting`.
     pub wait: Option<u32>,
+    /// Since when it waits for a seat, while `waiting` and before a turn
+    /// starts: the time the room's reply bar counts its working line from,
+    /// as the thread's own conversation does (mission-132; a running turn's
+    /// `desk_live` gives its own). None otherwise and from a core before it.
+    #[serde(default)]
+    pub waiting_since_unix_ms: Option<u64>,
     /// Hide Bot replied since the operator last read its replies.
     pub unread: bool,
     /// Its state as the sidebar's status mark draws a task row's (D-30), read
     /// as a session whose parent is its bot: `turn` while it asks, `going`
     /// while its bot thinks, `waiting` while it waits for its bot to take a
-    /// message or a session it started works, `quiet` otherwise (stopped is
-    /// a word on its last line). Unread is never in the mark: the row's left
-    /// dot carries it.
+    /// message or a session it started works, `done` (green) or `unread` at
+    /// rest with a reply not read, as a session's finished turn to read,
+    /// `quiet` otherwise (stopped is a word on its last line); it is the
+    /// thread's one dot (operator decision 2026-12-06).
     pub mark: crate::agent_state::RowMark,
     /// A `turn` drawn hollow: the ask has left Needs You because the operator
     /// read it (its bot's question, or a reply Hide AI read as one), as a

@@ -33,6 +33,8 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `background:${row.line.end.kind}:${row.line.end.result}${row.open ? ":open" : ""}`;
       case "compaction":
         return `compaction:${row.line.atMs ?? "-"}`;
+      case "turn_end":
+        return `turn_end:${row.line.reason}:${row.workedMs ?? "-"}:${row.steps.map((line) => line.id).join(",")}${row.open ? ":open" : ""}`;
       default:
         return row.kind;
     }
@@ -41,6 +43,69 @@ function shape(rows: readonly ConversationRow[]): string[] {
 
 const rowsOf = (updates: AcpSessionUpdate[], parts: Record<string, ThreadHidePart> = {}, options: Partial<Parameters<typeof conversationRows>[1]> = {}) =>
   conversationRows(conversationTurns(threadLines(updates, parts)), { working: false, open: new Set(), handed: false, foot: false, ...options });
+
+const sent = (words: string, atMs: number): AcpSessionUpdate => ({ sessionUpdate: "user_message_chunk", messageId: words, content: { type: "text", text: words }, _meta: { hide: { at_ms: atMs } } });
+const cut = (id: string, reason: "interrupted" | "error" | "limit", atMs?: number): AcpSessionUpdate => ({ sessionUpdate: "tool_call_update", toolCallId: `turn_end:${id}`, _meta: { hide: { ...(atMs === undefined ? {} : { at_ms: atMs }), turn_end: { reason } } } });
+
+describe("a turn's end (operator 2026-12-06)", () => {
+  // An older computer or device sends the stop as the agent's words marked `interrupted` (with-hide/hide#3676 review S1).
+  it("reads an older computer's interrupted mark as the turn's end, never as the operator's message", () => {
+    const old: AcpSessionUpdate = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "[Request interrupted by user]" }, _meta: { hide: { origin: "interrupted", at_ms: 4_000 } } };
+    expect(shape(rowsOf([sent("멈춰 봐", 1_000), run("c1", "ls"), old]))).toEqual(["user:멈춰 봐", "run:c1", "turn_end:interrupted:3000:c1"]);
+  });
+
+  // A wake starts new work, so the end before it stands; only an error or a limit the agent went straight on after was
+  // retried (with-hide/hide#3676 review O1, M1).
+  it("keeps an end a wake followed, and the operator's stop whatever follows it, and drops only an error the agent went straight on after", () => {
+    const woke = (id: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: `bg:${id}`, title: "Build", kind: "execute", status: "completed", _meta: { hide: { at_ms: 50_000, background_end: { kind: "command", result: "completed", exit_code: 0, description: "Build" } as never } } });
+    const stopWake = [sent("빌드", 1_000), run("c1", "pnpm build"), cut("t1", "interrupted", 5_000), woke("w1"), say("agent_message_chunk", "빌드가 끝났어요")];
+    expect(shape(rowsOf(stopWake))).toEqual(["user:빌드", "run:c1", "turn_end:interrupted:4000:c1", "background:command:completed", "text:빌드가 끝났어요"]);
+    const limitWake = [sent("빌드", 1_000), run("c1", "pnpm build"), cut("t1", "limit", 5_000), woke("w1"), say("agent_message_chunk", "빌드가 끝났어요")];
+    expect(shape(rowsOf(limitWake))).toEqual(["user:빌드", "run:c1", "turn_end:limit:4000:c1", "background:command:completed", "text:빌드가 끝났어요"]);
+    const stopThenWords = [sent("빌드", 1_000), cut("t1", "interrupted", 5_000), say("agent_message_chunk", "멈췄어요")];
+    expect(shape(rowsOf(stopThenWords))).toEqual(["user:빌드", "turn_end:interrupted:4000:", "text:멈췄어요"]);
+    const errorTwice = [sent("빌드", 1_000), cut("t1", "error", 2_000), say("agent_message_chunk", "다시 해 볼게요"), cut("t2", "error", 9_000)];
+    expect(shape(rowsOf(errorTwice))).toEqual(["user:빌드", "text:다시 해 볼게요", "turn_end:error:8000:"]);
+  });
+
+  it("waits with an error or a limit while the session still works, and draws the operator's stop at once", () => {
+    const failing = [sent("빌드", 1_000), run("c1", "pnpm build"), cut("t1", "error", 5_000)];
+    expect(shape(rowsOf(failing, {}, { working: true }))).toEqual(["user:빌드", "run:c1"]);
+    expect(shape(rowsOf(failing))).toEqual(["user:빌드", "run:c1", "turn_end:error:4000:c1"]);
+    const stopped = [sent("빌드", 1_000), run("c1", "pnpm build"), cut("t1", "interrupted", 5_000)];
+    expect(shape(rowsOf(stopped, {}, { working: true }))).toEqual(["user:빌드", "run:c1", "turn_end:interrupted:4000:c1"]);
+  });
+
+  it("runs no call of a turn cut short any more, whatever the record left it as, so it is never the live call", () => {
+    const rows = rowsOf([sent("멈춰 봐", 1_000), run("c1", "sleep 150", "in_progress"), cut("t1", "interrupted", 9_000)], {}, { working: true, foot: true });
+    const end = rows.find((row) => row.kind === "turn_end")!;
+    expect(end.kind === "turn_end" && end.steps.map((line) => line.kind === "tool" && [line.status, line.cut])).toEqual([["in_progress", true]]);
+    expect(rows.find((row) => row.kind === "foot")).toMatchObject({ live: null });
+  });
+
+  it("stands once at the end of its turn, with how long the turn ran and the turn's steps it unfolds, and not where the agent went on", () => {
+    const updates = [
+      sent("PR 정리해 줘", 1_000),
+      run("c1", "gh pr list"),
+      say("agent_message_chunk", "PR 목록을 읽고 있어요"),
+      cut("t1", "limit", 241_000),
+      // A refusal the agent retried in the same turn is no end: it went on after it.
+      sent("다시", 300_000),
+      cut("t2", "error", 302_000),
+      say("agent_message_chunk", "다 했어요"),
+      // An end whose record says no time says no time.
+      sent("또", 400_000),
+      cut("t3", "interrupted"),
+    ];
+    expect(shape(rowsOf(updates))).toEqual([
+      "user:PR 정리해 줘", "run:c1", "text:PR 목록을 읽고 있어요", "turn_end:limit:240000:c1",
+      "user:다시", "text:다 했어요",
+      "user:또", "turn_end:interrupted:-:",
+    ]);
+    const key = rowsOf(updates).find((row) => row.kind === "turn_end")!.key;
+    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))[3]).toBe("turn_end:limit:240000:c1:open");
+  });
+});
 
 describe("a conversation's rows (mockup v3 section 2)", () => {
   it("shows words before a new tool on the rail, followed by the closing reply", () => {

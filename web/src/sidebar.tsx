@@ -81,7 +81,7 @@ import { useShellStore } from "./store";
 import { deskReturn, deskReturnWords, pressBotTile } from "./keyboard";
 import { GroupMark } from "./components/group-mark";
 import { StatusMark } from "./components/status-mark";
-import { botGroupTurn, isBotGroup, threadTabName, useThreadTab } from "./threadTabs";
+import { botGroupTurn, isBotGroup, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
 import { useUiStore } from "./ui";
 import { revealSidebarFocus, sidebarFocusPane, sidebarPanes } from "./sidebarFocus";
@@ -1731,7 +1731,7 @@ function AsleepThreadsLine({ count, open, inset, onToggle }: { count: number; op
 /**
  * A thread tab's own line (operator 2026-12-04): drawn whatever the tab holds, since its sessions do not tell which
  * thread they work for. Its fold chevron, the thread's number muted, its first line, and at the right the thread's mark
- * as Hide Bot draws it (`desk_threads.rows[].mark`), the one place a session it started asks the operator from; it
+ * as Hide Bot draws it (`desk_threads.rows[].mark`), none at rest (`threadTabMark`), the one place a session it started asks the operator from; it
  * wears the selected fill while the row in front is one of its sessions, a press opens the tab, and the chevron folds
  * its sessions under it (mission-132, final.html ⑤).
  */
@@ -1750,7 +1750,7 @@ function ThreadTabLine({ tabId, thread, front, inset, disabled, fold, onOpen }: 
     <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-xs flex min-w-0 items-center gap-xs" style={{ left: fold ? threadSessionsInset(inset) : inset }}>
       <span className="shrink-0 text-caption text-muted-foreground tabular-nums">#{number}</span>
       <span data-sidebar-tab-name="true" className="min-w-0 flex-1 truncate text-body text-foreground">{thread.title ?? ""}</span>
-      <StatusMark mark={thread.row?.mark ?? null} read={thread.row?.mark_read ?? false} data-sidebar-thread-mark={thread.row?.mark ?? undefined} />
+      {threadTabMark(thread.row) ? <StatusMark mark={threadTabMark(thread.row)} read={thread.row?.mark_read ?? false} data-sidebar-thread-mark={thread.row?.mark} /> : null}
     </span>
   </div>;
 }

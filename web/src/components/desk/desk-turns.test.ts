@@ -29,6 +29,8 @@ function shape(rows: readonly DeskRow[]): string[] {
         return [`cut:${row.source.cut}`];
       case "compaction":
         return ["compaction"];
+      case "turn_end":
+        return [`turn_end:${row.source.end?.reason}:${row.source.end?.worked_ms}:${row.steps.length}`];
     }
   });
 }
@@ -137,9 +139,23 @@ describe("deskRows", () => {
     expect(shape(deskRows([older], null, closed).rows)).toEqual(["text:예전 답"]);
   });
 
-  it("says a reply with no words that stopped or ran only a command, and nothing more for a turn that only ran calls", () => {
-    expect(shape(deskRows([reply(1, "", [], { state: "stopped" })], null, closed).rows)).toEqual(["end"]);
+  it("says a reply with no words that ran only a command, and nothing more for a turn that only ran calls", () => {
     expect(shape(deskRows([reply(2, "", [])], null, closed).rows)).toEqual(["end"]);
     expect(shape(deskRows([reply(3, "", [call(0, "a", "failed")])], null, closed).rows)).toEqual(["run:1"]);
+  });
+
+  // Where a turn was stopped (operator 2026-12-06): one end line after the turn, with the reason and how long it worked
+  // as the core wrote them on the reply, and the turn's calls to unfold, whether or not it had words (review S3, O4).
+  it("ends a stopped reply with one turn-end line from the end the core wrote, holding the turn's calls", () => {
+    const post: DeskItem = { kind: "user", id: 1, text: "봐 줘", at_ms: 1_000, mentions: [] };
+    const stop = { state: "stopped" as const, end: { reason: "interrupted" as const, worked_ms: 3_000 } };
+    expect(shape(deskRows([post, reply(2, "", [], stop)], null, closed).rows)).toEqual(["item:user", "turn_end:interrupted:3000:0"]);
+    expect(shape(deskRows([post, reply(2, "보고 있어요.", [call(0, "a")], { ...stop, end: { reason: "exited", worked_ms: 60_000 } })], null, closed).rows)).toEqual(["item:user", "run:1", "text:보고 있어요.", "turn_end:exited:60000:1"]);
+    // A stopped reply with no end (a size cap cut it, or it was kept before the core wrote one) draws no end line and
+    // no guessed time, whatever post stands above it.
+    expect(shape(deskRows([post, reply(2, "다 했어요", [], { state: "stopped" })], null, closed).rows)).toEqual(["item:user", "text:다 했어요"]);
+    // A turn that failed says so once, in its notice.
+    const failed: DeskItem = { kind: "notice", id: 3, notice: "turn_failed", agent: "claude", detail: null };
+    expect(shape(deskRows([post, reply(2, "", [], { state: "stopped" }), failed], null, closed).rows)).toEqual(["item:user", "end", "item:notice"]);
   });
 });
