@@ -105,7 +105,7 @@ function StripPicture({ picture, onOpen, data }: { picture: PicturedView; onOpen
       <LinkedViewPicture picture={picture} />
       <span className="flex min-w-0 items-center gap-xxs text-micro text-muted-foreground">
         {view.unseen && !view.closed ? <StatusMark mark="look" label={t("agents.mark.look")} /> : null}
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 truncate">
           {picture.attempt !== null ? <><span className="font-semibold text-subtle-foreground" data-linked-view-attempt={picture.attempt}>{t("mission.panel.attempt", { count: picture.attempt })}</span>{" · "}</> : null}
           {view.label}
         </span>

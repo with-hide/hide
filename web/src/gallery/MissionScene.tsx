@@ -15,7 +15,7 @@
 // human-turn (running, its screen worker waiting on a step only a person can take, in 내 차례 with Done),
 // done, stills (done with the kept page pictures of mission-136's cases on its
 // done nodes: one page on the screen node, the same name three times then a
-// comparison on the API node, six pages and a document on the #1487 fix, a page
+// comparison on the API node, six pages and a document on the 1487 fix, a page
 // closed before it drew and one whose picture is gone on the check; `pick=<key>`
 // opens its panel, `hint=node:<key>` its hover), cancelled, no-pr (a finished mission with no pull request), exempt
 // (a finished mission from before finish lines, its old sentence on each

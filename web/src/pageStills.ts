@@ -6,12 +6,14 @@
 
 import { createContext, useContext, useEffect, useState } from "react";
 import { create } from "zustand";
+import { requestStillBytes } from "./fileBytes";
+import { useShellStore } from "./store";
 
 /** Reads a kept picture by its name; refuses when it is not kept or cannot be read. */
 export type StillReader = (still: string) => Promise<Blob>;
 
-/** The shell's own reader: until the socket's picture request lands, no picture is read and every View keeps its name row. */
-export const shellStills: StillReader = () => Promise.reject(new Error("still_unreadable"));
+/** The shell's own reader: the JPEG this machine's daemon keeps under the name, over the shell's socket and its token. */
+export const shellStills: StillReader = (still) => requestStillBytes(still).then((bytes) => new Blob([bytes as BlobPart], { type: "image/jpeg" }));
 
 /** The reader the parts below read with; the gallery hands its drawn pictures in through it. */
 export const StillReaderContext = createContext<StillReader>(shellStills);
@@ -43,6 +45,9 @@ export function useStillDrawable(): (still: string | undefined) => boolean {
   return (still) => still !== undefined && !failed.has(still);
 }
 
+/** A read the socket could not carry: the picture may still be kept, so it is read again once the shell is connected. */
+const UNSENT = new Set(["not_connected", "socket_closed"]);
+
 /** One picture while any part draws it: read once, handed to each, let go when the last one goes. */
 type Held = { users: number; src: string | null; listeners: Set<(src: string | null) => void>; gone: boolean };
 const held = new Map<string, Held>();
@@ -59,7 +64,13 @@ function hold(still: string, read: StillReader): Held {
       entry.src = src;
       for (const listener of entry.listeners) listener(src);
     },
-    () => markStillFailed(still),
+    (error: unknown) => {
+      if (error instanceof Error && UNSENT.has(error.message)) {
+        if (held.get(still) === entry) held.delete(still);
+        return;
+      }
+      markStillFailed(still);
+    },
   );
   return entry;
 }
@@ -67,12 +78,15 @@ function hold(still: string, read: StillReader): Held {
 /**
  * A kept picture's address while the part that draws it is shown, read once
  * by its name and shared by every part that draws it at the same time; null
- * while it is read. One that cannot be read is marked failed.
+ * while it is read or the shell is not connected, and read again once it is.
+ * One the daemon refuses, or one that cannot be read, is marked failed.
  */
 export function useStillPicture(still: string): string | null {
   const read = useContext(StillReaderContext);
+  const live = useShellStore((state) => state.connection === "live");
   const [src, setSrc] = useState<string | null>(() => held.get(still)?.src ?? null);
   useEffect(() => {
+    if (!live) return;
     const entry = hold(still, read);
     entry.users += 1;
     entry.listeners.add(setSrc);
@@ -82,9 +96,10 @@ export function useStillPicture(still: string): string | null {
       entry.users -= 1;
       if (entry.users > 0) return;
       entry.gone = true;
-      held.delete(still);
+      if (held.get(still) === entry) held.delete(still);
       if (entry.src) URL.revokeObjectURL(entry.src);
     };
-  }, [still, read]);
-  return src;
+  }, [still, read, live]);
+  // Off the socket the picture is let go, so none is drawn from an address already revoked.
+  return live ? src : null;
 }
