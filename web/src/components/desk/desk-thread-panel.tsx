@@ -136,7 +136,8 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   // The replies before the held ones, or every reply back to `through` (a find's hit on an older page) in one read.
   const readEarlier = useCallback((through?: number) => {
     const before = held.page?.items[0]?.id;
-    if (before === undefined || (through !== undefined && through >= before)) return;
+    // A find's hit already held needs no read: by the item, since a number does not say where it stands.
+    if (before === undefined || (through !== undefined && (held.page?.items ?? []).some((item) => item.id === through))) return;
     const round = sweeps.current;
     void callDeskThreads({ read: through === undefined ? { thread, before } : { thread, before, through } }).then((answer) => {
       // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.

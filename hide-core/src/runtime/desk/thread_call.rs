@@ -517,6 +517,17 @@ impl Runtime {
                     after: *after,
                     ..Default::default()
                 };
+                // An item the thread does not hold is refused, and a wait on
+                // one never starts (letter-59046).
+                if let Some(after) = after
+                    && self
+                        .desk
+                        .threads
+                        .body(*thread)
+                        .is_some_and(|body| body.placed_after(*after).is_none())
+                {
+                    return Err("item_not_found".into());
+                }
                 // A wait is asked again as Hide moves: until it ends, its
                 // answer is that it waits, and no page is made (D-31).
                 let ended = if *wait {
@@ -562,21 +573,19 @@ impl Runtime {
         let facts = self.desk_thread_facts_of(thread);
         // The first post is the page's head, never one of its items, so the
         // window is cut over the rest and `more` says only that one of them
-        // is left out (review round 2, S7).
-        let items: Vec<&DeskItem> = body
-            .conversation
-            .items
+        // is left out (review round 2, S7). A read on from an item takes the
+        // items placed after it (`ThreadBody::placed_after`), so the next
+        // read on from the last of them misses none (verify round 5, F4);
+        // one the thread does not hold is refused, never read from the start
+        // again.
+        let placed = match read.after {
+            Some(after) => body.placed_after(after).ok_or("item_not_found")?,
+            None => &body.conversation.items[..],
+        };
+        let items: Vec<&DeskItem> = placed
             .iter()
             .filter(|item| item.id() != body.head.item)
             .collect();
-        // A message keeps the number it was taken with, so one that waited
-        // in the line stands after items numbered past it: a read on from an
-        // item takes the items numbered after it, wherever they stand, which
-        // a message read while it waited is not again.
-        let items: Vec<&DeskItem> = match read.after {
-            Some(after) => items.into_iter().filter(|item| item.id() > after).collect(),
-            None => items,
-        };
         let (start, end) = match read.after {
             Some(_) => {
                 let start = 0;

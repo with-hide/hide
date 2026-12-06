@@ -166,7 +166,9 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
         "thread_not_found" => "Run hide thread list for the threads there are",
-        "item_not_found" => "Run hide thread read <n> without --before",
+        "item_not_found" => {
+            "The thread no longer holds that item; read its newest page with hide thread read <n> and go on from an item it shows"
+        }
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
         "thread_on_another_device" => {
             "The thread is kept on another machine than this one; tell the operator, who can open it in Hide Bot there"
