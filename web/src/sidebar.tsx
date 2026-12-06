@@ -7,7 +7,7 @@ import { deviceScope } from "./agentScope";
 import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "./i18n/client";
 import { ChevronDownIcon, ChevronRightIcon, CornerUpLeftIcon, EllipsisIcon, FolderGit2Icon, FolderIcon, Loader2Icon, PanelsTopLeftIcon, PinIcon, PlusIcon, RefreshCwIcon, ServerIcon, SettingsIcon } from "lucide-react";
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { automationNames, drawnInTree, hideAiCheckoutOf, originLine } from "./hideAiOrigin";
 import type { Actions } from "./actions";
 import { Button } from "./components/ui/button";
@@ -41,7 +41,7 @@ import { SubagentTreeRow } from "./components/subagent-row";
 import { siblingsShown, sidebarTreeLines } from "./sidebarTree";
 import { drawnCollection, moveSidebarKey, sidebarNamedGroups, sidebarTabGroups, type DrawnSegment, type SidebarCollection, type SidebarTabGroup } from "./sidebarTabs";
 import { groupFoldKey, useGroupFolds, useGroupName } from "./groupTabs";
-import { recentPanes, tabSurface } from "./recent";
+import { tabSurface } from "./recent";
 import { SleepingSessionRow } from "./components/sleeping-session-row";
 import { StatusBadge } from "./components/status-badge";
 import { Usage } from "./components/usage";
@@ -85,13 +85,9 @@ import { botGroupTurn, isBotGroup, threadTabName, useThreadTab } from "./threadT
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
 import { useUiStore } from "./ui";
 import { revealSidebarFocus, sidebarFocusPane, sidebarPanes } from "./sidebarFocus";
-import { SidebarLensSwitch, TaskLens, ToolTaskLens } from "./TaskLens";
-import { toolCells, toolCheckoutPane, useFrontTool, useToolSidebarProjects } from "./toolCells";
+import { SidebarLensSwitch, TaskLens } from "./TaskLens";
 import { GuestCheckoutRows, GuestMachineGroups, GuestProjectRows, PeerWorkRows, useGuestInFront, usePeerRows } from "./GuestWorkRows";
 import { guestFoldInFront, NO_CHECKOUT_ROWS, type GuestLayout } from "./guestWork";
-import type { ToolCell } from "./agentScope";
-import { InToolCell } from "./components/tool-mark";
-import { DeviceChip } from "./components/device-chip";
 import { SidebarPrs } from "./SidebarPrs";
 
 function engineRowLabel(state: string | null, t: TFunction<"translation">): string | null {
@@ -114,8 +110,6 @@ export function Sidebar({ actions }: { actions: Actions }) {
   const rail = useShellStore((s) => railShown(s.rest));
   const body = useShellStore((s) => sidebarBody(s.rest));
   const lens = useShellStore((s) => s.rest?.ui_state?.sidebar_lens ?? "projects");
-  // A tool's cell in front lists the tool's work alone, under the same switch and stored lens (operator decision 2026-11-15).
-  const tool = useFrontTool();
   // The switch has no chord of its own until the operator binds one (issue 170).
   const overviewChord = useShellStore((s) => commandLabel("overview", s.rest?.ui_state));
   const overviewSelected = useUiStore((s) => s.overviewOpen || s.screen?.kind === "main");
@@ -126,9 +120,8 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // Hide Bot's row stands only while Settings › Labs › Hide Bot has it on (PRD hide-bot-threads B1, B10; desk-2-ui D-32).
   const deskShown = useShellStore((s) => deskOn(s.desk));
   const deskSelected = useUiStore((s) => !s.overviewOpen && s.screen?.kind === "desk");
-  // The runs no one has looked at yet (B1); a tool's cell keeps the operator's numbers off its screen (B41).
-  const operatorAutomationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
-  const automationsCount = tool ? 0 : operatorAutomationsCount;
+  // The runs no one has looked at yet (B1).
+  const automationsCount = useShellStore((s) => s.automations?.unseen ?? 0);
   // What a device reached over SSH or WSL alone has no part in is dimmed with its reason; a row whose screen is in front stays the way out of it.
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => frontDeviceId(s.rest));
@@ -161,10 +154,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // a device that is not connected shows its name and the way to reconnect, and no stale tree (quick device-rail-badges B3).
   // Under the head, the 프로젝트 | 태스크 | PR switch picks the list (PRD sidebar-task-lens B1, D-10;
   // lane-two-columns B41). The 태스크 list keeps an unresponsive device's last rows, dimmed, under its reason (B20).
-  // A tool's cell has the same three lists, each of the tool's work alone (operator decision 2026-11-15).
-  const list = tool
-    ? lens === "tasks" ? <ToolTaskLens tool={tool} actions={actions} /> : lens === "prs" ? <SidebarPrs actions={actions} tool={tool} /> : <ProjectList actions={actions} tool={tool} />
-    : lens === "tasks" ? <TaskLens actions={actions} /> : lens === "prs" ? <SidebarPrs actions={actions} /> : body === "disconnected" ? <DisconnectedDevice actions={actions} /> : <ProjectList actions={actions} />;
+  const list = lens === "tasks" ? <TaskLens actions={actions} /> : lens === "prs" ? <SidebarPrs actions={actions} /> : body === "disconnected" ? <DisconnectedDevice actions={actions} /> : <ProjectList actions={actions} />;
 
   return (
     // The width is a CSS variable, set here and on the shell for the top row
@@ -189,7 +179,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
             overview={{ selected: overviewSelected, chord: overviewChord || null, onOpen: () => actions.openOverviewEntry() }}
             missions={{ selected: missionsSelected, chord: missionsChord || null, off: missionsSelected ? null : direct?.missions, onOpen: () => actions.openMissions() }}
             automations={{ selected: automationsSelected, count: automationsCount, off: automationsSelected ? null : direct?.automations, onOpen: () => actions.openAutomations() }}
-            start={tool ? undefined : { chord: startChord || null, onOpen: () => actions.openStartPanel() }}
+            start={{ chord: startChord || null, onOpen: () => actions.openStartPanel() }}
             searchChord={commandLabel("search") || null}
             onSearch={() => actions.openSearch()}
           />
@@ -202,7 +192,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
           <SidebarLensSwitch actions={actions} />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-content="true">
             {/* The list's slot fills the column above the lines and the footer, whichever list it holds and however
-                little that list draws, so no list, a device's or a tool's, empty or full, moves the footer. */}
+                little that list draws, so no list, empty or full, moves the footer. */}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-sidebar-list="true">
               {list}
             </div>
@@ -269,20 +259,16 @@ export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMen
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const frontId = useShellStore((s) => s.rest?.navigator?.focused_device_id);
   const remoteStatus = useShellStore((s) => s.rest?.status?.remote);
-  const tools = useShellStore((s) => toolCells(s.rest));
-  const tool = useFrontTool();
   // Another computer's screen in front is named by that computer, whatever this window's own front is (issue 3081).
   const remoteScreen = useUiStore((s) => s.remoteScreen);
   const shown = useShellStore((s) => shownComputer(s.rest, remoteScreen));
   // Shown in another machine's window, this machine's own title is the name that window calls it by, which can arrive after the first paint.
   const viewer = useSyncExternalStore(subscribeViewer, readViewer, () => null);
-  // A tool's cell in front is named by the tool, an external tool (PRD hide-external-control B40).
   const title = useMemo((): FrontTitle => {
     if (remoteScreen !== null) return { name: shown ? computerName(devices, shown, t) : "", note: null };
-    if (tool) return { name: tool.name, note: t("devices.rail.tool") };
     return frontTitle(devices, frontId, t);
     // `viewer` is read through `machineName`; it stays a dependency so a name that arrives redraws the title.
-  }, [remoteScreen, shown, tool, devices, frontId, t, viewer]);
+  }, [remoteScreen, shown, devices, frontId, t, viewer]);
   const deviceMenu = useMemo<DeviceMenu>(() => {
     const list = windowFirst(devices);
     const localId = list.find((device) => device.kind !== "remote")?.id ?? "";
@@ -295,19 +281,16 @@ export function useDeviceTitle(actions: Actions): { title: FrontTitle; deviceMen
         connected: device.id === localId || remoteStatus?.find((row) => row.target_id === device.id)?.state === "connected",
       })),
       frontId: frontId ?? localId,
-      tools: tools.map((cell) => ({ connection: cell.connection, name: cell.name, turn: cell.turn })),
-      toolFront: tool?.connection ?? null,
-      onSelectTool: actions.focusTool,
       onSelect: actions.focusDevice,
       onAddDevice: isRemoteView() ? null : actions.openAddDevice,
       onShowRail: isRemoteView() ? null : actions.showDeviceRail,
     };
-  }, [devices, frontId, remoteStatus, tools, tool, actions, t, viewer]);
+  }, [devices, frontId, remoteStatus, actions, t, viewer]);
   return { title, deviceMenu, shown };
 }
 
 /**
- * The bot section under the tool rows (PRD Hide Bot 2 D-07, B1-B3, B12): this machine's bots with their dots, the
+ * The bot section under the head's rows (PRD Hide Bot 2 D-07, B1-B3, B12): this machine's bots with their dots, the
  * one whose room is in front selected while Hide Bot is, folded to its head as the core keeps it.
  */
 function SidebarBotSection({ actions, selected, off }: { actions: Actions; selected: boolean; off: readonly string[] | null | undefined }) {
@@ -433,18 +416,15 @@ function SidebarEdge({
 
 /**
  * The pane whose row stands for the focused pane while a Workspace is in front
- * (`sidebarFocusPane` over every row the list can draw), or null. A tool's
- * cell draws `toolWorkspaces` alone and raises nothing.
+ * (`sidebarFocusPane` over every row the list can draw), or null.
  */
-function useFocusRowPane(toolWorkspaces: Workspace[] | null): string | null {
+function useFocusRowPane(): string | null {
   const workspaceScreen = useUiStore((s) => s.screen?.kind === "workspace" && !s.overviewOpen);
   const focusedPaneId = useShellStore((s) => s.focusedPaneId);
   const context = useShellStore((s) => contextWorkspaces(s.rest));
-  const tool = toolWorkspaces !== null;
-  const agents = useShellStore((s) => (tool ? everyPaneAgent(s.agents, s.rest?.status?.remote) : contextAgents(s.rest, s.agents)));
-  const scope = useShellStore((s) => (tool ? null : deviceScope(s.rest, frontDeviceId(s.rest))));
-  const workspaces = toolWorkspaces ?? context;
-  const drawn = useMemo(() => sidebarPanes(workspaces, scope), [workspaces, scope]);
+  const agents = useShellStore((s) => contextAgents(s.rest, s.agents));
+  const scope = useShellStore((s) => deviceScope(s.rest, frontDeviceId(s.rest)));
+  const drawn = useMemo(() => sidebarPanes(context, scope), [context, scope]);
   return useMemo(() => (workspaceScreen ? sidebarFocusPane(focusedPaneId, agents, drawn) : null), [workspaceScreen, focusedPaneId, agents, drawn]);
 }
 
@@ -481,10 +461,9 @@ function useEmptyNamedTabs(checkout: Checkout, deviceId: string, agentRows: Boar
   return useMemo(() => sidebarTabGroups(checkout, deviceId, agentRows, agents).filter((group) => group.rows.length === 0).length, [checkout, deviceId, agentRows, agents]);
 }
 
-/** The checkout's sleeping conversations, the operator's: a tool's cell draws none. */
+/** The checkout's sleeping conversations. */
 function useSleepingCheckout(path: string, deviceId: string) {
-  const tool = useContext(InToolCell);
-  const all = useShellStore((s) => (tool ? NO_SLEEPERS : (s.rest?.navigator?.sleeping_sessions ?? NO_SLEEPERS)));
+  const all = useShellStore((s) => s.rest?.navigator?.sleeping_sessions ?? NO_SLEEPERS);
   return useMemo(() => all.filter((session) => session.node_id === deviceId && session.checkout_path === path), [all, path, deviceId]);
 }
 
@@ -510,22 +489,14 @@ function catalogLineOf(rest: SnapshotRest | null, t: TFunction<"translation">) {
  * there (docs/UI_BEHAVIOR.md: the remote context carries no pins). The row of
  * the scope the center shows is marked: a project on its Overview, or the
  * focused checkout and its agent while a Workspace is in front.
- * In a tool's cell it lists the tool's projects on every device it reached
- * (`toolSidebarProjects`), drawn by the same rows, with no raised section,
- * since nothing there is the operator's turn, and another device's project
- * naming its machine (operator decision 2026-11-15).
  */
-function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCell | null }) {
+function ProjectList({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const loaded = useShellStore((s) => s.rest !== null);
-  const remote = useShellStore((s) => !tool && focusedRemoteDevice(s.rest) !== null);
-  const contextList = useShellStore((s) => contextWorkspaces(s.rest));
-  const toolProjects = useToolSidebarProjects(tool);
-  const toolList = useMemo(() => toolProjects?.map((project) => project.workspace) ?? null, [toolProjects]);
-  const workspaces = toolList ?? contextList;
-  // The device folds are this machine's, like pins: a selected SSH device's tree has none, and a tool's cell
-  // dims none of the projects the tool works in.
-  const inactiveFold = useShellStore((s) => (remote || tool ? undefined : s.rest?.navigator?.inactive_projects));
+  const remote = useShellStore((s) => focusedRemoteDevice(s.rest) !== null);
+  const workspaces = useShellStore((s) => contextWorkspaces(s.rest));
+  // The device folds are this machine's, like pins: a selected SSH device's tree has none.
+  const inactiveFold = useShellStore((s) => (remote ? undefined : s.rest?.navigator?.inactive_projects));
   const focusedCheckoutId = useShellStore((s) =>
     remote ? (remoteView(remoteContext(s.rest)?.session ?? null, s.rest?.workspace_view)?.checkout.id ?? null) : (s.rest?.navigator?.focused_checkout_id ?? null),
   );
@@ -540,7 +511,7 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const frontScope = useShellStore((s) => deviceScope(s.rest, frontId));
   const openCheckouts = useShellStore((s) => s.rest?.ui_state?.session_collapsed_checkout_ids ?? NO_IDS);
   const focusedPaneId = useShellStore((s) => s.focusedPaneId);
-  const focusRowPane = useFocusRowPane(toolList);
+  const focusRowPane = useFocusRowPane();
   const workspaceVisible = useUiStore((s) => s.screen?.kind === "workspace" && !s.overviewOpen);
   const focusedProjectId = workspaceVisible ? (workspaces.find((workspace) => workspace.checkouts.some((checkout) => checkout.id === focusedCheckoutId))?.id ?? null) : null;
   const lists = useRef<HTMLDivElement>(null);
@@ -557,18 +528,17 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
     revealed.current = focus;
     revealSidebarFocus(lists.current);
   }, [loaded, workspaceVisible, focusedCheckoutId, focusedPaneId]);
-  const catalogState = useShellStore((s) => (tool ? null : (catalogLineOf(s.rest, t)?.state ?? null)));
-  const catalogText = useShellStore((s) => (tool ? null : (catalogLineOf(s.rest, t)?.text ?? null)));
+  const catalogState = useShellStore((s) => (catalogLineOf(s.rest, t)?.state ?? null));
+  const catalogText = useShellStore((s) => (catalogLineOf(s.rest, t)?.text ?? null));
   const catalogLine = catalogState && catalogText ? { state: catalogState, text: catalogText } : null;
   const raisedOpen = useUiStore((s) => s.raisedOpen);
   // Needs You lists what the front device's tile counts (`tileDevices`): another device's turn is its own tile's number.
   const asks = useSidebarAsks(frontId);
   // It reads the devices and their connections alone, so it is read again only when those move.
   const elsewhere = useMemo(() => elsewhereNeedsYou(useShellStore.getState().rest, localAgents, frontId), [devices, remoteStatuses, localAgents, frontId]);
-  // A tool's cell raises nothing: its Needs You and Done would be the operator's (PRD hide-external-control B41).
   const rows = useMemo(
-    () => (tool ? projectRows(workspaces, {}, [], null) : projectRows(workspaces, { inactive_projects: inactiveFold }, listedAgents, frontScope, raisedOpen, asks, elsewhere)),
-    [tool, workspaces, inactiveFold, listedAgents, frontScope, raisedOpen, asks, elsewhere],
+    () => projectRows(workspaces, { inactive_projects: inactiveFold }, listedAgents, frontScope, raisedOpen, asks, elsewhere),
+    [workspaces, inactiveFold, listedAgents, frontScope, raisedOpen, asks, elsewhere],
   );
   // The device's Needs You and Done come first, then the projects in their sections; Working and Seen are the Agents tab's.
   // A connected machine's own Needs You and Done stand in the same sections (PRD device-connect-iroh D-50), which are drawn for them alone too.
@@ -576,12 +546,11 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const peerDone = usePeerRows("done").length;
   const raised = useMemo(() => {
     const sections = rows.filter((row) => row.kind === "raised");
-    if (tool) return sections;
     const empty = (group: "needs_you" | "done"): Extract<ProjectRow, { kind: "raised" }> => ({ kind: "raised", group, agents: [], more: [], expanded: false, asks: [] });
     if (peerNeedsYou > 0 && !sections.some((row) => row.group === "needs_you")) sections.unshift(empty("needs_you"));
     if (peerDone > 0 && !sections.some((row) => row.group === "done")) sections.splice(sections.findIndex((row) => row.group === "needs_you") + 1, 0, empty("done"));
     return sections;
-  }, [rows, tool, peerNeedsYou, peerDone]);
+  }, [rows, peerNeedsYou, peerDone]);
   const listRows = useMemo(() => rows.filter((row) => row.kind !== "raised"), [rows]);
   // The projects that draw the other machines' panes started in their folders; every other such pane stands under its machine's name (B10).
   const guestProjects = useMemo(() => new Set(listRows.flatMap((row) => (row.kind === "workspace" && !row.workspace.remote_target_id ? [row.workspace.id] : []))), [listRows]);
@@ -597,11 +566,9 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
   const groupClosed = useGroupFolds((state) => state.closed);
   const raisedFolded = useUiStore((s) => s.raisedFolded);
   const numberOfPane = useMemo(
-    () => (numbered ? sidebarAgentNumbers(useShellStore.getState(), { raisedOpen, raisedFolded }, groupClosed, tool) : null),
-    [numbered, frontScope, rows, openCheckouts, workspaces, raisedOpen, raisedFolded, groupClosed, tool],
+    () => (numbered ? sidebarAgentNumbers(useShellStore.getState(), { raisedOpen, raisedFolded }, groupClosed) : null),
+    [numbered, frontScope, rows, openCheckouts, workspaces, raisedOpen, raisedFolded, groupClosed],
   );
-  // A tool's project on another machine names it, as the Overview's does; a device's own list is one machine's.
-  const machines = useMemo(() => new Map((toolProjects ?? []).map((project) => [project.workspace, project.device] as const)), [toolProjects]);
   // The folds are this machine's choices, like the inactive groups, so a
   // selected SSH device's tree is drawn open with every checkout's line two.
   const treeAgents = useMemo(() => everyPaneAgent(localAgents, remoteStatuses), [localAgents, remoteStatuses]);
@@ -618,15 +585,13 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
     workspaceScreen: workspaceVisible,
     openCheckouts,
     disclosure: true,
-    machineOf: (workspace) => machines.get(workspace) ?? null,
     actions,
     agentRowMenu,
   };
   if (!loaded) return <ListLoading />;
   return (
     // The arrow keys move through both lists as one.
-    <InToolCell.Provider value={tool !== null}>
-    <div ref={lists} className="flex min-h-0 flex-1 flex-col" onKeyDown={moveSidebarKey} data-tool-cell={tool?.connection}>
+    <div ref={lists} className="flex min-h-0 flex-1 flex-col" onKeyDown={moveSidebarKey}>
       {/* One scrolling list: Needs You and Done are its first sections, each head
           sticking at the top and stacking under the heads above it while the
           rows pass under (as the 태스크 list's do), and each folds to its head. */}
@@ -639,22 +604,20 @@ function ProjectList({ actions, tool = null }: { actions: Actions; tool?: ToolCe
         {raised.map((row, stack) => (
           <ProjectRowView key={rowKey(row)} row={row} stack={stack} context={context} />
         ))}
-        {/* A device's projects stand under their own head, whose + is the sidebar's one Add project; a tool's cell adds none. */}
-        {tool ? (raised.length > 0 && listRows.length > 0 ? <li role="separator" className="my-xs -mx-sm border-t border-border" /> : null) : <ProjectsHead actions={actions} />}
+        {/* A device's projects stand under their own head, whose + is the sidebar's one Add project. */}
+        <ProjectsHead actions={actions} />
         {listRows.map((row, index) => (
           <ProjectRowView key={rowKey(row)} row={row} first={index === 0 || listRows[index - 1]?.kind === "divider"} context={context} />
         ))}
         <CleanupRows workspaces={workspaces} context={context} deviceId={frontId} />
-        {!remote && !tool ? <GuestMachineGroups actions={actions} projects={guestProjects} columns={GUESTS_OUTSIDE} /> : null}
-        {/* A tool's cell with no work says so in the same place, in the tool's words (B42). */}
+        {!remote ? <GuestMachineGroups actions={actions} projects={guestProjects} columns={GUESTS_OUTSIDE} /> : null}
         {!remote && workspaces.length === 0 ? (
-          <li className="flex flex-col items-start gap-sm px-sm py-sm text-caption text-muted-foreground" data-projects-empty="true" data-tool-cell-empty={tool ? "true" : undefined}>
-            {tool ? t("taskLens.tool.empty") : t("sidebar.noProjects")}
+          <li className="flex flex-col items-start gap-sm px-sm py-sm text-caption text-muted-foreground" data-projects-empty="true">
+            {t("sidebar.noProjects")}
           </li>
         ) : null}
       </ul>
     </div>
-    </InToolCell.Provider>
   );
 }
 
@@ -709,8 +672,6 @@ type ListContext = {
   openCheckouts: string[];
   /** False over a selected SSH device, whose tree is drawn with nothing folded. */
   disclosure: boolean;
-  /** The machine a project's row names, in a tool's cell for a project on another device; null for a device's own list. */
-  machineOf: (workspace: Workspace) => string | null;
   actions: Actions;
   agentRowMenu: AgentRowMenu;
 };
@@ -749,8 +710,7 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
   const toggleFolded = useUiStore((s) => s.toggleRaisedFolded);
   const Chevron = folded ? ChevronRightIcon : ChevronDownIcon;
   const name = agentGroupTitle(row.group, t);
-  const tool = useContext(InToolCell);
-  const peerGroup = !tool && (row.group === "needs_you" || row.group === "done") ? row.group : null;
+  const peerGroup = row.group === "needs_you" || row.group === "done" ? row.group : null;
   const peers = usePeerRows(peerGroup ?? "needs_you");
   const count = row.asks.length + row.agents.length + row.more.length + (peerGroup ? peers.length : 0);
   // The own asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
@@ -1040,7 +1000,6 @@ function RepositoryMark({ workspace, actions }: { workspace: Workspace; actions:
 function WorkspaceRows({ workspace, quiet = false, first = false, context }: { workspace: Workspace; quiet?: boolean; first?: boolean; context: ListContext }) {
   const { t } = useInterfaceTranslation();
   const { treeAgents, actions, disclosure } = context;
-  const tool = useContext(InToolCell);
   const active = activeCheckouts(workspace);
   const inactive = inactiveCheckouts(workspace);
   const rowsByCheckout = useMemo(() => checkoutAgentRows(workspace, treeAgents, "sidebar"), [workspace, treeAgents]);
@@ -1129,14 +1088,12 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
             className="flex min-w-0 flex-1 self-stretch items-center gap-sm rounded-xs text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => {
               const expanded = projectRowExpansion(workspace, target, context.workspaceScreen ? context.focusedCheckoutId : null, disclosure);
-              if (tool && target) openCheckoutRow(actions, workspace, target, tool, undefined, expanded);
-              else actions.openProject(workspace, expanded);
+              actions.openProject(workspace, expanded);
             }}
           >
             {/* A project's own mark, so its checkouts read as standing under it; a pinned one wears the pin in its place, and a Git project a folder with the branch mark. */}
             <ProjectMark workspace={workspace} />
             <ProjectName workspace={workspace} label />
-            <ProjectMachine workspace={workspace} context={context} />
             {/* A folded project still says what runs and asks inside it; open, its own rows say it. */}
             {expanded ? null : <StatusBadge counts={sumMarks(workspace.checkouts.map((checkout) => checkout.agent_summary?.marks))} className="group-hover:hidden group-has-focus-visible:hidden" data-project-status={workspace.id} />}
           </button>
@@ -1431,7 +1388,6 @@ const FolderRowView = memo(function FolderRowView({
           <span className="pointer-events-none flex h-(--size-sidebar-line) min-w-0 items-center gap-sm">
             <ProjectMark workspace={workspace} />
             <ProjectName workspace={workspace} hidden grow={false} label />
-            <ProjectMachine workspace={workspace} context={context} />
             <CheckoutBadge checkout={checkout} />
             <span className="flex-1" />
             <RowEnd>
@@ -1479,12 +1435,6 @@ function ProjectMark({ workspace }: { workspace: Workspace }) {
       <Icon aria-hidden="true" data-project-mark={workspace.id} className="size-(--size-icon-sm)" />
     </span>
   );
-}
-
-/** The machine a project in a tool's cell works on, when it is not this window's (`ListContext.machineOf`). */
-function ProjectMachine({ workspace, context }: { workspace: Workspace; context: ListContext }) {
-  const machine = context.machineOf(workspace);
-  return machine ? <DeviceChip label={machine} variant="inline" className="max-w-2/5 shrink-0" /> : null;
 }
 
 function KindGlyph({ view, deviceId, actions }: { view: CheckoutPresentation; deviceId: string; actions: Actions }) {
@@ -1545,7 +1495,6 @@ function CheckoutOpenButton({
 }) {
   const { t } = useInterfaceTranslation();
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
-  const tool = useContext(InToolCell);
   // Read on every render, like `view.detail`: a memo keyed on the checkout would keep the Commit age from the last change to this row.
   const card = checkoutCard(workspace, checkout, Date.now(), t);
   return (
@@ -1563,23 +1512,10 @@ function CheckoutOpenButton({
         aria-label={label}
         disabled={disabled}
         className="rounded-sm disabled:pointer-events-auto disabled:cursor-default"
-        onClick={() => openCheckoutRow(actions, workspace, checkout, tool, expanded, projectExpanded)}
+        onClick={() => actions.openWorkspace(workspace.device_id, checkout.workspace_id, checkout.id, expanded, projectExpanded)}
       />
     </CheckoutCardHint>
   );
-}
-
-/**
- * A checkout row's press (and a project row's, on the checkout it opens): the
- * checkout's Workspace as the core holds it. In a tool's cell the row stands
- * for the tool's sessions there, so when the tab the checkout shows is not
- * one of theirs the press opens the tool's session instead
- * (`toolCheckoutPane`), and the cell in front, read from the pane, stays.
- */
-function openCheckoutRow(actions: Actions, workspace: Workspace, checkout: Checkout, tool: boolean, expanded?: boolean, projectExpanded?: boolean) {
-  const pane = tool ? toolCheckoutPane(checkout, recentPanes(useShellStore.getState().rest)) : null;
-  if (pane) return actions.openAgent(pane);
-  actions.openWorkspace(workspace.device_id, checkout.workspace_id, checkout.id, expanded, projectExpanded);
 }
 
 function CheckoutBadge({ checkout }: { checkout: Checkout }) {

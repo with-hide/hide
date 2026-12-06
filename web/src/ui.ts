@@ -91,16 +91,14 @@ export type PendingViewsClose = {
  */
 /**
  * The center's page. The Overview (`main`) and the mission screen show one
- * scope: a device, the one they name or else the core's front device, or
- * the external tool `tool` names, whose cell is then in front
- * (`frontTool`, PRD hide-external-control D-54, B40).
+ * device, the one they name or else the core's front device.
  */
 /**
  * `guest` is a pane of another machine's work on this computer (PRD
  * device-connect-iroh B10): the window's own page, since that pane is no
  * tab of this core's. It is read, typed into, sized and closed here.
  */
-export type Screen = { kind: "main"; deviceId?: string; tool?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions"; tool?: string } | { kind: "automations" } | { kind: "guest"; paneId: string };
+export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions" } | { kind: "automations" } | { kind: "guest"; paneId: string };
 
 /**
  * The mission screen's page state (PRD mission-screen D-10): the device it

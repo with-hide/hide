@@ -29,7 +29,6 @@ import { MissionChip } from "./mission-chip";
 import { conductedBy } from "../missions";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { DeviceChip } from "./device-chip";
-import { ToolLabel } from "./tool-mark";
 import { HumanTurnDone, HumanTurnLine } from "./human-turn";
 import { LookChip } from "./linked-view";
 import type { Actions } from "../actions";
@@ -240,12 +239,10 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
   ) : line ? (
     <RowLineText aria-hidden="true" data-agent-line={line.mode} parts={lineParts(t, look ? withoutLook(agent) : agent, line)} className={cn("pointer-events-none flex-1", lineTone(line, agent))} />
   ) : null;
-  // Line three: the project, or the tool or automation the work is for, where the project stands (PRD automations B15), then the chips.
-  const tool = offline || !agent.tool?.owns ? undefined : agent.tool;
+  // Line three: the project, or the automation the work is for, where the project stands (PRD automations B15), then the chips.
   const project = place ? place.split(" › ")[0] : null;
-  const owner = tool ? <ToolLabel tool={tool} separated={false} className="pointer-events-none" />
-    : origin ? <RowPlace data-agent-task={origin}>{origin}</RowPlace>
-      : project ? <RowPlace data-agent-place={place!}>{project}</RowPlace> : null;
+  const owner = origin ? <RowPlace data-agent-task={origin}>{origin}</RowPlace>
+    : project ? <RowPlace data-agent-place={place!}>{project}</RowPlace> : null;
   const missionChip = onOpenMission && !ask && conducts ? <MissionChip agent={agent} onOpen={onOpenMission} /> : null;
   const footShown = Boolean(owner || branch || device || (remote && !offline) || (look && lookActions) || missionChip);
   const foot = footShown ? <>

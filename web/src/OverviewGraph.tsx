@@ -28,7 +28,7 @@ import { between, cloud, communicationLines, exchangeLines, lineageLines, projec
 import { Hint } from "./components/ui/tooltip";
 import { StatusMark } from "./components/status-mark";
 import { useInterfaceTranslation } from "./i18n/client";
-import { deviceScope, type OwnGroups, type ToolCell } from "./agentScope";
+import { deviceScope, type OwnGroups } from "./agentScope";
 import { frontDeviceId } from "./devices";
 import { Input } from "./components/ui/input";
 import { LAYOUT_NODE_LIMIT } from "./dependencyLayout";
@@ -44,8 +44,7 @@ import "@xyflow/react/dist/base.css";
 import "./overviewGraph.css";
 import { composingKey } from "./keys";
 
-/** `tool`: the external tool whose cell the map draws; its centre is then the tool, not the operator. */
-type Props = { projects: BoardProject[]; deviceId: string; tool?: ToolCell | null; actions: Actions; onOpenRecord?: (session: WorkSession) => void };
+type Props = { projects: BoardProject[]; deviceId: string; actions: Actions; onOpenRecord?: (session: WorkSession) => void };
 const NODE_TYPES: NodeTypes = { operator: OperatorGraphNode, project: ProjectGraphNode, glow: GlowGraphNode, cluster: ClusterGraphNode, team: TeamGraphNode, session: SessionGraphNode, start: StartSlotGraphNode, addProject: AddProjectGraphNode };
 const EDGE_TYPES: EdgeTypes = { line: LineGraphEdge };
 const PAGE_SIZE = 50;
@@ -65,14 +64,14 @@ export function OverviewGraph(props: Props) {
   }, [props.deviceId]);
   const initial = scopedSelection?.deviceId === props.deviceId && scopedSelection.projectId === projectId ? scopedSelection : null;
   useEffect(() => { if (initial) setScopedSelection(null); }, [initial]);
-  return <ReactFlowProvider key={`${props.tool?.connection ?? props.deviceId}:${projectId ?? "all"}`}><WorkGraph {...props} projectId={projectId} initialSelection={initial?.sessionId ?? null} initialShown={initial?.shown ?? false} revealProjectSession={revealProjectSession} /></ReactFlowProvider>;
+  return <ReactFlowProvider key={`${props.deviceId}:${projectId ?? "all"}`}><WorkGraph {...props} projectId={projectId} initialSelection={initial?.sessionId ?? null} initialShown={initial?.shown ?? false} revealProjectSession={revealProjectSession} /></ReactFlowProvider>;
 }
 
 /** `initialShown`: the initial selection is a pane's `개요에서 보기`, unfolded and framed like one taken on this map. */
 type GraphProps = Props & { projectId: string | null; initialSelection: string | null; initialShown: boolean; revealProjectSession: (row: GraphAgent, shown?: boolean) => void };
 
 /** The filter, the hidden and folded projects, the hand team folds and the dropped places are the core's (PRD overview-graph-remembered D-05): every change is one event and the view draws what the snapshot says. */
-function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, projectId, initialSelection, initialShown, revealProjectSession }: GraphProps) {
+function WorkGraph({ projects, deviceId, actions, onOpenRecord, projectId, initialSelection, initialShown, revealProjectSession }: GraphProps) {
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((state) => state.rest);
   const choices: OverviewGraphChoices = rest?.ui_state?.overview_graph ?? GRAPH_CHOICES_DEFAULTS;
@@ -83,12 +82,10 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
   // A team's fold the operator chose; a team nobody chose for opens folded when every descendant sleeps.
   const teamFolds = useMemo<ReadonlyMap<string, boolean>>(() => new Map(choices.team_folds.map((fold) => [graphSessionIdOf(fold.session), fold.folded])), [choices.team_folds]);
   const scopedDevice = projectId ? projects.find((project) => project.workspace.id === projectId)?.workspace.device_id ?? deviceId : deviceId;
-  // A tool's map keeps its own places, so a drag there never moves the device's map (PRD hide-external-control B40).
-  const toolId = tool?.connection ?? null;
-  const scope = useMemo<GraphScope>(() => {
-    const own = toolId ? { tool: toolId } : {};
-    return projectId ? { kind: "project", device_id: scopedDevice, workspace_id: projectId, ...own } : { kind: "all", device_id: deviceId, ...own };
-  }, [projectId, scopedDevice, deviceId, toolId]);
+  const scope = useMemo<GraphScope>(
+    () => (projectId ? { kind: "project", device_id: scopedDevice, workspace_id: projectId } : { kind: "all", device_id: deviceId }),
+    [projectId, scopedDevice, deviceId],
+  );
   const remembered = useMemo<RememberedPlaces>(() => ({
     anchors: new Map(choices.project_places.filter((place) => sameGraphScope(place.scope, scope)).map((place) => [graphProjectIdOf(place.key), { x: place.x, y: place.y }])),
     pins: new Map(choices.session_places.filter((place) => sameGraphScope(place.scope, scope)).map((place) => [graphSessionIdOf(place.key), { x: place.x, y: place.y }])),
@@ -119,10 +116,8 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
   const host = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const theme = useGraphTheme();
-  const model = useMemo(() => overviewGraphModel(projects, rest?.overview_graph, projectId, { focus, includeResting, pinned: entry ? [entry.id] : [], selected: highlightedSession, chosen: selection, tool: tool !== null }), [projects, rest?.overview_graph, projectId, focus, includeResting, entry, highlightedSession, selection, tool]);
-  // In an external tool's cell the map starts nothing: what the operator starts is never the tool's work (PRD hide-external-control B40).
-  const starts = tool === null;
-  const layout = useOverviewGraphLayout(model, host, retry, remembered, starts);
+  const model = useMemo(() => overviewGraphModel(projects, rest?.overview_graph, projectId, { focus, includeResting, pinned: entry ? [entry.id] : [], selected: highlightedSession, chosen: selection }), [projects, rest?.overview_graph, projectId, focus, includeResting, entry, highlightedSession, selection]);
+  const layout = useOverviewGraphLayout(model, host, retry, remembered);
   const flow = useReactFlow();
   const { fitView, zoomIn, zoomOut } = flow;
   const nodesInitialized = useNodesInitialized();
@@ -193,7 +188,7 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
   // session the filter leaves out and can make its team a quiet one. The budget is the map's
   // as it stands: choosing does not buy a project its admission (B9).
   const showSession = useCallback((row: GraphAgent, scoped: boolean, target?: HTMLElement) => {
-    const drawn = overviewGraphModel(projects, rest?.overview_graph, projectId, { focus, includeResting, pinned: entry ? [entry.id] : [], selected: highlightedSession, chosen: row.id, tool: tool !== null });
+    const drawn = overviewGraphModel(projects, rest?.overview_graph, projectId, { focus, includeResting, pinned: entry ? [entry.id] : [], selected: highlightedSession, chosen: row.id });
     if (!scoped && !drawn.projects.some((group) => group.id === row.projectId)) { revealProjectSession(row, true); return; }
     if (hiddenProjects.has(row.projectId)) {
       revealing.current = row.projectId;
@@ -286,7 +281,7 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
   const visibleByProject = new Map<string, GraphAgent[]>();
   for (const row of model.visible) visibleByProject.set(row.projectId, [...(visibleByProject.get(row.projectId) ?? []), row]);
   if (size && layout.phase === "ready") {
-    nodes.push({ id: OPERATOR, type: "operator", position: { x: -size.operator / 2, y: -size.operator / 2 }, width: size.operator, height: size.operator, measured: { width: size.operator, height: size.operator }, data: tool ? { label: `${tool.name} · ${t("devices.rail.tool")}`, glyph: tool.name, tool: tool.connection, startLabel: t("overviewGraph.newAgent"), start: null } : { label: t("overviewGraph.operator"), glyph: t("overviewGraph.operator"), tool: null, startLabel: t("overviewGraph.newAgent"), start: startAnywhere }, draggable: false, connectable: false, focusable: false, selectable: false, style: { pointerEvents: "none" }, zIndex: 3 } satisfies OperatorNode);
+    nodes.push({ id: OPERATOR, type: "operator", position: { x: -size.operator / 2, y: -size.operator / 2 }, width: size.operator, height: size.operator, measured: { width: size.operator, height: size.operator }, data: { label: t("overviewGraph.operator"), glyph: t("overviewGraph.operator"), startLabel: t("overviewGraph.newAgent"), start: startAnywhere }, draggable: false, connectable: false, focusable: false, selectable: false, style: { pointerEvents: "none" }, zIndex: 3 } satisfies OperatorNode);
     orbs.set(OPERATOR, { x: 0, y: 0, r: size.operator / 2 });
     // A project stands out while its name or row is pointed at, or one of its sessions is chosen and its
     // details are open (PRD D-17); the current pane's highlight at entry is not a choice and lights nothing.
@@ -308,7 +303,7 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
         if (!summary) continue;
         const orb = size.root.orb * 1.5;
         const box = { width: size.label.width, height: orb + size.gap * 7 };
-        nodes.push({ id: cluster(group.id), type: "cluster", position: { x: middle.x - box.width / 2, y: middle.y - orb / 2 }, ...box, measured: box, data: { summary, accent, orb, emphasized: emphasizedProject(group.id), muted: missed(members), unfold: toggleFoldProject, point: setPointedProject, start: starts ? startInProject : null }, dragHandle: ".og-cluster-drag", draggable: true, connectable: false, focusable: false, selectable: false, zIndex: 2 } satisfies ClusterNode);
+        nodes.push({ id: cluster(group.id), type: "cluster", position: { x: middle.x - box.width / 2, y: middle.y - orb / 2 }, ...box, measured: box, data: { summary, accent, orb, emphasized: emphasizedProject(group.id), muted: missed(members), unfold: toggleFoldProject, point: setPointedProject, start: startInProject }, dragHandle: ".og-cluster-drag", draggable: true, connectable: false, focusable: false, selectable: false, zIndex: 2 } satisfies ClusterNode);
         orbs.set(cluster(group.id), { x: middle.x, y: middle.y, r: orb / 2 });
         for (const row of members) endpoint.set(row.id, cluster(group.id));
         clusterProject.set(cluster(group.id), group.id);
@@ -447,12 +442,12 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
   const startChord = commandLabel("start_agent");
   const showEvery = () => actions.changeOverviewGraph({ kind: "focus", focus: "all", include_resting: true });
   const showList = mode === "list" || layout.phase === "failed" || !size;
-  return <div className="overview-graph" ref={host} data-overview-graph="true" data-graph-phase={layout.phase} data-graph-tool={tool ? tool.connection : undefined}>
+  return <div className="overview-graph" ref={host} data-overview-graph="true" data-graph-phase={layout.phase}>
     {awake === 0 && model.agents.length === 0 ? (
       <EmptyWelcome pose="agents" title={t("overviewGraph.welcome")} detail={startsIn ? t("overviewGraph.welcomeWhere", { project: startsIn.workspace.label }) : undefined} data-graph-welcome="true">
         <span className="flex items-center gap-sm">
-          {starts ? <Button onClick={() => actions.openStartPanel(startsIn?.workspace.id)} data-graph-welcome-action="start_agent">{t("overviewGraph.newAgent")}</Button> : null}
-          {starts && startChord ? <Kbd aria-hidden="true">{startChord}</Kbd> : null}
+          <Button onClick={() => actions.openStartPanel(startsIn?.workspace.id)} data-graph-welcome-action="start_agent">{t("overviewGraph.newAgent")}</Button>
+          {startChord ? <Kbd aria-hidden="true">{startChord}</Kbd> : null}
         </span>
         {model.allAgents.length > 0 ? <Button variant="ghost" size="sm" onClick={showEvery} data-graph-welcome-action="show_resting">{t("overviewGraph.showResting", { count: model.allAgents.length })}</Button> : null}
       </EmptyWelcome>
@@ -462,21 +457,21 @@ function WorkGraph({ projects, deviceId, tool = null, actions, onOpenRecord, pro
         <div className="og-toolbar-actions">{mode === "graph" ? <><Button variant="ghost" size="sm" onClick={foldAll}>{t("overviewGraph.foldAll")}</Button><Button variant="ghost" size="sm" onClick={unfoldAll}>{t("overviewGraph.unfoldAll")}</Button></> : null}{projectId ? <Button variant="ghost" size="sm" onClick={() => useUiStore.getState().setOverview({ projectId: null })}>{t("overviewGraph.allProjects")}</Button> : null}<ToggleGroup type="single" value={mode} onValueChange={(value) => { if (value === "graph" || value === "list") setMode(value); }} aria-label={t("overviewGraph.title")}><ToggleGroupItem value="graph">{t("overviewGraph.graph")}</ToggleGroupItem><ToggleGroupItem value="list">{t("overviewGraph.list")}</ToggleGroupItem></ToggleGroup></div>
       </div>
       <div className="og-filters">
-        <div role="group" aria-label={t("overviewGraph.filter")}><span className="og-filter-scope">{t("overviewGraph.sessionScope")}</span>{(["all", "turn", "working", "results"] as const).map((value) => <Button key={value} variant={focus === value ? "secondary" : "ghost"} size="sm" aria-pressed={focus === value} data-focus={value} onClick={() => setFocus(value)}>{t(tool && value === "turn" ? "taskLens.tool.group.needs_you" : `overviewGraph.focus.${value}`)}{!tool && value === "turn" ? null : <> <span>{model.counts[value]}</span></>}</Button>)}</div>
+        <div role="group" aria-label={t("overviewGraph.filter")}><span className="og-filter-scope">{t("overviewGraph.sessionScope")}</span>{(["all", "turn", "working", "results"] as const).map((value) => <Button key={value} variant={focus === value ? "secondary" : "ghost"} size="sm" aria-pressed={focus === value} data-focus={value} onClick={() => setFocus(value)}>{t(`overviewGraph.focus.${value}`)}{value === "turn" ? null : <> <span>{model.counts[value]}</span></>}</Button>)}</div>
         <label><input type="checkbox" checked={includeResting} onChange={(event) => setIncludeResting(event.target.checked)} />{t("overviewGraph.includeResting")}</label>
       </div>
       {model.limited ? <p className="og-notice" role="status">{t("overviewGraph.limit", { count: LAYOUT_NODE_LIMIT })}</p> : null}
       {model.agents.length > 0 && layout.phase === "loading" && mode === "graph" ? <p className="og-notice" role="status">{t("overviewGraph.loading")}</p> : null}
       {model.agents.length > 0 && layout.phase === "failed" && mode === "graph" ? <div className="og-notice" role="status"><span>{t("overviewGraph.failed")}</span><Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>{t("overviewGraph.retry")}</Button></div> : null}
-      {model.agents.length === 0 ? <div className="og-empty"><p>{t("overviewGraph.filteredEmpty")}</p><Button variant="outline" size="sm" onClick={showEvery}>{t("overviewGraph.resetFilters")}</Button>{starts ? <Button variant="outline" size="sm" onClick={() => actions.openStartPanel(projectId ?? undefined)} data-graph-empty-action="start_agent">{t("overviewGraph.newAgent")}</Button> : null}</div> : null}
+      {model.agents.length === 0 ? <div className="og-empty"><p>{t("overviewGraph.filteredEmpty")}</p><Button variant="outline" size="sm" onClick={showEvery}>{t("overviewGraph.resetFilters")}</Button><Button variant="outline" size="sm" onClick={() => actions.openStartPanel(projectId ?? undefined)} data-graph-empty-action="start_agent">{t("overviewGraph.newAgent")}</Button></div> : null}
     </>}
     {/* A mission no row carries waits on the operator with no session drawn too (PRD mission-node-simple B14). */}
-    {model.agents.length === 0 ? <OverviewMissionAsks deviceId={scopedDevice} projectId={projectId} tool={tool} actions={actions} /> : null}
+    {model.agents.length === 0 ? <OverviewMissionAsks deviceId={scopedDevice} projectId={projectId} actions={actions} /> : null}
     {model.agents.length > 0 ? <div className="og-stage">
       <div className="og-canvas">{!showList ? <ReactFlow zIndexMode="manual" colorMode={theme} nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} nodesDraggable onNodeDragStart={dragStart} onNodeDrag={dragging} onNodeDragStop={dragStop} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} elementsSelectable={false} deleteKeyCode={null} selectionKeyCode={null} multiSelectionKeyCode={null} panOnDrag panOnScroll zoomOnScroll defaultViewport={{ x: 24, y: 24, zoom: 1 }} minZoom={0.05} maxZoom={2} onPaneClick={() => { close(); setHighlightedSession(null); }} ariaLabelConfig={{ "node.a11yDescription.default": t("overviewGraph.nodeHelp"), "node.a11yDescription.keyboardDisabled": t("overviewGraph.nodeHelp") }}>
         <div className="og-zoom nopan nodrag"><Hint label={t("overviewGraph.zoomOut")}><Button variant="ghost" size="icon-sm" onClick={() => void zoomOut({ duration: 0 })}><MinusIcon /></Button></Hint><Hint label={t("overviewGraph.zoomIn")}><Button variant="ghost" size="icon-sm" onClick={() => void zoomIn({ duration: 0 })}><PlusIcon /></Button></Hint><Hint label={t("overviewGraph.fit")}><Button variant="ghost" size="icon-sm" onClick={fitOperator}><MaximizeIcon /></Button></Hint><Hint label={t("overviewGraph.currentPane")}><Button variant="ghost" size="icon-sm" disabled={!current} onClick={() => { if (current) { setHighlightedSession(current.id); if (orbs.has(current.id)) { const point = positionOf(current.id); void flow.setCenter(point.x, point.y, { zoom: 1, duration: 0 }); } else centerProject(current.projectId); } }}><LocateFixedIcon /></Button></Hint><Hint label={t("overviewGraph.resetLayout")}><Button variant="ghost" size="icon-sm" onClick={resetLayout}><RotateCcwIcon /></Button></Hint></div>
       </ReactFlow> : <SessionList key={`${focus}:${includeResting}`} rows={model.agents} selected={activeSession} choose={chooseSession} />}</div>
-      {agent ? <SessionPreview row={agent} model={model} actions={actions} openRecord={openRecord} close={close} choose={chooseSession} /> : <ProjectColumn deviceId={scopedDevice} projectId={projectId} tool={tool} model={model} query={query} setQuery={setQuery} hidden={hiddenProjects} toggle={toggleProject} point={setPointedProject} start={starts ? startInProject : null} locate={(summary) => summary.admitted ? centerProject(summary.id) : useUiStore.getState().setOverview({ projectId: summary.project.workspace.id })} choose={chooseSession} show={showFound} actions={actions} />}
+      {agent ? <SessionPreview row={agent} model={model} actions={actions} openRecord={openRecord} close={close} choose={chooseSession} /> : <ProjectColumn deviceId={scopedDevice} projectId={projectId} model={model} query={query} setQuery={setQuery} hidden={hiddenProjects} toggle={toggleProject} point={setPointedProject} start={startInProject} locate={(summary) => summary.admitted ? centerProject(summary.id) : useUiStore.getState().setOverview({ projectId: summary.project.workspace.id })} choose={chooseSession} show={showFound} actions={actions} />}
     </div> : null}
   </div>;
 }
@@ -497,7 +492,7 @@ function askingPane(row: GraphAgent, model: OverviewGraphModel): string {
 
 /** With nothing chosen, the side column lists the projects with their states, then what waits on the operator.
  * Its search finds projects by name and sessions by their own words; a found session is shown on the map. */
-function ProjectColumn({ deviceId, projectId, tool, model, query, setQuery, hidden, toggle, point, start, locate, choose, show, actions }: { deviceId: string; projectId: string | null; tool: ToolCell | null; model: OverviewGraphModel; query: string; setQuery: (value: string) => void; hidden: ReadonlySet<string>; toggle: (id: string) => void; point: (id: string | null) => void; start: ((workspaceId: string) => void) | null; locate: (summary: ProjectSummary) => void; choose: (id: string, target: HTMLElement) => void; show: (id: string, target: HTMLElement) => void; actions: Actions }) {
+function ProjectColumn({ deviceId, projectId, model, query, setQuery, hidden, toggle, point, start, locate, choose, show, actions }: { deviceId: string; projectId: string | null; model: OverviewGraphModel; query: string; setQuery: (value: string) => void; hidden: ReadonlySet<string>; toggle: (id: string) => void; point: (id: string | null) => void; start: ((workspaceId: string) => void) | null; locate: (summary: ProjectSummary) => void; choose: (id: string, target: HTMLElement) => void; show: (id: string, target: HTMLElement) => void; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const needle = query.trim().toLocaleLowerCase();
   const summaries = model.summaries.filter((summary) => summary.project.workspace.label.toLocaleLowerCase().includes(needle)).sort((a, b) => a.project.workspace.label.localeCompare(b.project.workspace.label, undefined, { numeric: true }) || a.id.localeCompare(b.id));
@@ -507,19 +502,18 @@ function ProjectColumn({ deviceId, projectId, tool, model, query, setQuery, hidd
   const takeFirst = (target: HTMLElement) => { if (found[0]) show(found[0].id, target); else { const first = summaries.find((summary) => !hidden.has(summary.id)); if (first) locate(first); } };
   // Every root whose turn it is, drawn, folded or hidden, so the list agrees with the projects' My turn counts.
   const waiting = model.allAgents.filter((row) => model.roots.has(row.id) && row.activity === "turn");
-  // A mission no row carries waits here too, first, as the device's Needs You counts it (PRD mission-node-simple B14),
-  // or in a tool's cell as the tool's turn counts it (PRD hide-external-control B40);
+  // A mission no row carries waits here too, first, as the device's Needs You counts it (PRD mission-node-simple B14);
   // a map narrowed to one project lists that project's missions only.
-  const missions = useMissionAsks(deviceId, projectId, tool);
-  const automations = useOverviewAutomationAsks(deviceId, projectId, tool);
-  const desks = useOverviewDeskAsks(deviceId, projectId, tool);
+  const missions = useMissionAsks(deviceId, projectId);
+  const automations = useOverviewAutomationAsks(deviceId, projectId);
+  const desks = useOverviewDeskAsks(deviceId, projectId);
   const ownGroups = useShellStore((s) => deviceScope(s.rest, deviceId)?.own_groups);
   // The asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
   const lines = standOwnAsks(waiting, ownAsksOf(ownGroups, missions, automations, desks), deviceId, () => deviceId, (row) => row.agent.state.request_since);
-  const heading = t(tool ? "taskLens.tool.group.needs_you" : "overviewGraph.waiting");
+  const heading = t("overviewGraph.waiting");
   const waitingLine = (row: (typeof waiting)[number]) => <div key={row.id} className="og-ask" data-graph-ask={row.agent.pane_id}>
       <button type="button" className="og-ask-who" title={row.agent.profile ? agentWithProfile(t, row.agent) : undefined} aria-label={rowAccessibleName(t, row.agent, row.device)} onClick={(event) => choose(row.id, event.currentTarget)}><AgentMark kind={row.agent.agent_kind} profile={row.agent.profile} /><span><AgentRecordTitle agent={row.agent} /></span><small>{row.project.label}</small>{hidden.has(row.projectId) ? <small className="og-hidden-mark">{t("overviewGraph.hiddenProject")}</small> : null}</button>
-      {/* A tool's agent leads its line with the tool's name, as its sidebar row does (PRD hide-external-control B31); never inside the tool's own cell. */}
+      {/* A connection's agent leads its line with the connection's name, as its sidebar row does (PRD hide-external-control B31). */}
       <p><ToolLed tool={row.agent.tool}>{row.agent.human_turn ? <HumanTurnLine turn={row.agent.human_turn} copy={actions.copyText} /> : row.agent.state.ask ? askWhat(t, row.agent.state.ask.verb, row.agent.state.ask.what, row.agent.state.ask.subject) : <GraphLine agent={row.agent} />}</ToolLed></p>
       <Button variant="secondary" size="sm" onClick={() => actions.openAgent(askingPane(row, model))}>{t("overviewGraph.answer")}</Button>
       {row.agent.human_turn ? <HumanTurnDone turn={row.agent.human_turn} actions={actions} /> : null}
@@ -545,7 +539,7 @@ function ProjectColumn({ deviceId, projectId, tool, model, query, setQuery, hidd
       {found.length > FOUND_LIMIT ? <p className="og-no-match">{t("overviewGraph.moreFound", { count: found.length - FOUND_LIMIT })}</p> : null}
     </section> : null}
     {waiting.length + missions.length + automations.length + desks.length > 0 ? <section className="og-waiting" aria-label={heading}>
-      <h3>{heading}{tool ? <> <span>{waiting.length + missions.length + automations.length + desks.length}</span></> : null}</h3>
+      <h3>{heading}</h3>
       <div className="og-ask-list">
       {lines.map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : waitingLine(line.row))}
       </div>
@@ -598,34 +592,34 @@ function OverviewDeskAsk({ ask, actions }: { ask: DeskAsk; actions: Actions }) {
   </div>;
 }
 
-/** The device's Hide Bot threads that ask, on a map of every project; a thread is no project's, and never a tool's. */
-function useOverviewDeskAsks(deviceId: string, projectId: string | null, tool: ToolCell | null): DeskAsk[] {
+/** The device's Hide Bot threads that ask, on a map of every project; a thread is no project's. */
+function useOverviewDeskAsks(deviceId: string, projectId: string | null): DeskAsk[] {
   const asks = useDeskAsks(deviceId);
-  return projectId === null && tool === null ? asks : NO_DESK_ASKS;
+  return projectId === null ? asks : NO_DESK_ASKS;
 }
 
 const NO_DESK_ASKS: DeskAsk[] = [];
 
-/** The device's automations stopped for a person, on a map of every project; an automation is no project's, and never a tool's. */
-function useOverviewAutomationAsks(deviceId: string, projectId: string | null, tool: ToolCell | null): AutomationAsk[] {
+/** The device's automations stopped for a person, on a map of every project; an automation is no project's. */
+function useOverviewAutomationAsks(deviceId: string, projectId: string | null): AutomationAsk[] {
   const asks = useAutomationAsks(deviceId);
-  return projectId === null && tool === null ? asks : NO_AUTOMATION_ASKS;
+  return projectId === null ? asks : NO_AUTOMATION_ASKS;
 }
 
 const NO_AUTOMATION_ASKS: AutomationAsk[] = [];
 
-/** The missions and automations waiting on the operator, or the missions on the tool in its cell, when the map draws no session: the same items the project column lists beside its sessions. */
-function OverviewMissionAsks({ deviceId, projectId, tool, actions }: { deviceId: string; projectId: string | null; tool: ToolCell | null; actions: Actions }) {
+/** The missions and automations waiting on the operator, when the map draws no session: the same items the project column lists beside its sessions. */
+function OverviewMissionAsks({ deviceId, projectId, actions }: { deviceId: string; projectId: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const missions = useMissionAsks(deviceId, projectId, tool);
-  const automations = useOverviewAutomationAsks(deviceId, projectId, tool);
-  const desks = useOverviewDeskAsks(deviceId, projectId, tool);
+  const missions = useMissionAsks(deviceId, projectId);
+  const automations = useOverviewAutomationAsks(deviceId, projectId);
+  const desks = useOverviewDeskAsks(deviceId, projectId);
   const ownGroups = useShellStore((s) => deviceScope(s.rest, deviceId)?.own_groups);
   const own = ownAsksOf(ownGroups, missions, automations, desks);
   if (own.length === 0) return null;
-  const heading = t(tool ? "taskLens.tool.group.needs_you" : "overviewGraph.waiting");
+  const heading = t("overviewGraph.waiting");
   return <section className="og-waiting og-waiting-alone" aria-label={heading} data-graph-mission-asks="true">
-    <h3>{heading}{tool ? <> <span>{own.length}</span></> : null}</h3>
+    <h3>{heading}</h3>
     <div className="og-ask-list">
       {standOwnAsks([], own, deviceId, () => deviceId, () => null).map((line) => "own" in line ? <OverviewOwnAsk key={ownAskKey(line.own)} own={line.own} actions={actions} /> : null)}
     </div>

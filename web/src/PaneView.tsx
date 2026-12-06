@@ -31,7 +31,6 @@ import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
 import { MadeParts } from "./components/made-parts";
-import { ToolMark } from "./components/tool-mark";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
 import { PaneMention } from "./PaneMention";
@@ -468,8 +467,6 @@ export const PaneView = memo(function PaneView({
             </Hint>
           </>
         )}
-        {/* A bot in its own space keeps its name at every width too, cut short, since it says why no list of the operator's holds the agent; a 전체 bot's agent is the operator's and wears the bot's owl on its mark instead. */}
-        {agentKind && recordAgent?.tool?.owns ? <ToolMark tool={recordAgent.tool} /> : null}
         {/* The fork mark stays at every width: an icon alone, and a side fork is what makes a narrow pane. */}
         {agentKind ? <PaneForkMark pane={pane} actions={actions} /> : null}
         {/* What the session made reads in one order wherever it is drawn, here and in a Hide Bot thread's rows (`MadeParts`).
