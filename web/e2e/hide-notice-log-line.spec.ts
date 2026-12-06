@@ -26,7 +26,9 @@ const TOUCH = 44;
  */
 function records(): object[] {
   let at = Date.parse("2026-12-06T09:00:00Z");
-  const record = (body: object) => ({ sessionId: "fixture-one", timestamp: new Date((at += 60_000)).toISOString(), ...body });
+  let n = 0;
+  // Each record has its own uuid, as Claude Code writes it: the reader keys a message by it, so two rings in a row stay two.
+  const record = (body: object) => ({ sessionId: "fixture-one", uuid: `notice-${(n += 1)}`, timestamp: new Date((at += 60_000)).toISOString(), ...body });
   const said = (text: string) => record({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
   const rung = (text: string) => record({ type: "user", message: { role: "user", content: `🦉 Hide ${text} · hide inbox` } });
   return [
@@ -59,8 +61,11 @@ async function noticesOf(conversation: Locator) {
   }));
 }
 
+/** The words a screen heads a notice and a run with, in its own language: the desktop's English page, the phone's Korean. */
+type Words = { one: string; run: string };
+
 /** One notice, then three folded; a press on the run's line unfolds it in its box, and its whole run reads in order. */
-async function checkNotices(conversation: Locator, press: (target: Locator) => Promise<void>) {
+async function checkNotices(conversation: Locator, words: Words, press: (target: Locator) => Promise<void>) {
   await expect(conversation.getByText("세 가지 다 확인했어요")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the Claude session file
   const folded = await noticesOf(conversation);
   expect(folded).toEqual({
@@ -72,8 +77,8 @@ async function checkNotices(conversation: Locator, press: (target: Locator) => P
     owl: 0,
   });
   const run = conversation.locator('[data-conversation-notices="3"]');
-  await expect(run.locator("[data-notices-head] [data-notice-from]")).toHaveText("Hide 알림 3개");
-  await expect(conversation.locator('[data-conversation-notices="1"] [data-notice-from]')).toHaveText("Hide 진행");
+  await expect(run.locator("[data-notices-head] [data-notice-from]")).toHaveText(words.run);
+  await expect(conversation.locator('[data-conversation-notices="1"] [data-notice-from]')).toHaveText(words.one);
   await press(run.locator("[data-notices-head] button"));
   await expect(run).toHaveAttribute("data-notices-open", "true");
   expect((await noticesOf(conversation)).boxes[1]).toEqual({ count: "3", open: true, lines: ["progress", "request", "report"], dashed: "dashed" });
@@ -120,7 +125,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     await withControl(daemon, (control) => showTabOf(control, pane));
     await page.locator(`[data-pane-conversation-toggle="${pane}"]`).click();
     const desktop = page.locator(`[data-pane-conversation="${pane}"] [data-desk-thread-conversation]`);
-    await checkNotices(desktop, (target) => target.click());
+    await checkNotices(desktop, { one: "Hide Progress", run: "3 Hide notices" }, (target) => target.click());
     await checkBoxWidth(desktop, desktop.locator("[data-desk-message]").first(), page.viewportSize()!.width);
     await settledShot(page, "hide-notice-desktop-unfolded", (await desktop.boundingBox())!);
     // A press again folds it.
@@ -133,7 +138,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     const phone = paired.phone;
     await (await phoneRow(phone, pane, "agents")).tap();
     const conversation = phone.locator("[data-phone-conversation]");
-    await checkNotices(conversation, (target) => target.tap());
+    await checkNotices(conversation, { one: "Hide 진행", run: "Hide 알림 3개" }, (target) => target.tap());
     await checkBoxWidth(conversation, conversation.locator("[data-phone-writer]").first(), PHONE.width);
     for (const press of await conversation.locator("[data-conversation-notices] button").all()) {
       expect((await press.boundingBox())!.height, `${await press.getAttribute("aria-label")} is a finger's height`).toBeGreaterThanOrEqual(TOUCH - 0.5);
