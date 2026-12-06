@@ -4092,6 +4092,13 @@ export type DeskThreadRow = {
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;
+  /**
+   * The subagents and the background jobs its agent started and its record has not said ended, while the process that
+   * runs them lives, each named as a pane row names its subagents (`DeskRunningWork`), oldest first: what the `도는 중`
+   * line over its box lists after its sessions. Absent while none, and from an older core.
+   */
+  subagent_rows?: SubagentRow[];
+  background_rows?: SubagentRow[];
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;

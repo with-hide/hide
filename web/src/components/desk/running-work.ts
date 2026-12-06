@@ -1,5 +1,5 @@
 import type { ThreadLine } from "../../desk";
-import type { AgentRow, SubagentRow } from "../../snapshot";
+import type { AgentRow, DeskThreadRow, SubagentRow } from "../../snapshot";
 import { subagentsOf } from "../subagent-row";
 
 /** What the `도는 중` tray reads from a session's row: the counts the core publishes for it, and its children. */
@@ -42,14 +42,10 @@ export function runningWork(row: RunningRow | null | undefined, lines: readonly 
   const subagentCount = row.subagents ?? 0;
   const backgroundCount = row.turn?.left.background ?? 0;
   if (sessionCount === 0 && subagentCount === 0 && backgroundCount === 0) return null;
-  const sessions = sessionCount === 0 ? [] : (row.lineage_child_pane_ids ?? [])
-    .flatMap((pane) => {
-      const child = rows.get(pane);
-      return child && childRuns(child) ? [child] : [];
-    })
-    .map((child): RunningItem => ({ id: `session:${child.pane_id}`, kind: "session", since: child.turn?.started_at_unix_ms ?? child.last_prompt_at_unix_ms ?? null, child }))
-    .sort(byStart)
-    .slice(0, sessionCount);
+  const children = sessionCount === 0 ? [] : (row.lineage_child_pane_ids ?? []).flatMap((pane) => {
+    const child = rows.get(pane);
+    return child ? [child] : [];
+  });
   const started: RunningItem[] = [];
   for (const line of lines) {
     if (line.kind !== "tool" || !line.background || line.background.ended || line.background.kind === "subagent") continue;
@@ -57,14 +53,44 @@ export function runningWork(row: RunningRow | null | undefined, lines: readonly 
     started.push({ id: line.id, kind: "background", since: line.startedAtMs, subagent: { id: line.id, task: words, started_unix_ms: line.startedAtMs ?? undefined } });
   }
   const background = backgroundCount === 0 ? [] : started.slice(-backgroundCount);
-  // The kinds in the order the tray's line counts them, each oldest first.
+  return gathered({ sessions: sessionCount, subagents: subagentCount, background: backgroundCount }, children, subagents.rows, background);
+}
+
+/** What the tray reads from a Hide Bot thread's row: the work its agent still runs in the background, the core's list from its record. */
+export type RunningThread = Pick<DeskThreadRow, "subagent_rows" | "background_rows">;
+
+/**
+ * The running work of a Hide Bot thread, or null when nothing runs, in the shape a session's is (`runningWork`): the
+ * sessions it started whose turn has not finished (`sessions`, its sessions' rows), then the subagents and the
+ * background jobs its agent started and its record has not said ended, the core's list (`subagent_rows`,
+ * `background_rows`); every one it counts it names.
+ */
+export function threadRunningWork(row: RunningThread | null | undefined, sessions: readonly AgentRow[]): RunningWork | null {
+  if (!row) return null;
+  const children = sessions.filter(childRuns);
+  const subagents = row.subagent_rows ?? [];
+  const background = (row.background_rows ?? []).map((one): RunningItem => ({ id: `background:${one.id}`, kind: "background", since: one.started_unix_ms ?? null, subagent: one }));
+  if (children.length === 0 && subagents.length === 0 && background.length === 0) return null;
+  return gathered({ sessions: children.length, subagents: subagents.length, background: background.length }, children, subagents, background);
+}
+
+/**
+ * The work in the tray's order: the kinds as its line counts them, each oldest first, no more sessions than counted, a
+ * session's start its turn's, and since when the oldest runs.
+ */
+function gathered(counts: Pick<RunningWork, "sessions" | "subagents" | "background">, children: readonly AgentRow[], subagents: readonly SubagentRow[], background: readonly RunningItem[]): RunningWork {
+  const sessions = children
+    .filter(childRuns)
+    .map((child): RunningItem => ({ id: `session:${child.pane_id}`, kind: "session", since: child.turn?.started_at_unix_ms ?? child.last_prompt_at_unix_ms ?? null, child }))
+    .sort(byStart)
+    .slice(0, counts.sessions);
   const items = [
     ...sessions,
-    ...subagents.rows.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })).sort(byStart),
-    ...background.sort(byStart),
+    ...subagents.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })).sort(byStart),
+    ...[...background].sort(byStart),
   ];
   const times = items.flatMap((item) => (item.since === null ? [] : [item.since]));
-  return { sessions: sessionCount, subagents: subagentCount, background: backgroundCount, items, since: times.length ? Math.min(...times) : null };
+  return { ...counts, items, since: times.length ? Math.min(...times) : null };
 }
 
 /** Oldest first, the ones with no start time last. */
@@ -92,4 +118,19 @@ export function workPlace(turns: readonly MessagesOfTurn[], since: number, { old
   }
   if (found) return { state: "found", line: found, sentence: null };
   return { state: olderLeft || !settled ? "unknown" : "gone" };
+}
+
+/** A message of a Hide Bot thread as `threadWorkItem` looks in it: its item and when it was written. */
+type ThreadMessageAt = { id: number; at_ms: number };
+
+/**
+ * Where a piece of a Hide Bot thread's running work started, as the tray's row goes to it: the newest message written
+ * by the time it started, the operator's (its first post among them) or the bot's reply, as `workPlace` decides for a
+ * session; null when none of the messages held was written by then.
+ */
+export function threadWorkItem(messages: readonly ThreadMessageAt[], since: number): number | null {
+  let found: ThreadMessageAt | null = null;
+  // The later in the conversation wins among messages of one time.
+  for (const message of messages) if (message.at_ms <= since && (found === null || message.at_ms >= found.at_ms)) found = message;
+  return found?.id ?? null;
 }

@@ -847,6 +847,38 @@ describe("Hide Bot's room", () => {
     expect(said()).toBe("Reply in the thread");
   });
 
+  // mission-135 running-tray-bot: the thread's agent's background work, the core's list on its row, stands in the one
+  // tray over its box as a session's does (`ThreadAsks`), goes to where it started when pressed, and goes once it ends.
+  it("lists what its agent still runs in the tray over its box, goes to where it started, and drops it once it ends", async () => {
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    const items: DeskItem[] = [
+      { kind: "user", id: 2, text: "watch the tests", at_ms: 100, mentions: [] },
+      { kind: "reply", id: 3, agent: "claude", text: "Watching them.", at_ms: 300, state: "done", thought_ms: null, mentions: [], missions: [] },
+    ];
+    const running = { background_rows: [{ id: "bg:b1", task: "pnpm test --watch", started_unix_ms: 150 }], subagent_rows: [{ id: "bg:b2", kind: "Explore", task: "Find the cap", started_unix_ms: 200 }] };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread(items, { row: running }));
+    await act(async () => actions.openDeskThread(1));
+    await settle();
+    const tray = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks]");
+    const line = tray()!.querySelector<HTMLElement>('[data-running-tray="folded"]')!;
+    expect(line.querySelector("[data-running-counts]")?.textContent).toBe("Subagents 1 · Background 1");
+    await act(async () => line.click());
+    const rows = [...tray()!.querySelectorAll<HTMLElement>("[data-running-row]")];
+    expect(rows.map((row) => [row.dataset.runningKind, row.querySelector("[data-subagent-row]")?.getAttribute("title")])).toEqual([
+      ["subagent", "Explore · Find the cap"],
+      ["background", "pnpm test --watch"],
+    ]);
+    // Started after the operator's message and before the reply was written: the message that asked for it.
+    await act(async () => tray()!.querySelector<HTMLElement>('button[data-running-row="background:bg:b1"]')!.click());
+    await settle();
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe("2");
+    // The record said it ended: the core's list is empty and the line goes.
+    await show(desk(), thread(items, { row: {} }));
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-running-tray]")).toBeNull();
+  });
+
   it("lists only the room's bot's threads in its @ menu (B15)", async () => {
     const threadsListed = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-mention-thread]")].map((one) => one.dataset.deskMentionThread);
     useUiStore.setState({ deskDrafts: { hide: { text: "@", mentions: [] }, "b-rev": { text: "@", mentions: [] } } });
