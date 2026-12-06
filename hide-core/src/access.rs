@@ -49,15 +49,17 @@ pub const CODE_LEN: usize = 12;
 /// Crockford's base 32: digits and capitals without I, L, O and U, so a code
 /// reads the same aloud and in any font.
 pub const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-/// How many ended requests and connections are remembered, so a tool's next
-/// look says why it ended; older ones read as never known.
+/// How many ended requests and connections are remembered, through every
+/// save and restart, so each command of a tool says why it ended until it
+/// requests again; past it the oldest goes first and reads as never known.
 const MAX_ENDED: usize = 64;
 /// The longest name a tool may choose.
 pub const NAME_LIMIT: usize = 64;
 /// A connection's last use is moved, and the store saved for it, at most
 /// once a minute per tool (B34).
 pub const USE_INTERVAL_MS: u64 = 60_000;
-/// The store's size at most: sixteen short records.
+/// The store's size at most: sixteen connections and [`MAX_ENDED`] short
+/// records of ended ones.
 pub(crate) const READ_CAP: u64 = 256 * 1024;
 /// Schema 3 replaced a connection's mode, own work or the whole Hide, with
 /// its kind, a bot or full (PRD external-connections D-35): an older build
@@ -257,7 +259,8 @@ impl fmt::Debug for Invite {
 }
 
 /// Why a key no longer reaches a request or a connection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Ended {
     /// The operator refused the request (B7).
     Refused,
@@ -295,8 +298,9 @@ pub enum Standing {
     },
     Connected(Connection),
     Ended(Ended),
-    /// This core does not know the key: never asked, or asked before this
-    /// core last started.
+    /// This core does not know the key: never asked, a request waiting
+    /// when this core last stopped, or one ended before the newest
+    /// [`MAX_ENDED`] ends.
     Unknown,
 }
 
@@ -443,14 +447,14 @@ pub struct Stored {
     pub schema_version: u32,
     #[serde(default)]
     pub connections: Vec<Connection>,
-    /// The key hashes of schema 1's View only connections and schema 2's
-    /// own-work ones, each ended as [`Ended::Reapprove`] (mission-87 D4, PRD
-    /// external-connections D-14), kept through every save so the tool's
-    /// next command after any restart is told to request again. No key
-    /// joins it after the move, so it holds at most what the move left out,
-    /// [`MAX_CONNECTIONS`] of each earlier file.
+    /// The requests and connections that ended, oldest first, at most
+    /// [`MAX_ENDED`]: schema 1's View only connections and schema 2's
+    /// own-work ones as [`Ended::Reapprove`] (mission-87 D4, PRD
+    /// external-connections D-14), and every end since, so each command of
+    /// the tool, after any restart, says the one reason until it requests
+    /// again with a new key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reapprove: Vec<String>,
+    pub ended: Vec<Gone>,
 }
 
 /// A schema 1 connection: a level where schema 2 has a mode.
@@ -507,18 +511,18 @@ struct StoredV2 {
 }
 
 /// An earlier schema's connections moved: those that keep their reach as a
-/// full connection, and the key hashes of those that ask again.
-fn moved(
-    connections: impl IntoIterator<Item = (bool, Connection)>,
-) -> (Vec<Connection>, Vec<String>) {
+/// full connection, and those that ask again, ended as [`Ended::Reapprove`].
+fn moved(connections: impl IntoIterator<Item = (bool, Connection)>) -> (Vec<Connection>, Vec<Gone>) {
     let (full, ended): (Vec<_>, Vec<_>) = connections.into_iter().partition(|(full, _)| *full);
     (
         full.into_iter().map(|(_, connection)| connection).collect(),
         ended
             .into_iter()
-            .map(|(_, connection)| connection.key_sha256)
-            .filter(|hash| hash.len() == 64)
-            .take(MAX_CONNECTIONS)
+            .map(|(_, connection)| Gone {
+                key_sha256: connection.key_sha256,
+                id: Some(connection.id),
+                ended: Ended::Reapprove,
+            })
             .collect(),
     )
 }
@@ -541,10 +545,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
     }
     let version: Version = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let read = |error: serde_json::Error| error.to_string();
-    let earlier = |(connections, reapprove)| Stored {
+    let earlier = |(connections, ended)| Stored {
         schema_version: SCHEMA_VERSION,
         connections,
-        reapprove,
+        ended,
     };
     let mut stored = match version.schema_version {
         0 | 1 => {
@@ -590,19 +594,25 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .connections
         .retain(|connection| valid_name(&connection.name) && connection.key_sha256.len() == 64);
     stored.connections.truncate(MAX_CONNECTIONS);
-    // The keys to ask again, read back as a move leaves them: each a key's
-    // hash, once, none a standing connection's, at most MAX_CONNECTIONS
-    // (verify round 1, F1).
+    // The ended keys, read back as [`Access::end`] keeps them: each a key's
+    // hash, once with its newest reason, none a standing connection's, the
+    // newest MAX_ENDED (verify round 1, F1).
     let mut seen = std::collections::BTreeSet::new();
-    stored.reapprove.retain(|hash| {
-        hash.len() == 64
-            && !stored
-                .connections
-                .iter()
-                .any(|connection| same_hash(&connection.key_sha256, hash))
-            && seen.insert(hash.clone())
-    });
-    stored.reapprove.truncate(MAX_CONNECTIONS);
+    let mut ended: Vec<Gone> = std::mem::take(&mut stored.ended)
+        .into_iter()
+        .rev()
+        .filter(|gone| {
+            gone.key_sha256.len() == 64
+                && !stored
+                    .connections
+                    .iter()
+                    .any(|connection| same_hash(&connection.key_sha256, &gone.key_sha256))
+                && seen.insert(gone.key_sha256.clone())
+        })
+        .take(MAX_ENDED)
+        .collect();
+    ended.reverse();
+    stored.ended = ended;
     Ok(stored)
 }
 
@@ -614,19 +624,17 @@ pub struct Access {
     pending: Vec<Pending>,
     invites: Vec<Invite>,
     /// The keys and records that ended, by the key's hash and the
-    /// connection's or request's id, newest last, at most [`MAX_ENDED`].
+    /// connection's or request's id, newest last, at most [`MAX_ENDED`],
+    /// written back with every save ([`Stored::ended`]).
     ended: VecDeque<Gone>,
-    /// The keys an earlier file's move ended as [`Ended::Reapprove`],
-    /// written back with every save ([`Stored::reapprove`]).
-    reapprove: Vec<String>,
 }
 
 /// A key or record that ended, and why.
-#[derive(Clone, Debug)]
-struct Gone {
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Gone {
     key_sha256: String,
-    /// The connection's or request's id; none for a key an earlier build's
-    /// file named alone.
+    /// The connection's or request's id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     ended: Ended,
 }
@@ -635,7 +643,7 @@ impl Access {
     pub fn restored(stored: Stored) -> Self {
         Self {
             connections: stored.connections,
-            reapprove: stored.reapprove,
+            ended: stored.ended.into(),
             ..Self::default()
         }
     }
@@ -644,7 +652,7 @@ impl Access {
         Stored {
             schema_version: SCHEMA_VERSION,
             connections: self.connections.clone(),
-            reapprove: self.reapprove.clone(),
+            ended: self.ended.iter().cloned().collect(),
         }
     }
 
@@ -714,14 +722,6 @@ impl Access {
                 .map(|gone| gone.ended)
         {
             found = Standing::Ended(ended);
-        }
-        if found == Standing::Unknown
-            && self
-                .reapprove
-                .iter()
-                .any(|kept| same_hash(kept, key_sha256))
-        {
-            found = Standing::Ended(Ended::Reapprove);
         }
         found
     }
@@ -1880,8 +1880,12 @@ mod tests {
         assert!(!text.contains("level") && !text.contains("looks"), "{text}");
         assert_eq!(decode(&saved).unwrap(), access.stored());
         assert_eq!(
-            decode(&saved).unwrap().reapprove,
-            std::slice::from_ref(&view)
+            decode(&saved).unwrap().ended,
+            [Gone {
+                key_sha256: view.clone(),
+                id: Some(id(2)),
+                ended: Ended::Reapprove,
+            }]
         );
         // Verify round 1 F1: another connection approved and saved, then a
         // restart, and the View only key is still told to request again.
@@ -1931,41 +1935,70 @@ mod tests {
         assert_eq!(again.connections().len(), 2);
     }
 
-    /// Verify round 1, F1: a schema 3 file's keys to ask again are read
-    /// back as a move leaves them, so no file grows them past what an
-    /// earlier file could hold: a bad hash, a repeat and a standing
-    /// connection's key leave, and at most MAX_CONNECTIONS stay.
+    /// Verify round 1, F1, and the final e2e's d3: a schema 3 file's ended
+    /// keys are read back as [`Access::end`] keeps them, so no file grows
+    /// them past the cap: a bad hash, an older repeat and a standing
+    /// connection's key leave, and the newest MAX_ENDED stay.
     #[test]
-    fn a_schema_three_stores_keys_to_ask_again_are_read_back_held_to_their_cap() {
+    fn a_schema_three_stores_ended_keys_are_read_back_held_to_their_cap() {
         let standing = key(1);
-        let mut reapprove = vec![key(2), key(2), "short".to_owned(), standing.clone()];
-        reapprove.extend((10..10 + MAX_CONNECTIONS as u8 + 4).map(key));
+        let gone = |hash: String, ended: &str| serde_json::json!({"key_sha256": hash, "ended": ended});
+        let mut ended = vec![
+            gone(key(2), "revoked"),
+            gone("short".to_owned(), "revoked"),
+            gone(standing.clone(), "revoked"),
+        ];
+        ended.extend((10..10 + MAX_ENDED as u8 + 4).map(|n| gone(key(n), "bot_deleted")));
+        ended.push(gone(key(2), "reapprove"));
         let bytes = serde_json::to_vec(&serde_json::json!({
             "schema_version": 3,
             "connections": [
                 {"id": id(1), "name": "hoyeon", "mode": {"kind": "full"}, "created_ms": 1,
                  "last_used_ms": 2, "key_sha256": standing},
             ],
-            "reapprove": reapprove,
+            "ended": ended,
         }))
         .unwrap();
-        let read = decode(&bytes).unwrap().reapprove;
-        assert_eq!(read.len(), MAX_CONNECTIONS);
-        assert_eq!(read[0], key(2));
-        assert_eq!(read.iter().filter(|hash| **hash == key(2)).count(), 1);
+        let read = decode(&bytes).unwrap().ended;
+        assert_eq!(read.len(), MAX_ENDED);
+        assert_eq!(read.last().map(|gone| gone.ended), Some(Ended::Reapprove));
+        assert_eq!(read.iter().filter(|gone| gone.key_sha256 == key(2)).count(), 1);
         assert!(
             read.iter()
-                .all(|hash| hash.len() == 64 && *hash != standing)
+                .all(|gone| gone.key_sha256.len() == 64 && gone.key_sha256 != standing)
         );
         let mut access = Access::restored(decode(&bytes).unwrap());
         assert!(matches!(access.standing(&standing), Standing::Connected(_)));
         assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
-        // More ends than the recent ones kept push none of them out.
-        for n in 0..=MAX_ENDED as u8 {
-            access.end(key(100 + n), None, Ended::Revoked);
+        assert_eq!(access.standing(&key(10)), Standing::Unknown);
+        assert_eq!(access.standing(&key(15)), Standing::Ended(Ended::BotDeleted));
+        // Ends past the cap push the oldest out, and the file keeps the cap.
+        for n in 0..MAX_ENDED as u8 {
+            access.end(key(150 + n), None, Ended::Revoked);
         }
-        assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
-        assert_eq!(access.stored().reapprove.len(), MAX_CONNECTIONS);
+        assert_eq!(access.standing(&key(2)), Standing::Unknown);
+        assert_eq!(access.stored().ended.len(), MAX_ENDED);
+    }
+
+    /// The final e2e's d3: an ended connection keeps its one reason through
+    /// every restart, whichever way it ended.
+    #[test]
+    fn an_ended_connection_reads_the_same_reason_after_every_restart() {
+        let mut access = Access::default();
+        for (n, mode) in [(1, Mode::Full), (2, bot())] {
+            access
+                .request(&format!("tool{n}"), &key(n), None, 0, id(n), Some(mode))
+                .unwrap();
+            access.approve(&id(n), 0).unwrap();
+        }
+        access.revoke(&id(1)).unwrap();
+        access.bot_deleted("b1");
+        for _ in 0..3 {
+            access = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
+            assert_eq!(access.standing(&key(1)), Standing::Ended(Ended::Revoked));
+            assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::BotDeleted));
+            assert_eq!(access.ended_of(&id(2)), Some(Ended::BotDeleted));
+        }
     }
 
     #[test]

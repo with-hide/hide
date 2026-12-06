@@ -7,6 +7,8 @@
 //! while the operator has not answered, `<name>.key` once approved or joined.
 //! Each holds the key whose hash the core keeps; the key never leaves this
 //! file and the bootstrap socket, which hands the core only its hash.
+//! A key the core ended stays until `hide bot request` replaces it or `hide
+//! bot leave` takes it, so every command it sends says why it ended.
 //!
 //! `hide bot join <code>` keeps its key in `join.pending` before it asks,
 //! so a join whose answer was lost finishes when run again with the same
@@ -434,44 +436,48 @@ fn put_up(env: &Env, name: &str, asks: &Asks) -> Result<Value, Refusal> {
         }
         kept => kept?,
     };
-    match kept {
-        Some(key) => settle(env, &folder, key),
-        None => {
-            let key = fresh_key()?;
-            write_key(&folder, name, &key, Kept::Requested)?;
-            let (bot, full) = match asks {
-                Asks::Bot(bot) => (Some(bot.clone()), false),
-                Asks::Full => (None, true),
-            };
-            let answer = ask(
-                env,
-                AccessAsk::Request {
-                    name: name.to_owned(),
-                    key: key.clone(),
-                    bot,
-                    full,
-                },
-            );
-            match answer {
-                Ok(value) if value["state"] == "pending" => Ok(waiting(value, name)),
-                // A new key is never connected or unknown to the core it
-                // was just put up with.
-                Ok(_) => {
-                    remove_key(&folder, name, Kept::Requested);
-                    Err(Refusal::new("access_unavailable"))
-                }
-                Err(refusal) => {
-                    remove_key(&folder, name, Kept::Requested);
-                    Err(refusal)
-                }
-            }
+    if let Some(key) = kept {
+        let file = key.kept;
+        match settle(env, &folder, key) {
+            // A key the core ended stays until this command, which asks anew
+            // with a new key; until then each command answers why it ended.
+            Err(refusal) if ended(&refusal.code) => remove_key(&folder, name, file),
+            answer => return answer,
+        }
+    }
+    let key = fresh_key()?;
+    write_key(&folder, name, &key, Kept::Requested)?;
+    let (bot, full) = match asks {
+        Asks::Bot(bot) => (Some(bot.clone()), false),
+        Asks::Full => (None, true),
+    };
+    let answer = ask(
+        env,
+        AccessAsk::Request {
+            name: name.to_owned(),
+            key: key.clone(),
+            bot,
+            full,
+        },
+    );
+    match answer {
+        Ok(value) if value["state"] == "pending" => Ok(waiting(value, name)),
+        // A new key is never connected or unknown to the core it was just
+        // put up with.
+        Ok(_) => {
+            remove_key(&folder, name, Kept::Requested);
+            Err(Refusal::new("access_unavailable"))
+        }
+        Err(refusal) => {
+            remove_key(&folder, name, Kept::Requested);
+            Err(refusal)
         }
     }
 }
 
 /// Reads where a kept connection stands and keeps the file in step: an
-/// approved request becomes the key, an ended one is removed so the next
-/// `request` asks anew.
+/// approved request becomes the key. An ended one stays, so every command
+/// says why it ended, until `request` asks anew ([`put_up`]).
 fn settle(env: &Env, folder: &Path, key: Key) -> Result<Value, Refusal> {
     let answer = ask(
         env,
@@ -479,10 +485,6 @@ fn settle(env: &Env, folder: &Path, key: Key) -> Result<Value, Refusal> {
             key: key.key.clone(),
         },
     );
-    let gone = |code: &str| {
-        remove_key(folder, &key.name, key.kept);
-        Err(Refusal::new(code))
-    };
     match answer {
         Ok(value) => match (value["state"].as_str(), key.kept) {
             (Some("pending"), Kept::Requested) => Ok(waiting(value, &key.name)),
@@ -507,13 +509,9 @@ fn settle(env: &Env, folder: &Path, key: Key) -> Result<Value, Refusal> {
             // Pending requests live in the core's memory only (D-26): a
             // request the core no longer knows was dropped, and a key it
             // no longer knows was let go of.
-            (_, Kept::Requested) => gone("access_request_expired"),
-            (_, Kept::Connected) => gone("access_revoked"),
+            (_, Kept::Requested) => Err(Refusal::new("access_request_expired")),
+            (_, Kept::Connected) => Err(Refusal::new("access_revoked")),
         },
-        Err(refusal) if ended(&refusal.code) => {
-            remove_key(folder, &key.name, key.kept);
-            Err(refusal)
-        }
         Err(refusal) => Err(refusal),
     }
 }
@@ -589,9 +587,11 @@ pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
     let folder = hide_kit::layout::access_keys(&env.home);
     match chosen(env, &folder, true) {
         Ok(Some(key)) => Ok(Some(key.key)),
-        Ok(None) => Ok(approved_request(env, &folder)),
+        Ok(None) => approved_request(env, &folder),
         Err(refusal) if refusal.code == "access_not_connected" => {
-            approved_request(env, &folder).map_or(Err(refusal.code), |key| Ok(Some(key)))
+            approved_request(env, &folder)?
+                .map(Some)
+                .ok_or(refusal.code)
         }
         Err(refusal) => Err(refusal.code),
     }
@@ -600,17 +600,23 @@ pub(crate) fn tool_key(env: &Env) -> Result<Option<String>, String> {
 /// The key of the request this home keeps once the operator has approved
 /// it, kept as the key from now on, so a tool whose `hide bot request`
 /// ended before the answer needs no second one (D-56). A request still
-/// waiting, or one the core ended, leaves the command as it was with no
-/// key: a waiting request does not count for commands (B19), and an ended
-/// one is removed so the next `hide bot request` asks anew.
-fn approved_request(env: &Env, folder: &Path) -> Option<String> {
-    let request = chosen(env, folder, false)
+/// waiting leaves the command as it was with no key, since a waiting
+/// request does not count for commands (B19); why the core ended one is
+/// the command's answer, until the next `hide bot request` asks anew.
+fn approved_request(env: &Env, folder: &Path) -> Result<Option<String>, String> {
+    let Some(request) = chosen(env, folder, false)
         .ok()
         .flatten()
-        .filter(|key| key.kept == Kept::Requested)?;
+        .filter(|key| key.kept == Kept::Requested)
+    else {
+        return Ok(None);
+    };
     let key = request.key.clone();
-    let answer = settle(env, folder, request).ok()?;
-    (answer["state"] == "connected").then_some(key)
+    match settle(env, folder, request) {
+        Ok(answer) => Ok((answer["state"] == "connected").then_some(key)),
+        Err(refusal) if ended(&refusal.code) => Err(refusal.code),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The state folder of the daemon a tool's command asks: `HIDE_STATE_DIR`

@@ -940,6 +940,12 @@ impl Conversation {
             .unwrap_or_default()
     }
 
+    /// The number an item is given when it is accepted, which it keeps. A
+    /// number names an item and never orders it, since a message that waited
+    /// is placed after replies numbered later: anything a connection reads
+    /// on from an item reads by where items stand
+    /// ([`crate::desk::thread_store::ThreadBody::placed_after`]), and a read
+    /// mark compares only numbers given at placement.
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
