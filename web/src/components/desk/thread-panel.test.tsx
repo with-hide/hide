@@ -97,7 +97,7 @@ afterEach(async () => {
 });
 
 async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, paneConversation = false, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; paneConversation?: boolean; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
-  const actions = { openThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
+  const actions = { openThread: vi.fn(), openDeskThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -1525,6 +1525,8 @@ it("draws no live line for a call whose input has not come, and the command once
   const live = () => container.querySelector("[data-conversation-live]");
   await page(started);
   expect(container.querySelector("[data-working-line]")).not.toBeNull();
+  // A pane's conversation keeps Hide's owl: there it says Hide watches the agent.
+  expect(container.querySelector("[data-working-line] [data-working-owl]")).not.toBeNull();
   expect(live()).toBeNull();
   expect(container.textContent).not.toContain("Terminal");
   await page(started, { sessionUpdate: "tool_call_update", toolCallId: "t", title: "pnpm --dir web build", status: "in_progress", rawInput: { command: "pnpm --dir web build" } });
@@ -2492,4 +2494,39 @@ describe("what the agent does, from its sidebar row", () => {
     expect(actions.askPane).not.toHaveBeenCalled();
     expect(container.querySelector("[data-phone-ask-choice]")).toBeNull();
   });
+});
+
+// Mission-132 thread-chips: a pane's conversation lists this machine's Hide Bot threads on `@` and types the thread's
+// reference, and draws that reference, and a thread's token in the agent's words, as the thread's chip, which opens it.
+const hereRest = { navigator: { devices: [{ id: "mac", kind: "local" }], workspaces: [{ id: "w", device_id: "mac", label: "herdr-ide", path: "/repo", checkouts: [{ id: "c", path: "/repo", tabs: [{ panes: [{ id: "w1:p2" }] }] }] }] } } as unknown as SnapshotRest;
+const deskThreads: DeskMentions = { ...deskSessions, threads: [{ number: 18, bot: "hide", title: "커리큘럼 정리", state: "done" }] };
+
+it("lists this machine's Hide Bot threads on `@` and writes the one picked as its reference", async () => {
+  const { box, type } = await mount();
+  await act(async () => useShellStore.setState({ sessionThread: section(), agents: [claudeRow], rest: hereRest, deskMentions: deskThreads }));
+  await type("이거 이어서 @18");
+  expect(Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-mention-thread]")).map((row) => row.dataset.deskMentionThread)).toEqual(["18"]);
+  await key(box(), "Enter");
+  expect(box().value).toBe("이거 이어서 @Hide #18 커리큘럼 정리 (thread 18, device mac) ");
+});
+
+it("draws a thread's reference and its token as the thread's chip, which opens it, and another machine's reference as words", async () => {
+  const { actions, container } = await mount({ ...job, activity: "done" });
+  await shown({
+    record: "r1", start: 0, updates: [
+      operator("@Hide #18 커리큘럼 정리 (thread 18, device mac) 이거 이어서 해 줘, @Hide #3 옛일 (thread 3, device other)도"),
+      said("@thread(18 커리큘럼 정리)를 읽었어요"),
+    ],
+    parts: {},
+    sessions: {},
+  });
+  await act(async () => useShellStore.setState({ rest: hereRest }));
+  const mine = container.querySelector<HTMLElement>('[data-desk-message="me"] [data-desk-thread-words]')!;
+  expect(Array.from(mine.querySelectorAll('[data-mention-chip="thread"]'), (chip) => chip.textContent)).toEqual(["#18 커리큘럼 정리"]);
+  expect(mine.textContent).toContain("@Hide #3 옛일 (thread 3, device other)도");
+  const answer = container.querySelector<HTMLElement>('[data-desk-message="agent"] [data-conversation-text]')!;
+  expect(answer.textContent).not.toContain("@thread(");
+  await act(async () => answer.querySelector<HTMLElement>('[data-mention-chip="thread"]')!.click());
+  await act(async () => mine.querySelector<HTMLElement>('[data-mention-chip="thread"]')!.click());
+  expect(actions.openDeskThread.mock.calls).toEqual([[18], [18]]);
 });

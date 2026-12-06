@@ -155,3 +155,33 @@ it("settles a notice once a later item answers it: no action and no pulse, whate
   await draw([preparing] as unknown as DeskItem[]);
   expect(words("preparing").className).toContain("animate-pulse");
 });
+
+// Mission-132 thread-chips: a bot thread's working line has no owl, since the bot's face says who works, and a reply that
+// names a thread in its words draws the thread's chip, which opens it.
+it("draws a bot thread's working line without the owl and a thread its reply names as the thread's chip", async () => {
+  const reply: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "이어갈 만한 건 @thread(18 커리큘럼 정리)예요.", at_ms: 1, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const asked: DeskItem = { kind: "user", id: 4, text: "그럼 그걸로", at_ms: 2, mentions: [] };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  const onMention = vi.fn();
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={[reply, asked]} live={{ text: "", lines: [], cut: 0, mentions: [], missions: [] }} working={{ phase: "thinking", since: null }} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={noop} onCopy={async () => true} onMention={onMention} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+
+  expect(container.querySelector("[data-working-line]")).not.toBeNull();
+  expect(container.querySelector("[data-working-owl]")).toBeNull();
+  const chip = container.querySelector<HTMLElement>('[data-conversation-text] [data-mention-chip="thread"]')!;
+  expect(chip.textContent).toBe("#18 커리큘럼 정리");
+  await act(async () => chip.click());
+  expect(onMention).toHaveBeenCalledWith({ kind: "thread", id: "18", name: "커리큘럼 정리" });
+});
