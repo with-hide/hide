@@ -168,10 +168,10 @@
         {
           "kind": "change",
           "text": {
-            "en": "Hide Bot is on from the start, in Settings › Bots instead of Labs.",
-            "ko": "Hide Bot은 처음부터 켜져 있고, Labs가 아니라 설정 › 봇에 있어요.",
-            "zh-CN": "Hide Bot 默认开启，位于 设置 › 机器人，不再在 Labs 里。",
-            "ja": "Hide Bot は最初からオンで、Labs ではなく 設定 › ボット にあります。"
+            "en": "Bots are on from the start, in Settings › Bots instead of Labs.",
+            "ko": "봇은 처음부터 켜져 있고, Labs가 아니라 설정 › 봇에 있어요.",
+            "zh-CN": "机器人默认开启，位于 设置 › 机器人，不再在 Labs 里。",
+            "ja": "ボットは最初からオンで、Labs ではなく 設定 › ボット にあります。"
           }
         },
         {
@@ -654,10 +654,10 @@
         {
           "kind": "fix",
           "text": {
-            "en": "In Hide Bot, Escape stops only the turn of the place the keyboard is in, and ‹ and ✕ close.",
-            "ko": "Hide Bot에서 Esc는 키보드가 있는 곳의 턴만 멈추고, 닫기는 ‹와 ✕로 해요.",
-            "zh-CN": "在 Hide Bot 中，Esc 只停止键盘所在位置的这一轮，关闭用 ‹ 和 ✕。",
-            "ja": "Hide Bot では、Esc はキーボードがある場所のターンだけを止め、閉じるのは ‹ と ✕ です。"
+            "en": "In a bot's room, Escape stops only the turn of the place the keyboard is in, and ‹ and ✕ close.",
+            "ko": "봇 방에서 Esc는 키보드가 있는 곳의 턴만 멈추고, 닫기는 ‹와 ✕로 해요.",
+            "zh-CN": "在机器人的房间中，Esc 只停止键盘所在位置的这一轮，关闭用 ‹ 和 ✕。",
+            "ja": "ボットの部屋では、Esc はキーボードがある場所のターンだけを止め、閉じるのは ‹ と ✕ です。"
           }
         },
         {
