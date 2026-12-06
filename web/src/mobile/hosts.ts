@@ -277,7 +277,7 @@ export function hostToOpen(query: URLSearchParams, hosts: readonly PairedHost[])
 }
 
 /** What a start-page address asks of its computer besides naming it, which the start page hands on to the bundle. */
-export const ASKED_KEYS = ["open", "one", "automation", "mission"] as const;
+export const ASKED_KEYS = ["open", "one", "automation", "mission", "bot"] as const;
 
 /** The start page that opens `host`: at `tag`'s agent when given, and on that computer's list alone with `one` (`gather.ts`). */
 export function hostLink(host: Pick<PairedHost, "room">, tag?: string, one = false): string {

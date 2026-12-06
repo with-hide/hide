@@ -91,6 +91,12 @@ test("with two computers the app opens on every computer's 알림, its bar, ever
     await bots.locator(`[data-phone-bot-host="${relay.pairing.room}"] [data-slot="row-overlay-button"]`).tap();
     await expect(page.locator('[data-phone-bot-room="hide"]')).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get("host")).toBe(relay.pairing.room);
+
+    // The same address loaded from the start page, as a cold start or a shared link opens it, reaches the bundle with its bot.
+    await page.goto("about:blank");
+    await page.goto(`${relay.origin}/?host=${second.pairing.room}&bot=hide`);
+    await expect(page).toHaveURL(new RegExp(`/p/\\d+/\\?host=${second.pairing.room}&bot=hide$`));
+    await expect(page.locator('[data-phone-bot-room="hide"]')).toBeVisible();
   } finally {
     await second.stop();
   }
