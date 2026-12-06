@@ -9,7 +9,7 @@
 Desk ([ADR 0032](0032-desk.md)) is one room with one conversation and one agent process: the core keeps the conversation, its waiting messages and its approval cards, and one worker owns the process.
 Every message the operator sends goes into that one conversation, so a quick question waits behind a long job, and an answer about one task reads in the middle of another.
 PRD hide-bot-threads (mission-122) renames Desk to Hide Bot and makes every post its own thread with its own agent conversation (D-02, D-03), which reverses ADR 0032's one conversation and one process.
-This record holds the core side: the store, the seat a thread runs in, the one place that decides what goes next, a thread's state, and how threads are read; ADR 0032 still owns the agent boundary (`hide-desk`), the approval cards, the commands, the adapters and the switch in Settings › Labs.
+This record holds the core side: the store, the seat a thread runs in, the one place that decides what goes next, a thread's state, and how threads are read; ADR 0032 still owns the agent boundary (`hide-desk`), the approval cards, the commands, the adapters and the switch in Settings › 봇.
 
 ## Decision
 
