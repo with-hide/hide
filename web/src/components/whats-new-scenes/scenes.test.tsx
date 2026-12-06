@@ -96,38 +96,38 @@ describe("the connect scene", () => {
 });
 
 describe("the Hide Bot scene", () => {
-  it("types and sends the operator's post, shows it in progress, then the started reply, the automation's 09:00 post, 개요 and the ask with the tile's turn dot", async () => {
+  it("types and sends the operator's post, shows it in progress, then the session, 개요's report, the automation's 08:30 post and the ask with the tile's turn dot", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 2_500, 5_200, 6_500, 7_600, 8_800, 9_600, SCENES["hide-bots"].stillAt]) {
+    for (const at of [0, 1_000, 2_500, 5_300, 6_500, 7_700, 8_900, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
       const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-thread-row="${number}"] [data-desk-thread-state]`)?.dataset.deskThreadState ?? null;
-      const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="bugs"]')?.dataset.sidebarBotDot ?? null;
-      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, scene.querySelector<HTMLElement>("[data-scene-week]")!.dataset.sceneWeek, dot]);
+      const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="invest"]')?.dataset.sidebarBotDot ?? null;
+      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot]);
     }
     expect(beats).toEqual([
-      ["room", "empty", null, null, "0", "before", null],
-      ["typing", "typing", null, null, "0", "before", null],
-      ["posted", "empty", "thinking", null, "0", "before", "working"],
-      ["started", "empty", "working", null, "0", "before", "working"],
-      ["automated", "empty", "working", "thinking", "0", "before", "working"],
-      ["tidied", "empty", "working", "done", "0", "before", "working"],
-      ["gathered", "empty", "working", "done", "1", "before", "working"],
-      ["counted", "empty", "working", "done", "1", "grown", "working"],
-      ["asks", "empty", "asking", "done", "1", "grown", "turn"],
+      ["room", "empty", null, null, "0", null],
+      ["typing", "typing", null, null, "0", null],
+      ["posted", "empty", "thinking", null, "0", "working"],
+      ["started", "empty", "working", null, "0", "working"],
+      ["gathered", "empty", "working", null, "1", "working"],
+      ["automated", "empty", "working", "thinking", "1", "working"],
+      ["briefed", "empty", "working", "done", "1", "working"],
+      ["asks", "empty", "asking", "done", "1", "turn"],
     ]);
   });
 
-  it("says the operator's post is in progress on its reply bar, then names where its work went", async () => {
+  it("says the operator's post is in progress on its reply bar, then that a session gathers it, and 개요 lists the report", async () => {
     const progress = await draw("hide-bots", 2_500);
     expect(progress.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')?.getAttribute("data-desk-thread-working")).toBe("thinking");
-    const started = await draw("hide-bots", 5_200);
-    expect(started.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')).toBeNull();
-    expect(started.querySelector('[data-desk-thread-row="9"] [data-desk-thread-preview]')?.textContent).toBe("Mission started.");
+    const gathered = await draw("hide-bots", 6_500);
+    expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')).toBeNull();
+    expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-preview]')?.textContent).toBe("Gathering it in a session.");
+    expect(gathered.querySelector("[data-desk-glance-file]")?.textContent).toContain("watchlist-notes.md");
   });
 
   it("writes the automation's post under its own name and outlined face with the 자동화 chip, above the operator's", async () => {
     const scene = await draw("hide-bots", SCENES["hide-bots"].stillAt);
-    expect(scene.querySelector('[data-desk-thread-row="10"] [data-desk-thread-automation]')?.getAttribute("data-desk-thread-automation")).toBe("tidy-prs");
+    expect(scene.querySelector('[data-desk-thread-row="10"] [data-desk-thread-automation]')?.getAttribute("data-desk-thread-automation")).toBe("market-briefing");
     expect(scene.querySelector('[data-desk-thread-row="10"] [data-automation-face]')).not.toBeNull();
     expect(scene.querySelector('[data-desk-thread-row="9"] [data-desk-thread-automation]')).toBeNull();
     expect([...scene.querySelectorAll<HTMLElement>("[data-scene-post]")].map((post) => post.dataset.scenePost)).toEqual(["10", "9", "8"]);
