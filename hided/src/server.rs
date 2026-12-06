@@ -89,6 +89,9 @@ pub struct AppState {
     /// The operator's Comment mode on browser Views (PRD
     /// view-opener-feedback B9).
     pub browser_comments: Arc<crate::browser_page::comment::CommentSessions>,
+    /// The kept pictures of mission nodes' pages (`page_stills.rs`), which
+    /// a `file_bytes` read names with `still`.
+    pub page_stills: Arc<crate::page_stills::PageStills>,
     pub allowed_origins: Arc<HashSet<String>>,
     /// Every connection now, another machine's views among them: while any
     /// is, the daemon stays and its readers run.
@@ -5613,6 +5616,10 @@ async fn send_own_file_bytes(
         let opened = state.attachments.open_sent(&payload_str(event, "path"));
         return send_opened_file_bytes(socket, event, opened).await;
     }
+    if still_read(event) {
+        let opened = state.page_stills.open(&payload_str(event, "path"));
+        return send_opened_file_bytes(socket, event, opened).await;
+    }
     send_file_bytes(socket, &state.boundary, &state.roots, event).await
 }
 
@@ -5623,6 +5630,14 @@ async fn send_own_file_bytes(
 /// reload from it.
 fn sent_read(event: &Value) -> bool {
     event.pointer("/payload/sent").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether a `file_bytes` read names a kept picture of a mission node's
+/// page by its name (`LinkedView::still`, `PageStills::open`) rather than a
+/// path: read only from the page stills folder, and only on this machine,
+/// whose core keeps the names.
+fn still_read(event: &Value) -> bool {
+    event.pointer("/payload/still").and_then(Value::as_bool) == Some(true)
 }
 
 /// A `file_bytes` read keeps only one bounded chunk in memory. Sending each
@@ -5686,7 +5701,7 @@ pub(crate) async fn send_opened_file_bytes(
     let end = start.saturating_add(wanted).min(total);
     // A sent picture is named by the name it was asked by: where Hide keeps
     // it is not the window's to learn.
-    let displayed = if sent_read(event) {
+    let displayed = if sent_read(event) || still_read(event) {
         path.clone()
     } else {
         hide_platform::path::to_wire_lossy(&real)

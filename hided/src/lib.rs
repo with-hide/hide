@@ -54,6 +54,7 @@ pub mod node_uploads;
 pub mod notifier;
 mod outside_open;
 pub mod page_forward;
+pub mod page_stills;
 pub mod pairing;
 pub mod pairing_ssh;
 pub mod pairing_wsl;
@@ -767,6 +768,13 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         });
     }
     let listeners = Arc::new(accepting::CoreListeners::default());
+    let page_stills = Arc::new(page_stills::PageStills::new(&env.state_dir));
+    page_stills::serve(
+        Arc::clone(&page_stills),
+        Arc::clone(&core),
+        Arc::clone(&browser_control),
+        shutdown.clone(),
+    );
     let app = AppState {
         core: Arc::clone(&core),
         ssh_routes: peers.ssh().cloned(),
@@ -783,6 +791,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         browser_routes,
         browser_control,
         browser_comments: Arc::default(),
+        page_stills: Arc::clone(&page_stills),
         allowed_origins: Arc::new(server::allowed_origins(port, env.vite_origin.as_deref())),
         clients: Arc::new(AtomicUsize::new(0)),
         local_seats: Arc::new(AtomicUsize::new(0)),

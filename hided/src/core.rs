@@ -568,6 +568,22 @@ impl CoreHandle {
         let _ = self.on_owner(move |core| core.set_core_link(link));
     }
 
+    /// What the page stills worker has to do (`Core::page_still_work`).
+    pub fn page_still_work(&self, seen: u64) -> Result<hide_core::StillWork, String> {
+        self.on_owner(move |core| core.page_still_work(seen))
+    }
+
+    /// Hands the core picture `name` of the page `ask` asked for
+    /// (`Core::keep_page_still`); refused when its link is gone.
+    pub fn keep_page_still(
+        &self,
+        ask: hide_core::StillAsk,
+        name: String,
+        at_unix_ms: u64,
+    ) -> Result<(), String> {
+        self.on_owner(move |core| core.keep_page_still(&ask, &name, at_unix_ms))?
+    }
+
     /// The letters that wait to go to the core of machine `key`
     /// (`Core::core_outbox`); none when the core cannot be asked.
     pub fn core_outbox(&self, key: &str) -> hide_core::core_calls::Outbox {
