@@ -109,7 +109,7 @@ export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () =>
 }
 
 /**
- * The post a box will quote, over it (B14): `<who> · <time> 글에 답글` over a thread's box, `<who> · <time> 글 인용해 새 글`
+ * The post a box will quote, over it (B14): `<who> · <time> 글에 답글` over a thread's box, `<who> · <time> 스레드 인용`
  * over a room's new-post box (`인용해 말하기`, a quote of another thread), its line, and `✕`.
  */
 export function QuoteBand({ quote, onRemove }: { quote: DeskQuote; onRemove: () => void }) {

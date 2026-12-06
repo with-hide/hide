@@ -82,7 +82,7 @@ const readRow = (now: number) => row(READ_THREAD, now, "3장 슬라이드 정리
 const READ_FILE: DeskGlanceFile = { id: "read-view", kind: "page", label: "chapter3.html", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread: READ_THREAD, bot: "hide" };
 
 /** Thread 43's last reply as `인용해 말하기` quotes it over the room's box, and the new post sent with it, titled by its words as the core titles it (mission-135). */
-const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: now - 17 * MINUTE, line: "다크 모드도 찍을까요, 라이트만 볼까요?", thread: 43 });
+const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: new Date(now).setHours(20, 41, 0, 0), line: "다크 모드도 찍을까요, 라이트만 볼까요?", thread: 43 });
 const QUOTED_POST = 49;
 const quotedRow = (now: number) => row(QUOTED_POST, now, quotedText(ROOM_QUOTE(now), "Hide · 20:41", "둘 다 찍어서 나란히 보여 줘"), { title: "둘 다 찍어서 나란히 보여 줘", replies: 1, preview: { kind: "text", text: "라이트와 다크를 나란히 찍었어요." }, summary: "라이트·다크 캡처를 나란히 정리함" });
 

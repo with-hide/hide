@@ -643,7 +643,7 @@ describe("Hide Bot's room", () => {
     expect(threadCalls.made.at(-1)).toEqual({ read: { thread: 1 } });
     expect(useUiStore.getState().deskPostQuotes.hide).toEqual({ item: 1, who: null, at_ms: 0, line: "first post", thread: 1 });
     expect(band()?.dataset.deskQuoteThread).toBe("1");
-    expect(band()?.textContent).toMatch(/^New post quoting Me · \d\d:\d\dfirst post$/u);
+    expect(band()?.textContent).toMatch(/^Thread quote · Me · \d\d:\d\dfirst post$/u);
     await press("[data-desk-chat-drop] [data-desk-quote-remove]");
     expect(band()).toBeNull();
     expect(useUiStore.getState().deskPostQuotes.hide).toBeUndefined();
