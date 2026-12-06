@@ -72,13 +72,13 @@ async function render(node: React.ReactNode) {
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const parts = () => all("[data-desk-glance] [data-desk-glance-part]").map((part) => part.dataset.deskGlancePart);
 
-it("stands the week line, projects, the bot's automations with its connections under them, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
+it("stands the week line, projects, the bot's automations, its connections, missions and files in that order, with no sessions or recent threads (decisions 1, 5, 6)", async () => {
   const cards = [card("c1", "Conductor", "working", { bot: "b2", thread: 9, mission: mission("mission-126", "running") })];
   const files = [file("a", "c1", false, { bot: "b2" })];
   const settings = vi.fn();
   await render(panel(botGlance({ files }, cards, "b2"), undefined, { settings }));
   const order = all("[data-test-week], [data-desk-glance-part], [data-desk-glance-automations-empty], [data-test-connections]").map((one) => one.dataset.deskGlancePart ?? Object.keys(one.dataset)[0]);
-  expect(order).toEqual(["testWeek", "projects", "bot", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
+  expect(order).toEqual(["testWeek", "projects", "automations", "deskGlanceAutomationsEmpty", "testConnections", "missions", "files"]);
   expect(document.querySelector("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions'], [data-desk-glance-part='threads']")).toBeNull();
   // `⚙` stands in 개요's head (decision 7) and opens the bot's settings.
   await act(async () => document.querySelector<HTMLElement>("[data-desk-glance] [data-desk-glance-settings]")!.click());
@@ -88,9 +88,12 @@ it("stands the week line, projects, the bot's automations with its connections u
 it("draws no `⚙` on a core before many bots, which keeps no bot settings", async () => {
   await render(panel(botGlance({ files: [] }, [], "hide")));
   expect(document.querySelector("[data-desk-glance-settings]")).toBeNull();
-  // A bot with nothing gathered still has its projects part and its automations' `＋` (decision 3).
-  expect(parts()).toEqual(["projects", "bot", "automations"]);
+  // A bot with nothing gathered keeps the parts with something to start, its automations' `＋` (decision 3), and has no
+  // missions or files part, which offer nothing to do while empty (operator 2026-12-06); the automations' quiet line
+  // stands on the name, past the icon's column.
+  expect(parts()).toEqual(["projects", "automations"]);
   expect(document.querySelector("[data-desk-glance-automation-new]")).not.toBeNull();
+  expect(document.querySelector("[data-desk-glance-automations-empty]")?.firstElementChild?.matches("span:empty")).toBe(true);
 });
 
 it("gathers the room's bot's missions and files, a Conductor as its mission's row, and opens the ended ones in place (B21, B50, B51)", async () => {
@@ -134,6 +137,7 @@ it("names each part once with its kind's icon and its count dim, and leads a mis
   const head = (kind: string) => document.querySelector(`[data-desk-glance-part='${kind}'] > h3`)!;
   expect(head("projects").querySelector(".lucide-folder")).not.toBeNull();
   expect(head("missions").querySelector("[data-kind-icon='mission']")).not.toBeNull();
+  expect(head("files").querySelector(".lucide-file")).not.toBeNull();
   expect(document.querySelector("[data-desk-glance] .lucide-flag")).toBeNull();
   expect(head("missions").querySelector("[data-desk-glance-count]")?.className).toContain("text-muted-foreground");
   expect(head("missions").textContent).toBe("Missions 3");

@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { DeskJob } from "../../desk";
 import { roomProjects, startedBy, type RoomProject } from "../../deskBots";
@@ -69,8 +69,10 @@ export function sceneProjects(glance: Pick<BotGlance, "missions">, parts: readon
 /**
  * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
  * mission-134, drawing `2MhprVVwTe`): its head with `⚙` (the bot's settings) and `▯|`, which folds the whole panel so
- * the room's list takes the room; then the bot's `최근 7일` line, its projects one row each, its automations with the
- * external connections under them in one part, its missions with the ended ones behind `› 끝남 n`, and its files.
+ * the room's list takes the room; then the bot's `최근 7일` line, its projects one row each, its automations, its external
+ * connections, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
+ * with something to start (`＋`) stands with nothing and says one quiet line; the missions and files, which offer
+ * nothing to do while empty, stand only once they list something (operator 2026-12-06).
  */
 export function GlancePanel({ week, projects, start = null, automations, connections = null, glance, threadLabel, settings = null, onMission, onFile, onFold }: {
   /** The `최근 7일` line (`BotWeekLine`). */
@@ -80,7 +82,7 @@ export function GlancePanel({ week, projects, start = null, automations, connect
   start?: ReactNode;
   /** The bot's automations (`GlanceAutomations`), drawn whether it has any or not. */
   automations: ReactNode;
-  /** The bot's external connections, drawn under its automations in the same part (mission-133). */
+  /** The bot's external connections (`GlanceConnections`), drawn right under its automations (mission-133). */
   connections?: ReactNode;
   glance: BotGlance;
   /** A thread as a row names it, `#9 1.3.1 릴리스 준비됐어?`. */
@@ -114,10 +116,8 @@ export function GlancePanel({ week, projects, start = null, automations, connect
           {projects.rows.map((row) => <ProjectRow key={row.project?.id ?? NO_PROJECT_ROW} row={row} projects={projects} />)}
           {start}
         </Part>
-        <Part kind="bot">
-          {automations}
-          {connections ? <div className="pt-sm">{connections}</div> : null}
-        </Part>
+        {automations}
+        {connections}
         {missions.length > 0 ? (
           <Part head={<PartHead icon={<KindIcon kind="mission" />} label={<CountedName phrase={(options) => t("desk.glance.missions", options)} count={missions.length} />} />} label={t("desk.glance.missions", { count: missions.length })} kind="missions">
             <Folded rows={missions} ended={(card) => MISSION_ENDED.has(card.mission!.status)} more={(count) => t("desk.glance.ended", { count })} data="missions">
@@ -126,7 +126,7 @@ export function GlancePanel({ week, projects, start = null, automations, connect
           </Part>
         ) : null}
         {files.length > 0 ? (
-          <Part head={<PartHead icon={null} label={<CountedName phrase={(options) => t("desk.glance.files", options)} count={files.length} />} />} label={t("desk.glance.files", { count: files.length })} kind="files">
+          <Part head={<PartHead icon={<FileIcon />} label={<CountedName phrase={(options) => t("desk.glance.files", options)} count={files.length} />} />} label={t("desk.glance.files", { count: files.length })} kind="files">
             <Capped rows={files} cap={GLANCE_FILE_ROWS} data="files">
               {(file) => <FileRow key={`${file.device_id}:${file.checkout}:${file.id}`} file={file} names={names} onFile={onFile} />}
             </Capped>
@@ -152,8 +152,7 @@ function Part({ head = null, label, kind, children }: { head?: ReactNode; label?
 
 /**
  * A part's name (operator 2026-12-06, Doop `YGr_N3Z_iL` A): its kind's icon once, here and on none of its rows, then the
- * name in the body's ink; `end` stands at its right (`＋ 새 자동화`). A part with no kind of its own keeps the icon's
- * column empty, so every name stands on one line.
+ * name in the body's ink; `end` stands at its right (`＋ 새 자동화`, `＋ 연결하기`).
  */
 export function PartHead({ icon, label, end = null }: { icon: ReactNode; label: ReactNode; end?: ReactNode }) {
   return (
@@ -171,6 +170,16 @@ export function PartHead({ icon, label, end = null }: { icon: ReactNode; label: 
  */
 export function GlanceSlot({ className, children = null }: { className?: string; children?: ReactNode }) {
   return <span className={cn("flex w-(--size-icon) shrink-0 items-center justify-center", className)} data-desk-glance-slot={children ? "true" : undefined}>{children}</span>;
+}
+
+/** What a part says while it lists nothing (`정해진 시간마다 이 봇에게 일을 맡겨요`): one quiet line, its words on the name's. */
+export function GlanceEmpty({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string>) {
+  return (
+    <p className="flex min-w-0 items-start gap-sm text-body text-muted-foreground" {...data}>
+      <GlanceSlot />
+      <span className="min-w-0">{children}</span>
+    </p>
+  );
 }
 
 /** A row of 개요: it lights a little past the part's name on both sides, its slot under the name's icon. */

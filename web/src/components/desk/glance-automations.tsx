@@ -8,12 +8,12 @@ import { cn } from "../../lib/utils";
 import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { AutomationRemoveDialog } from "../automation-remove-dialog";
-import { EntryDropdown, type MenuEntry } from "../entry-menu";
+import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent } from "../ui/dialog";
 import { RowOverlayButton } from "../ui/row-button";
-import { CountedName, Folded, GLANCE_ROW, GlanceSlot, PartHead } from "./glance-panel";
+import { CountedName, Folded, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
 
 // A bot's 개요 automations (PRD bot-automation B5, B6, Doop ③; mission-134
 // decision 3): drawn whether the bot has any or not, `자동화 N` with
@@ -73,7 +73,7 @@ export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction
           </Button>
         )}
       />
-      {automations.length === 0 ? <p className="text-body text-muted-foreground" data-desk-glance-automations-empty="true">{t("desk.glance.automationEmpty")}</p> : null}
+      {automations.length === 0 ? <GlanceEmpty data-desk-glance-automations-empty="true">{t("desk.glance.automationEmpty")}</GlanceEmpty> : null}
       <Folded rows={automations} ended={onceEnded} more={(count) => t("desk.glance.ended", { count })} data="automations">
         {(automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />}
       </Folded>
@@ -146,47 +146,54 @@ function AutomationRow({ automation, desk, onOpen, onAction }: { automation: Aut
     { id: "remove", label: t("automationScreen.remove"), unavailable: null, separated: true, destructive: true },
   ];
   const time = ran && ran.kind === "run" ? ran.started_at_unix_ms : next;
+  const menuLabel = t("desk.glance.automationMenu", { name: automation.name });
+  const select = (action: AutomationRowAction) => (action === "remove" ? setRemoving(true) : onAction(automation.id, action));
+  // A right-click on the row opens the `⋯`'s menu at the pointer.
   return (
-    <div className={cn("group/automation relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW, (automation.paused || ended) && "opacity-(--opacity-dimmed)")} data-desk-glance-automation={automation.id} data-desk-glance-automation-once={booked ? "booked" : ended ? "ended" : undefined}>
-      <RowOverlayButton aria-label={automation.name} hover={false} onClick={() => onOpen(automation.id)} />
-      <GlanceSlot className="pointer-events-none relative h-(--size-sidebar-line)">{newest ? <ToneMark tone={recordText(newest, words.now, words.zone, words.language, t).tone} /> : null}</GlanceSlot>
-      <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-xs">
-          <span className="min-w-0 truncate text-body font-semibold text-foreground">{automation.name}</span>
-          {booked ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-automation-booked="true">{t("automationScreen.glance.booked")}</Badge> : null}
-          <span className="min-w-0 flex-1" />
-          {time != null ? <span className={cn("shrink-0 text-caption tabular-nums", booked ? "text-foreground" : "text-muted-foreground", menu ? "hidden" : "group-hover/automation:hidden group-focus-within/automation:hidden hoverless:hidden")}>{whenText(time, words.now, words.zone, words.language, t)}</span> : null}
-          <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/automation:flex group-focus-within/automation:flex hoverless:flex")}>
-            <EntryDropdown
-              label={t("desk.glance.automationMenu", { name: automation.name })}
-              items={items}
-              onOpenChange={setMenu}
-              onSelect={(action) => (action === "remove" ? setRemoving(true) : onAction(automation.id, action))}
-              data-desk-glance-automation-menu={automation.id}
-              trigger={<Button variant="row-action" size="icon-xs" aria-label={t("desk.glance.automationMenu", { name: automation.name })} data-desk-glance-automation-more={automation.id}><EllipsisIcon /></Button>}
-            />
+    <>
+      <EntryContextMenu asChild label={menuLabel} items={() => items} onSelect={select} data-desk-glance-automation-context={automation.id}>
+        <div className={cn("group/automation relative flex min-w-0 items-start rounded-xs py-xs hover:bg-accent", GLANCE_ROW, (automation.paused || ended) && "opacity-(--opacity-dimmed)")} data-desk-glance-automation={automation.id} data-desk-glance-automation-once={booked ? "booked" : ended ? "ended" : undefined}>
+          <RowOverlayButton aria-label={automation.name} hover={false} onClick={() => onOpen(automation.id)} />
+          <GlanceSlot className="pointer-events-none relative h-(--size-sidebar-line)">{newest ? <ToneMark tone={recordText(newest, words.now, words.zone, words.language, t).tone} /> : null}</GlanceSlot>
+          <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
+            <span className="flex min-w-0 items-center gap-xs">
+              <span className="min-w-0 truncate text-body font-semibold text-foreground">{automation.name}</span>
+              {booked ? <Badge variant="outline" className="shrink-0 text-micro font-normal text-muted-foreground" data-desk-glance-automation-booked="true">{t("automationScreen.glance.booked")}</Badge> : null}
+              <span className="min-w-0 flex-1" />
+              {time != null ? <span className={cn("shrink-0 text-caption tabular-nums", booked ? "text-foreground" : "text-muted-foreground", menu ? "hidden" : "group-hover/automation:hidden group-focus-within/automation:hidden hoverless:hidden")}>{whenText(time, words.now, words.zone, words.language, t)}</span> : null}
+              <span className={cn("pointer-events-auto shrink-0 items-center", menu ? "flex" : "hidden group-hover/automation:flex group-focus-within/automation:flex hoverless:flex")}>
+                <EntryDropdown
+                  label={menuLabel}
+                  items={items}
+                  onOpenChange={setMenu}
+                  onSelect={select}
+                  data-desk-glance-automation-menu={automation.id}
+                  trigger={<Button variant="row-action" size="icon-xs" aria-label={menuLabel} data-desk-glance-automation-more={automation.id}><EllipsisIcon /></Button>}
+                />
+              </span>
+            </span>
+            <span className="flex min-w-0 items-center gap-xxs text-caption text-subtle-foreground">
+              {booked ? (
+                <span className="min-w-0 truncate">{scheduleText(booked, words.language, t)} · {onceText(booked, words.language, t)}</span>
+              ) : ended ? (
+                <span className="min-w-0 truncate">{scheduleText(automation.schedule, words.language, t)}{last !== undefined ? ` · #${last}` : ""}</span>
+              ) : (
+                <>
+                  <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)} · {agent ?? t("automationScreen.detail.botOwn")}</span>
+                  {runs.length > 0 ? (
+                    <span aria-hidden="true" className="flex shrink-0 items-center">
+                      <span className="px-xxs">·</span>
+                      {[...runs].reverse().map((record, index) => <ToneMark key={index} tone={recordText(record, words.now, words.zone, words.language, t).tone} />)}
+                    </span>
+                  ) : null}
+                  {last !== undefined ? <span className="shrink-0">· {t("desk.glance.automationLast", { thread: last })}</span> : null}
+                </>
+              )}
+            </span>
           </span>
-        </span>
-        <span className="flex min-w-0 items-center gap-xxs text-caption text-subtle-foreground">
-          {booked ? (
-            <span className="min-w-0 truncate">{scheduleText(booked, words.language, t)} · {onceText(booked, words.language, t)}</span>
-          ) : ended ? (
-            <span className="min-w-0 truncate">{scheduleText(automation.schedule, words.language, t)}{last !== undefined ? ` · #${last}` : ""}</span>
-          ) : (
-            <>
-              <span className="min-w-0 truncate">{scheduleText(automation.reads_as, words.language, t)} · {agent ?? t("automationScreen.detail.botOwn")}</span>
-              {runs.length > 0 ? (
-                <span aria-hidden="true" className="flex shrink-0 items-center">
-                  <span className="px-xxs">·</span>
-                  {[...runs].reverse().map((record, index) => <ToneMark key={index} tone={recordText(record, words.now, words.zone, words.language, t).tone} />)}
-                </span>
-              ) : null}
-              {last !== undefined ? <span className="shrink-0">· {t("desk.glance.automationLast", { thread: last })}</span> : null}
-            </>
-          )}
-        </span>
-      </span>
+        </div>
+      </EntryContextMenu>
       <AutomationRemoveDialog automation={automation} open={removing} onOpenChange={setRemoving} onConfirm={() => onAction(automation.id, "remove")} />
-    </div>
+    </>
   );
 }

@@ -58,7 +58,7 @@ test("개요 stands the week line, projects and automations on top, lists the fi
     const glance = page.locator("[data-desk-glance]");
     await expect(glance.locator("[data-bot-week]").first()).toBeVisible();
     const parts = await glance.locator("[data-desk-glance-part]").evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.deskGlancePart));
-    expect(parts.slice(0, 3)).toEqual(["projects", "bot", "automations"]);
+    expect(parts.slice(0, 2)).toEqual(["projects", "automations"]);
     await expect(glance.locator("[data-desk-glance-automation-new]")).toBeVisible();
     await expect(glance.locator("[data-desk-glance-session], [data-desk-glance-recent], [data-desk-glance-part='sessions']")).toHaveCount(0);
     // The file is under 파일 1, naming its session and when it opened it.
