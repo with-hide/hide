@@ -265,7 +265,7 @@ export function ViewRow({ line, columns, place = "menu" }: { line: ViewLine; col
   const row = "col-span-full grid grid-cols-subgrid items-center";
   const face = (
     <>
-      <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{line.mark}</span>
+      <span className="flex h-(--size-icon) min-w-(--size-icon) shrink-0 items-center justify-center">{line.mark}</span>
       <span className="truncate text-foreground">{line.label}</span>
       <span className="truncate text-caption text-muted-foreground" data-desk-view-where={line.where ? "true" : undefined}>{line.where}</span>
       {columns.comments ? <span className="text-right text-caption tabular-nums text-muted-foreground" data-desk-view-comments={line.comments ? line.id : undefined}>{line.comments ? t("feedback.views.comments", { count: line.comments }) : null}</span> : null}
