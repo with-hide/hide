@@ -6,7 +6,8 @@
 // from the phone's own parts (`PracticePhone.tsx`). Nothing leaves the page.
 
 import { sampleShot } from "../../components/sample-shot";
-import type { ComposerFile, SentFile } from "../../mobile/uploads";
+import type { SentAttachment } from "../../deskComposer";
+import type { ComposerFile } from "../../mobile/uploads";
 import type { CoreEvent, PracticePhoneScreen, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, deskSnapshot, oneTabDesk, rowRequest, rowState, type DeskModel, type PracticePlace } from "./kit";
 
@@ -97,16 +98,16 @@ function snapshot(model: AttachmentsModel, nowMs: number): WorldSnapshot {
   return deskSnapshot([{ place: PLACE, model: deskOf(model) }], PLACE.project, nowMs);
 }
 
-/** The files as the reply sent them; the photo's thumbnail is the phone's own, kept for this conversation. */
-function sentFiles(model: AttachmentsModel, thumb: string): SentFile[] {
-  return kept(model).map((file) => ({ stage: file.id, name: file.name, size: file.size, kind: file.kind, thumb: file.kind === "photo" ? thumb : null }));
+/** The files as the reply sent them, the desktop's sent files; the photo's picture is the one the phone kept when it sent it. */
+function sentFiles(model: AttachmentsModel, thumb: string): SentAttachment[] {
+  return kept(model).map((file) => ({ name: file.name, size: file.size, preview: file.kind === "photo" ? thumb : null, stored: null }));
 }
 
 /** The phone's detail of the agent: its report, the reply bar with its files until it goes, then the sent message with its files and the answer. */
 function phone(model: AttachmentsModel): PracticePhoneScreen {
   const thumb = sampleShot();
   const said: PracticePhoneScreen["said"] = [{ who: "agent", text: REPORT }];
-  const attached: Record<number, SentFile[]> = {};
+  const attached: Record<number, SentAttachment[]> = {};
   if (sent(model)) {
     attached[said.length] = sentFiles(model, thumb);
     said.push({ who: "you", text: REPLY });

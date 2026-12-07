@@ -1029,7 +1029,7 @@ it("stands a merge wait whose core asks nothing in 머지 기다림 with no coun
   }
 });
 
-it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the 알림 tab, as the desktop counts it", async () => {
+it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the 에이전트 tab, as the desktop counts it", async () => {
   const now = Date.now();
   const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
   const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } })];
@@ -1039,22 +1039,22 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
     // A list that names none adds nothing.
     await serve(listing([]));
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await serve(listing(["m-net"]));
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
     expect([...group.querySelectorAll("[data-phone-mission]")].map((row) => row.getAttribute("data-phone-mission"))).toEqual(["m-net"]);
     expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet");
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
     // The row opens the mission's page.
     await click('[data-phone-group="needs_you"] [data-phone-mission="m-net"]');
     expect(container.querySelector('[data-phone-back="missions"]')).not.toBeNull();
     // Resolved, the computer names it no more and the line goes.
     await serve(listing([]));
     await click('[data-phone-back="missions"]');
-    await click('[data-phone-tab="attention"]');
+    await click('[data-phone-tab="agents"]');
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
   } finally {
     await unmount();
   }

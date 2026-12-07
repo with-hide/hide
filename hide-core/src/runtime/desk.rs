@@ -1312,7 +1312,7 @@ impl Runtime {
         ),
     ) -> Result<u64, &'static str> {
         let bot = self.desk.bots.live(bot)?.id.clone();
-        let selection = self.desk_selection(&bot).clone();
+        let selection = self.desk_box_selection(&bot);
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             text,
@@ -1396,7 +1396,7 @@ impl Runtime {
         if own.agent.is_some() {
             own
         } else {
-            self.desk_selection(bot).clone()
+            self.desk_box_selection(bot)
         }
     }
 
@@ -2645,7 +2645,7 @@ impl Runtime {
         {
             return refused("desk_bot_value_long");
         }
-        let selection = self.desk_selection(&bot).clone();
+        let selection = self.desk_box_selection(&bot);
         let next = if let Some(agent) = payload.agent
             && Some(agent) != selection.agent
         {
@@ -2685,6 +2685,23 @@ impl Runtime {
         match self.desk.bots.list.get(bot) {
             Some(made) if !made.is_default() => &made.selection,
             _ => &self.desk.stored.selection,
+        }
+    }
+
+    /// What bot `bot`'s box shows and posts with: its kept pick, and, while
+    /// that names no agent, the first agent in Settings › Agents' order that
+    /// takes a message on this machine (operator decision 2026-12-07). The
+    /// kept pick is not changed: the operator's own pick is what saves one.
+    /// No such agent leaves none, and a post is refused `no_agent`.
+    pub(super) fn desk_box_selection(&self, bot: &str) -> crate::model::DeskSelection {
+        let kept = self.desk_selection(bot);
+        if kept.agent.is_some() {
+            return kept.clone();
+        }
+        crate::model::DeskSelection {
+            agent: AdapterId::all()
+                .find(|agent| Self::desk_takes_message(self.desk_agent_state(*agent))),
+            ..kept.clone()
         }
     }
 
@@ -7889,7 +7906,14 @@ mod tests {
     fn a_message_past_its_cap_or_without_an_installed_agent_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
+        kit_on(&mut runtime, &[]);
         assert!(!say(&mut runtime, json!({"text": "no agent yet"})));
+        kit_on(
+            &mut runtime,
+            &AdapterId::all()
+                .map(|agent| agent.catalog().id)
+                .collect::<Vec<_>>(),
+        );
         runtime.desk_report(Report::Availability(vec![(
             AdapterId::PI,
             DeskAgentState::CliMissing,
@@ -7905,6 +7929,70 @@ mod tests {
                 .try_iter()
                 .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
         );
+    }
+
+    /// A bot with no agent picked shows and posts on the first agent in
+    /// Settings › Agents' order that takes a message, keeping no pick of its
+    /// own; with none, its post is refused `no_agent`; a pick of the
+    /// operator's goes as picked (operator decision 2026-12-07).
+    #[test]
+    fn a_bot_without_a_pick_posts_on_the_first_agent_switched_on_and_keeps_none() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        let shown = |runtime: &Runtime| {
+            runtime.snapshot.desk.as_ref().unwrap().bots[0]
+                .selection
+                .agent
+        };
+        kit_on(
+            &mut runtime,
+            &[AdapterId::PI.catalog().id, AdapterId::CODEX.catalog().id],
+        );
+        let first = AdapterId::all()
+            .find(|agent| [AdapterId::PI, AdapterId::CODEX].contains(agent))
+            .unwrap();
+        assert_eq!(
+            shown(&runtime),
+            Some(first),
+            "the box shows the first agent on"
+        );
+        assert!(say(&mut runtime, json!({"text": "hello"})));
+        assert_eq!(sent(&received).adapter, first);
+        assert_eq!(
+            runtime.desk_selection("hide").agent,
+            None,
+            "nothing is kept"
+        );
+
+        kit_on(&mut runtime, &[]);
+        assert_eq!(shown(&runtime), None);
+        assert!(!send(&mut runtime, None, json!({"text": "no agent on"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_))))
+        );
+
+        kit_on(
+            &mut runtime,
+            &[AdapterId::PI.catalog().id, AdapterId::CODEX.catalog().id],
+        );
+        let other = [AdapterId::PI, AdapterId::CODEX]
+            .into_iter()
+            .find(|agent| *agent != first)
+            .unwrap();
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": other.as_str()})
+        ));
+        assert_eq!(
+            runtime.desk_selection("hide").agent,
+            Some(other),
+            "the operator's pick is kept"
+        );
+        assert!(send(&mut runtime, None, json!({"text": "on my pick"})));
+        assert_eq!(sent(&received).adapter, other);
     }
 
     fn lane(runtime: &Runtime) -> crate::model::DeskLane {

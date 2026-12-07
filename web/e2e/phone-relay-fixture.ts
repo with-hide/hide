@@ -11,7 +11,8 @@ import { fixtureExecutable } from "./platform-fixture.ts";
 import { ownUntilWorkerExit } from "./worker-owned.ts";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-import type { LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFileWire, ServerFrame } from "../src/mobile/protocol";
+import { botRoom } from "./phone-bot-room-fixture.ts";
 
 /** The fixture's own chunk and its chunks ahead of the last ack: what the phone is shown to handle is many chunks, confirmed one
  * by one, whatever size and pace hided picks (`hided/src/mobile/looks.rs` holds and tests its own). */
@@ -112,7 +113,24 @@ export async function startPhoneRelay(port = 0) {
      * the operator read and left (`botRead`) and thread 6 a finished reply not read (`botReply`); `pastFrame` more missions ask past
      * the missions frame's caps and `pastList` items past the list's own budget, counted in 내 차례 all the same.
      */
-    finished: false, botRead: false, botReply: false, pastFrame: 0, pastList: 0 };
+    finished: false, botRead: false, botReply: false, pastFrame: 0, pastList: 0,
+    /** Hide Bot's room with the desktop's agents and picks, its threads read and its picks kept (`phone-bot-room-fixture.ts`, mission-135);
+     * `agentsOff`, no agent switched on, so a bot with no pick has none. */
+    botRoom: false, agentsOff: false,
+    /**
+     * Files (mission-135 phone-files): the hello says the computer takes a reply's files (`attachments`) and a bot post's, and reads a
+     * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
+     * phone uploads among them, `botFiles` are thread 41's message's files, and `said` is a line the operator said in the session.
+     */
+    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFileWire[], said: null as string | null };
+  // What the phone uploaded, by stage: its name and bytes once it ended.
+  const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
+  const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {
+    const upload = uploads.get(stage);
+    if (!upload?.ended) return undefined;
+    state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
+    return upload.name;
+  });
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -145,7 +163,7 @@ export async function startPhoneRelay(port = 0) {
       attention: state.finished ? { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } : null }],
   }] } as ServerFrame);
   const botThread = (number: number, over: Record<string, unknown>) => ({ number, bot: "hide", at_unix_ms: Date.now() - 600_000, last_at_unix_ms: Date.now() - 120_000, last_reply_at_unix_ms: Date.now() - 120_000, agent: "claude", files: 0, replies: 1, sessions: 0, wait: null, blocked: null, rev: 1, unread: false, mark_read: false, ...over });
-  const bots = (): ServerFrame => ({ type: "bots", asks: [],
+  const bots = (): ServerFrame => state.botRoom ? room.frame() : ({ type: "bots", asks: [],
     bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: state.botReply, turn: false, counts: { asking: 0, active: 0 }, more: false }],
     rows: [
       ...(state.botRead ? [botThread(5, { title: "Rotate the signing key", state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "Make a new key?" } })] : []),
@@ -181,7 +199,7 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}) });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0 });
       await send(id, groups());
       await send(id, missions());
@@ -190,7 +208,10 @@ export async function startPhoneRelay(port = 0) {
       await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
-      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 }], before: null });
+      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [
+        { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
+        ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),
+      ], before: null });
       await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
       // An HTML file the agent opened, sent as hided sends it: one document with its files folded in.
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
@@ -204,6 +225,26 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "look_head", request_id, view_id: look.id, mode: look.mode, size: look.bytes.length, total: look.bytes.length, truncated: false, chunks: parts.length });
       transfer = { id, requestId: request_id, viewId: look.id, parts, sent: 0, acked: 0, ended: false };
       await pump();
+    } else if (data.type === "still_open" && typeof data.sent === "string") {
+      // A sent picture by its stored name, in the transfer a look takes; a name Hide keeps no picture under is not found.
+      const request_id = String(data.request_id);
+      const bytes = state.sent.get(data.sent);
+      if (!state.sentFiles || !bytes) { await send(id, { type: "look_result", request_id, view_id: data.sent, state: "not_found" }); return; }
+      const parts: string[] = [];
+      for (let at = 0; at < bytes.length; at += LOOK_CHUNK) parts.push(bytes.subarray(at, at + LOOK_CHUNK).toString("base64"));
+      await send(id, { type: "look_head", request_id, view_id: data.sent, mode: "image", size: bytes.length, total: bytes.length, truncated: false, chunks: parts.length });
+      transfer = { id, requestId: request_id, viewId: data.sent, parts, sent: 0, acked: 0, ended: false };
+      await pump();
+    } else if (data.type === "attach_begin") {
+      uploads.set(String(data.stage), { name: String(data.name), parts: [], ended: false });
+      await send(id, { type: "attach_ack", stage: String(data.stage), begun: true });
+    } else if (data.type === "attach_chunk") {
+      uploads.get(String(data.stage))?.parts.push(Buffer.from(String(data.data), "base64"));
+      await send(id, { type: "attach_ack", stage: String(data.stage), seq: Number(data.seq) });
+    } else if (data.type === "attach_end") {
+      const upload = uploads.get(String(data.stage));
+      if (upload) upload.ended = true;
+      await send(id, { type: "attach_ack", stage: String(data.stage), done: true });
     } else if (data.type === "look_ack") {
       if (transfer && transfer.requestId === data.request_id) transfer.acked = Math.max(transfer.acked, Number(data.seq) + 1);
       await pump();
@@ -231,6 +272,14 @@ export async function startPhoneRelay(port = 0) {
     else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", kinds: [{ id: "claude", models: [] }], remembered: { kind: "claude", models: {} } });
     else if (data.type === "start_agent") await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: agent.pane_id });
     else if (data.type === "answer_mission") await send(id, { type: "mission_result", request_id: String(data.request_id), mission: String(data.mission), ok: !state.refuseMission, reason: state.refuseMission || null });
+    else if (data.type === "bot_thread" && state.botRoom) {
+      const call = data.call as Record<string, Record<string, unknown>>;
+      const result = room.answer(call);
+      await send(id, { type: "bot_thread_result", request_id: String(data.request_id), ...result });
+      // A post the core took is a new row in the room, sent as the core's next bots frame.
+      if (call.send && result.ok) await send(id, bots());
+    }
+    else if (data.type === "bot_select" && state.botRoom) { room.select(data.select as BotSelect); await send(id, bots()); }
     else if (data.type === "wake_agent") { state.sleeping = false; await send(id, { type: "sleep_result", request_id: String(data.request_id), sleep_id: `${agent.device_id}|${agent.pane_id}`, ok: true, reason: null }); await send(id, groups()); }
   };
   relay.on("connection", (ws) => {

@@ -48,7 +48,7 @@ pub(super) const OUTBOUND_QUEUE: usize = 32;
 /// `look_head` of mode `page`. 4 adds the pull request tab's `prs` frame and
 /// its requests. 5 adds the `html` kind of a View, which an older list has no
 /// icon or word for, and its `look_head` of mode `html`. 6 places a phone's own
-/// lines and counts its 알림 tab from the core's notice list (the `notices`
+/// lines and counts its 에이전트 tab from the core's notice list (the `notices`
 /// frame, mission-135): the missions, automations and bots frames no longer
 /// carry the lists and group table a bundle of 5 places them by. An addition
 /// (a frame type, an optional field, a request sent only from what those draw)

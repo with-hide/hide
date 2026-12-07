@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automationOf, openAutomation, openBot, openBotAsk, openMission, openPr, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -53,7 +53,7 @@ import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
-import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, dropFilesOf, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
@@ -510,7 +510,7 @@ export function openNoticed(key: AgentKey): void {
     return;
   }
   if (usePhone.getState().detail) closeDetail();
-  if (own.kind === "list") setPhoneTab("attention");
+  if (own.kind === "list") setPhoneTab("agents");
   else if (own.kind === "bot") openBotAsk(own.id);
   else if (own.kind === "mission") openMission(own.id);
   else openAutomation(own.id);
@@ -533,7 +533,7 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   }
   const view: DetailView = "conversation";
   dropTransfer();
-  if (!sameKey(state.detail?.key ?? null, key)) dropFiles();
+  if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
   patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
@@ -568,7 +568,7 @@ export function goBack(fallback: () => void): void {
 
 export function closeDetail(): void {
   dropTransfer();
-  dropFiles();
+  dropFilesOf(REPLY_BAR);
   patch({ detail: null, inputError: null, pendingInput: null });
   send({ type: "close" });
 }
@@ -846,7 +846,8 @@ export function sendReply(text: string): boolean {
   const state = usePhone.getState();
   const detail = state.detail;
   if (!detail || state.pendingInput) return false;
-  const attached = replyFiles();
+  // The files picked on the reply bar; a bot box's are its own.
+  const attached = state.filesFor === REPLY_BAR ? replyFiles() : { ids: [], stages: [] };
   if (!attached) return false;
   const problem = replyProblem(text, state.answer, detail.key, attached.stages.length);
   if (problem) {
@@ -996,7 +997,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   patch({ pendingInput: null, inputError: ok || strip ? null : inputFailure(reason, usePhone.getState().answer) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
-    if (ok && detail && lastReply) filesSent(detail.key, lastReply.files);
+    if (ok && detail && lastReply) filesTaken(lastReply.files);
     // The computer no longer holds a file the reply named: every file goes up again, and the reply is sent once they are in.
     if (!ok && reason === "attachment_lost") reuploadFiles();
     if (ok) lastReply = null;
@@ -1378,6 +1379,8 @@ async function startRelay(): Promise<void> {
 
 /** What the hosted page follows for as long as it is open: the network, the foreground, leaving, and Back between computers. */
 function listenToPage(): void {
+  // The open bot and thread follow into the address, which a reload opens again (`openAsked`).
+  usePhone.subscribe(followBotAddress);
   // A network change ends every direct door's rest after a failure: the next attempt tries it first again.
   window.addEventListener("online", () => { directMayRetry(); wake(); });
   window.addEventListener("offline", () => { if (socket) lose(socket); });
@@ -1407,9 +1410,14 @@ function openAsked(query: URLSearchParams): void {
   // Likewise another computer's mission that is its own 내 차례 item.
   const mission = query.get("mission");
   if (mission) openMission(mission);
-  // And another computer's bot, pressed in the 에이전트 tab's bot section, opens its room here (mission-131).
+  // And another computer's bot, pressed in the 에이전트 tab's bot section, opens its room here (mission-131); a reload opens
+  // the room or the thread left open (`followBotAddress`, mission-135).
   const bot = query.get("bot");
-  if (bot) openBot(bot);
+  const thread = Number(query.get("thread"));
+  if (bot) {
+    if (Number.isSafeInteger(thread) && thread > 0) openThread(bot, thread);
+    else openBot(bot);
+  }
 }
 
 /** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
@@ -1475,7 +1483,7 @@ export function openAddress(address: string): void {
   if (room === relayHost?.room) {
     // The open computer: what the address asks of it, in front of any detail, or its list.
     asked += 1;
-    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); setPhoneTab(listTabOf(usePhone.getState().tab)); setListScope(listScopeOf(query)); }
+    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); setPhoneTab("agents"); setListScope(listScopeOf(query)); }
     openAsked(query);
     return;
   }

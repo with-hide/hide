@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GatheredList, usePresences, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
-import { LIST_TAB_GROUPS, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type ServerFrame } from "./protocol";
+import { type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type ServerFrame } from "./protocol";
 import { patch, usePhone } from "./store";
 import { notice } from "../../test/notices";
 
@@ -38,10 +38,10 @@ function mission(id: string, over: Partial<PhoneMission> = {}): PhoneMission {
 const initial = usePhone.getState();
 const assign = vi.fn();
 let container: HTMLDivElement;
-/** The list as the list screen gives it: the other computers watched while it is on screen, every group of both list tabs. */
+/** The list as the list screen gives it: the other computers watched while it is on screen. */
 function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; activeRoom: string; watch: Watch }) {
   const presence = usePresences(hosts, activeRoom, watch);
-  return <GatheredList hosts={hosts} activeRoom={activeRoom} dim={false} presence={presence} shown={[...LIST_TAB_GROUPS.attention, ...LIST_TAB_GROUPS.agents]} empty="mobile.gather.empty" />;
+  return <GatheredList hosts={hosts} activeRoom={activeRoom} dim={false} presence={presence} />;
 }
 
 /** A computer's notice list frame standing these items in 내 차례, counted as its core counts them. */

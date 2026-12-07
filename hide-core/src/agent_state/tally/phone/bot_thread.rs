@@ -17,7 +17,7 @@ use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
     DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskThreadRow,
+    DeskSelection, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -51,6 +51,11 @@ pub struct PhoneThreadPage {
     /// unknown, and from a computer whose page carries none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<DeskContextUsage>,
+    /// The thread's agent, model, effort and profile, the desktop page's
+    /// own (`DeskThreadPage`), which the phone's reply box draws in the
+    /// desktop's agent bar, its agent fixed (D-10, mission-135). An
+    /// addition an older phone page reads past.
+    pub selection: DeskSelection,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -82,8 +87,30 @@ pub struct PhoneThreadHead {
     #[serde(skip_serializing_if = "is_false")]
     pub truncated: bool,
     pub mentions: Vec<PhoneMention>,
-    pub files: Vec<String>,
+    pub files: Vec<PhoneFile>,
     pub at_unix_ms: u64,
+}
+
+/// A file the operator sent with a message: the name it had, and the name
+/// Hide kept it under when it has that shape (`stored`, the desktop's
+/// `SentAttachment::stored`), by which the phone reads a picture back
+/// (`still_open` with `sent`); the folder it is kept in stays on the Mac.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneFile {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored: Option<String>,
+}
+
+impl From<FileIn> for PhoneFile {
+    fn from(file: FileIn) -> Self {
+        let last = file.path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let stored = hide_node_link::attachments::sent_name(last).then(|| last.to_owned());
+        Self {
+            name: file.name,
+            stored,
+        }
+    }
 }
 
 /// A chip in the operator's words: its kind and name, the token in the
@@ -131,7 +158,7 @@ pub enum PhoneItem {
         truncated: bool,
         at_ms: u64,
         mentions: Vec<PhoneMention>,
-        files: Vec<String>,
+        files: Vec<PhoneFile>,
         /// The outside connection that wrote it, by its name then (PRD
         /// external-connections B11, B38), which the phone names it under;
         /// absent for the operator's and an older phone reads past it.
@@ -254,6 +281,14 @@ struct PageIn {
     cards: Vec<CardIn>,
     #[serde(default)]
     context: Option<DeskContextUsage>,
+    #[serde(default)]
+    agent: Option<AdapterId>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -270,6 +305,8 @@ struct HeadIn {
 #[derive(Deserialize)]
 struct FileIn {
     name: String,
+    #[serde(default)]
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -441,7 +478,7 @@ impl PhoneThreadPage {
                     .head
                     .attachments
                     .into_iter()
-                    .map(|file| file.name)
+                    .map(PhoneFile::from)
                     .collect(),
                 at_unix_ms: page.head.at_unix_ms,
             },
@@ -457,6 +494,12 @@ impl PhoneThreadPage {
                 .collect(),
             queued_cut: 0,
             context: page.context,
+            selection: DeskSelection {
+                agent: page.agent,
+                model: page.model,
+                effort: page.effort,
+                profile: page.profile,
+            },
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
@@ -646,7 +689,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 truncated,
                 at_ms,
                 mentions: phone_mentions(&mentions),
-                files: attachments.into_iter().map(|file| file.name).collect(),
+                files: attachments.into_iter().map(PhoneFile::from).collect(),
                 connection: match author {
                     crate::model::DeskThreadOpener::Connection { name, .. } => Some(name),
                     crate::model::DeskThreadOpener::Operator
@@ -988,6 +1031,39 @@ mod tests {
         assert_eq!(*command_finished, Some(false));
     }
 
+    /// mission-135 phone-files: a sent file reaches the phone as its name and
+    /// the name Hide kept it under, the folder never; a path whose last part
+    /// is not a name Hide gives (a file named in place) has no stored name.
+    #[test]
+    fn a_sent_file_carries_the_name_hide_kept_it_under_and_no_folder() {
+        let stored = "01234567-0123-4123-8123-0123456789ab-0-화면.png";
+        let files = |path: &str| {
+            let mut wire = page(json!([
+                {"kind": "user", "id": 2, "text": "봐 줘", "at_ms": 2, "mentions": [],
+                    "attachments": [{"name": "화면.png", "bytes": 3, "path": path}]},
+            ]));
+            wire["head"]["attachments"] = json!([{"name": "화면.png", "bytes": 3, "path": path}]);
+            let page = PhoneThreadPage::of_wire(wire).unwrap();
+            let PhoneItem::User { files, .. } = &page.items[0] else {
+                panic!("the operator's message");
+            };
+            assert_eq!(
+                &page.head.files, files,
+                "the first post's files as a message's"
+            );
+            serde_json::to_value(files).unwrap()
+        };
+        for folder in ["/secret/state/desk/", "C:\\secret\\state\\desk\\"] {
+            let sent = files(&format!("{folder}{stored}"));
+            assert_eq!(sent, json!([{"name": "화면.png", "stored": stored}]));
+            assert!(!sent.to_string().contains("secret"), "{sent}");
+        }
+        assert_eq!(
+            files("/secret/notes/화면.png"),
+            json!([{"name": "화면.png"}])
+        );
+    }
+
     /// B36, B46, B49: the thread's words, its letters, what the bot
     /// answered, its question card and the missions a reply names reach the
     /// phone; no path, tool call, letter body, record or output does.
@@ -1013,7 +1089,13 @@ mod tests {
         ])))
         .unwrap();
         assert_eq!(page.head.text, "@hide-site 서명 확인해 줘");
-        assert_eq!(page.head.files, ["a.png"]);
+        assert_eq!(
+            page.head.files,
+            [PhoneFile {
+                name: "a.png".to_owned(),
+                stored: None
+            }]
+        );
         let kinds: Vec<&str> = page
             .items
             .iter()

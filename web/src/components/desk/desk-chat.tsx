@@ -5,7 +5,7 @@ import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
-import { sentAttachment } from "../../deskComposer";
+import { sentAttachment, type SentAttachment } from "../../deskComposer";
 import { splitQuote, type SentQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
@@ -42,8 +42,8 @@ import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink } from "../conversation/rail";
-import { useSentPictures } from "../../sentPictures";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
+import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
@@ -223,28 +223,48 @@ export function SentFiles({ attachments, small, more, row = false, menu }: {
 }) {
   const { t } = useInterfaceTranslation();
   const [place, onScreen] = useOnScreen<HTMLDivElement>();
-  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
-  const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
+  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes >= 0 ? file.bytes : null), name: file.name })), [attachments]);
+  const phone = useContext(ChatSize) === "phone" && !small;
+  const pick = (index: number, action: PostAction | FileAction, open: (index: number) => void, preview: boolean) => {
+    if (!menu) return;
+    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
+    // A picture opens large here; any other file goes to its default application.
+    if (action === "open" && preview) return open(index);
+    menu.actions.onFile(attachments[index]!, action);
+  };
+  const around = menu ? (index: number, face: ReactNode, open: (index: number) => void, preview: boolean) => (
+    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, preview)} onSelect={(action) => pick(index, action, open, preview)} data-desk-file-menu={attachments[index]?.name ?? ""}>
+      {face}
+    </EntryContextMenu>
+  ) : undefined;
+  const list = <SentFileList files={sent} device={null} reads={row ? { read: onScreen, later: true } : undefined} small={small} size={phone ? "phone" : undefined} more={more} menu={around} />;
+  return row ? <div ref={place}>{list}</div> : list;
+}
+
+/**
+ * A message's sent files (`SentAttachment`), each a picture or its name: a picture this page holds no thumbnail of is read
+ * back by the name Hide kept it under, from `device`'s files (the core's machine when null), and opens large under the nearest
+ * `PicturePreview`; the rest are `SentAttachments`'. Hide Bot's messages draw it through `SentFiles`, and a session's on the
+ * phone directly (`size="phone"`).
+ */
+export function SentFileList({ files: sent, device, reads, small, size, more, menu }: {
+  files: readonly SentAttachment[];
+  device: string | null;
+  reads?: PictureReads;
+  small?: boolean;
+  size?: "phone";
+  more?: number;
+  /** Wraps a file's face with its menu, given how to open the pictures and whether this one is drawn. */
+  menu?: (index: number, face: ReactNode, open: (index: number) => void, preview: boolean) => ReactNode;
+}) {
+  const files = useSentPictures(sent, device, reads);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
   const open = (index: number) => {
     const at = pictures.files[index];
     if (openPicture && at != null) openPicture(pictures.images, at);
   };
-  const pick = (index: number, action: PostAction | FileAction) => {
-    if (!menu) return;
-    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
-    // A picture opens large here; any other file goes to its default application.
-    if (action === "open" && files[index]?.preview) return open(index);
-    menu.actions.onFile(attachments[index]!, action);
-  };
-  const around = menu ? (index: number, face: ReactNode) => (
-    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, Boolean(files[index]?.preview))} onSelect={(action) => pick(index, action)} data-desk-file-menu={attachments[index]?.name ?? ""}>
-      {face}
-    </EntryContextMenu>
-  ) : undefined;
-  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? open : undefined} menu={around} />;
-  return row ? <div ref={place}>{list}</div> : list;
+  return <SentAttachments files={files} small={small} size={size} more={more} onOpen={openPicture ? open : undefined} menu={menu ? (index, face) => menu(index, face, open, Boolean(files[index]?.preview)) : undefined} />;
 }
 
 /**
@@ -258,7 +278,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   mentions: readonly DeskMention[];
   attachments?: readonly DeskAttachment[];
   /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
-  queued?: { onCancel: () => void };
+  queued?: { onCancel?: () => void };
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
@@ -285,7 +305,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
         <p className="flex items-center gap-xs text-caption text-muted-foreground">
           <StatusMark mark="quiet" read />
           {t("desk.panel.queuedBubble")}
-          <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button>
+          {queued.onCancel ? <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button> : null}
         </p>
       ) : null}
     </div>
@@ -305,6 +325,20 @@ function DeskMissionMention({ mention }: { mention: DeskMissionMention }) {
     </span>
   );
 }
+
+/**
+ * Where a reply's chips read what they name, for a screen whose store is not the window's (the phone, mission-135): which
+ * missions it holds and the chip it draws for one, the chip of an automation, and whether a `@` chip it names opens
+ * anything there. Absent, the window's store answers, as on the desktop.
+ */
+export type ReplyChipSource = {
+  heldMissions: (ids: readonly string[]) => readonly string[];
+  mission: (mention: DeskMissionMention, onOpen: (id: string) => void) => ReactNode;
+  automation: (mention: DeskAutomationMention, onOpen?: (id: string) => void) => ReactNode;
+  opens: (mention: DeskMention) => boolean;
+};
+
+export const ReplyChips = createContext<ReplyChipSource | null>(null);
 
 /** A reply's defaults, one array each, so a live answer that names nothing keeps the same chips while its words stream. */
 const NO_REPLY_MENTIONS: readonly DeskMention[] = [];
@@ -360,21 +394,23 @@ const DeskReplyWords = memo(function DeskReplyWords({ text, live = false, mentio
   const files = useFilePathChips(text, place, live, onFile ?? noFile);
   // A mission the app does not hold keeps the answer's title with no chip. The selector returns the ids of this answer's held
   // missions as one string, so a mission changing, or one this answer does not name, never redraws the answer (its text selection stays).
-  const heldIds = useShellStore((s) => missions.filter((mission) => s.rest?.missions?.items.some((one) => one.id === mission.id)).map((mission) => mission.id).join(" "));
-  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => () => onMention(mention) : undefined), [onMention]);
+  const source = useContext(ReplyChips);
+  const windowHeld = useShellStore((s) => missions.filter((mission) => s.rest?.missions?.items.some((one) => one.id === mission.id)).map((mission) => mission.id).join(" "));
+  const heldIds = source ? source.heldMissions(missions.map((mission) => mission.id)).join(" ") : windowHeld;
+  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => (source && !source.opens(mention) ? undefined : () => onMention(mention)) : undefined), [onMention, source]);
   const named = useMentionChips(text, mentions, pressOf);
   const chips = useMemo<MarkdownChip[]>(() => [
     ...named.chips,
     ...missions.map((mission) => ({
       token: markedMission(mission),
-      node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? <MissionChipOf id={mission.id} lines={1} onOpen={onMission} /> : <DeskMissionMention mention={mission} />),
+      node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? (source ? source.mission(mission, onMission) : <MissionChipOf id={mission.id} lines={1} onOpen={onMission} />) : <DeskMissionMention mention={mission} />),
     })),
     ...automations.map((automation) => ({
       token: `@automation(${automation.id} ${automation.name})`,
-      node: bridge(<AutomationMentionChip mention={automation} onOpen={onAutomation} />),
+      node: bridge(source ? source.automation(automation, onAutomation) : <AutomationMentionChip mention={automation} onOpen={onAutomation} />),
     })),
     ...files,
-  ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files]);
+  ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files, source]);
   const mark = useMemo(() => (found === null ? null : foundMark(named.text, found)), [found, named.text]);
   return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} mark={mark} />;
 }, sameData);
@@ -431,14 +467,14 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
  * plain grey words; the notice that stopped a held line (`restartable`) offers
  * `다시 시작`, which frees it.
  */
-export function DeskNotice({ item, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; reason?: string | null; settled?: boolean; restartable?: boolean; onAction: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
+export function DeskNotice({ item, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; reason?: string | null; settled?: boolean; restartable?: boolean; /** Absent where the notice's answer is the desktop's (the phone): no action is offered. */ onAction?: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
   const { t } = useInterfaceTranslation();
   const turn = item.notice === "turn_failed";
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
   const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? cn("text-muted-foreground", !settled && "animate-pulse") : "text-subtle-foreground";
   const failed = turn || item.notice === "install_failed";
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
-  const action = settled ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
+  const action = settled || !onAction ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
   const words = t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
@@ -453,7 +489,7 @@ export function DeskNotice({ item, reason = failureReason(item.detail, null), se
           </Hint>
         </span>
       ) : null}
-      {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction(action)}>{t((item.notice === "login_needed" || item.notice === "profile_login_needed") && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
+      {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction!(action)}>{t((item.notice === "login_needed" || item.notice === "profile_login_needed") && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
     </p>
   );
 }
@@ -538,7 +574,7 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * button names the agent's own option on hover. Once answered it folds to one
  * dim line: how it was answered and the command's start.
  */
-export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal. */ onAnswer: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
+export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (the phone), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
   const { t } = useInterfaceTranslation();
   const buttons = approvalButtons(item.options);
   const firstReject = buttons.find(refuses) ?? null;
@@ -554,6 +590,19 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
         <span aria-hidden="true">·</span>
         <span className="min-w-0 truncate font-mono">{item.command}</span>
       </p>
+    );
+  }
+  // Answered on the desktop (the phone): the card shows what it asks and says where it waits, with no buttons.
+  if (!onAnswer) {
+    return (
+      <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state} data-desk-approval-elsewhere="true">
+        <p className="flex min-w-0 items-baseline gap-sm">
+          <span className="shrink-0 text-micro font-semibold text-warning" data-desk-approval-kind-label={item.card}>{t(APPROVAL_CARD[item.card])}</span>
+          <span className="min-w-0 truncate font-medium text-foreground">{t("desk.approval.title")}</span>
+        </p>
+        <ApprovalCommand command={item.command} />
+        <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop="true">{t("desk.approval.onDesktop")}</p>
+      </section>
     );
   }
   const refuse = ({ option }: ApprovalButton) => onAnswer(option?.id ?? null, line.trim() || undefined);
@@ -622,14 +671,17 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
 
 export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
-  onApproval: (id: number, option: string | null, text?: string) => void;
+  /** Absent where the card is answered elsewhere (the phone, which is not sent the agent's options): the card says so in place of its buttons. */
+  onApproval?: (id: number, option: string | null, text?: string) => void;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
-  onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
+  /** Absent where a notice's answer is the desktop's (the phone): the notice says what happened and offers nothing. */
+  onNoticeAction?: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
   onMention: (mention: DeskMention) => void;
-  onHanded: (paneId: string) => void;
+  /** A session a line names, pressed: its pane; absent where the screen opens no session (the phone, B40), so its name is words. */
+  onHanded?: (paneId: string) => void;
   /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
   onAutomation?: (id: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
@@ -637,6 +689,17 @@ export type DeskChatActions = DeskJobCardActions & {
 };
 
 const noFile = () => undefined;
+
+/**
+ * The size the conversation's rail is drawn at (`RailSize`): the desktop's, or the phone's, whose steps read at its
+ * text size and whose presses reach a finger's height (DESIGN_GUIDE, The phone). `DeskChat` sets it for every row.
+ */
+const ChatSize = createContext<RailSize>("desktop");
+
+/** The press that opens session `pane`; none where the screen opens no session (the phone, B40) or the line names no pane. */
+function sessionPress(onOpen: ((paneId: string) => void) | undefined, pane: string): (() => void) | undefined {
+  return onOpen && pane ? () => onOpen(pane) : undefined;
+}
 
 /**
  * Whether a notice is answered, one rule for every kind: a later item of the
@@ -678,16 +741,17 @@ function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
  * changes no state, the session's chip, which opens it beside the thread, and the words typed or chosen, else what its
  * keys did, never a key's name (operator 2026-12-04), so what the bot approved stays in the thread.
  */
-function DeskAnswered({ item, onOpen, link, words: drawn }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void; link: RailLink; words: (text: string) => ReactNode }) {
+function DeskAnswered({ item, onOpen, link, words: drawn }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen?: (paneId: string) => void; link: RailLink; words: (text: string) => ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const size = useContext(ChatSize);
   const session: DeskSessionRef = { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id };
   const line = answeredLine(item);
   if (!line) return null;
   const words = "words" in line ? line.words : t(`desk.answered.${line.answer}`);
   return (
-    <RailItem mark="step" link={link} data-desk-item="answered">
+    <RailItem mark="step" link={link} size={size} data-desk-item="answered">
       <p className="flex min-w-0 items-baseline gap-xs">
-        <span className="min-w-0 max-w-2/5 shrink-0 truncate font-semibold text-subtle-foreground"><SessionChip session={session} look="plain" status onPress={() => onOpen(item.pane_id)} /></span>
+        <span className="min-w-0 max-w-2/5 shrink-0 truncate font-semibold text-subtle-foreground"><SessionChip session={session} look="plain" status onPress={sessionPress(onOpen, item.pane_id)} /></span>
         <span className="shrink-0">{t("desk.botAnswered")}</span>
         <span aria-hidden="true">·</span>
         <span className="min-w-0 truncate" title={words} data-desk-answered={"answer" in line ? line.answer : "words"}>{"words" in line ? drawn(words) : words}</span>
@@ -706,12 +770,13 @@ function markedWords(onMention: (mention: DeskMention) => void): (text: string) 
  * B): its envelope on the answer's rail, → the session's chip (pressed, it opens that session beside Desk), the kind,
  * whether the session took it in (`읽음`, `안 읽음`) and its first line; pressed, it opens to the whole letter.
  */
-function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen: (paneId: string) => void; onMention: (mention: DeskMention) => void; link: RailLink }) {
+function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen?: (paneId: string) => void; onMention: (mention: DeskMention) => void; link: RailLink }) {
   const { t } = useInterfaceTranslation();
+  const size = useContext(ChatSize);
   const peer = letter.peer ?? handedSession(item);
   return (
     <div data-desk-item="handed" data-desk-handed={item.letter_kind === "request" ? "request" : "letter"} data-desk-handed-read={item.read ? "true" : "false"}>
-      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} name={<SessionChip session={peer} look="plain" status onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
+      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} size={size} name={<SessionChip session={peer} look="plain" status onPress={sessionPress(onOpen, item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
     </div>
   );
 }
@@ -723,11 +788,12 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
  * and the one thing to do at the line's end (`StartTrail`).
  */
 function DeskStartLine({ job, actions, link }: { job: DeskJob; actions: DeskChatActions; link: RailLink }) {
+  const size = useContext(ChatSize);
   const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id, nameIsLabel: true };
   // The press, its › and where it goes read one pane: the one the screen knows the session by, which an old pane id moved to.
   const target = sessionTarget(session, useSessionFacts(session));
   const open = target ? () => (job.activity === "asking" ? actions.onAnswer({ ...job, pane_id: target }) : actions.onOpen({ ...job, pane_id: target })) : undefined;
-  return <NewSessionLine name={<SessionChip session={session} look="marked" status onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
+  return <NewSessionLine name={<SessionChip session={session} look="marked" status onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} size={size} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
 }
 
 /** Whether one of Desk's own items stands on its answer's rail: a letter it sent or got, a session it started or that ended, and what it answered in a session's prompt. */
@@ -786,11 +852,12 @@ function turnRowOnRail(row: ConversationRow, items: DeskRowItems): boolean {
 
 /** One row of a Desk turn, drawn with the parts a session's conversation is drawn with (mockup v3 section 8), on its answer's rail by `link`. */
 function TurnRow({ row, segment, context, link }: { row: ConversationRow; segment: DeskSegment; context: RowContext; link: RailLink }) {
+  const size = useContext(ChatSize);
   const { source } = segment;
   const { actions } = context;
   switch (row.kind) {
     case "progress":
-      return <RailProgress link={link}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
+      return <RailProgress link={link} size={size}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
       const menu = context.post(source.key);
       const words = (
@@ -802,11 +869,11 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "run": {
       const first = row.key === segment.firstRun;
-      return <RailRun run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} link={link} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
+      return <RailRun run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} link={link} size={size} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
     }
     case "work":
       return (
-        <RailItem mark="none" link={link} data-desk-thread-work="true">
+        <RailItem mark="none" link={link} size={size} data-desk-thread-work="true">
           {row.line.kind === "tool" ? <ToolLineView line={row.line} /> : row.line.kind === "thought" ? <ThoughtLineView text={row.line.text} /> : null}
         </RailItem>
       );
@@ -820,7 +887,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "background":
       return (
-        <RailItem mark="step" link={link}>
+        <RailItem mark="step" link={link} size={size}>
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} lead={false} />
         </RailItem>
       );
@@ -846,8 +913,10 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, outsideReaches = false, ...actions }: {
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, outsideReaches = false, size = "desktop", ...actions }: {
   items: readonly DeskItem[];
+  /** The phone draws the conversation at its size (`RailSize`). */
+  size?: RailSize;
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
   first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
@@ -1009,9 +1078,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           </RuleLine>
         );
       case "approval":
-        return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />;
+        return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
-        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed": {
         const letter = sentLetter(item);
         return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} onMention={actions.onMention} link={link} />;
@@ -1020,7 +1089,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const letter = receivedLetter(item);
         return (
           <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
-            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" status onPress={() => actions.onHanded(item.pane_id)} />} words={markedWords(actions.onMention)} />
+            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} size={size} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" status onPress={sessionPress(actions.onHanded, item.pane_id)} />} words={markedWords(actions.onMention)} />
           </div>
         );
       }
@@ -1028,14 +1097,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const end = deskSessionEnd(item);
         return (
           <div data-desk-item="session_end">
-            <RailEnd end={end} link={link} name={<SessionChip session={end.session} look="plain" status onPress={() => actions.onHanded(item.pane_id)} />} />
+            <RailEnd end={end} link={link} size={size} name={<SessionChip session={end.session} look="plain" status onPress={sessionPress(actions.onHanded, item.pane_id)} />} />
           </div>
         );
       }
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} link={link} words={markedWords(actions.onMention)} />;
       case "ask":
-        return <DeskBotAskCard item={item} who={posts?.bot || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
+        return <DeskBotAskCard item={item} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
       case "reply":
@@ -1044,6 +1113,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     }
   };
   return (
+    <ChatSize.Provider value={size}>
     <PicturePreview>
     <ol ref={list} className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col py-sm text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
       {first && head ? (
@@ -1081,7 +1151,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
               </TurnEndLine>
             </div>
           )
-          : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+          : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} size={size} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
           : <DeskReply text={row.source.text} />;
         return (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
@@ -1093,6 +1163,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       })}
     </ol>
     </PicturePreview>
+    </ChatSize.Provider>
   );
 }
 

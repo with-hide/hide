@@ -26,7 +26,7 @@ export type Presence = {
   bots?: BotTileOf[];
   /**
    * Its core's notice list from its last `notices` frame: where each of its own lines stands in the gathered view (`ownRowsOf`), and
-   * 내 차례's whole count, for the 알림 tab, the app's cleanup and the icon number.
+   * 내 차례's whole count, for the 에이전트 tab, the app's cleanup and the icon number.
    */
   notices?: PhoneNotices;
   /** Its notices to this app that still stand, from its last `notice_state` frame, for the app's cleanup. */

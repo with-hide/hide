@@ -542,6 +542,10 @@ pub struct Config {
     /// The store a phone's attached files are uploaded into: the desktop's
     /// uploads' own, with its caps, eviction and release (`uploads.rs`).
     pub attachments: Arc<crate::attachments::Attachments>,
+    /// The desktop windows' keyed Hide Bot sends, which a phone's send with
+    /// files runs under too (`desk_thread_call::phone_send`), so the same
+    /// post is made once whichever screen sent it.
+    pub desk_calls: Arc<crate::desk_thread_call::KeyedCalls>,
     /// The kept pictures of mission nodes' pages, which a phone reads by the
     /// name its mission frame carries (`still_open`, `looks.rs`): the
     /// desktop's own reader (`PageStills::open`).
@@ -3351,6 +3355,7 @@ pub(super) fn test_mobile_from(
         attachments: Arc::new(crate::attachments::Attachments::new(
             &directory.join("state"),
         )),
+        desk_calls: Arc::default(),
         page_stills: Arc::new(crate::page_stills::PageStills::new(
             &directory.join("state"),
         )),

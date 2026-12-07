@@ -21,7 +21,7 @@ import { frontOwnAsks } from "./useSidebarAsks";
 // of item, what the core sends with one item of that kind, its sections and its one notice list (`navigator.notices`,
 // mission-135), and where the screens' functions put it, as the table says or as its known gap says. That the core
 // builds the list as the table says is `hide-core/src/runtime/tests/notice_table.rs`'s; a surface a kind's item has no
-// screen function on is left out here. The phone's 알림 tab and icon show the number its core counts
+// screen function on is left out here. The phone's 에이전트 tab and icon show the number its core counts
 // (`PhoneNotices::needs_you`), which that Rust test reads; the phone draws it as it comes.
 
 type Place = "needs_you" | "done" | "working" | "seen" | "counted";

@@ -4,14 +4,13 @@
 // agent it opened by id, never by name (D-17).
 
 import type { ComposerFile, FileNotice } from "./uploads";
-import type { SentReply } from "./sentReplies";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, ListTab, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -32,15 +31,11 @@ export type Screen =
   | "refused";
 
 /**
- * Where the phone stands while no detail is open: the bottom bar's places (mission-131, 2026-12-06: 알림, 에이전트, 미션, PR). A
- * bot's room and an automation's page open on the 에이전트 tab, whose bot section leads its list.
+ * Where the phone stands while no detail is open: the bottom bar's places, 에이전트, 미션 and PR (operator 2026-12-07,
+ * mission-135: 알림 and 에이전트 made one, as the desktop sidebar is one list). A bot's room and an automation's page open on
+ * the 에이전트 tab, whose bot tiles lead its list.
  */
-export type PhoneTab = "attention" | "agents" | "missions" | "prs";
-
-/** The list a tab returns to: its own when it is one of the agent list's two, else 알림. */
-export function listTabOf(tab: PhoneTab): ListTab {
-  return tab === "agents" ? "agents" : "attention";
-}
+export type PhoneTab = "agents" | "missions" | "prs";
 
 /**
  * A screen the phone can go back to (mission-131): a tab's list, a page on its tab, or an agent's detail over the place under it.
@@ -264,7 +259,7 @@ type PhoneState = {
   /** The agents the last list left out to fit one relay message, shown as a line under the list. */
   agentsOmitted: number;
   /**
-   * The 내 차례 count the 모든 기기 list last drew, every computer's rows and own lines together, which the 알림 tab's number says
+   * The 내 차례 count the 모든 기기 list last drew, every computer's rows and own lines together, which the 에이전트 tab's number says
    * while that list is the one shown (mission-131); null while the list is one computer's, whose own count the number says.
    */
   gatheredNeedsYou: number | null;
@@ -294,14 +289,20 @@ type PhoneState = {
   answer: boolean;
   /** Whether the open computer takes files attached to a reply (`attachments` in its hello on this page); false until it says so, so a computer before it shows no `+`. */
   takesFiles: boolean;
+  /**
+   * Whether the open computer takes a box's files on a Hide Bot post or reply and reads a sent picture back by the name Hide gave
+   * it (`sent_files` in its hello on this page); false until it says so, so a computer before it keeps a bot's box without `+` and
+   * a sent file as its name.
+   */
+  sentFiles: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
-  /** The files on the reply bar of the open detail (`uploads.ts`), in the order they were picked. */
+  /** The files on the box they were picked in (`filesFor`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
+  /** The box the files belong to: the open detail's reply bar (`REPLY_BAR`) or a bot's box (`boxKey`); null while there are none. */
+  filesFor: string | null;
   /** The one line under them: what was left out, or why an upload stopped. */
   fileNotice: FileNotice | null;
-  /** The replies with files this phone sent, oldest first, kept for their thumbnails (`sentReplies.ts`). */
-  sent: readonly SentReply[];
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;
@@ -325,7 +326,7 @@ type PhoneState = {
   automationsZone: string | undefined;
   /**
    * The core's one notice list as this computer's last `notices` frame said (mission-135 phone): where each mission, automation and
-   * Hide Bot thread stands, which the lists, the Missions tab and the notifications read, and 내 차례's whole count, the 알림 tab's and
+   * Hide Bot thread stands, which the lists, the Missions tab and the notifications read, and 내 차례's whole count, the 에이전트 tab's and
    * the icon's number; null before it came.
    */
   notices: PhoneNotices | null;
@@ -343,6 +344,8 @@ type PhoneState = {
   /** The bot whose room is open on the 에이전트 tab, and the thread whose page is open in it. */
   botOpen: string | null;
   threadOpen: number | null;
+  /** The room or thread the 에이전트 tab showed when another tab's page opened, which pressing the 에이전트 tab opens again (mission-135); kept in memory only. */
+  botKept: { bot: string; thread: number | null } | null;
   /** Settings, opened from the top button of a list over the tab it was opened on (PRD Hide Bot 2 B35). */
   settingsOpen: boolean;
   /** The open thread's page as hided last answered it, and the items before it read since (`botThreads.ts`). */
@@ -416,17 +419,18 @@ const initial: PhoneState = {
   childrenOpen: {},
   foldsOpen: {},
   detail: null,
-  tab: "attention",
+  tab: "agents",
   backTrail: [],
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
   threadLook: false,
   answer: false,
   takesFiles: false,
+  sentFiles: false,
   queues: false,
   files: [],
+  filesFor: null,
   fileNotice: null,
-  sent: [],
   otherMachines: [],
   missionOpen: null,
   missions: null,
@@ -445,6 +449,7 @@ const initial: PhoneState = {
   bots: null,
   botOpen: null,
   threadOpen: null,
+  botKept: null,
   settingsOpen: false,
   botPage: null,
   botRoomOlder: null,
@@ -485,10 +490,10 @@ export function patch(next: Partial<PhoneState>): void {
  * stays. The phone's own language and theme stay until the new computer's first list says them, so the page does not flash.
  */
 export function resetForHost(listScope: "all" | "one"): void {
-  const { interfaceLanguage, colorTheme, relayError, tab } = usePhone.getState();
+  const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
   // A page that could not load part of itself still says so: that is the page's, not the computer's. Another computer opens on the
-  // same list tab, so picking a computer from the 에이전트 tab's device line stays on that tab.
-  usePhone.setState({ ...initial, screen: "app", listScope, tab: listTabOf(tab), interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
+  // 에이전트 tab, where its device line was picked.
+  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
 }
 
 /** Switches the agents tab between every computer and this one, and keeps the choice in the address so a reload keeps it too. */
@@ -520,6 +525,7 @@ export function applyFrame(frame: ServerFrame): void {
         threadLook: frame.thread_look === true,
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
+        sentFiles: frame.sent_files === true,
         queues: frame.queue === true,
       });
       return;
@@ -565,7 +571,7 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "bots": {
-      const bots: PhoneBotsState = { bots: frame.bots, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
+      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
       const open = state.botOpen !== null && bots.bots.some((bot) => bot.id === state.botOpen) ? state.botOpen : null;
       const thread = open === null ? null : state.threadOpen;
@@ -703,6 +709,34 @@ export function setTab(tab: PhoneTab): void {
   usePhone.setState({ ...placeFields(usePhone.getState(), { kind: "list", tab }), backTrail: [] });
 }
 
+/**
+ * A tab pressed in the bottom bar. The 에이전트 tab pressed from another opens the bot room or thread it showed when it
+ * was left, the bot still listed (`botKept`, operator 2026-12-07, mission-135); otherwise a tab opens on its list.
+ */
+export function pressTab(tab: PhoneTab): void {
+  const state = usePhone.getState();
+  const kept = state.botKept;
+  if (tab === "agents" && state.tab !== "agents" && kept && state.bots?.bots.some((bot) => bot.id === kept.bot)) {
+    const to: PhonePlace = kept.thread === null ? { kind: "bot", id: kept.bot } : { kind: "thread", bot: kept.bot, thread: kept.thread };
+    usePhone.setState({ ...placeFields(state, to), backTrail: [] });
+    return;
+  }
+  setTab(tab);
+}
+
+/**
+ * The open bot and thread kept in the address (`?bot=<id>&thread=<n>`), so a reload opens them again (`openAsked`), as
+ * `one` keeps the list's scope; nothing is stored besides the address.
+ */
+export function followBotAddress(state: PhoneState, previous: PhoneState): void {
+  if (state.botOpen === previous.botOpen && state.threadOpen === previous.threadOpen) return;
+  const query = new URLSearchParams(location.search);
+  if (state.botOpen !== null) query.set("bot", state.botOpen); else query.delete("bot");
+  if (state.botOpen !== null && state.threadOpen !== null) query.set("thread", String(state.threadOpen)); else query.delete("thread");
+  const search = query.toString();
+  window.history.replaceState(window.history.state, "", `${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
+}
+
 /** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
 export function placeOf(state: PhoneState): PhonePlace {
   const under = pageOf(state);
@@ -742,7 +776,11 @@ function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
 /** What puts `place` on view, every other page on its tab closed; an agent's detail is opened by its caller (`goBack`). */
 function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
   const page = place.kind === "agent" ? place.under : place;
+  // A room or thread left for another tab is kept for the 에이전트 tab's press (`pressTab`); any page of that tab replaces it.
+  const left = pageOf(state);
+  const botKept = placeTab(page) === "agents" ? null : left.kind === "bot" ? { bot: left.id, thread: null } : left.kind === "thread" ? { bot: left.bot, thread: left.thread } : state.botKept;
   const closed: Partial<PhoneState> = {
+    botKept,
     tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
     automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null,
   };
@@ -764,7 +802,9 @@ export function popBack(): PhonePlace | null {
   const state = usePhone.getState();
   const place = state.backTrail.at(-1);
   if (!place) return null;
-  usePhone.setState({ ...placeFields(state, place), backTrail: state.backTrail.slice(0, -1) });
+  // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
+  const left = pageOf(state).kind;
+  usePhone.setState({ ...placeFields(state, place), ...(left === "bot" || left === "thread" ? { botKept: null } : {}), backTrail: state.backTrail.slice(0, -1) });
   return place;
 }
 
@@ -799,7 +839,7 @@ export function openBotAsk(id: string): void {
     const thread = ask?.thread ?? askThread(id);
     const bot = ask?.bot ?? state.bots.rows.find((row) => row.number === thread)?.bot;
     if (thread === null || !bot || !state.bots.bots.some((one) => one.id === bot)) {
-      return { tab: state.bots.bots.length > 0 ? "agents" : "attention", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
+      return { tab: "agents", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
     }
     // A notice waiting on the frame already recorded where it was tapped from.
     const to: PhonePlace = { kind: "thread", bot, thread };
@@ -900,7 +940,7 @@ export function useOwnRows(): KindRows[] {
   return useMemo(() => ownRowsOf(notices, { missions, automations, bots }), [notices, missions, automations, bots]);
 }
 
-/** The 알림 tab's and the icon's number on one computer: 내 차례's whole count, its core's (`PhoneNotices`); none before its list came. */
+/** The 에이전트 tab's and the icon's number on one computer: 내 차례's whole count, its core's (`PhoneNotices`); none before its list came. */
 export function attentionBadge(notices: PhoneNotices | null): number {
   return notices?.needs_you ?? 0;
 }

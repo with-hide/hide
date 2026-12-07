@@ -28,6 +28,7 @@ const SIZE = {
   app: "size-(--size-mobile-app-icon) rounded-xl",
   tile: "size-(--size-icon-button-standard) rounded-md",
   face: "size-(--size-bot-face-tile) rounded-lg",
+  phone: "size-(--size-bot-face-phone) rounded-xl",
   row: "size-(--size-icon-lg) rounded-sm",
   line: "size-(--size-icon) rounded-xs",
   badge: "size-(--size-hide-badge) rounded-xs",

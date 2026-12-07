@@ -43,12 +43,12 @@ describe("the phone's back record", () => {
     expect(popBack()).toBeNull();
   });
 
-  it("returns from a mission opened on 알림 to 알림, and a press on a tab starts the record over", () => {
-    setTab("attention");
+  it("returns from a mission opened on 에이전트 to 에이전트, and a press on a tab starts the record over", () => {
+    setTab("agents");
     openMission("m1");
     expect(usePhone.getState().tab).toBe("missions");
-    expect(popBack()).toEqual({ kind: "list", tab: "attention" });
-    expect(usePhone.getState()).toMatchObject({ tab: "attention", missionOpen: null });
+    expect(popBack()).toEqual({ kind: "list", tab: "agents" });
+    expect(usePhone.getState()).toMatchObject({ tab: "agents", missionOpen: null });
     openMission("m1");
     setTab("prs");
     expect(usePhone.getState().backTrail).toEqual([]);

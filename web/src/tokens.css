@@ -277,6 +277,8 @@
   --size-bot-tile-min: 68px;
   --size-bot-tile: 84px;
   --size-bot-face-tile: 40px;
+  --size-bot-face-phone: 56px;
+  --size-bot-tile-phone-min: 76px;
   --size-desk-head-name: 200px;
   --size-bot-face-large: 44px;
   --size-bot-face-badge-message: 10px;

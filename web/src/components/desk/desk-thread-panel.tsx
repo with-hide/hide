@@ -5,7 +5,7 @@
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
-import { ArrowUpRightIcon, FolderIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { textMentions } from "../../desk";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
@@ -276,7 +276,7 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
  * head's order (`뷰 N`, missions, pull requests), and at its right `답글 n · <time since its newest reply>`. A session's
  * pane head starts its second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
  */
-export function ThreadHead({ thread, title, face, replies, at, workspace, made, files, onClose }: {
+export function ThreadHead({ thread, title, face, replies, at, workspace, made, files, onClose, size = "desktop" }: {
   thread: number;
   /** The first line of its first post. */
   title: string;
@@ -291,13 +291,45 @@ export function ThreadHead({ thread, title, face, replies, at, workspace, made, 
   /** `파일`; null for a thread with no project listed. */
   files: ReactNode;
   onClose: () => void;
+  /**
+   * The phone's page head (operator 2026-12-07): the same two rows at its text size under the notch, `‹` leading the first
+   * row where the window's ✕ ends it, since a phone page goes back rather than closes, and each press a finger's height.
+   */
+  size?: "desktop" | "phone";
 }) {
   const { t } = useInterfaceTranslation();
+  const name = threadTabName(thread, title);
+  const repliesAt = (
+    <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={replies}>
+      {t("desk.panel.replies", { count: replies })}
+      <span aria-hidden="true">·</span>
+      <Elapsed since={at} />
+    </span>
+  );
+  if (size === "phone") {
+    return (
+      <header className="phone-safe-top flex shrink-0 flex-col border-b border-border bg-background pb-sm" data-desk-thread-top={thread} data-desk-thread-size="phone">
+        <div className="flex min-w-0 items-center gap-xs pt-sm pr-lg pl-xs" data-desk-thread-head-row="1">
+          <Button variant="ghost" size="icon" aria-label={t("common.back")} className="size-(--size-touch-target) shrink-0 text-foreground" data-desk-thread-close="back" onClick={onClose}>
+            <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+          </Button>
+          {face}
+          <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h1>
+          {files}
+        </div>
+        <div className="flex min-w-0 items-center gap-sm pr-lg pl-[calc(var(--size-touch-target)+var(--spacing-xs))] text-body text-muted-foreground" data-desk-thread-head-row="2">
+          {workspace ? <WorkspaceChip {...workspace} /> : null}
+          <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">{made}</div>
+          {repliesAt}
+        </div>
+      </header>
+    );
+  }
   return (
     <header className="flex shrink-0 flex-col border-b border-border bg-sidebar text-caption" data-desk-thread-top={thread}>
       <div className="flex h-(--size-tab-strip) min-w-0 items-center gap-xs pl-md pr-xs" data-desk-thread-head-row="1">
         {face}
-        <h2 className="min-w-0 flex-1 truncate font-semibold text-foreground" title={threadTabName(thread, title)} data-desk-thread-title={thread}>{threadTabName(thread, title)}</h2>
+        <h2 className="min-w-0 flex-1 truncate font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h2>
         {files}
         <Hint label={t("desk.panel.close")}>
           <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
@@ -307,11 +339,7 @@ export function ThreadHead({ thread, title, face, replies, at, workspace, made, 
         {workspace ? <WorkspaceChip {...workspace} /> : null}
         {/* What the sessions made gives way at a narrow width, the pane head's container, so a mission chip takes its narrow forms. */}
         <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">{made}</div>
-        <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={replies}>
-          {t("desk.panel.replies", { count: replies })}
-          <span aria-hidden="true">·</span>
-          <Elapsed since={at} />
-        </span>
+        {repliesAt}
       </div>
     </header>
   );

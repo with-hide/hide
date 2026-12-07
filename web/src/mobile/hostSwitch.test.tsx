@@ -472,7 +472,7 @@ it("opens what a pressed address of the open computer asks in front of its detai
   await act(async () => connection.openAddress(hosts.missionLink({ room: A }, "m1")));
   expect(usePhone.getState()).toMatchObject({ detail: null, tab: "missions", missionOpen: "m1" });
   await act(async () => connection.openAddress(hosts.hostLink({ room: A })));
-  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "attention", listScope: "all" });
+  expect(usePhone.getState()).toMatchObject({ detail: null, tab: "agents", listScope: "all" });
   // A bot's tile in the 에이전트 tab's bot section opens its room (mission-131).
   await act(async () => connection.openAddress(hosts.botLink({ room: A }, "deploy")));
   expect(usePhone.getState()).toMatchObject({ detail: null, tab: "agents", botOpen: "deploy", listScope: "all" });

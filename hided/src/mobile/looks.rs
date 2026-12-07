@@ -268,6 +268,45 @@ pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
     Ok(StillRequest { request_id, still })
 }
 
+/// What a `still_open` for a sent picture may carry, and nothing else.
+const SENT_FIELDS: [&str; 3] = ["type", "request_id", "sent"];
+
+/// A request for a picture the operator sent (mission-135 phone-files), by
+/// the name Hide kept it under on this computer. A device's pane has no
+/// conversation on the phone and Hide Bot's files are the core's, so a
+/// phone never names another machine's.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SentRequest<'a> {
+    pub request_id: &'a str,
+    pub name: &'a str,
+}
+
+/// Reads a `still_open` that names `sent`: a request id and a picture's name
+/// in the shape Hide gives a sent file (`sent_name`), never a path.
+pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
+    use hide_node_link::attachments::{picture_name, sent_name};
+    let Some(fields) = message.as_object() else {
+        return Err(Malformed::Invalid);
+    };
+    if let Some(name) = fields
+        .keys()
+        .find(|name| !SENT_FIELDS.contains(&name.as_str()))
+    {
+        return Err(Malformed::Beyond(name.chars().take(32).collect()));
+    }
+    let name = message
+        .get("sent")
+        .and_then(Value::as_str)
+        .filter(|name| picture_name(name) && sent_name(name))
+        .ok_or(Malformed::Invalid)?;
+    let request_id = message
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_request_id(id))
+        .ok_or(Malformed::Invalid)?;
+    Ok(SentRequest { request_id, name })
+}
+
 /// The kept pictures a mission frame lists on its steps: a connection keeps
 /// the set of the frame it last sent, and a phone reads only a picture that
 /// frame showed it, never one a name could guess or another connection saw.
@@ -496,7 +535,7 @@ pub fn open_still(
     let (id, still) = (request_id.to_owned(), still.to_owned());
     let task = tokio::spawn(async move {
         let opened = mobile.page_stills().open(&still);
-        match read_still(&id, &still, opened, IMAGE_CAP).await {
+        match read_still(&id, &still, "still", opened, IMAGE_CAP).await {
             Ok(read) => send_read(&id, &still, "image", read, &frames, &pace).await,
             Err(state) => {
                 let _ = frames.send(result(&id, &still, state)).await;
@@ -506,18 +545,46 @@ pub fn open_still(
     Transfer { task }
 }
 
-/// Reads the kept picture `still` that `opened` opened, through the frames
-/// the desktop's `file_bytes` read of it sends (`send_opened_file_bytes`),
-/// refused past `cap`. The error is the `look_result` state to answer.
+/// Starts sending a picture the operator sent, as [`open_still`] sends a
+/// kept one, under the name it asked by, from Hide's own folders of sent
+/// files (`Attachments::open_sent`), the desktop's reader of a sent picture;
+/// nothing else is read. A picture not kept any more is a `look_result`
+/// `not_found`.
+pub fn open_sent(
+    mobile: &Arc<Mobile>,
+    pace: &Arc<Pace>,
+    request: &SentRequest<'_>,
+    frames: mpsc::Sender<Value>,
+) -> Transfer {
+    pace.begin(request.request_id);
+    let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
+    let (id, name) = (request.request_id.to_owned(), request.name.to_owned());
+    let task = tokio::spawn(async move {
+        let opened = mobile.attachments().open_sent(&name);
+        match read_still(&id, &name, "sent", opened, IMAGE_CAP).await {
+            Ok(read) => send_read(&id, &name, "image", read, &frames, &pace).await,
+            Err(state) => {
+                let _ = frames.send(result(&id, &name, state)).await;
+            }
+        }
+    });
+    Transfer { task }
+}
+
+/// Reads the picture named `still` that `opened` opened, a kept one
+/// (`kind` `still`) or a sent one (`sent`), through the frames the desktop's
+/// `file_bytes` read of it sends (`send_opened_file_bytes`), refused past
+/// `cap`. The error is the `look_result` state to answer.
 async fn read_still(
     request_id: &str,
     still: &str,
+    kind: &str,
     opened: server::OpenedFile,
     cap: u64,
 ) -> Result<Read, &'static str> {
     let event = json!({
         "schema_version": 2, "kind": "file_bytes",
-        "payload": {"request_id": request_id, "path": still, "still": true, "offset": 0, "length": cap},
+        "payload": {"request_id": request_id, "path": still, kind: true, "offset": 0, "length": cap},
     });
     let (sink, frames) = mpsc::channel::<Message>(2);
     let reading = tokio::spawn(async move {
@@ -1832,6 +1899,32 @@ mod tests {
             ("display_closed", None),
         ] {
             assert_eq!(page_reason(reason), told, "{reason}");
+        }
+    }
+
+    /// mission-135 phone-files: a sent picture is named in the shape Hide
+    /// gives a sent file on this computer, and nothing else rides along: no
+    /// device, no path, no other kind of name.
+    #[test]
+    fn a_sent_request_names_a_picture_in_the_shape_hide_keeps_it_under() {
+        let stored = "01234567-0123-4123-8123-0123456789ab-0-shot.png";
+        let ask = |sent: &str| json!({"type": "still_open", "request_id": "s-1", "sent": sent});
+        let read = |message: &Value| sent_request(message).map(|request| request.name.to_owned());
+        assert_eq!(read(&ask(stored)), Ok(stored.to_owned()));
+        let mut on_device = ask(stored);
+        on_device["device_id"] = json!("studio");
+        assert_eq!(
+            read(&on_device),
+            Err(Malformed::Beyond("device_id".to_owned()))
+        );
+        for refused in [
+            "hide-01234567-0123-4123-8123-0123456789ab-0.png",
+            "01234567-0123-4123-8123-0123456789ab-notes.md",
+            "/etc/01234567-0123-4123-8123-0123456789ab-0-shot.png",
+            "01234567-0123-4123-8123-0123456789ab-0-../shot.png",
+            "shot.png",
+        ] {
+            assert_eq!(read(&ask(refused)), Err(Malformed::Invalid), "{refused}");
         }
     }
 
