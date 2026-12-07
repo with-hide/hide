@@ -81,7 +81,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Require the exact main source and its started verify run
@@ -125,7 +125,7 @@ jobs:
           ref: ${{ inputs.public_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
       - name: Require main CI and the phone deployment secrets
@@ -189,7 +189,7 @@ jobs:
           persist-credentials: false
       # Node first: the Mac mini's account has no Node of its own, and
       # pnpm/action-setup installs pnpm with npm.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - uses: pnpm/action-setup@v6
@@ -271,7 +271,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       # The kits `device bundles` made, and the builds it made them from, at
