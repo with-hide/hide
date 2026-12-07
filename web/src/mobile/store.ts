@@ -4,7 +4,6 @@
 // agent it opened by id, never by name (D-17).
 
 import type { ComposerFile, FileNotice } from "./uploads";
-import type { SentReply } from "./sentReplies";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
@@ -290,14 +289,20 @@ type PhoneState = {
   answer: boolean;
   /** Whether the open computer takes files attached to a reply (`attachments` in its hello on this page); false until it says so, so a computer before it shows no `+`. */
   takesFiles: boolean;
+  /**
+   * Whether the open computer takes a box's files on a Hide Bot post or reply and reads a sent picture back by the name Hide gave
+   * it (`sent_files` in its hello on this page); false until it says so, so a computer before it keeps a bot's box without `+` and
+   * a sent file as its name.
+   */
+  sentFiles: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
-  /** The files on the reply bar of the open detail (`uploads.ts`), in the order they were picked. */
+  /** The files on the box they were picked in (`filesFor`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
+  /** The box the files belong to: the open detail's reply bar (`REPLY_BAR`) or a bot's box (`boxKey`); null while there are none. */
+  filesFor: string | null;
   /** The one line under them: what was left out, or why an upload stopped. */
   fileNotice: FileNotice | null;
-  /** The replies with files this phone sent, oldest first, kept for their thumbnails (`sentReplies.ts`). */
-  sent: readonly SentReply[];
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;
@@ -421,10 +426,11 @@ const initial: PhoneState = {
   threadLook: false,
   answer: false,
   takesFiles: false,
+  sentFiles: false,
   queues: false,
   files: [],
+  filesFor: null,
   fileNotice: null,
-  sent: [],
   otherMachines: [],
   missionOpen: null,
   missions: null,
@@ -519,6 +525,7 @@ export function applyFrame(frame: ServerFrame): void {
         threadLook: frame.thread_look === true,
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
+        sentFiles: frame.sent_files === true,
         queues: frame.queue === true,
       });
       return;

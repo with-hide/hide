@@ -1,7 +1,9 @@
 // The box a bot's room and a thread write in (PRD Hide Bot 2 B36): its words
 // are kept per box on this phone until the core took them, so a lost
 // connection, a closed page or a refusal keeps them; out of reach the box
-// waits as the agent's reply bar does, and a refusal says why under it.
+// waits as the agent's reply bar does, and a refusal says why under it. On a
+// computer that takes them it attaches files as the reply bar does, with the
+// reply bar's own parts and uploads (`Attachments.tsx`, `uploads.ts`).
 
 import type { ReactNode } from "react";
 import { agentProductName } from "../agentAdapters";
@@ -10,11 +12,14 @@ import { DeskAgentBar } from "../components/desk/desk-composer";
 import type { DeskSelection } from "../desk";
 import { deskChosenAgent, deskSendRefusal } from "../deskBox";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
+import { attachPicked, pickFiles } from "./pickFiles";
 import { boxKey, botSendFits, selectBot, sendBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
 import type { DeskAgent, DeskAgentId, DeskContextUsage } from "../snapshot";
 import type { PhoneBot } from "./protocol";
 import { setBotDraft, usePhone } from "./store";
+import { attachIn, removeFile, retryFile, useBoxFiles } from "./uploads";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -96,11 +101,21 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
   const busy = usePhone((s) => s.botSending !== null);
   const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
   const connected = usePhone((s) => s.connected);
-  const tooLong = text.length > 0 && !botSendFits(box, text);
+  // A computer that takes a bot's files offers the `+` on a post's and a reply's box; a card's answer is words alone.
+  const takesFiles = usePhone((s) => s.takesFiles && s.sentFiles) && box.kind !== "answer";
+  const { files, notice: fileNotice } = useBoxFiles(key);
+  const filesReady = files.every((file) => file.state === "ready");
+  const tooLong = (text.length > 0 || files.length > 0) && !botSendFits(box, text, files.length);
   const notice = tooLong ? t("mobile.bots.refusal.tooLong") : refusal ? botRefusalText(refusal, agent, t) : null;
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm" data-phone-bot-box={key}>
       <div className="pb-md">
+        {takesFiles ? (
+          <>
+            <ComposerFiles files={files} onRemove={removeFile} onRetry={retryFile} />
+            <FileNoticeLine notice={fileNotice} />
+          </>
+        ) : null}
         <Composer
           value={text}
           onChange={(value) => setBotDraft(key, value)}
@@ -109,7 +124,8 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           placeholder={placeholder}
           disabled={!connected}
           trail={context ? <PhoneContextMeter usage={context} /> : null}
-          sendDisabled={!connected || busy || pickFirst || text.trim().length === 0 || tooLong}
+          lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { attachIn(key); void pickFiles().then(attachPicked); }} /> : undefined}
+          sendDisabled={!connected || busy || pickFirst || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{ "aria-label": label, "aria-invalid": tooLong || undefined, "data-phone-bot-input": key }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true" }}
         />

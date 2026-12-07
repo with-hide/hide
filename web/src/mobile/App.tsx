@@ -47,8 +47,10 @@ import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
 import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
+import { SentPictureReaderContext } from "../sentPictures";
+import { PicturePreview } from "../components/conversation/image-preview";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { phoneStillSource } from "./stills";
+import { phoneSentPictures, phoneStillSource } from "./stills";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -68,12 +70,19 @@ export function App() {
 
 /**
  * What the desktop's parts the phone draws with need around them: the hints of a part's buttons (`ImagePreview`'s ‹ ›, which
- * a press never opens), and the reader of a mission step's kept pictures, over the phone link (`pageStills.ts`, `stills.ts`).
+ * a press never opens), the readers of a mission step's kept pictures and of the pictures the operator sent, over the phone
+ * link (`pageStills.ts`, `sentPictures.ts`, `stills.ts`), the second only from a computer that sends them, and the one picture
+ * a conversation has open large (`PicturePreview`), which a session's and a bot thread's messages open theirs in.
  */
 function Shared({ children }: { children: ReactNode }) {
+  const sends = usePhone((s) => s.sentFiles && s.connected);
   return (
     <TooltipProvider>
-      <StillReaderContext.Provider value={phoneStillSource}>{children}</StillReaderContext.Provider>
+      <StillReaderContext.Provider value={phoneStillSource}>
+        <SentPictureReaderContext.Provider value={sends ? phoneSentPictures : null}>
+          <PicturePreview>{children}</PicturePreview>
+        </SentPictureReaderContext.Provider>
+      </StillReaderContext.Provider>
     </TooltipProvider>
   );
 }

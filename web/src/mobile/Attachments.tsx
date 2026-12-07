@@ -1,6 +1,6 @@
-// The files of a reply as the phone draws them (Doop 08, 09): on the reply bar while they upload, and over the operator's bubble once
-// sent. A photo is its thumbnail; any other file is its mark, name and size. Drawn from values only, so a practice chapter draws the
-// same parts.
+// The files of a reply as the phone draws them on its box while they upload (Doop 08): the session's reply bar and a Hide Bot box. A
+// photo is its thumbnail; any other file is its mark, name and size. Once sent, a message draws them with the desktop's parts
+// (`SentFileList`). Drawn from values only, so a practice chapter draws the same parts.
 
 import { CircleAlertIcon, ImageIcon, PlusIcon, XIcon } from "lucide-react";
 import { FileMark } from "../components/file-mark";
@@ -10,8 +10,7 @@ import { formatBytes } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import type { NamedFile } from "./sentReplies";
-import type { ComposerFile, FileNotice, SentFile } from "./uploads";
+import type { ComposerFile, FileNotice } from "./uploads";
 
 function useSize(): (bytes: number) => string {
   const { i18n } = useInterfaceTranslation();
@@ -125,48 +124,5 @@ export function FileNoticeLine({ notice }: { notice: FileNotice | null }) {
     <p className={cn("pb-xs break-keep text-body wrap-anywhere", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
       {text}
     </p>
-  );
-}
-
-function isSent(file: SentFile | NamedFile): file is SentFile {
-  return "kind" in file;
-}
-
-/**
- * The files of the operator's message, under its words as the desktop's message draws them: the photos this phone sent as their thumbnails, any other file as its mark,
- * name and size; a file read back from the record alone by its name, and an image the agent recorded with no path as a photo.
- */
-export function SentFiles({ files }: { files: readonly (SentFile | NamedFile)[] }) {
-  const { t } = useInterfaceTranslation();
-  const size = useSize();
-  if (files.length === 0) return null;
-  return (
-    <ul className="flex max-w-full flex-wrap gap-sm" data-phone-sent-files="true">
-      {files.map((file, index) => {
-        const sent = isSent(file) ? file : null;
-        if (file.name === null) {
-          return (
-            <li key={`image-${index}`} className="flex items-center gap-sm rounded-xl bg-secondary px-lg py-sm" data-phone-sent-image="true">
-              <ImageIcon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-muted-foreground" />
-              <span className="text-body text-foreground">{t("mobile.attach.photo")}</span>
-            </li>
-          );
-        }
-        if (sent?.kind === "photo" && sent.thumb) {
-          return (
-            <li key={`${file.name}-${index}`} className="overflow-hidden rounded-lg border border-border bg-secondary" data-phone-sent-photo={file.name}>
-              <img src={sent.thumb} alt={file.name} className="h-(--size-mobile-sent-photo) w-auto max-w-(--size-mobile-attach-chip) object-cover" />
-            </li>
-          );
-        }
-        return (
-          <li key={`${file.name}-${index}`} className="flex min-w-0 max-w-full items-center gap-sm rounded-xl bg-secondary px-lg py-sm" data-phone-sent-file={file.name}>
-            {sent?.kind === "photo" ? <ImageIcon aria-hidden="true" className="size-(--size-icon-lg) shrink-0 text-muted-foreground" /> : <FileMark icon={fileIcon(file.name)} className="size-(--size-icon-lg)" />}
-            <span className="min-w-0 truncate text-body text-foreground">{file.name}</span>
-            {sent && sent.size > 0 ? <span className="shrink-0 font-mono text-body text-muted-foreground">{size(sent.size)}</span> : null}
-          </li>
-        );
-      })}
-    </ul>
   );
 }

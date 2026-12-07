@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { BytesUnsent } from "../fileBytes";
-import { bindStills, onStillFrame, pumpStills, readPhoneStill, stillsInterrupted, stillsLost, transferEnded, WAITING_CAP } from "./stills";
+import { bindStills, onStillFrame, phoneSentPictures, pumpStills, readPhoneStill, stillsInterrupted, stillsLost, transferEnded, WAITING_CAP } from "./stills";
 import { patch, usePhone, type Detail } from "./store";
 
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7]);
@@ -15,7 +15,8 @@ let online = true;
 let ids = 0;
 const confirmed: [string, number][] = [];
 const confirm = (requestId: string, seq: number) => void confirmed.push([requestId, seq]);
-const opens = () => sent.filter((message) => message.type === "still_open") as Extract<PhoneMessage, { type: "still_open" }>[];
+const opens = () => sent.filter((message) => message.type === "still_open") as Extract<PhoneMessage, { type: "still_open"; still: string }>[];
+const sentOpens = () => sent.filter((message) => message.type === "still_open" && "sent" in message) as Extract<PhoneMessage, { type: "still_open"; sent: string }>[];
 const settled = <T,>(promise: Promise<T>) => promise.then((value) => ({ value }), (error: unknown) => ({ error }));
 const bytesOf = (blob: Blob) =>
   new Promise<Uint8Array>((resolve) => {
@@ -144,4 +145,27 @@ it("puts a picture back in line when a message ends the computer's transfer, and
   expect(transferEnded({ type: "look_open", request_id: "r", device_id: "local", pane_id: "w1:p1", view_id: "v" })).toBe("taken");
   expect(transferEnded({ type: "look_ack", request_id: "r", seq: 0 })).toBeNull();
   expect(transferEnded({ type: "still_open", request_id: "r", still: "a".repeat(32) })).toBeNull();
+});
+
+// mission-135 phone-files: a picture the operator sent is asked by the name Hide kept it under and the machine its session runs on,
+// in the same line as the kept pictures, and reaches the desktop's parts as its bytes; one the computer has none of is not found,
+// and one no connection carried is asked again later.
+it("reads a sent picture by its stored name on its machine, in the same line, as the desktop's reader answers", async () => {
+  const stored = "01234567-0123-4123-8123-0123456789ab-0-screen.jpg";
+  const still = settled(readPhoneStill("a".repeat(32)));
+  const picture = settled(phoneSentPictures(stored, "studio", 1024));
+  const local = settled(phoneSentPictures(stored, null, 1024));
+  expect(sentOpens(), "one transfer at a time").toEqual([]);
+  serveImage(opens()[0]!.request_id, "a".repeat(32), JPEG);
+  await still;
+  // The newest asked is read first.
+  expect(sentOpens().map(({ sent, device_id }) => [sent, device_id])).toEqual([[stored, undefined]]);
+  onStillFrame({ type: "look_result", request_id: sentOpens()[0]!.request_id, view_id: stored, state: "refused" }, confirm);
+  expect(await local).toEqual({ error: new Error("not_found") });
+  expect(sentOpens().map(({ sent, device_id }) => [sent, device_id])).toEqual([[stored, undefined], [stored, "studio"]]);
+  serveImage(sentOpens()[1]!.request_id, stored, JPEG);
+  expect(await picture).toEqual({ value: { bytes: JPEG, total: JPEG.length } });
+  online = false;
+  const unsent = await settled(phoneSentPictures(stored, null, 1024));
+  expect("error" in unsent && unsent.error).toBeInstanceOf(BytesUnsent);
 });

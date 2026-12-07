@@ -53,7 +53,7 @@ import { appPushRefused, forgetAppPushResult, syncAppPush } from "./appPush";
 import { browserPushResult, forgetPush, forgetPushResult, pushConnected, syncPush } from "./push";
 import { RelaySocket, directMayRetry, type PhoneSocket } from "./relaySocket";
 import { bindBotThreads, onBotThreadResult, refuseWaitingBotCalls } from "./botThreads";
-import { bindUploads, dropFiles, filesSent, forgetUploads, onAttachAck, replyFiles, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
+import { bindUploads, dropFiles, filesTaken, forgetUploads, onAttachAck, replyFiles, REPLY_BAR, reuploadFiles, uploadsConnected, uploadsLost } from "./uploads";
 import { DemoSocket, demoRequested } from "./demoSocket";
 import { translate } from "../i18n/translator";
 import { hostedPhone, PHONE_PROTOCOL, takePairing } from "./relayRuntime";
@@ -846,7 +846,8 @@ export function sendReply(text: string): boolean {
   const state = usePhone.getState();
   const detail = state.detail;
   if (!detail || state.pendingInput) return false;
-  const attached = replyFiles();
+  // The files picked on the reply bar; a bot box's are its own.
+  const attached = state.filesFor === REPLY_BAR ? replyFiles() : { ids: [], stages: [] };
   if (!attached) return false;
   const problem = replyProblem(text, state.answer, detail.key, attached.stages.length);
   if (problem) {
@@ -996,7 +997,7 @@ function onInputResult(requestId: string | undefined, ok: boolean, reason: strin
   patch({ pendingInput: null, inputError: ok || strip ? null : inputFailure(reason, usePhone.getState().answer) });
   if (pending?.kind === "text") {
     const detail = usePhone.getState().detail;
-    if (ok && detail && lastReply) filesSent(detail.key, lastReply.files);
+    if (ok && detail && lastReply) filesTaken(lastReply.files);
     // The computer no longer holds a file the reply named: every file goes up again, and the reply is sent once they are in.
     if (!ok && reason === "attachment_lost") reuploadFiles();
     if (ok) lastReply = null;

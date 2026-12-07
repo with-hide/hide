@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type DeskMention } from "./desk";
-import { attachedOf } from "./mobile/sentReplies";
+import { attachedOf } from "./mobile/messageFiles";
 import type { DeskCommand, DeskMentions } from "./snapshot";
 import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
 

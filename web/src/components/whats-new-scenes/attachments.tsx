@@ -11,7 +11,8 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "../../mobile/Attachments";
 import { Composer } from "../../mobile/layout";
 import { PhoneMessages } from "../../mobile/messages";
-import type { ComposerFile, SentFile } from "../../mobile/uploads";
+import type { SentAttachment } from "../../deskComposer";
+import type { ComposerFile } from "../../mobile/uploads";
 import { AgentLogo } from "../agent-logo";
 import { sampleShot } from "../sample-shot";
 import { ScenePointer } from "./pointer";
@@ -53,9 +54,9 @@ export function AttachmentsScene({ at }: SceneProps) {
         { id: "log", name: LOG, size: LOG_BYTES, kind: "file", thumb: null, state: at >= READY ? "ready" : "uploading", sent: Math.round(LOG_BYTES * share), reason: null },
       ]
     : [];
-  const attached: SentFile[] = [
-    { stage: "photo", name: PHOTO, size: PHOTO_BYTES, kind: "photo", thumb },
-    { stage: "log", name: LOG, size: LOG_BYTES, kind: "file", thumb: null },
+  const attached: SentAttachment[] = [
+    { name: PHOTO, size: PHOTO_BYTES, preview: thumb, stored: null },
+    { name: LOG, size: LOG_BYTES, preview: null, stored: null },
   ];
   // The conversation's end at this beat: the agent's ask, then the reply with its files, then the answer.
   const said = useMemo(() => [
