@@ -69,7 +69,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 | An agent's runtime logo | `agent-logo.tsx` |
 | Time since something | `Elapsed`, `useElapsed` (`elapsed.tsx`) |
 | A row's second line that must keep its leading word | `RowLineText` |
-| A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` tone `live` is a connection that is up (`● 연결됨`), `ok` a check that passed |
+| A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` tone `live` is a connection that is up (`● 연결됨`), `ok` a check that passed; a `Group`'s note keeps Korean words whole (`break-keep`) and breaks a run with no spaces, Japanese or Chinese, anywhere (`break-words`) rather than widening its page |
 | A pull request's mark or card | `pr-mark.tsx`, `pr-card.tsx` |
 | A file or folder mark | `FileMark` |
 | A device | `DeviceChip`, `device-rail.tsx`; the chip's `variant="inline"` puts its icon and name in a caption line without a border or padding, and `variant="remote"` fills it in the other-device colour (`--device-remote`) for the mission map's card and panel |
