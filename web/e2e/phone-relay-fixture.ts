@@ -12,7 +12,8 @@ import { ownUntilWorkerExit } from "./worker-owned.ts";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
 import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFile, ServerFrame } from "../src/mobile/protocol";
-import { botRoom } from "./phone-bot-room-fixture.ts";
+import { MADE, MADE_PR, botRoom } from "./phone-bot-room-fixture.ts";
+import { pr, project as prProject } from "../src/mobile/prFixture";
 
 /** The fixture's own chunk and its chunks ahead of the last ack: what the phone is shown to handle is many chunks, confirmed one
  * by one, whatever size and pace hided picks (`hided/src/mobile/looks.rs` holds and tests its own). */
@@ -122,7 +123,12 @@ export async function startPhoneRelay(port = 0) {
      * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
      * phone uploads among them, `botFiles` are thread 41's message's files, and `said` is a line the operator said in the session.
      */
-    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFile[], said: null as string | null };
+    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFile[], said: null as string | null,
+    /**
+     * What a bot thread's sessions made (phone-thread-head): thread 42's row carries it, the PR list holds its pull request, and
+     * `thread_looks` lists its two Views, `look` opening one.
+     */
+    threadMade: false };
   // What the phone uploaded, by stage: its name and bytes once it ended.
   const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
   const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {
@@ -130,7 +136,7 @@ export async function startPhoneRelay(port = 0) {
     if (!upload?.ended) return undefined;
     state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
     return upload.name;
-  });
+  }, () => state.threadMade);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -205,6 +211,7 @@ export async function startPhoneRelay(port = 0) {
       await send(id, missions());
       if (state.automations) await send(id, { type: "automations", zone: "UTC", items: [{ id: "nightly", name: "Nightly build", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: Date.now() + 3_600_000, running: false, unseen: 0, records: [] }] });
       if (state.bots) await send(id, bots());
+      if (state.threadMade) await send(id, { type: "prs", projects: [prProject()], items: [pr(MADE_PR.number, { title: MADE_PR.title, url: MADE_PR.url })], feedback: null });
       await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
@@ -216,6 +223,9 @@ export async function startPhoneRelay(port = 0) {
       // An HTML file the agent opened, sent as hided sends it: one document with its files folded in.
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
       else if (state.look) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: state.look.id, kind: state.look.kind, name: state.look.name, unseen: true, at: Date.now() }], omitted: 0 });
+    } else if (data.type === "thread_looks" && state.threadMade) {
+      const views = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
+      await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
     } else if (data.type === "look_open" && state.look) {
       const look = state.look;
       const request_id = String(data.request_id);
