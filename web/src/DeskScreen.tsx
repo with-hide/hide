@@ -1041,18 +1041,24 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const question = page?.question ?? null;
   const questionLines = useMemo<readonly AskLine[]>(() => (question ? [{ id: question.id, text: deskAskLine(question, t), at_unix_ms: question.since_unix_ms }] : NO_ASK_LINES), [question, t]);
   // Pressed, a question is gone to by its item, its card or the reply Hide AI read as one, as a session's tray goes to
-  // its message: while it is not drawn, the page before is read in, and past the first page it is gone.
-  const [seek, setSeek] = useState<number | null>(null);
+  // its message, and its tray row stays lit until the conversation has lit the item (`DeskChat`'s `goTo`): while the
+  // item is not held, the page before is read in, and with no page left the question is gone (`대화에 없음`).
+  const [seek, setSeek] = useState<{ item: number; press: number; from: string } | null>(null);
+  const holds = (item: number) => page !== null && (item === page.head.item || items.some((one) => one.id === item));
+  const go = (item: number, from: string) => setSeek((now) => ({ item, from, press: (now?.press ?? 0) + 1 }));
+  const questionItem = question && question.ask.kind !== "session" ? deskAskItem(question.id) : null;
+  const questionGone = useMemo<ReadonlySet<string>>(() => (question && questionItem !== null && page !== null && !page.more && !holds(questionItem) ? new Set([question.id]) : NO_GONE), [question, questionItem, page, items]);
   const goToQuestion = () => {
     if (!question) return;
     if (question.ask.kind === "session") return openThreadSession(actions, thread, question.ask.pane_id, open, true);
-    setSeek(deskAskItem(question.id));
+    if (questionItem === null) return useShellStore.getState().noteDiagnostic(`desk thread question: ${question.id} names no item`);
+    go(questionItem, question.id);
   };
   // A find over this thread's whole record (`DeskFindBar`): a hit on a reply before the held ones reads back to it,
   // and is lit and brought to the middle once held; the conversation stops following its foot.
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const hit = useMemo(() => (threadFind && threadFind.item !== undefined && threadFind.term !== "" && findsIn(threadFind, { thread }) ? { item: threadFind.item, term: threadFind.term, at: `${threadFind.index}/${threadFind.total}:${threadFind.item}` } : null), [threadFind, thread]);
-  const hitHeld = hit !== null && page !== null && (hit.item === page.head.item || items.some((item) => item.id === hit.item));
+  const hitHeld = hit !== null && holds(hit.item);
   const reach = read.reach;
   const reached = useRef<string | null>(null);
   useEffect(() => {
@@ -1074,34 +1080,32 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   const work = useMemo(() => threadRunningWork(row, sessionRows), [row, sessionRows]);
   // A piece of work pressed is gone to where it started, the newest message written by then (`threadWorkItem`); while
   // none held was, the page before is read in, and past the first page there is nowhere to go.
-  const [workSeek, setWorkSeek] = useState<number | null>(null);
+  const [workSeek, setWorkSeek] = useState<{ since: number; from: string } | null>(null);
   useEffect(() => {
     if (workSeek === null || page === null) return;
     const messages = [{ id: page.head.item, at_ms: page.head.at_unix_ms }, ...items.flatMap((item) => (item.kind === "user" || item.kind === "reply" ? [item] : []))];
-    const at = threadWorkItem(messages, workSeek);
+    const at = threadWorkItem(messages, workSeek.since);
     if (at !== null || !page.more) {
       setWorkSeek(null);
-      if (at !== null) setSeek(at);
+      if (at !== null) go(at, workSeek.from);
       return;
     }
     earlier();
   }, [workSeek, page, items, earlier]);
+  const seekLit = seek?.from ?? null;
   const running = useMemo<TrayRunning | null>(() => (work ? {
     work,
-    onGo: (item) => { if (item.since !== null) setWorkSeek(item.since); },
+    onGo: (item) => { if (item.since !== null) setWorkSeek({ since: item.since, from: item.id }); },
     onOpen: (item) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); },
     canGo: (item) => item.since !== null,
-  } : null), [work, actions, thread, open]);
+    lit: seekLit,
+  } : null), [work, actions, thread, open, seekLit]);
+  const seekHeld = seek !== null && holds(seek.item);
   useEffect(() => {
-    if (seek === null) return;
-    const row = scroller.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${seek}"]`);
-    if (row || !page?.more) {
-      setSeek(null);
-      row?.scrollIntoView({ block: "center" });
-      return;
-    }
-    earlier();
-  }, [seek, page, earlier]);
+    if (seek === null || seekHeld) return;
+    if (page?.more) earlier();
+    else setSeek(null);
+  }, [seek, seekHeld, page, earlier]);
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
@@ -1113,7 +1117,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
               first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, author: row.opener }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
-              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} outsideReaches={outside} {...chatActions}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} goTo={seekHeld ? seek : null} onGoEnd={() => setSeek(null)} outsideReaches={outside} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
@@ -1143,7 +1147,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed running={running} />
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} lit={seekLit} gone={questionGone} headed running={running} />
           <div className="relative min-w-0">
             <DraftComposer
               thread={thread}
@@ -1209,6 +1213,7 @@ function usePostMenu(thread: number, bot: string, actions: Actions, box: RefObje
 
 const NO_ITEMS: readonly DeskItem[] = [];
 const NO_ASK_LINES: readonly AskLine[] = [];
+const NO_GONE: ReadonlySet<string> = new Set();
 const NO_PARTS: readonly DeskBotPart[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_KEPT: readonly DeskAttachment[] = [];

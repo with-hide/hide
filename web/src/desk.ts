@@ -1045,7 +1045,8 @@ export type AskSentence = { from: number; to: number };
  * turn's answer messages together; when none holds it as the core read it (a
  * reader that writes the message a little differently), the newest of them,
  * lit whole. A question kept before its sentence was goes to the newest of
- * them with nothing lit.
+ * them with no sentence lit. What is lit is measured in the words as drawn
+ * (`unquotedMentions`), so a quoted mention before it moves nothing.
  */
 export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
@@ -1055,10 +1056,10 @@ export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: numbe
   if (newest) {
     if (!ask.quote) return { state: "found", line: newest, sentence: null };
     for (const line of answers) {
-      const sentence = sentenceIn(line.text, ask.quote);
+      const sentence = sentenceIn(unquotedMentions(line.text), ask.quote);
       if (sentence) return { state: "found", line, sentence };
     }
-    return { state: "found", line: newest, sentence: wholeOf(newest.text) };
+    return { state: "found", line: newest, sentence: wholeOf(unquotedMentions(newest.text)) };
   }
   return { state: olderLeft || !settled ? "unknown" : "gone" };
 }

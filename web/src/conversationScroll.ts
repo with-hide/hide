@@ -42,8 +42,13 @@ export function scrollPlace(box: HTMLElement): ScrollPlace | null {
   return null;
 }
 
+/** The item of `box` whose `data-scroll-anchor` is `anchor`, compared as words, so a key needs no escaping. */
+export function scrollAnchor(box: HTMLElement, anchor: string): HTMLElement | null {
+  return anchors(box).find((item) => item.dataset.scrollAnchor === anchor) ?? null;
+}
+
 function anchorOf(box: HTMLElement, place: ScrollPlace): HTMLElement | null {
-  return anchors(box).find((item) => item.dataset.scrollAnchor === place.anchor) ?? null;
+  return scrollAnchor(box, place.anchor);
 }
 
 /** How far `place`'s item stands from where it was left, `null` while the conversation does not hold it. */
