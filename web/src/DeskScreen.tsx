@@ -46,7 +46,7 @@ import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf, ShelfChips, outputLines, shelfCount, trayViews } from "./components/desk/output-shelf";
+import { OutputShelf, ShelfChips, outputTrayViews, shelfCount, type TrayViews } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { AutomationForm } from "./AutomationForm";
@@ -65,7 +65,7 @@ import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposer
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
-import { ThreadAsks, type TrayRunning, type TrayViews } from "./components/desk/thread-asks";
+import { ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
 import { threadRunningWork, threadWorkItem } from "./components/desk/running-work";
 import type { AskLine } from "./components/open-asks";
 import { deskAskItem, deskAskLine } from "./ownAsks";
@@ -880,7 +880,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   // What the thread's sessions made, read once for its head's chips and for the tray over its box (볼 것).
   const shelf = useThreadShelf(thread, sessions);
   const openOutput = useCallback((output: DeskOutput) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null }), [actions, shelf]);
-  const views = useMemo<TrayViews | null>(() => trayViews(outputLines(shelf.outputs, openOutput)), [shelf.outputs, openOutput]);
+  const views = useMemo<TrayViews | null>(() => outputTrayViews(shelf.outputs, openOutput), [shelf.outputs, openOutput]);
   // Its chips read the gone sessions its page keeps past the snapshot's caps too, so an ended one still opens (D-28).
   const chips = useSessionChipSource(room.session, null, records);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
@@ -1678,7 +1678,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
         const asking = row ? askingSession(row) : null;
         if (asking) actions.setMissedStatus(asking, id, status);
       }}
-      views={trayViews(outputLines(job?.outputs ?? NO_OUTPUTS, openOutput))}
+      views={outputTrayViews(job?.outputs ?? NO_OUTPUTS, openOutput)}
       asleep={asleep}
       onSessionWake={() => setWaking(identity)}
       onTerminal={() => actions.deskTerminal()}

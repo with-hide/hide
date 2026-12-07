@@ -24,7 +24,8 @@ import { foundMark, MarkedText, MarkedWords, useMentionChips, type MentionPress 
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
-import { ThreadAsks, type TrayViews } from "./thread-asks";
+import { ThreadAsks } from "./thread-asks";
+import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
 import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
@@ -621,7 +622,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, views = null, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -653,7 +654,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   /** 무시하기 and 되돌리기 on one of `asks`, as 내 차례 does it for the session; a view without it (an ended session's record) draws no question line. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
   /** The Views not looked at yet that the tray over the box lists as 볼 것 (`ThreadAsks`' `views`). */
-  views?: TrayViews | null;
+  views: TrayViews | null;
   /** Drawn in the input box's place, as an ended session's `이어서 하기` is. */
   foot?: ReactNode;
   /** The session's terminal, which a record it cannot read points to; none for a session whose pane is gone. */

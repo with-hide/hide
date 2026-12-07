@@ -6,7 +6,7 @@
 // to. Nothing leaves the page: the panel's open, close and input go nowhere.
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
-import { outputLines, trayViews } from "../components/desk/output-shelf";
+import { outputTrayViews } from "../components/desk/output-shelf";
 import { ThreadPanel } from "../components/desk/thread-panel";
 import { FindBar } from "../Overlays";
 import { useUiStore } from "../ui";
@@ -478,7 +478,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
           {state === "find" ? <FindBar actions={actions} paneId={job.pane_id!} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" || state === "running-asking" || state.startsWith("running-views") ? ASKS.slice(2) : undefined} onAsk={noop} views={state.startsWith("running-views") ? trayViews(outputLines([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes], noop)) : null} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" || state === "running-asking" || state.startsWith("running-views") ? ASKS.slice(2) : undefined} onAsk={noop} views={state.startsWith("running-views") ? outputTrayViews([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes], noop) : null} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

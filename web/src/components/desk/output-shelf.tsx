@@ -17,7 +17,6 @@ import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { UnseenMark } from "./desk-job-card";
 import { PreviewPicture, PreviewTile, tileOf, type TileFile } from "./preview-tile";
-import type { TrayViews } from "./thread-asks";
 
 const ICON = "size-(--size-icon-sm) shrink-0 text-muted-foreground";
 
@@ -42,15 +41,26 @@ export function shelfViews(outputs: readonly DeskOutput[]): { toLook: DeskOutput
   return { toLook: views.filter((output) => !output.seen), seen: views.filter((output) => output.seen) };
 }
 
-/** What the tray over the input box lists as 볼 것 (`ThreadAsks`' `views`): the lines of the Views not looked at yet, none when all are. */
+/**
+ * The Views to look at, handed to the tray over the input box (`ThreadAsks`' `views`): the lines not looked at yet of
+ * the list the screen's `뷰 N` chip draws, newest first, each opening as that chip's row does.
+ */
+export type TrayViews = { toLook: readonly ViewLine[] };
+
+/** What the tray lists as 볼 것 of a list's lines: the ones not looked at yet, none when all are. */
 export function trayViews(lines: readonly ViewLine[]): TrayViews | null {
   const toLook = lines.filter((line) => line.unseen);
   return toLook.length > 0 ? { toLook } : null;
 }
 
-/** A session's Views as the lines its `뷰 N` list draws (`ViewRow`), newest first, each opening as `onOpen` opens it. */
+/** What the tray lists as 볼 것 of a session's outputs: the `뷰 N` chip's Views to look at (`shelfViews`), as its rows. */
+export function outputTrayViews(outputs: readonly DeskOutput[], onOpen: (output: DeskOutput) => void): TrayViews | null {
+  return trayViews(outputLines(shelfViews(outputs).toLook, onOpen));
+}
+
+/** Views (`shelfViews`) as the lines their `뷰 N` list draws (`ViewRow`), in the order given, each opening as `onOpen` opens it. */
 export function outputLines(outputs: readonly DeskOutput[], onOpen: (output: DeskOutput) => void): ViewLine[] {
-  return outputs.filter((output) => output.kind !== "pr").map((output) => ({
+  return outputs.map((output) => ({
     id: output.id,
     mark: <ViewMark output={output} />,
     label: output.label,

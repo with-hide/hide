@@ -49,7 +49,7 @@ const NOW = Date.UTC(2026, 11, 5, 14, 0);
 function desktop(): Promise<HTMLElement> {
   const thread = railDeskThread(NOW);
   const lines = threadLines(thread.updates, thread.parts, (name) => ({ name, mark: null, agent_kind: null }));
-  return render(<ThreadView job={null} agent="claude" lines={lines} composer={null} onMission={noop} onSession={noop} outputOf={(output) => output} onOutput={noop} onCopy={() => Promise.resolve(true)} />);
+  return render(<ThreadView job={null} agent="claude" lines={lines} views={null} composer={null} onMission={noop} onSession={noop} outputOf={(output) => output} onOutput={noop} onCopy={() => Promise.resolve(true)} />);
 }
 
 /** The phone's conversation of the same updates, as its detail draws them. */

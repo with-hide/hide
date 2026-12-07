@@ -18,7 +18,7 @@ import { Button } from "../ui/button";
 import { useEscapeLayer } from "../ui/layer";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import { ViewRow, viewColumns, type ViewLine } from "./output-shelf";
+import { ViewRow, viewColumns, type TrayViews } from "./output-shelf";
 import type { RunningItem, RunningWork } from "./running-work";
 
 const NO_GONE: ReadonlySet<string> = new Set();
@@ -174,11 +174,11 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
         {inList ? (
           <span aria-hidden="true" className="flex h-[1lh] w-(--size-agent-mark) shrink-0 items-center justify-center"><span className={cn("size-(--size-tab-status-dot) rounded-full", away ? "bg-muted-foreground" : gone ? "border border-open-ask" : "bg-open-ask")} data-desk-thread-ask-dot={gone && !away ? "ring" : "true"} /></span>
         ) : (
-          <>
-            <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center"><StatusMark mark="turn" read={away} /></span>
-            <span className={cn("shrink-0 font-semibold", away ? "text-muted-foreground" : "text-open-ask")} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>
-            <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
-          </>
+          <TrayLead
+            mark={<StatusMark mark="turn" read={away} />}
+            lead={<span className={cn("font-semibold", away ? "text-muted-foreground" : "text-open-ask")} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>}
+            then
+          />
         )}
         <span className={cn("min-w-0 flex-1", away ? "truncate line-through" : gone ? "whitespace-pre-wrap break-words" : "line-clamp-2", dim ? "text-muted-foreground" : "text-foreground")} title={asked(ask)} data-desk-thread-ask-words={ask.id}>{said}</span>
       </span>
@@ -212,6 +212,20 @@ function AskedAgo({ at }: { at: number }) {
 }
 
 /**
+ * How every line of the tray starts, a head row (`TrayHead`) and a lone question's row (`AskRow`) alike: its mark in the
+ * mark column, centred on the first line, its lead, and `·` when words follow it (`then`).
+ */
+function TrayLead({ mark, lead, then }: { mark: ReactNode; lead: ReactNode; then: boolean }) {
+  return (
+    <>
+      <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">{mark}</span>
+      <span className="shrink-0">{lead}</span>
+      {then ? <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span> : null}
+    </>
+  );
+}
+
+/**
  * One line of the tray, the same row folded and unfolded (Doop page `볼 것 더 잘 보이게 (12-07)`, candidate B, frame ⑤):
  * its mark in the mark column, its lead (`확인할 것 N`, `볼 것 n`, `도는 중`), `·` and the words after it, what stands at
  * its right (`meta`) and the chevron, which alone turns, ⌄ folded and ⌃ unfolded; a press anywhere on it folds and
@@ -229,14 +243,8 @@ export function TrayHead({ open, onToggle, mark, lead, words = null, meta = null
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   const line = (
     <>
-      <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">{mark}</span>
-      <span className="shrink-0">{lead}</span>
-      {words === null ? <span className="flex-1" /> : (
-        <>
-          <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
-          <span className="min-w-0 flex-1 truncate" data-tray-head-words="true">{words}</span>
-        </>
-      )}
+      <TrayLead mark={mark} lead={lead} then={words !== null} />
+      {words === null ? <span className="flex-1" /> : <span className="min-w-0 flex-1 truncate" data-tray-head-words="true">{words}</span>}
       {meta}
     </>
   );
@@ -249,12 +257,6 @@ export function TrayHead({ open, onToggle, mark, lead, words = null, meta = null
     </RowButton>
   );
 }
-
-/**
- * The Views to look at, handed to the tray (`ThreadAsks`' `views`, made by `trayViews`): the lines not looked at yet of
- * the list the screen's `뷰 N` chip draws, newest first, each opening as that chip's row does.
- */
-export type TrayViews = { toLook: readonly ViewLine[] };
 
 // A View's row is one line; the list is about four rows tall and scrolls past that.
 const VIEWS_HEIGHT = "max-h-[calc((1lh+var(--spacing-sm)*2+var(--size-hairline))*4)]";
@@ -312,8 +314,8 @@ const RUNNING_HEIGHT = "max-h-[calc(var(--size-sidebar-line)*7)]";
 /**
  * What a session still runs, in the tray under its questions (Doop page `입력칸 위 · 도는 서브에이전트·백그라운드`,
  * candidate A, frames ② ③ ⑥ ⑦): folded, one line of the breathing working dot, `도는 중`, `세션 n · 서브에이전트 n ·
- * 백그라운드 n` (a kind with none left out), how long the oldest has run and `⌄`; unfolded, that line with `접기 ⌃`
- * over the rows in the sidebar's own shapes (`RunningRow`), the sessions it started first, each over a hairline, then
+ * 백그라운드 n` (a kind with none left out), how long the oldest has run and `⌄`, its head row (`TrayHead`); unfolded,
+ * that same row, its chevron turned, over the rows in the sidebar's own shapes (`RunningRow`), the sessions it started first, each over a hairline, then
  * the subagents and then the background jobs, each kind oldest first, as one block of lines, every mark in the one mark column, in a list
  * about four rows tall that scrolls inside, so the box below never moves; Esc folds it. The ones the core counts but
  * does not name close the list as `외 N개`.
