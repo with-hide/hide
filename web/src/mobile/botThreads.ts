@@ -7,7 +7,7 @@
 // under the same request id, and a new post under the same intent, so the
 // core takes it once.
 
-import type { BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES } from "./protocol";
 import { patch, usePhone, type BotPage, type BotRoomOlder } from "./store";
 
@@ -175,9 +175,35 @@ export function sendBot(box: BotBox, text: string): boolean {
   return sent;
 }
 
+/**
+ * Answers the bot's question card `ask` of `thread` (B46), as the desktop's card does: true once the core took the answer,
+ * false when it refused it or the send could not go, so the card can be answered again; why stays under the thread
+ * (`botRefusal`, the card's box).
+ */
+export function answerBot(thread: number, ask: number, text: string, way: "choice" | "direct"): Promise<boolean> {
+  const box: BotBox = { kind: "answer", thread, ask, way };
+  if (!sendBot(box, text)) return Promise.resolve(false);
+  const id = usePhone.getState().botSending?.requestId;
+  return new Promise((resolve) => {
+    const stop = usePhone.subscribe((state) => {
+      if (state.botSending?.requestId === id) return;
+      stop();
+      resolve(state.botRefusal?.box !== boxKey(box));
+    });
+  });
+}
+
 /** The thread whose page this phone shows, or none: the computer reads it while it is open. */
 export function viewThread(thread: number | null): void {
   sendMessage({ type: "bot_viewing", thread });
+}
+
+/**
+ * A pick in a box's agent bar, the desktop's own `desk_select`: the bot's next post, or a thread's model, effort or
+ * profile. The bar shows the pick once the computer's frame or the thread's page carries it back (mission-135).
+ */
+export function selectBot(select: BotSelect): void {
+  sendMessage({ type: "bot_select", select });
 }
 
 /** To a computer that reads no open thread: a thread's replies shown up to item `through`, read here and on the desktop. */

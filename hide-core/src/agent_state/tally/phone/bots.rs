@@ -16,9 +16,9 @@ use serde::Serialize;
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
-    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskSnapshot, DeskThreadAsk,
-    DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadPreview, DeskThreadRow,
-    DeskThreadState, DeskThreadsSection,
+    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskSelection, DeskSnapshot,
+    DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadPreview,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
 
@@ -31,6 +31,14 @@ pub struct PhoneBots {
     /// This Mac's bots in the desktop's order, the default bot first; none
     /// while Hide Bot is off (B35).
     pub bots: Vec<PhoneBot>,
+    /// The agents a bot's box picks from, each with its models, efforts and
+    /// profiles and why one cannot be picked: the desktop snapshot's own
+    /// list (`desk.agents`), so the phone's box draws the desktop's agent
+    /// bar (operator 2026-12-07, mission-135). An addition sent always,
+    /// empty while no agent is switched on, so a phone tells that box, which
+    /// asks for an agent, from a Mac before it, which sends none and whose
+    /// bar only names the bot's.
+    pub agents: Vec<DeskAgentSnapshot>,
     /// The threads the core's section lists, its newest and the live ones
     /// older than them, oldest first; a room loads a bot's older ones by
     /// `list`.
@@ -69,6 +77,12 @@ pub struct PhoneBot {
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// What its room's box has picked for the next post, by id: the
+    /// desktop's `bots[].selection`, which a post goes on and which the
+    /// phone's agent bar draws and changes (mission-135), the first agent
+    /// switched on while the bot has no pick (`desk_box_selection`). With
+    /// none here a post is refused (`no_agent`), so the box asks for one.
+    pub selection: DeskSelection,
     /// A thread of it holds a reply no window has read (B2).
     pub unread: bool,
     /// A thread of it stands in 내 차례 (B2's orange dot).
@@ -191,7 +205,17 @@ impl PhoneBots {
                 .collect()
         };
         let (asks, resting) = (lines(&threads.asks), lines(&threads.resting));
-        let beside = wire_len(&bots) + wire_len(&asks) + wire_len(&resting);
+        // What an agent's state names (an install's last line, a Node
+        // version) stays on the Mac with every other path and log line.
+        let agents: Vec<DeskAgentSnapshot> = desk
+            .agents
+            .iter()
+            .map(|agent| DeskAgentSnapshot {
+                detail: None,
+                ..agent.clone()
+            })
+            .collect();
+        let beside = wire_len(&bots) + wire_len(&agents) + wire_len(&asks) + wire_len(&resting);
         let before: Vec<String> = rows.iter().map(|row| row.bot.clone()).collect();
         let omitted = fit(&mut rows, LIST_BUDGET.saturating_sub(beside));
         // A bot whose rows the budget dropped has older threads its room
@@ -204,6 +228,7 @@ impl PhoneBots {
         }
         Self {
             bots,
+            agents,
             rows,
             omitted,
             asks,
@@ -271,6 +296,7 @@ fn phone_bot(
         agent,
         model: label(model, |agent| &agent.models),
         effort: label(effort, |agent| &agent.efforts),
+        selection: selection.clone(),
         unread: threads.is_some_and(|of| of.unread),
         turn: threads.is_some_and(|of| of.turn),
         counts: threads.map(|of| of.counts).unwrap_or_default(),

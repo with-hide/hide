@@ -194,7 +194,7 @@ test("choosing another computer of the same version swaps it in place, and Back 
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     await expect(page.locator('[data-phone-agent="test-device|pane-one"]')).toBeVisible();
     await expect(page.locator('[data-phone-agent="test-device|pane-two"]')).toHaveCount(0);
-    await expect(page.locator('[data-phone-tabs="attention"]')).toBeVisible();
+    await expect(page.locator('[data-phone-tabs="agents"]')).toBeVisible();
     expect(await samePage()).toBe(true);
     // Back is the page the second computer was paired on, whose address still says it was a pairing.
     await page.goBack();
@@ -879,7 +879,7 @@ test("the missions tab lists a mission, and its answer reaches the device as one
   // The core's notice list holds the mission that asks, which stands it in the tab's 내 차례 (mission-135).
   relay.state.missionAsk = true;
   await pair(page, relay);
-  // Only 알림 carries a number on the bar (mission-131); the mission waiting on the operator says so in its group.
+  // Only 에이전트 carries a number on the bar (mission-135); the mission waiting on the operator says so in its group.
   await expect(page.locator('[data-phone-tab="missions"]')).not.toHaveAttribute("data-phone-tab-count");
   await page.locator('[data-phone-tab="missions"]').click();
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
@@ -928,18 +928,16 @@ test("a read bot question rests in 쉬는 중, and a thread's unread reply is on
   await expect(reply).toContainText("Summarise the release notes");
   await expect(page.locator('[data-phone-bot-read]')).toHaveCount(1);
   // 내 차례 counts the agent alone: the reply is to read, not the operator's turn.
-  await expect(page.locator('[data-phone-tab="attention"]')).toHaveAttribute("data-phone-tab-count", "1");
-  await page.locator('[data-phone-tab="agents"]').click();
+  await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
   const rest = page.locator('[data-phone-group="seen"] [data-phone-bot-ask="desk:5:9"]');
   await expect(rest).toHaveAttribute("data-phone-bot-ask-rest", "true");
   await expect(rest).toContainText("Make a new key?");
   // Read on the computer, the core takes the reply off its list and the line leaves.
   relay.state.botReply = false;
   relay.disconnect();
-  await page.locator('[data-phone-tab="attention"]').click();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
   await expect(page.locator('[data-phone-bot-read]')).toHaveCount(0);
-  await expect(page.locator('[data-phone-tab="attention"]')).toHaveAttribute("data-phone-tab-count", "1");
+  await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
 });
 
 test.describe("the Android app's notifications", () => {
@@ -1005,15 +1003,15 @@ test.describe("the Android app's notifications", () => {
     return page.getByRole("switch", { name: "Receive notifications", exact: true });
   }
 
-  // mission-135: the 알림 tab and the app's icon show the one count the computer's core makes of 내 차례, past what any frame or
+  // mission-135: the 에이전트 tab and the app's icon show the one count the computer's core makes of 내 차례, past what any frame or
   // the list itself carries, so with many items the two still say the same number.
-  test("the 알림 tab and the app's icon show the core's one count of 내 차례 with many items", async ({ page, relay }) => {
+  test("the 에이전트 tab and the app's icon show the core's one count of 내 차례 with many items", async ({ page, relay }) => {
     relay.state.missionAsk = true;
     relay.state.pastFrame = 30;
     relay.state.pastList = 12;
     relay.state.macName = "MacBook Pro";
     await openAndroidApp(page, relay, { list: true, shows: [relay.pairing.room] });
-    await expect(page.locator('[data-phone-tab="attention"]')).toHaveAttribute("data-phone-tab-count", "44");
+    await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "44");
     await expect.poll(() => page.evaluate(() => localStorage.getItem("fixture.icon"))).toBe("44");
     // The rows it can draw stand in 내 차례: the agent and the mission; its head counts all 44 as the tab does, and one dim line at
     // its end says how many more the computer holds (operator decision 2026-12-07).

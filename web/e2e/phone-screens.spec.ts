@@ -1,8 +1,8 @@
 // The phone's screens as mission-131 laid them out, on the built phone app against fake computers behind the relay
-// (`phone-relay-fixture.ts`): the app opens straight on every computer's list when two are saved, its bar is 알림 · 에이전트 ·
-// 미션 · PR, the bots of every computer lead the 에이전트 tab with their computer's letters, one of another computer opening its
-// room there, and the device choice is one line that folds open (c1); 알림 holds 내 차례 and 읽을 것 and alone carries a number, 에이전트 the rest, and a row's time counts from the moment the
-// desktop's row does (c2); a screen's head is the desktop pane head's three rows, and back, the page's or the system's, returns to
+// (`phone-relay-fixture.ts`): the app opens straight on every computer's list when two are saved, its bar is 에이전트 · 미션 · PR
+// (mission-135 merged 알림 into 에이전트), the bots of every computer lead the 에이전트 tab with their computer's letters, one of
+// another computer opening its room there, and the device choice is one line that folds open (c1); 에이전트 is one list in the
+// desktop's order and alone carries 내 차례's number, and a row's time counts from the moment the desktop's row does (c2); a screen's head is the desktop pane head's three rows, and back, the page's or the system's, returns to
 // where a screen was opened from (c3).
 
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -41,7 +41,7 @@ async function twoComputers(relay: Relay): Promise<Relay> {
   return second;
 }
 
-test("with two computers the app opens on every computer's 알림, its bar, every computer's bots atop 에이전트 and the device line folding open (c1)", async ({ page, relay }) => {
+test("with two computers the app opens on every computer's 에이전트, its bar, every computer's bots atop it and the device line folding open (c1)", async ({ page, relay }) => {
   const second = await twoComputers(relay);
   // The computer opened last is the door: it has one agent at work. Hide Bot is on on both, each with its own Hide bot.
   second.state.working = true;
@@ -49,24 +49,22 @@ test("with two computers the app opens on every computer's 알림, its bar, ever
   try {
     await pairRelay(page, relay);
     await pairRelay(page, second, relay.origin);
-    // Opened again from its icon, the app goes straight to 모든 기기 on 알림, without the list of computers first.
+    // Opened again from its icon, the app goes straight to 모든 기기 on 에이전트, without the list of computers first.
     await page.goto(`${relay.origin}/`);
     const fold = page.locator("[data-phone-device-fold-toggle]");
     await expect(fold).toHaveAttribute("data-phone-device-fold-toggle", "all");
     await expect(fold).toHaveText(/All devices\s*·\s*2/);
-    await onTab(page, "attention");
+    await onTab(page, "agents");
     // Both computers' 내 차례, each row led by its computer's device-rail letters before the project.
     const asks = page.locator('[data-phone-group="needs_you"] [data-phone-computer]');
     await expect(asks).toHaveCount(2);
     await expect(page.locator('[data-phone-group="needs_you"] [data-phone-computer="MacBook"]')).toHaveText("MB");
     await expect(page.locator('[data-phone-group="needs_you"] [data-phone-computer="Mac mini"]')).toHaveText("Mm");
-    // The bar has four places, Hide Bot on or off (mission-131, operator decision 2026-12-06).
-    await expect(tabs(page)).toHaveCount(4);
-    expect(await tabs(page).evaluateAll((all) => all.map((tab) => tab.getAttribute("data-phone-tab")))).toEqual(["attention", "agents", "missions", "prs"]);
-    await screenshot(page, "phone-screens-attention");
+    // The bar has three places, Hide Bot on or off (mission-135, operator decision 2026-12-07).
+    await expect(tabs(page)).toHaveCount(3);
+    expect(await tabs(page).evaluateAll((all) => all.map((tab) => tab.getAttribute("data-phone-tab")))).toEqual(["agents", "missions", "prs"]);
 
-    // 에이전트: the bots of both computers lead it in one section, each tile with its computer's letters under its name, and no 자동화 line.
-    await page.locator('[data-phone-tab="agents"]').tap();
+    // The bots of both computers lead the same list in one row, each tile with its computer's letters under its name, and no 자동화 line.
     const bots = page.locator("[data-phone-bot-section]");
     await expect(bots).toBeVisible();
     expect(await top(bots)).toBeLessThan(await top(page.locator("[data-phone-group]").first()));
@@ -88,7 +86,7 @@ test("with two computers the app opens on every computer's 알림, its bar, ever
     await fold.tap();
 
     // The other computer's Hide opens its room on that computer, as its rows open there.
-    await bots.locator(`[data-phone-bot-host="${relay.pairing.room}"] [data-slot="row-overlay-button"]`).tap();
+    await bots.locator(`[data-phone-bot-host="${relay.pairing.room}"] button`).tap();
     await expect(page.locator('[data-phone-bot-room="hide"]')).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get("host")).toBe(relay.pairing.room);
 
@@ -102,35 +100,33 @@ test("with two computers the app opens on every computer's 알림, its bar, ever
   }
 });
 
-test("with Hide Bot on one computer's bots lead the 에이전트 tab without its letters, and the bar keeps its four places (c1)", async ({ page, relay }) => {
+test("with Hide Bot on one computer's bots lead the 에이전트 tab without its letters, and the bar keeps its three places (c1)", async ({ page, relay }) => {
   relay.state.bots = true;
   await pairRelay(page, relay);
-  expect(await tabs(page).evaluateAll((all) => all.map((tab) => tab.getAttribute("data-phone-tab")))).toEqual(["attention", "agents", "missions", "prs"]);
-  await page.locator('[data-phone-tab="agents"]').tap();
+  expect(await tabs(page).evaluateAll((all) => all.map((tab) => tab.getAttribute("data-phone-tab")))).toEqual(["agents", "missions", "prs"]);
   const bots = page.locator("[data-phone-bot-section]");
   await expect(bots.locator('[data-phone-bot="hide"]')).toBeVisible();
   await expect(bots.locator("[data-phone-computer]")).toHaveCount(0);
 });
 
-test("알림 holds 내 차례 alone with the bar's one number, 에이전트 the working agent, and a row counts from its question (c2)", async ({ page, relay }) => {
+test("에이전트 holds 내 차례 above the working agent in one list with the bar's one number, and a row counts from its question (c2)", async ({ page, relay }) => {
   relay.state.working = true;
   // The agent asked five minutes ago; its prompt was three hours ago. The desktop's row counts from the question.
   relay.state.requestSince = Date.now() - 5 * 60_000;
   await pairRelay(page, relay);
   const asking = page.locator('[data-phone-row="test-device|pane-one"]');
   const working = page.locator('[data-phone-row="test-device|pane-one-work"]');
-  await onTab(page, "attention");
+  await onTab(page, "agents");
   await expect(asking).toBeVisible();
   await expect(asking).toContainText("5m");
   await expect(asking).not.toContainText("3h");
-  await expect(working).toHaveCount(0);
-  // The mission waiting on the operator counts in its own group, not on the bar.
-  await expect(page.locator('[data-phone-tab="attention"]')).toHaveAttribute("data-phone-tab-count", "1");
-  for (const tab of ["agents", "missions", "prs"]) await expect(page.locator(`[data-phone-tab="${tab}"]`)).not.toHaveAttribute("data-phone-tab-count");
-  await page.locator('[data-phone-tab="agents"]').tap();
-  await expect(working).toBeVisible();
-  await expect(asking).toHaveCount(0);
-  await expect(page.locator('[data-phone-group="needs_you"]')).toHaveCount(0);
+  // One list in the desktop's order: 내 차례 first, the working agent under it.
+  await expect(page.locator('[data-phone-group="needs_you"] [data-phone-row="test-device|pane-one"]')).toBeVisible();
+  await expect(page.locator('[data-phone-group="working"] [data-phone-row="test-device|pane-one-work"]')).toBeVisible();
+  expect(await top(asking)).toBeLessThan(await top(working));
+  // The bar's one number is 내 차례's, on 에이전트 alone.
+  await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
+  for (const tab of ["missions", "prs"]) await expect(page.locator(`[data-phone-tab="${tab}"]`)).not.toHaveAttribute("data-phone-tab-count");
 });
 
 test("a screen's head is the pane head's three rows, and back returns to where a screen was opened from (c3)", async ({ page, relay }) => {
@@ -158,23 +154,22 @@ test("a screen's head is the pane head's three rows, and back returns to where a
   expect(viewsBox.width).toBeGreaterThan(390 * 0.8);
   await screenshot(page, "phone-screens-session");
 
-  // A mission opened from the session's chip: the system back returns to the session, then the session's back to 알림.
+  // A mission opened from the session's chip: the system back returns to the session, then the session's back to 에이전트.
   await chip.tap();
   await expect(page.locator('[data-phone-back="missions"]')).toBeVisible();
   await systemBack(page);
   await expect(detail).toBeVisible();
   await systemBack(page);
   await expect(detail).toHaveCount(0);
-  await onTab(page, "attention");
+  await onTab(page, "agents");
 
-  // The mission's own line on 알림 opens its page on the missions tab; its back returns to 알림.
+  // The mission's own line on 에이전트 opens its page on the missions tab; its back returns to 에이전트.
   await page.locator('[data-phone-group="needs_you"] [data-phone-mission="mission-one"]').tap();
   await page.locator('[data-phone-back="missions"]').tap();
-  await onTab(page, "attention");
+  await onTab(page, "agents");
 
   // A bot's tile on 에이전트 opens its room; back returns to 에이전트.
-  await page.locator('[data-phone-tab="agents"]').tap();
-  await page.locator('[data-phone-bot="hide"] [data-slot="row-overlay-button"]').tap();
+  await page.locator('[data-phone-bot="hide"] button').tap();
   await expect(page.locator('[data-phone-bot-room="hide"]')).toBeVisible();
   await systemBack(page);
   await onTab(page, "agents");

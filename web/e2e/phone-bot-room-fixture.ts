@@ -1,0 +1,85 @@
+// A Hide Bot room as a fake computer answers it to the phone (mission-135): the bots frame with the desktop's agents and
+// each bot's pick, a room of threads, a thread's page read with `bot_thread`, and a pick from the box's agent bar
+// (`bot_select`) kept as the core keeps it, the frame sent again. A bot with no pick shows and posts on the first agent
+// switched on, as the core's `desk_box_selection` does, and with `off` none is on and its post is refused `no_agent`. The words are the gallery's Hide Bot room
+// (`src/gallery/HideBotScene.tsx`), so the phone's thread is read beside the desktop's.
+
+import type { BotSelect, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
+import type { DeskAgent, DeskAgentId } from "../src/snapshot";
+
+const MINUTE = 60_000;
+
+const AGENTS: DeskAgent[] = [
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", profiles: [],
+    models: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }, { id: "haiku", label: "Haiku 5.5" }],
+    efforts: [{ id: "low", label: "Low" }, { id: "medium", label: "Medium" }, { id: "high", label: "High" }] },
+  { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", profiles: [],
+    models: [{ id: "gpt-5.5", label: "GPT-5.5" }], efforts: [{ id: "medium", label: "Medium" }, { id: "high", label: "High" }] },
+];
+
+type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile: string | null };
+
+export function botRoom(off: () => boolean) {
+  const now = Date.now();
+  const at = (minutes: number) => now - minutes * MINUTE;
+  const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
+  const threadPick: Pick = { agent: "claude", model: "opus", effort: "high", profile: null };
+  const revs: Record<number, number> = {};
+  const row = (number: number, title: string, minutes: number, over: Partial<PhoneThreadRow> = {}): PhoneThreadRow => ({
+    number, bot: "hide", at_unix_ms: at(minutes + 2), last_at_unix_ms: at(minutes), last_reply_at_unix_ms: at(minutes), agent: "claude", title, files: 0, replies: 1, sessions: 0,
+    state: "done", wait: null, unread: false, mark: "done", mark_read: false, blocked: null, rev: revs[number] ?? 1, line: null, ...over,
+  });
+  const rows = (): PhoneThreadRow[] => [
+    row(41, "release 노트 초안 써 줘", 40, { replies: 2, sessions: 1, line: { kind: "text", text: "notes.md에 초안을 씀 · 표현 검토 부탁" } }),
+    row(42, "mention 버튼 정리하고 PR까지 올려 줘", 5, { replies: 3, sessions: 2, state: "working", mark: "going", line: { kind: "text", text: "테스트는 mention 세션에 이어서 맡겼어요." } }),
+    row(43, "갤러리 캡처 라이트·다크로 비교해 줘", 4, { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", line: { kind: "text", text: "다크 모드도 찍을지 정해 주세요" } }),
+    row(44, "어제 머지된 PR 요약해 줘", 3, { agent: "codex", unread: true, line: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
+    row(48, "온보딩 문구 두 안 비교해 줘", 2, { replies: 2, state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "A안과 B안 중 고르기" } }),
+  ];
+  const label = (agent: DeskAgentId | null, id: string | null, of: "models" | "efforts") => AGENTS.find((one) => one.id === agent)?.[of].find((one) => one.id === id)?.label ?? null;
+  const shown = (id: string): Pick => {
+    const pick = picks[id]!;
+    return pick.agent !== null || off() ? pick : { ...pick, agent: AGENTS[0]!.id };
+  };
+  const bot = (id: string, name: string, look: { animal: "fox"; color: "teal" } | null) => {
+    const pick = shown(id);
+    return { id, name, default: id === "hide", look, agent: pick.agent, model: label(pick.agent, pick.model, "models"), effort: label(pick.agent, pick.effort, "efforts"), selection: pick,
+      unread: id === "hide", turn: id === "hide", counts: id === "hide" ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false };
+  };
+  const frame = (): ServerFrame => ({ type: "bots", agents: off() ? [] : AGENTS, bots: [bot("hide", "Hide", null), bot("notes", "메모", { animal: "fox", color: "teal" })], rows: rows(), asks: [], resting: [] } as ServerFrame);
+  const page = (number: number): PhoneThreadPage => {
+    const opened = rows().find((one) => one.number === number)!;
+    return {
+      row: opened,
+      head: { item: 1, text: opened.title, mentions: [], files: [], at_unix_ms: opened.at_unix_ms },
+      items: [
+        { kind: "reply", id: 2, agent: "claude", text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", sessions: [], missions: [] },
+        { kind: "job", id: 3, title: "mention 버튼 정리", agent_kind: "claude", mark: "going" },
+        { kind: "job", id: 4, title: "mention 테스트", agent_kind: "codex", mark: "going" },
+        { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), files: [] },
+        { kind: "reply", id: 21, agent: "claude", text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", sessions: [], missions: [] },
+      ],
+      more: false,
+      queued: [],
+      context: { used: 45_210, size: 1_000_000 },
+      selection: threadPick,
+    } as PhoneThreadPage;
+  };
+  /** hided's answer to one `bot_thread` call: a thread's page, the room's older rows (none), or a post taken. */
+  const answer = (call: Record<string, Record<string, unknown>>): { ok: boolean; value?: unknown; code?: string } => {
+    if (call.read) return { ok: true, value: page(Number(call.read.thread)) };
+    if (call.list) return { ok: true, value: { rows: [], more: false } };
+    if (call.send) return call.send.thread === undefined && shown(String(call.send.bot ?? "hide")).agent === null ? { ok: false, code: "no_agent" } : { ok: true, value: { thread: 49 } };
+    return { ok: false, code: "invalid_request" };
+  };
+  /** A pick from a box's agent bar, as the core's `desk_select` keeps it: a thread's moves its row's revision, so the phone reads it again. */
+  const select = (pick: BotSelect) => {
+    const into = "thread" in pick ? threadPick : picks[pick.bot]!;
+    if ("agent" in pick && pick.agent) Object.assign(into, { agent: pick.agent, model: null, effort: null });
+    if (pick.profile !== undefined) into.profile = pick.profile === "default" ? null : pick.profile;
+    if (pick.model !== undefined) into.model = pick.model;
+    if (pick.effort !== undefined) into.effort = pick.effort;
+    if ("thread" in pick) revs[pick.thread] = (revs[pick.thread] ?? 1) + 1;
+  };
+  return { frame, answer, select };
+}

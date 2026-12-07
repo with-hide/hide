@@ -47,7 +47,7 @@ test("the phone reaches terminal history and explains an alternate screen", { ta
       }
       sendKeys(control, pane, "NEWEST-READY\r");
     });
-    await (await phoneRow(phone, pane, "agents")).tap();
+    await (await phoneRow(phone, pane)).tap();
     await phone.locator('[data-phone-view="terminal"]').tap();
     const scroll = phone.locator("[data-phone-scrollback]");
     const output = phone.locator("[data-phone-scrollback] pre");
@@ -93,7 +93,7 @@ test("the phone reaches terminal history and explains an alternate screen", { ta
     await phone.evaluate(() => localStorage.setItem("hide.phone.settings", JSON.stringify({ language: "en", theme: "system" })));
     await phone.reload();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible();
-    await (await phoneRow(phone, pane, "agents")).tap();
+    await (await phoneRow(phone, pane)).tap();
     await phone.locator('[data-phone-view="terminal"]').tap();
     await expect(output).toContainText("ALTERNATE-NEWEST");
     await scroll.evaluate((element) => { element.scrollTop = 0; });
@@ -113,7 +113,7 @@ test("the phone updates its history explanation when only the screen mode change
   test.setTimeout(120_000); // wait-ok: pairing and two native agent starts precede three mode-only reads.
   await withPhone(browser, page, async ({ fixture, daemon, phone, rowsFrames }) => {
     const pane = fixture.panes[0];
-    await (await phoneRow(phone, pane, "agents")).tap();
+    await (await phoneRow(phone, pane)).tap();
     await phone.locator('[data-phone-view="terminal"]').tap();
     const output = phone.locator("[data-phone-scrollback] pre");
     const hint = phone.locator("[data-phone-screen-history]");

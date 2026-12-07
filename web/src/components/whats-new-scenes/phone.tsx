@@ -1,9 +1,9 @@
 // What's new scene for the new phone app: a phone on the picture's ground,
-// drawn from the phone's own parts (`web/src/mobile/`). It opens on 알림 for
-// every computer, `모든 기기 · 2`, with 내 차례 and 읽을 것 in the desktop's
-// row part, each row's computer letters before its project; the bottom bar
-// holds 알림, 에이전트, 미션 and PR. The pointer presses 에이전트, whose list
-// leads with the bots and then the agents at work, and presses one: its
+// drawn from the phone's own parts (`web/src/mobile/`). It opens on 에이전트
+// for every computer, `모든 기기 · 2`: the bots in one row of tiles, then 내
+// 차례, 읽을 것 and the agents at work in the desktop's row part, each row's
+// computer letters before its project; the bottom bar holds 에이전트, 미션 and
+// PR (mission-135). The pointer presses an agent at work: its
 // conversation opens under the page head, the operator's ask, then the
 // agent's thought and its calls on the thin activity rail, one at a time, and
 // its answer. The bots and the work are the same story as the Hide Bot card,
@@ -34,10 +34,7 @@ import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
 export const PHONE_LOOP_MS = 12_000;
-/** The pointer goes to 에이전트 on the bottom bar and presses it; the tab's list comes. */
-const TAB_POINT = 2_000;
-const TAB = 2_700;
-/** It goes to the agent at work and presses it; its conversation opens. */
+/** The pointer goes to the agent at work and presses it; its conversation opens. */
 const OPEN_POINT = 4_400;
 const OPEN = 5_100;
 /** The agent's steps join the rail one at a time, then its answer. */
@@ -100,13 +97,12 @@ function conversation(t: Translate): { update: PhoneThreadUpdate; from: number }
 }
 
 /** Which screen `at` shows. */
-function screenOf(at: number): "attention" | "agents" | "conversation" {
-  return at >= OPEN ? "conversation" : at >= TAB ? "agents" : "attention";
+function screenOf(at: number): "agents" | "conversation" {
+  return at >= OPEN ? "conversation" : "agents";
 }
 
 /** Where the pointer goes before each press, a part of the phone named by its mark; none once the conversation is open. */
 function pointerTarget(at: number): string | null {
-  if (at < OPEN_POINT) return '[data-phone-tab="agents"]';
   if (at < OPEN) return '[data-scene-row="p4"]';
   return null;
 }
@@ -119,7 +115,7 @@ export function PhoneScene({ at }: SceneProps) {
   const scene = useRef<HTMLDivElement>(null);
   const screen = screenOf(at);
   const point = usePointerAt(scene, pointerTarget(at), { left: 58, top: 92 }, at);
-  const pointer = { ...point, shown: (at >= TAB_POINT && at < TAB + 400) || (at >= OPEN_POINT && at < OPEN + 400), pressed: (at >= TAB && at < OPEN_POINT) || at >= OPEN };
+  const pointer = { ...point, shown: at >= OPEN_POINT && at < OPEN + 400, pressed: at >= OPEN };
   const rows = (groups: [GroupId, Row[]][]) => groups.map(([group, list]) => (
     <section key={group} className="px-xl pt-lg" data-phone-group={group}>
       <SectionHead title={t(GROUP_TITLE[group])} count={list.length} warning={group === "needs_you"} />
@@ -151,8 +147,7 @@ export function PhoneScene({ at }: SceneProps) {
     <div ref={scene} className={cn("relative flex items-center justify-center overflow-hidden bg-muted py-md text-foreground", STAGE_SHAPE)} data-whats-new-scene="phone" data-scene-beat={screen} aria-hidden inert>
       <style>{SCENE_CSS}</style>
       <div className="flex h-full aspect-[9/17] flex-col overflow-hidden rounded-xl border-4 border-subtle-foreground bg-background" data-scene-phone="">
-        {screen === "attention" ? list("attention", t("mobile.tab.attention"), rows(told.attention)) : null}
-        {screen === "agents" ? list("agents", t("mobile.tab.agents"), <><BotSection tiles={botTileItems(told.bots)} dim={false} />{rows(told.agents)}</>) : null}
+        {screen === "agents" ? list("agents", t("mobile.tab.agents"), <><BotSection tiles={botTileItems(told.bots)} dim={false} />{rows([...told.attention, ...told.agents])}</>) : null}
         {screen === "conversation" ? (
           <div className="wns-fade flex min-h-0 flex-1 flex-col" data-scene-screen="conversation">
             <PageHead back={{ label: t("mobile.list"), onClick: noop, tag: "true" }} lead={<AgentLead agent={told.news} />} title={told.news.title} line={<PlaceParts agent={told.news} alone />} />

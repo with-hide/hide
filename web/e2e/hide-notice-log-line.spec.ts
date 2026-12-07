@@ -194,7 +194,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     const paired = await pairPhone(browser, daemon, relay, { locale: "ko-KR", viewport: PHONE });
     context = paired.context;
     const phone = paired.phone;
-    await (await phoneRow(phone, pane, "agents")).tap();
+    await (await phoneRow(phone, pane)).tap();
     const conversation = phone.locator("[data-phone-conversation]");
     await checkNotices(conversation, { one: "Hide 진행", run: "Hide 알림 3개" }, (target) => target.tap());
     await checkBoxWidth(conversation, conversation.locator("[data-phone-writer]").first(), PHONE.width);

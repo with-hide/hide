@@ -12,7 +12,6 @@ import { tileMonogram } from "../tileMonogram";
 import { DeviceTile } from "../components/device-tile";
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
-import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { StatusMark } from "../components/status-mark";
@@ -192,12 +191,12 @@ export function usePresences(hosts: readonly ConnectableHost[], activeRoom: stri
 type HostRows = { host: GatheredHost; here: boolean; own: KindRows; notices: PhoneNotices | null };
 
 /**
- * 모든 기기: the tab's groups (`shown`) of this computer and of every other one whose list arrived, each row with its computer's
+ * 모든 기기: the groups of this computer and of every other one whose list arrived, each row with its computer's
  * mark, then one line for each computer still connecting, out of reach or speaking another phone protocol (B62), this one included,
  * so a page opened on a computer that is off still gathers the others; and one line for each computer whose list left agents out.
  * `presence` is what the other computers last said (`usePresences`), watched by the list screen while this is on screen.
  */
-export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; presence: Readonly<Record<string, Presence>>; shown: readonly GroupId[]; empty: MessageKey }) {
+export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: readonly ConnectableHost[]; activeRoom: string; dim: boolean; presence: Readonly<Record<string, Presence>> }) {
   const { t } = useInterfaceTranslation();
   const groups = usePhone((s) => s.groups);
   const rowsHere = useOwnRows();
@@ -207,11 +206,10 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   const here = hosts.find((host) => host.room === activeRoom);
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
   const listed = others.filter((host) => presence[host.room]?.gathered);
-  const allGathered = gatherGroups([
+  const gathered = gatherGroups([
     ...(here && groups ? [{ host: here, here: true, groups }] : []),
     ...listed.map((host) => ({ host, here: false, groups: presence[host.room]!.gathered! })),
   ]);
-  const gathered = allGathered.filter((group) => shown.includes(group.group));
   const rowMissions = Object.fromEntries(listed.map((host) => [host.room, { missions: presence[host.room]?.frames?.missions ?? [], notices: presence[host.room]?.notices ?? null }]));
   // Every computer's own lines, each in the group its own core's notice list stands it in (operator decision 2026-12-03,
   // mission-135), read by the one rule the open computer's list reads (`ownRowsOf`).
@@ -223,10 +221,8 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
       return ownRowsOf(one.notices ?? null, frames).map((own) => ({ host, here: false, own, notices: one.notices ?? null }));
     }),
   ];
-  const allOwnLines = ownLinesOf(allRows.map(({ own }) => own));
-  // Only the lines of the tab's groups: each stands in the tab its group is in.
-  const ownLines = allOwnLines.filter((line) => shown.includes(line.group));
-  // The 알림 tab's number is every computer's 내 차례 as its core counts it, whichever tab is on screen; one whose list has not
+  const ownLines = ownLinesOf(allRows.map(({ own }) => own));
+  // The 에이전트 tab's number is every computer's 내 차례 as its core counts it, whichever tab is on screen; one whose list has not
   // come counts none yet.
   const needsYou = [
     ...(here ? [noticesHere?.needs_you ?? 0] : []),
@@ -237,7 +233,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   }, [needsYou]);
   // Whether rows carry their computer's chip is the whole list's (`computerChip`), whichever tab is on screen.
   const chip = computerChip([
-    ...allGathered.flatMap((group) => [...group.rows, ...group.more]),
+    ...gathered.flatMap((group) => [...group.rows, ...group.more]),
     ...allRows.filter(({ own }) => own.rows.length > 0),
   ]);
   const ownLine = here ? hereLine(groups !== null, unreachable) : null;
@@ -249,10 +245,10 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
     }),
   ];
   // 내 차례 counts what every computer's core counts there; what a computer's frames did not carry stands as one dim line of its own.
-  const beyond = shown.includes("needs_you") ? [
+  const beyond = [
     ...(here ? [{ host: here, count: turnBeyond(noticesHere, groups, rowsHere) }] : []),
     ...listed.map((host) => ({ host, count: turnBeyond(presence[host.room]!.notices ?? null, presence[host.room]!.gathered!, allRows.filter((rows) => rows.host.room === host.room).map(({ own }) => own)) })),
-  ].filter(({ count }) => count > 0) : [];
+  ].filter(({ count }) => count > 0);
   const beyondCount = beyond.reduce((sum, { count }) => sum + count, 0);
   const omitted = [
     ...(here && groups && omittedHere > 0 ? [{ host: here, count: omittedHere }] : []),
@@ -278,7 +274,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
           );
         })}
         {gathered.length === 0 && ownLines.every((line) => line.count === 0) && beyondCount === 0 && (groups || listed.length > 0) ? (
-          <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t(empty)}</p>
+          <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t("mobile.noAgents")}</p>
         ) : null}
         {omitted.map(({ host, count }) => (
           <p key={host.room} className="px-xl pt-md text-body text-muted-foreground" data-phone-gathered-omitted={host.room}>{t("mobile.gather.omitted", { name: host.name, count })}</p>

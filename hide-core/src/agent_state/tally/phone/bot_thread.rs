@@ -17,7 +17,7 @@ use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
     DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskThreadRow,
+    DeskSelection, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -51,6 +51,11 @@ pub struct PhoneThreadPage {
     /// unknown, and from a computer whose page carries none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<DeskContextUsage>,
+    /// The thread's agent, model, effort and profile, the desktop page's
+    /// own (`DeskThreadPage`), which the phone's reply box draws in the
+    /// desktop's agent bar, its agent fixed (D-10, mission-135). An
+    /// addition an older phone page reads past.
+    pub selection: DeskSelection,
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -254,6 +259,14 @@ struct PageIn {
     cards: Vec<CardIn>,
     #[serde(default)]
     context: Option<DeskContextUsage>,
+    #[serde(default)]
+    agent: Option<AdapterId>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    profile: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -457,6 +470,12 @@ impl PhoneThreadPage {
                 .collect(),
             queued_cut: 0,
             context: page.context,
+            selection: DeskSelection {
+                agent: page.agent,
+                model: page.model,
+                effort: page.effort,
+                profile: page.profile,
+            },
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
