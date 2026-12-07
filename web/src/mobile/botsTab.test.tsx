@@ -480,10 +480,10 @@ it("shows a question's explanation on the rail even when there is no closing rep
       { ...reply, id: 42, command_finished: true },
     ];
     await answer({ ok: true, value: { ...page(), items } });
+    // The desktop's Markdown draws the reply's words on the phone too, once its lazily loaded language has parsed them.
+    await act(() => vi.waitFor(() => expect(q("[data-rail-progress]")?.textContent).toBe("The signing key expires tomorrow.")));
     const explanation = q("[data-rail-progress]")!;
     const question = q("[data-desk-ask-card=waiting]")!;
-    // The desktop's Markdown, which the reply's words are drawn with on the phone too.
-    expect(explanation.textContent).toContain("signing key** expires tomorrow.");
     expect(explanation.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(all("[data-desk-reply-command-done]")).toHaveLength(1);
   } finally {

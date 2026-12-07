@@ -106,7 +106,16 @@ async function connect(items: PhoneMission[]) {
   await serve({ type: "missions", items, failed: false });
   await serve(listing(asked(items)));
   await act(async () => root.render(<App />));
-  const click = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+  // Presses `selector` once the page draws it: a page the press opened may still be drawing its parts.
+  const click = (selector: string) =>
+    act(async () => {
+      const element = await vi.waitFor(() => {
+        const found = container.querySelector<HTMLElement>(selector);
+        if (!found) throw new Error(`nothing drawn at ${selector}`);
+        return found;
+      });
+      element.click();
+    });
   const answers = () => socket.sent.filter((message) => message.type === "answer_mission");
   // Unmounting ends the connection's timers and socket too: a reconnect left running would open its socket in the next test's
   // page, which would then serve frames to it.
@@ -496,20 +505,20 @@ it("sends another mission's answer while the first one's accepted answer is stil
   }
 });
 
-it("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3)", async () => {
-  const tone = async (answer: NonNullable<PhoneMission["answer"]>) => {
-    const { container, click, unmount } = await connect([deciding({ answer })]);
-    try {
-      await click('[data-phone-tab="missions"]');
-      await click('[data-phone-mission="m-turn"]');
-      const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
-      return [card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")];
-    } finally {
-      await unmount();
-    }
-  };
-  expect(await tone({ key: 4, text: "Merge", option: 1, state: "waiting", hold: "working" })).toEqual(["sent", "waiting", false]);
-  expect(await tone({ key: 4, text: "Merge", option: 1, state: "unconfirmed", hold: "working" })).toEqual(["turn", "turn", true]);
+// One page per answer: each draws the whole phone app, which is the test's cost, so two in one test would share one budget.
+it.each([
+  ["waiting", ["sent", "waiting", false]],
+  ["unconfirmed", ["turn", "turn", true]],
+] as const)("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3, %s)", async (state, tone) => {
+  const { container, click, unmount } = await connect([deciding({ answer: { key: 4, text: "Merge", option: 1, state, hold: "working" } })]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-turn"]');
+    const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
+    expect([card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")]).toEqual(tone);
+  } finally {
+    await unmount();
+  }
 });
 
 it("keeps the written answer when it is refused, shows why in words, and sends it again as a new request", async () => {
