@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { gatherGroups, hostLine, listScopeOf } from "./gather";
+import { gatherGroups, groupLines, hostLine, listScopeOf, type KindRows } from "./gather";
+import type { PhoneBotAsk } from "./protocol";
 import type { AgentGroup, GroupRow, PhoneAgent } from "./protocol";
 
 function row(pane: string, changed: number | null, over: Partial<PhoneAgent> = {}): GroupRow {
@@ -72,6 +73,30 @@ describe("gatherGroups", () => {
 });
 
 // PRD device-connect-iroh D-69, B62: each other computer says its own state, and a list that arrived needs no line.
+// Operator decision 2026-12-07: the phone stands its own lines among a group's rows by the desktop 태스크 list's rule (`standItems`).
+describe("groupLines", () => {
+  const face = { id: "deploy", name: "Deploy", default: false, look: null };
+  const ask = (id: string, since: number): PhoneBotAsk => ({ id, thread: 1, bot: "deploy", title: id, since_unix_ms: since, ask: { kind: "bot", line: "?" } });
+  const asks = (kind: "desk_asks" | "desk_rests", group: "needs_you" | "seen", ...rows: PhoneBotAsk[]): { own: KindRows } => ({ own: { kind, group, rows: rows.map((one) => ({ ask: one, bot: face })) } });
+  const drawn = (runs: ReturnType<typeof groupLines<GroupRow, { own: KindRows }>>) => runs.map((run) => ("rows" in run ? run.rows.map((r) => (r.kind === "agent" ? r.pane_id : r.sleep_id)) : run.own.own.rows.map((one) => ("ask" in one ? one.ask.id : ""))));
+
+  it("stands 내 차례's items by when each row's request began, newest first, and keeps neighbours in one run", () => {
+    const rows = [row("new", null, { request_since_unix_ms: 300 }), row("old", null, { request_since_unix_ms: 100 })];
+    expect(drawn(groupLines("needs_you", rows, [asks("desk_asks", "needs_you", ask("a", 200), ask("b", 250))], (r) => r))).toEqual([["new"], ["b", "a"], ["old"]]);
+    // A block waits since no time: every item left stands before it.
+    expect(drawn(groupLines("needs_you", [row("block", 500)], [asks("desk_asks", "needs_you", ask("a", 200))], (r) => r))).toEqual([["a"], ["block"]]);
+  });
+
+  it("stands 쉬는 중's items by the time each row shows, an item of a row's own time before it", () => {
+    const rows = [row("rest", null, { group: "seen", turn: { started_at_unix_ms: 200 } as PhoneAgent["turn"] }), row("older", null, { group: "seen", turn: { started_at_unix_ms: 50 } as PhoneAgent["turn"] })];
+    expect(drawn(groupLines("seen", rows, [asks("desk_rests", "seen", ask("same", 200), ask("mid", 100))], (r) => r))).toEqual([["same"], ["rest"], ["mid"], ["older"]]);
+  });
+
+  it("leads any other group's rows with its items, which stand by no time there", () => {
+    expect(drawn(groupLines("done", [row("done", 900, { group: "done" })], [asks("desk_asks", "needs_you", ask("a", 1))], (r) => r))).toEqual([["a"], ["done"]]);
+  });
+});
+
 describe("hostLine", () => {
   it("names why another computer's rows are not there", () => {
     expect(hostLine(undefined)).toBe("connecting");
