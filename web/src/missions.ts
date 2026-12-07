@@ -1265,6 +1265,11 @@ export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | 
   return { number, state, reference, more: Math.max(0, (open?.length ?? 1) - 1) };
 }
 
+/** When a mission began to ask, which its own Needs You row stands by: its first ask's time, else its start. */
+export function missionAskSince(mission: Pick<Mission, "asks" | "created_at_unix_ms">): number {
+  return mission.asks?.[0]?.since_unix_ms ?? mission.created_at_unix_ms;
+}
+
 /** The missions `ids` names as their own Needs You rows, in its order, each as `MissionAsk` reads the core's asks of it. */
 export function missionAsks(missions: readonly Mission[], ids: readonly string[]): MissionAsk[] {
   const byId = new Map(missions.map((mission) => [mission.id, mission]));
@@ -1275,7 +1280,7 @@ export function missionAsks(missions: readonly Mission[], ids: readonly string[]
     const items = askItems(mission, asks);
     const [lead, next] = items;
     if (!lead) return [];
-    return [{ mission, since_unix_ms: asks[0]?.since_unix_ms ?? mission.created_at_unix_ms, more: items.length - 1, lead, next: next ?? null }];
+    return [{ mission, since_unix_ms: missionAskSince(mission), more: items.length - 1, lead, next: next ?? null }];
   });
 }
 

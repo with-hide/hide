@@ -20,7 +20,7 @@ import type { MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
 import type { ConnectionRequestLine, OwnGroup, OwnGroups } from "./agentScope";
-import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
+import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
 import { restingOn, type Notices } from "./notices";
 
@@ -101,25 +101,38 @@ export function ownAskDevice(own: OwnAsk): string {
  * Where a Needs You list's own asks stand among its rows, the one rule the
  * 태스크 list and the sidebar draw by (operator decision 2026-11-08): device
  * by device, `frontId`'s first, as its rows already stand; inside a device an
- * own ask stands among the rows by when it began to wait, newest first
- * (operator decision 2026-11-14). An ask waits since its request, the core's
- * own key; a row that waits since no time (`waitSince` null, a block) lets
- * every own ask stand first. The rows keep their own order.
+ * own ask stands among the rows by when it began to wait (`standByTime`,
+ * operator decision 2026-11-14). An ask waits since its request, the core's
+ * own key. The rows keep their own order.
  */
 export function standOwnAsks<T>(rows: readonly T[], asks: readonly OwnAsk[], frontId: string, deviceOf: (row: T) => string, waitSince: (row: T) => number | null): Array<{ own: OwnAsk } | { row: T }> {
   const devices = [...new Set([frontId, ...rows.map(deviceOf), ...asks.map(ownAskDevice)])];
-  return devices.flatMap((device) => {
-    const waiting = asks.filter((own) => ownAskDevice(own) === device).sort((a, b) => ownAskSince(b) - ownAskSince(a));
-    const out: Array<{ own: OwnAsk } | { row: T }> = [];
-    let next = 0;
-    for (const row of rows.filter((row) => deviceOf(row) === device)) {
-      // Read only while an ask is left to place, as the core's rows carry no wait otherwise.
-      while (next < waiting.length && ownAskSince(waiting[next]!) > (waitSince(row) ?? -Infinity)) out.push({ own: waiting[next++]! });
-      out.push({ row });
-    }
-    for (const own of waiting.slice(next)) out.push({ own });
-    return out;
-  });
+  return devices.flatMap((device) =>
+    standByTime(rows.filter((row) => deviceOf(row) === device), asks.filter((own) => ownAskDevice(own) === device), waitSince, ownAskSince)
+      .map((line) => ("item" in line ? { own: line.item } : line)),
+  );
+}
+
+/**
+ * `items` among `rows` by time, newest first, the rows keeping their order: before each row stand the items left that are
+ * newer than the time the row stands by (`rowSince`), with `ties` those of its own time too; a row that stands by no time
+ * lets every item left stand first, and the items no row stood after go last.
+ */
+export function standByTime<R, I>(rows: readonly R[], items: readonly I[], rowSince: (row: R) => number | null | undefined, itemSince: (item: I) => number, ties = false): Array<{ item: I } | { row: R }> {
+  const waiting = [...items].sort((a, b) => itemSince(b) - itemSince(a));
+  const out: Array<{ item: I } | { row: R }> = [];
+  let next = 0;
+  for (const row of rows) {
+    // Read only while an item is left to place, as a row's time may cost a lookup.
+    while (next < waiting.length && newer(itemSince(waiting[next]!), rowSince(row) ?? -Infinity, ties)) out.push({ item: waiting[next++]! });
+    out.push({ row });
+  }
+  for (const item of waiting.slice(next)) out.push({ item });
+  return out;
+}
+
+function newer(item: number, row: number, ties: boolean): boolean {
+  return ties ? item >= row : item > row;
 }
 
 /** The project it stands under in 프로젝트별: a mission's; an automation's or Hide Bot's none, since it is the machine's own work. */
@@ -170,11 +183,16 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
  * The Hide Bot threads `ids` names (a scope's `desk_reads`) on `deviceId`, in its order, each with its row as the
  * section carries it; one this window's section no longer carries is left out.
  */
+/** When a thread's finished reply came, which a line to read stands by: its last reply's time, else its last post's. */
+export function deskReadSince(row: Pick<DeskThreadRow, "last_reply_at_unix_ms" | "last_at_unix_ms">): number {
+  return row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
+}
+
 export function deskReads(section: DeskThreadsSection | null, ids: readonly number[], deviceId: string): DeskRead[] {
   if (!section || ids.length === 0) return [];
   return ids.flatMap((id): DeskRead[] => {
     const row = threadRow(id, section);
-    return row ? [{ thread: id, row, since_unix_ms: row.last_reply_at_unix_ms ?? row.last_at_unix_ms, device_id: deviceId }] : [];
+    return row ? [{ thread: id, row, since_unix_ms: deskReadSince(row), device_id: deviceId }] : [];
   });
 }
 
@@ -228,6 +246,11 @@ export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => 
   }
 }
 
+/** When a once automation's result came, which its line stands by: its run's end, else its start, else none known. */
+export function lookRunSince(run: Pick<AutomationRun, "started_at_unix_ms" | "ended_at_unix_ms"> | null | undefined): number {
+  return run ? (run.ended_at_unix_ms ?? run.started_at_unix_ms) : 0;
+}
+
 /**
  * The once automations `ids` names (a scope's `automation_looks`) on
  * `deviceId`, in its order, from this core's automations, each with the run
@@ -241,7 +264,7 @@ export function automationLooks(section: AutomationsSection | null, ids: readonl
     const automation = byId.get(id);
     if (!automation || automation.look_run === undefined) return [];
     const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.number === automation.look_run) ?? null;
-    return [{ automation, run, since_unix_ms: run ? (run.ended_at_unix_ms ?? run.started_at_unix_ms) : 0, device_id: deviceId }];
+    return [{ automation, run, since_unix_ms: lookRunSince(run), device_id: deviceId }];
   });
 }
 
