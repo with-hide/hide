@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeSession, deskThread, openBot, openSettings, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { closeSession, deskThread, editAutomationOver, openAutomationSide, openBot, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, panelPlace, roomWidths, showDesk, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -292,6 +292,25 @@ describe("a thread at the right", () => {
     expect(rightSide(closeSession(edit), true)).toBeNull();
     expect(rightSide(closeSession(edit), false)).toBe("glance");
     for (const moved of [openThread(edit, 3), openSession(edit, "p4"), openBot(edit, "b1"), leaveRoom(edit)]) expect(moved.settings).toBeNull();
+  });
+
+  // mission-135 bot-side-automation (operator 2026-12-07): an automation pressed inside the room stands its detail at the
+  // right, as the bot settings do, the room's own desk behind it; `‹ 개요`, every other open and leaving the room close it.
+  it("stands an automation's detail at the right in the room, closed by ‹ 개요 and every other open", () => {
+    const thread = openThread(DESK_ROOM_CLOSED, 12, "b1");
+    const detail = openAutomationSide(thread, "a7");
+    expect(detail).toMatchObject({ bot: "b1", thread: null, session: null, settings: null, automation: "a7" });
+    expect(rightSide(detail, true), "a folded 개요 does not hide it").toBe("automation");
+    expect(openAutomationSide(detail, "a7")).toBe(detail);
+    expect(rightSide(closeSession(detail), false)).toBe("glance");
+    expect(openWeek(detail), "the week's detail opens only over 개요").toBe(detail);
+    expect(toggleProjectFiles(detail, "ws-app", 0)).toBe(detail);
+    for (const moved of [openThread(detail, 3), openSession(detail, "p4"), openSettings(detail, { id: "b1" }), openBot(detail, "b2"), leaveRoom(detail), closeSession(detail)]) expect(moved.automation).toBeNull();
+    // Its 편집 stands over the bot until it is put away or the room is left.
+    const editing = editAutomationOver(detail, "a7");
+    expect(editing).toMatchObject({ automation: "a7", editing: "a7" });
+    expect(editAutomationOver(editing, null).editing).toBeNull();
+    expect(leaveRoom(editing)).toMatchObject({ automation: null, editing: null });
   });
 
   // Doop 12-04 ⑨, 3: the replies tab's 파일 lists a project's folder in the Explorer column, toggled, and only there.

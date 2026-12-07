@@ -96,13 +96,32 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await expect(page.locator("[data-desk-thread-automation]")).toHaveCount(0);
     await screenshot(page, "bot-automation-glance-light");
     // The row's `⋯` holds the automation screen's own actions (mission-134 decision 3): stopped for a person, it offers
-    // 다시 켜기 where a running one offers 멈춤, and 편집 opens its form on the automation screen.
+    // 다시 켜기 where a running one offers 멈춤, and 편집 opens its form in a dialog over the bot (mission-135).
     await page.locator("[data-desk-glance-automation]").hover();
     await page.locator("[data-desk-glance-automation-more]").click();
     await expect(page.getByRole("menuitem")).toHaveText(["편집", "지금 실행", "다시 켜기", "삭제"]);
     await page.getByRole("menuitem", { name: "편집" }).click();
-    await expect(page.locator('[data-automation-form="edit"]')).toBeVisible();
-    await page.locator('[data-sidebar-bot="b1"]').click();
+    const editing = page.locator('[data-desk-glance-automation-dialog] [data-automation-form="edit"]');
+    await expect(editing).toHaveAttribute("data-automation-dialog", "b1");
+    await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
+    await editing.locator("[data-automation-cancel]").click();
+    await expect(editing).toHaveCount(0);
+    // mission-135 bot-side-automation: the row's press stands the automation screen's own detail at the room's right,
+    // under `‹ 개요 › 자동화`, and the bot stays in front; its 편집 is the same dialog, and `‹ 개요` goes back.
+    await page.locator("[data-desk-glance-automation] button").first().click();
+    const side = page.locator("[data-desk-automation-side]");
+    await expect(side.locator("[data-automation-detail] [data-automation-bot]")).toContainText(BOT);
+    await expect(side.locator("[data-desk-glance-crumb]")).toContainText("자동화");
+    await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
+    await expect(page.locator("[data-desk-glance]")).toHaveCount(0);
+    await screenshot(page, "bot-automation-side-light");
+    await side.locator("[data-automation-edit]").click();
+    await expect(editing).toBeVisible();
+    await editing.locator("[data-automation-cancel]").click();
+    await expect(editing).toHaveCount(0);
+    await side.locator("[data-desk-glance-back]").click();
+    await expect(side).toHaveCount(0);
+    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(1);
     // mission-132 three-asks 3: `＋ 새 자동화` opens the same form in a dialog over the bot, 실행할 것 this bot, fixed;
     // 만들기 closes it and the bot stays in front with the new row; Esc makes nothing.
     const dialog = page.locator("[data-automation-dialog]");
