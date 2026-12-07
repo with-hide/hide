@@ -47,6 +47,7 @@ import { DemoBar } from "./Demo";
 import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
 import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
+import { LinkOpenContext, type LinkOpener } from "../linkOpen";
 import { PicturePreview } from "../components/conversation/image-preview";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
@@ -82,14 +83,33 @@ function Shared({ children }: { children: ReactNode }) {
         <SentPictureReaderContext.Provider value={sends ? phoneSentPictures : null}>
           {/* A sent file the conversation draws no picture of opens full screen over the screen it was pressed on (mission-135 tray-phone). */}
           <SentFileOpenerContext.Provider value={sends ? openSentFile : null}>
-            <PicturePreview>{children}</PicturePreview>
-            <SentFileViewer />
+            {/* A link in the desktop's Markdown leaves for the phone's browser, as the phone's own Markdown's links do. */}
+            <LinkOpenContext.Provider value={PHONE_LINKS}>
+              <PicturePreview>{children}</PicturePreview>
+              <SentFileViewer />
+            </LinkOpenContext.Provider>
           </SentFileOpenerContext.Provider>
         </SentPictureReaderContext.Provider>
       </StillReaderContext.Provider>
     </TooltipProvider>
   );
 }
+
+/**
+ * Where a link in the desktop's Markdown goes on the phone (`MarkdownText`, a session's conversation and a Hide Bot thread): out to
+ * the phone's browser, by the same new-tab link the phone's own Markdown draws (`web/src/mobile/markdown.tsx`), so the app's host
+ * opens it outside the page as it opens those.
+ */
+const PHONE_LINKS: LinkOpener = {
+  open: (url) => {
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.click();
+  },
+  modifier: () => false,
+};
 
 function Screens() {
   const { t } = useInterfaceTranslation();

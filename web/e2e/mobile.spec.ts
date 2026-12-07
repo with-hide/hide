@@ -397,19 +397,18 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(newest).toContainText("항목 둘");
     await expect(newest).toContainText("code line");
     await expect(newest).not.toContainText("**");
-    // Pulling to the top brings the older pages, down to the first turn.
-    await scroller.evaluate((element) => {
+    // Pulling to the top brings the older pages, down to the first turn: the reader's own pull at the top, as a finger's or a
+    // wheel's (the conversation keeps the place it holds through its own scrolls).
+    const pull = () => scroller.evaluate((element) => {
       element.scrollTop = 0;
+      element.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
     });
+    await pull();
     await expect(conversation).toHaveAttribute("data-phone-conversation", "60", { timeout: 20_000 });
-    await scroller.evaluate((element) => {
-      element.scrollTop = 0;
-    });
+    await pull();
     await expect(conversation).toHaveAttribute("data-phone-conversation", "70", { timeout: 20_000 });
     await expect(phone.locator("[data-phone-older]")).toHaveCount(0);
-    await scroller.evaluate((element) => {
-      element.scrollTop = 0;
-    });
+    await pull();
     await expect(said.first()).toContainText("turn 00");
     // What the agent writes next arrives on its own, and a reader at the end is taken to it.
     await scroller.evaluate((element) => {

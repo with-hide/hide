@@ -399,6 +399,7 @@ export const relayTest = base.extend<{ relay: Awaited<ReturnType<typeof startPho
  */
 export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, origin = relay.origin): Promise<void> {
   await page.goto(origin + "/" + new URL(relay.qr).hash);
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  // The page's own words: Connect, or 연결 on a phone in Korean.
+  await page.getByRole("button", { name: /^(Connect|연결)$/ }).click();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }

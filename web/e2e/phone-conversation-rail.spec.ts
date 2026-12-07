@@ -92,6 +92,9 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     expect(after[0]).toBe("agent head");
     // Nothing reaches past the screen's sides, and the page never scrolls sideways.
     expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // The conversation draws each row where its measured height puts it, so the steps are read once every row has been
+    // measured and none stands on the one before.
+    await expect.poll(() => steps.evaluateAll((all) => all.map((step) => step.getBoundingClientRect()).some((box, at, boxes) => at > 0 && box.top < boxes[at - 1]!.bottom - 0.5))).toBe(false);
     // Every step and its mark are read in one frame, so a list still settling cannot set one against the other.
     const placed = await steps.evaluateAll((all) => all.map((step) => {
       const rect = (element: Element) => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };
