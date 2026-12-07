@@ -329,6 +329,35 @@ fn core_messages() -> Vec<CoreMessage> {
     ]
 }
 
+/// A told list with every field it can carry.
+fn sample_told() -> crate::told::Told {
+    let text = String::new;
+    crate::told::Told {
+        needs_you: 1,
+        done: 0,
+        rows: vec![crate::told::WorkRow {
+            id: text(),
+            group: text(),
+            title: text(),
+            agent_kind: text(),
+            place: Some(text()),
+            mark: text(),
+            status_code: text(),
+            detail: Some(text()),
+            read: true,
+            changed_at_unix_ms: Some(0),
+        }],
+        lines_needs_you: 1,
+        lines: vec![crate::told::WorkLine {
+            kind: text(),
+            id: text(),
+            title: text(),
+            detail: Some(text()),
+            changed_at_unix_ms: Some(0),
+        }],
+    }
+}
+
 fn sample_work_name() -> crate::core::WorkName {
     crate::core::WorkName {
         pane: String::new(),
@@ -582,6 +611,16 @@ pub fn shape() -> Value {
             "work_fields": fields(&sample_work()),
             "max_work_branch_bytes": crate::core::MAX_WORK_BRANCH_BYTES,
             "max_work_mark_bytes": crate::core::MAX_WORK_MARK_BYTES,
+            "told": {
+                "fields": fields(&sample_told()),
+                "row_fields": fields(&sample_told().rows[0]),
+                "line_fields": fields(&sample_told().lines[0]),
+                "groups": crate::told::GROUPS,
+                "line_kinds": crate::told::LINE_KINDS,
+                "max_rows": crate::told::MAX_ROWS,
+                "max_name_chars": crate::told::MAX_NAME_CHARS,
+                "max_detail_chars": crate::told::MAX_DETAIL_CHARS,
+            },
             "items": names!(Item: Agent, Pane),
             "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),

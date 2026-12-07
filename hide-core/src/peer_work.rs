@@ -13,53 +13,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent_state::phone::{GroupRow, PhoneAgent, Projection};
+pub use hide_peer_protocol::told::{
+    GROUPS, MAX_DETAIL_CHARS, MAX_NAME_CHARS, MAX_ROWS, Told, WorkLine, WorkRow, valid,
+};
 
-/// The most rows one machine tells; the counts say how many there are.
-pub const MAX_ROWS: usize = 64;
+use crate::agent_state::phone::{GroupRow, PhoneAgent, PhoneBots, Projection};
+use crate::agent_state::push::{LineKind, OwnAsks, TurnList};
 
 const MAX_ID_BYTES: usize = 256;
-const MAX_NAME_CHARS: usize = 160;
-const MAX_DETAIL_CHARS: usize = 400;
-
-/// The groups a machine tells of: the ones a person acts on.
-pub const GROUPS: [&str; 2] = ["needs_you", "done"];
-
-/// One piece of a machine's own work that waits on a person or is done.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct WorkRow {
-    /// The work's id on its own machine: the pane its core knows it by. The
-    /// machine that opens the row hands it back to say which work to show.
-    pub id: String,
-    /// `needs_you` or `done`.
-    pub group: String,
-    pub title: String,
-    pub agent_kind: String,
-    /// `project · branch`, or the project alone for a plain folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<String>,
-    /// The row's mark, as its own machine draws it.
-    pub mark: String,
-    pub status_code: String,
-    /// The sentence its own core chose for the row.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    /// An ask its operator read and has not answered.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub read: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub changed_at_unix_ms: Option<u64>,
-}
-
-/// What one machine tells: how many of its own top rows stand in Needs You
-/// and in Done, and the first [`MAX_ROWS`] of them.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Told {
-    pub needs_you: u32,
-    pub done: u32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rows: Vec<WorkRow>,
-}
 
 /// What this machine holds of one machine it opens.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -98,13 +59,17 @@ fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
 }
 
 /// What this core tells the machines that may open it, read from its own
-/// list. Only what the table sends to them: this core's work that runs here.
-/// Work it placed on another machine is not passed on, and an external
-/// tool's work is the tool's, in no one's shared list (D-50).
-pub fn told(projection: &Projection) -> Told {
+/// list. Only what the table sends to them: this core's work that runs here,
+/// and its own mission, automation and Hide Bot lines that wait on a person,
+/// as its notifier rings them (`push::TurnList`), so a line shows on the
+/// machine that opens this one exactly while it rings. Work it placed on
+/// another machine is not passed on, an external tool's work is the tool's,
+/// in no one's shared list (D-50), and a connection request stays on this
+/// machine (`LineKind::stays_here`).
+pub fn told(agents: &Projection, bots: &PhoneBots, own: &OwnAsks) -> Told {
     let mut told = Told::default();
     for name in GROUPS {
-        let Some(group) = projection.groups.iter().find(|group| group.group == name) else {
+        let Some(group) = agents.groups.iter().find(|group| group.group == name) else {
             continue;
         };
         for top in group.rows.iter().chain(&group.more) {
@@ -126,31 +91,31 @@ pub fn told(projection: &Projection) -> Told {
             }
         }
     }
-    told
-}
-
-/// Whether `told` is what a machine may tell: bounded, each row in a group
-/// a machine tells of, and no work twice. hided hands on what arrived; this
-/// keeps what is not such a list out of the snapshot whoever sent it.
-pub fn valid(told: &Told) -> bool {
-    let mut ids = std::collections::HashSet::new();
-    let name = |text: &str| text.chars().count() <= MAX_NAME_CHARS;
-    told.rows.len() <= MAX_ROWS
-        && told.rows.iter().all(|row| {
-            !row.id.is_empty()
-                && row.id.len() <= MAX_ID_BYTES
-                && ids.insert(row.id.as_str())
-                && GROUPS.contains(&row.group.as_str())
-                && name(&row.title)
-                && name(&row.agent_kind)
-                && row.place.as_deref().is_none_or(name)
-                && name(&row.mark)
-                && name(&row.status_code)
-                && row
+    for turn in TurnList::of(agents, bots, own).rows() {
+        let notice = &turn.notice;
+        if !matches!(
+            notice.kind,
+            LineKind::Mission | LineKind::Automation | LineKind::Bot
+        ) || notice.key.pane_id.is_empty()
+            || notice.key.pane_id.len() > MAX_ID_BYTES
+        {
+            continue;
+        }
+        told.lines_needs_you += 1;
+        if told.lines.len() < MAX_ROWS {
+            told.lines.push(WorkLine {
+                kind: notice.kind.as_str().to_owned(),
+                id: notice.key.pane_id.clone(),
+                title: clipped(&notice.title, MAX_NAME_CHARS),
+                detail: notice
                     .detail
                     .as_deref()
-                    .is_none_or(|detail| detail.chars().count() <= MAX_DETAIL_CHARS)
-        })
+                    .map(|detail| clipped(detail, MAX_DETAIL_CHARS)),
+                changed_at_unix_ms: turn.since_unix_ms,
+            });
+        }
+    }
+    told
 }
 
 #[cfg(test)]
@@ -194,7 +159,7 @@ mod tests {
             }]},
         });
         let projection = project(&with_tasks(rest), "mac");
-        let told = told(&projection);
+        let told = told(&projection, &PhoneBots::default(), &OwnAsks::default());
         assert_eq!((told.needs_you, told.done), (1, 1));
         assert_eq!(
             told.rows
@@ -214,49 +179,48 @@ mod tests {
         let agents: Vec<_> = (0..MAX_ROWS + 5)
             .map(|at| agent(&format!("w1:p{at}"), "needs_you", json!({})))
             .collect();
-        let told = told(&project(
-            &with_tasks(json!({"navigator": {"agents": agents}})),
-            "mac",
-        ));
+        let told = told(
+            &project(&with_tasks(json!({"navigator": {"agents": agents}})), "mac"),
+            &PhoneBots::default(),
+            &OwnAsks::default(),
+        );
         assert_eq!(told.needs_you as usize, MAX_ROWS + 5);
         assert_eq!(told.rows.len(), MAX_ROWS);
         assert!(valid(&told));
     }
 
+    /// mission-135 peer: a machine tells its own lines that ring, words and
+    /// all, beside its agent rows and counted apart from them; a connection
+    /// request stays on this machine.
     #[test]
-    fn a_list_no_machine_tells_is_refused() {
-        let row = |id: &str, group: &str| WorkRow {
-            id: id.to_owned(),
-            group: group.to_owned(),
-            title: "t".into(),
-            agent_kind: "claude".into(),
-            place: None,
-            mark: "turn".into(),
-            status_code: "question".into(),
-            detail: None,
-            read: false,
-            changed_at_unix_ms: None,
-        };
-        let told = |rows: Vec<WorkRow>| Told {
-            needs_you: 1,
-            done: 0,
-            rows,
-        };
-        assert!(valid(&told(vec![row("w1:p1", "needs_you")])));
-        // A group no machine tells of, the same work twice, no id.
-        assert!(!valid(&told(vec![row("w1:p1", "working")])));
-        assert!(!valid(&told(vec![
-            row("w1:p1", "done"),
-            row("w1:p1", "done")
-        ])));
-        assert!(!valid(&told(vec![row("", "done")])));
-        let mut long = row("w1:p1", "done");
-        long.detail = Some("x".repeat(MAX_DETAIL_CHARS + 1));
-        assert!(!valid(&told(vec![long])));
-        assert!(!valid(&told(
-            (0..=MAX_ROWS)
-                .map(|at| row(&format!("p{at}"), "done"))
-                .collect()
-        )));
+    fn a_machine_tells_its_own_lines_as_they_ring_and_no_connection_request() {
+        let rest = json!({
+            "navigator": {
+                "agents": [agent("w1:p1", "needs_you", json!({}))],
+                "agent_scope": {
+                    "mission_asks": ["mission-1"],
+                    "connection_requests": [{
+                        "line": "00000000000000a1", "name": "claude-code", "since_unix_ms": 3,
+                    }],
+                },
+            },
+            "missions": {"items": [{"id": "mission-1", "title": "Fix the bug"}]},
+        });
+        let own = OwnAsks::read(&rest, None);
+        let projection = project(&with_tasks(rest), "mac");
+        let told = told(&projection, &PhoneBots::default(), &own);
+        assert_eq!((told.needs_you, told.done), (1, 0));
+        assert_eq!(told.lines_needs_you, 1);
+        assert_eq!(
+            told.lines,
+            [WorkLine {
+                kind: "mission".into(),
+                id: "mission-1".into(),
+                title: "Fix the bug".into(),
+                detail: None,
+                changed_at_unix_ms: None,
+            }]
+        );
+        assert!(valid(&told));
     }
 }

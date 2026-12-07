@@ -198,6 +198,46 @@
       "bytes",
       "call"
     ],
+    "told": {
+      "fields": [
+        "done",
+        "lines",
+        "lines_needs_you",
+        "needs_you",
+        "rows"
+      ],
+      "groups": [
+        "needs_you",
+        "done"
+      ],
+      "line_fields": [
+        "changed_at_unix_ms",
+        "detail",
+        "id",
+        "kind",
+        "title"
+      ],
+      "line_kinds": [
+        "mission",
+        "automation",
+        "bot"
+      ],
+      "max_detail_chars": 400,
+      "max_name_chars": 160,
+      "max_rows": 64,
+      "row_fields": [
+        "agent_kind",
+        "changed_at_unix_ms",
+        "detail",
+        "group",
+        "id",
+        "mark",
+        "place",
+        "read",
+        "status_code",
+        "title"
+      ]
+    },
     "work_fields": [
       "agent",
       "branch",

@@ -614,42 +614,12 @@ pub struct Gap {
     pub reason: &'static str,
 }
 
-const fn gap(
-    number: u8,
-    kind: NoticeKind,
-    surface: Surface,
-    today: Option<Place>,
-    decider: Decider,
-    reason: &'static str,
-) -> Gap {
-    Gap {
-        number,
-        kind,
-        surface,
-        today,
-        decider,
-        reason,
-    }
-}
-
-const PEER_LINES: &str = "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
-
-/// The cells no surface keeps yet. Strike one when its surface is moved
-/// onto the core's list; never add one, but where the operator moves a row
-/// ahead of a surface that does not read its list yet, or where a surface
-/// splits and the part that does not read the list yet keeps the gap
-/// (mission-135: the desktop struck seven, the phone the rest but the
-/// paired machines' gap 4).
-pub const KNOWN_GAPS: &[Gap] = {
-    use Decider::Core;
-    use NoticeKind::*;
-    use Surface::*;
-    &[
-        gap(4, PeerOwnLine, Sidebar, None, Core, PEER_LINES),
-        gap(4, PeerOwnLine, Tasks, None, Core, PEER_LINES),
-        gap(4, PeerOwnLine, DeviceTile, None, Core, PEER_LINES),
-    ]
-};
+/// The cells no surface keeps yet: none since mission-135 (the desktop
+/// struck seven, the phone the rest but the paired machines' gap 4, and the
+/// peer node gap 4). Never add one, but where the operator moves a row ahead
+/// of a surface that does not read its list yet, or where a surface splits
+/// and the part that does not read the list yet keeps the gap.
+pub const KNOWN_GAPS: &[Gap] = &[];
 
 /// The gap on `kind` and `surface`, if one is known.
 pub fn known_gap(kind: NoticeKind, surface: Surface) -> Option<&'static Gap> {
@@ -712,15 +682,7 @@ mod tests {
     /// today. A gap that closes is struck from `KNOWN_GAPS` and from here in
     /// the same change; a gap here and not there, one there and not here, or
     /// one whose value moved fails.
-    const PINNED: &[(u8, NoticeKind, Surface, Option<Place>)] = {
-        use NoticeKind::*;
-        use Surface::*;
-        &[
-            (4, PeerOwnLine, Sidebar, None),
-            (4, PeerOwnLine, Tasks, None),
-            (4, PeerOwnLine, DeviceTile, None),
-        ]
-    };
+    const PINNED: &[(u8, NoticeKind, Surface, Option<Place>)] = &[];
 
     #[test]
     fn the_known_gaps_only_shrink() {

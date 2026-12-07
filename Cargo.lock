@@ -1535,6 +1535,7 @@ dependencies = [
  "hide-memory",
  "hide-node",
  "hide-node-link",
+ "hide-peer-protocol",
  "hide-platform",
  "hide-project",
  "hide-screen-rules",

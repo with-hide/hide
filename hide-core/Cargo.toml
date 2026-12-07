@@ -14,6 +14,7 @@ hide-ai = { path = "../hide-ai" }
 hide-desk = { path = "../hide-desk" }
 hide-host = { path = "../hide-host" }
 hide-node-link = { path = "../hide-node-link" }
+hide-peer-protocol = { path = "../hide-peer-protocol" }
 hide-memory = { path = "../hide-memory" }
 hide-platform = { path = "../hide-platform" }
 hide-project = { path = "../hide-project" }

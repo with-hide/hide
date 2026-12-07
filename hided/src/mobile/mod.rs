@@ -1011,6 +1011,14 @@ impl Mobile {
         Arc::clone(&self.bots.borrow())
     }
 
+    /// This machine's own missions' and automations' asks as the notifier
+    /// reads them, for what it tells the machines that open it.
+    pub fn subscribe_own_asks(
+        &self,
+    ) -> watch::Receiver<Arc<hide_core::agent_state::push::OwnAsks>> {
+        self.own_asks.subscribe()
+    }
+
     pub fn subscribe_notices(&self) -> watch::Receiver<Arc<PhoneNotices>> {
         self.notices.subscribe()
     }
