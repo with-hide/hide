@@ -3074,12 +3074,33 @@ impl Harness {
     fn phone(&self) -> crate::agent_state::phone::PhoneAutomations {
         let mut runtime = self.runtime.lock().unwrap();
         runtime.snapshot_delta_payload(0);
-        let scope = runtime.snapshot.navigator.agent_scope.clone();
         crate::agent_state::phone::PhoneAutomations::project(
             runtime.snapshot.automations.as_deref(),
-            &scope.automation_asks,
-            &scope.automation_looks,
         )
+    }
+
+    /// The automations the phone's notice list stands in 읽을 것.
+    fn phone_looks(&self) -> Vec<String> {
+        use crate::agent_state::notices::NoticePlace;
+        let mut runtime = self.runtime.lock().unwrap();
+        runtime.snapshot_delta_payload(0);
+        let node = runtime.snapshot.navigator.devices[0].id.clone();
+        let agents = crate::agent_state::phone::project(&Value::Null, &node);
+        let list = crate::agent_state::phone::PhoneNotices::project(
+            &runtime.snapshot.navigator.notices,
+            &agents,
+        );
+        list.items
+            .into_iter()
+            .filter_map(|item| match item.place {
+                NoticePlace::Automation { id, .. }
+                    if item.group == crate::agent_state::AgentGroup::Done =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -3152,12 +3173,12 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_open
         assert_eq!(needs_you(&mut runtime).1, overview_before);
         assert_eq!((done_before, done), (0, 1), "counted with the rows to read");
     }
-    let phone = harness.phone();
     assert_eq!(
-        phone.looks,
+        harness.phone_looks(),
         std::slice::from_ref(&id),
         "the phone's 읽을 것 lists it too"
     );
+    let phone = harness.phone();
     let listed = phone.find(&id).unwrap();
     assert_eq!((listed.done, listed.look_run), (true, Some(1)));
     assert_eq!(
@@ -3185,7 +3206,7 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_open
     assert!(harness.looks().is_empty());
     let item = harness.item(&id);
     assert_eq!((&item["done"], item.get("look_run")), (&json!(true), None));
-    assert!(harness.phone().looks.is_empty());
+    assert!(harness.phone_looks().is_empty());
     harness.tick(2 * 24 * 60 * 60);
     assert_eq!(harness.asked().len(), 1, "one time, one run");
 }
@@ -3279,7 +3300,7 @@ fn a_failed_once_run_stands_in_needs_you_and_the_automation_is_done_not_stopped(
     answer.unwrap();
     assert!(changed);
     assert!(harness.looks().is_empty());
-    assert!(harness.phone().looks.is_empty());
+    assert!(harness.phone_looks().is_empty());
 
     let edited = harness
         .call(json!({

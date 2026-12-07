@@ -11,7 +11,7 @@ import { nativeCode, push } from "./appBridge";
 import { appPushAvailable } from "./appHost";
 import type { PairedHost } from "./hosts";
 import { watchHost, type Presence } from "./presence";
-import { keyTag, LEGACY_OWN_GROUPS, listedAgents, needsYouTotal, OWN_LINE_KINDS, ownListedOf, standingStale, staleTags, type AgentGroup, type NoticeStanding, type OwnGroups, type OwnKnown, type OwnListed } from "./protocol";
+import { keyTag, listedAgents, ownListedOf, standingStale, staleTags, type AgentGroup, type NoticeStanding, type OwnListed, type PhoneBotAsk, type PhoneNotices } from "./protocol";
 
 /**
  * One computer's 내 차례 as the phone has it: its groups and whether they carried every agent (`agentsWhole`), the ids each own
@@ -21,9 +21,13 @@ import { keyTag, LEGACY_OWN_GROUPS, listedAgents, needsYouTotal, OWN_LINE_KINDS,
  */
 export type ComputerTurn = { groups: readonly AgentGroup[]; agentsWhole: boolean; own: OwnListed; count: number | null; standing: NoticeStanding | null };
 
-/** A computer's turn from its frames: the list and how many agents it left out, what its own frames told, and its set of what stands. */
-export function computerTurn(groups: readonly AgentGroup[], omitted: number, known: OwnKnown, ownGroups: OwnGroups, standing: NoticeStanding | null = null): ComputerTurn {
-  return { groups, agentsWhole: omitted === 0, own: ownListedOf(known), count: needsYouTotal(groups, known, ownGroups), standing };
+/**
+ * A computer's turn from its frames: the list and how many agents it left out, its core's notice list (`notices`, null before it
+ * came) with its bot questions' ids (`asks`, the bots frame's, null before it came), and its set of what stands. The count is the
+ * notice list's, the 알림 tab's number.
+ */
+export function computerTurn(groups: readonly AgentGroup[], omitted: number, notices: PhoneNotices | null, asks: readonly PhoneBotAsk[] | null, standing: NoticeStanding | null = null): ComputerTurn {
+  return { groups, agentsWhole: omitted === 0, own: ownListedOf(notices, asks), count: notices?.needs_you ?? null, standing };
 }
 
 /** Of `tags`, the computer's notices its turn closes: by its set of what stands where it says one, else by its lists. */
@@ -34,13 +38,13 @@ function closing(tags: readonly string[], turn: ComputerTurn): string[] {
 /** Another computer's turn from what its watcher heard, or null before its list came. */
 export function presenceTurn(presence: Presence): ComputerTurn | null {
   if (!presence.gathered) return null;
-  return computerTurn(presence.gathered, presence.omitted ?? 0, presence.ownKnown ?? {}, presence.ownGroups ?? LEGACY_OWN_GROUPS, presence.noticeStanding ?? null);
+  const bots = presence.frames?.bots;
+  return computerTurn(presence.gathered, presence.omitted ?? 0, presence.notices ?? null, bots ? bots.asks ?? [] : null, presence.noticeStanding ?? null);
 }
 
-/** Whether every own frame came: until then a computer's turn may still grow, and the sweep keeps listening. */
+/** Whether the notice list and the bots frame its questions' ids come from came: until then a computer's turn may still grow, and the sweep keeps listening. */
 function everyFrameCame(presence: Presence): boolean {
-  const known = presence.ownKnown ?? {};
-  return OWN_LINE_KINDS.every((kind) => kind in known);
+  return presence.notices !== undefined && Boolean(presence.frames?.bots);
 }
 
 /** What a settle decides by: a turn that says the same settles nothing new, so a busy computer's frames do not repeat it. */

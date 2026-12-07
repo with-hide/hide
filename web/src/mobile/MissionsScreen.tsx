@@ -25,6 +25,7 @@ import { ConnectionLine } from "./OfflineText";
 import { DeviceTag } from "./parts";
 import { missionEntries, openCount, progress, useMissionEntries } from "./missionModel";
 import type { PhoneMission } from "./protocol";
+import type { Notices } from "../notices";
 import { SettingsButton, TabBar } from "./TabBar";
 import { ScreenHead } from "./layout";
 import { openMission, setMissionFold, usePhone } from "./store";
@@ -95,13 +96,13 @@ function Group({ group, entries }: { group: MissionGroup; entries: MissionEntry<
 }
 
 /**
- * The missions that are their own 내 차례 item (`missionAsks`, oldest first), each drawn as its row on the missions tab, so the agent
- * list's 내 차례 holds and counts them as the desktop's does; `computer` is the gathered view's mark of the computer they run on.
+ * The missions the notice list stands in 내 차례 as their own item (`ids`, oldest first), each drawn as its row on the missions tab,
+ * so the agent list's 내 차례 holds and counts them as the desktop's does; `computer` is the gathered view's mark of the computer they
+ * run on.
  */
-export function MissionAskRows({ computer }: { computer?: string } = {}) {
+export function MissionAskRows({ ids, computer }: { ids: readonly string[]; computer?: string }) {
   const entries = useMissionEntries();
-  const asks = usePhone((s) => s.missionAsks);
-  const asking = asks.flatMap((id) => entries?.filter((entry) => entry.mission.id === id) ?? []);
+  const asking = ids.flatMap((id) => entries?.filter((entry) => entry.mission.id === id) ?? []);
   if (asking.length === 0) return null;
   return (
     <ul data-phone-mission-asks={asking.length}>
@@ -114,9 +115,9 @@ export function MissionAskRows({ computer }: { computer?: string } = {}) {
   );
 }
 
-/** Another computer's mission that is its own 내 차례 item, in the gathered view with that computer's mark; `onOpen` opens it there. */
-export function OtherMissionAskRow({ mission, computer, onOpen }: { mission: PhoneMission; computer: string | undefined; onOpen: () => void }) {
-  const [entry] = missionEntries([mission]);
+/** Another computer's mission that is its own 내 차례 item, in the gathered view with that computer's mark and as its list (`notices`) stands it; `onOpen` opens it there. */
+export function OtherMissionAskRow({ mission, notices, computer, onOpen }: { mission: PhoneMission; notices: Pick<Notices, "items"> | null; computer: string | undefined; onOpen: () => void }) {
+  const [entry] = missionEntries([mission], notices);
   return entry ? <OpenRow entry={entry} computer={computer} onOpen={onOpen} /> : null;
 }
 

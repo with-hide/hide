@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import table from "../../../contracts/notice-surfaces.json";
 import { initializeInterfaceI18n } from "../i18n/instance";
-import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
+import { AGENT_UNLISTED, MAX_MESSAGES, MAX_UPDATES, agentSince, agentWorking, boxDrawingRow, messageCount, messageUpdates, type PhoneThreadUpdate, headerLine, listedAgents, machinesName, mergeConversation, messageTime, noticeText, openKey, parseFragment, replyMessage, replyProblem, rowsProblem, MAX_FRAME_BYTES, REQUEST_ID_BYTES, staleTags, OWN_LINE_OF, type AgentGroup, type ConversationMessage, type PhoneAgent } from "./protocol";
 
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
@@ -319,4 +320,13 @@ describe("agentSince", () => {
     expect(agentSince({ group: "working", changed_at_unix_ms: 9_000, turn, request_since_unix_ms: 8_000 })).toBe(5_000);
     expect(agentSince({ group: "needs_you", changed_at_unix_ms: 9_000, turn })).toBe(5_000);
   });
+});
+
+// mission-135: every kind the notice table shows a phone is drawn, by an agent's row or by one of its own lines.
+it("draws every kind the notice table shows a phone, as an agent's row or one of its own lines", () => {
+  const rows = new Set(["agent_turn", "device_agent_turn", "agent_done", "agent_working", "agent_resting"]);
+  const shown = (table as unknown as { kinds: { kind: string; shows: Record<string, string | null> }[] }).kinds
+    .filter(({ shows }) => shows.phone !== null || shows.phone_missions !== null)
+    .map(({ kind }) => kind);
+  expect(shown.filter((kind) => !rows.has(kind) && !(kind in OWN_LINE_OF))).toEqual([]);
 });

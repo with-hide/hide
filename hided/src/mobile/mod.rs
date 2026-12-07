@@ -55,7 +55,9 @@ use crate::notifier::Recipient;
 use hide_core::engine::EngineHandle;
 use hide_relay_protocol::admission::PushOutcome;
 use phones::{PairRefusal, Phones};
-use projection::{AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection};
+use projection::{
+    AgentKey, PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs, Projection,
+};
 use store::{
     ApnsRegistration, FcmRegistration, MobileSettings, Notifications, Opens, PhoneRecord, PushMode,
     PushSubscription,
@@ -66,26 +68,6 @@ fn projection_failed(stage: &str, message: &str) {
     hide_core::diagnostic!(
         json!({"component": "hided", "kind": "mobile.projection_failed", "stage": stage, "message": message})
     );
-}
-
-/// The automations the core counts as the operator's turn: those stopped
-/// for a person, oldest pause first (`navigator.agent_scope.automation_asks`,
-/// PRD automations D-12), and the once ones whose run waits to be opened
-/// (`automation_looks`, mission-104 O-4); the core leaves a field out while
-/// it names none.
-fn automation_asks(rest: &Value) -> (Vec<String>, Vec<String>) {
-    let ids = |field: &str| {
-        rest.pointer(&format!("/navigator/agent_scope/{field}"))
-            .and_then(Value::as_array)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    (ids("automation_asks"), ids("automation_looks"))
 }
 
 /// How often the resident loop wakes for its owed notices.
@@ -587,6 +569,10 @@ pub struct Mobile {
     /// Hide Bot's bots, their rows and their 내 차례 lines a phone lists,
     /// built from the core's own `desk` and `desk_threads` sections.
     bots: watch::Sender<Arc<PhoneBots>>,
+    /// The core's one notice list as a phone reads it (mission-135 phone):
+    /// its missions', automations' and Hide Bot threads' items on the
+    /// machines `projection` lists, and its 내 차례 count.
+    notices: watch::Sender<Arc<PhoneNotices>>,
     /// This machine's missions and automations in 내 차례, read in full for
     /// the notifier, past the caps of the phone's frames.
     own_asks: watch::Sender<Arc<hide_core::agent_state::push::OwnAsks>>,
@@ -722,6 +708,7 @@ impl Mobile {
             prs: watch::channel(Arc::new(PhonePrs::default())).0,
             automations: watch::channel(Arc::new(PhoneAutomations::default())).0,
             bots: watch::channel(Arc::new(PhoneBots::default())).0,
+            notices: watch::channel(Arc::new(PhoneNotices::default())).0,
             own_asks: watch::channel(Arc::default()).0,
             catalog: watch::channel(Arc::new(start::Catalog::default())).0,
             answers: watch::channel(Arc::new(Vec::new())).0,
@@ -1022,6 +1009,10 @@ impl Mobile {
     /// The bots and threads a phone may name in a request now.
     pub fn bots(&self) -> Arc<PhoneBots> {
         Arc::clone(&self.bots.borrow())
+    }
+
+    pub fn subscribe_notices(&self) -> watch::Receiver<Arc<PhoneNotices>> {
+        self.notices.subscribe()
     }
 
     pub fn subscribe_catalog(&self) -> watch::Receiver<Arc<start::Catalog>> {
@@ -2605,10 +2596,12 @@ impl Mobile {
         let mut stopping = self.stopping.subscribe();
         let mut cursor = 0_u64;
         let mut rest = Value::Null;
-        // The core's automations section as last sent and its asks as last
-        // read from `rest`: the list is projected again only when either moves.
+        // The core's automations section as last sent: the list is projected
+        // again only when it moves.
         let mut automations: Option<Arc<hide_core::automations::AutomationsSnapshot>> = None;
-        let mut asks: (Vec<String>, Vec<String>) = Default::default();
+        // The core's notice list as last sent, projected again when it or
+        // the machines the phone lists move.
+        let mut notices: Arc<hide_core::agent_state::Notices> = Arc::default();
         // Hide Bot's two sections as last sent: the bots are projected again
         // only when either moves.
         let mut desk = None;
@@ -2623,7 +2616,7 @@ impl Mobile {
                 cursor = 0;
                 rest = Value::Null;
                 automations = None;
-                asks = Default::default();
+                notices = Arc::default();
                 desk = None;
                 desk_threads = None;
                 self.withdraw_waiting();
@@ -2670,6 +2663,14 @@ impl Mobile {
                         true
                     }
                 });
+                self.notices.send_if_modified(|current| {
+                    if **current == PhoneNotices::default() {
+                        false
+                    } else {
+                        *current = Arc::new(PhoneNotices::default());
+                        true
+                    }
+                });
                 self.own_asks.send_replace(Arc::default());
                 tokio::select! {
                     _ = self.wake.notified() => continue,
@@ -2697,18 +2698,13 @@ impl Mobile {
             }
             let rest_moved =
                 projection::update_inputs(&mut rest, &payload.current_rest, payload.have_revision);
-            let asks_moved = matches!(rest_moved, Ok(true)) && {
-                let now = automation_asks(&rest);
-                let moved = now != asks;
-                asks = now;
-                moved
-            };
-            if section_moved || asks_moved {
-                self.publish_automations(PhoneAutomations::project(
-                    automations.as_deref(),
-                    &asks.0,
-                    &asks.1,
-                ));
+            if section_moved {
+                self.publish_automations(PhoneAutomations::project(automations.as_deref()));
+            }
+            let listed = &payload.current_rest.navigator.notices;
+            let notices_moved = listed.revision > payload.have_revision;
+            if notices_moved {
+                notices = Arc::clone(&listed.value);
             }
             if section_moved || matches!(rest_moved, Ok(true)) {
                 let own =
@@ -2822,6 +2818,25 @@ impl Mobile {
                 Ok(false) => {}
             }
             let current = Arc::clone(&self.projection.borrow());
+            if notices_moved || matches!(rest_moved, Ok(true)) {
+                let phone = PhoneNotices::project(&notices, &current);
+                self.notices.send_if_modified(|kept| {
+                    if **kept == phone {
+                        return false;
+                    }
+                    // Recorded when the list first goes over the frame's
+                    // budget, not on every change while it stays over.
+                    if phone.omitted > 0 && kept.omitted == 0 {
+                        hide_core::diagnostic!(json!({
+                            "component": "mobile_phone", "kind": "notices.capped",
+                            "omitted": phone.omitted,
+                            "budget": hide_core::agent_state::phone::LIST_BUDGET,
+                        }));
+                    }
+                    *kept = Arc::new(phone);
+                    true
+                });
+            }
             self.notice_pass(&current, cursor != 0);
             // A phone notice waiting out its moment, or a notice another
             // computer was handed and has not answered, wakes the follower
@@ -3341,11 +3356,6 @@ mod tests {
     use crate::notifier::ringing;
     use hide_core::agent_state::phone::project;
 
-    /// The automations and missions the core counts as the operator's turn
-    /// reach the phone's frames through the rest the phone loop keeps: a
-    /// stopped automation as `asks`, a once one whose run ended as `looks`, a
-    /// mission as the missions frame's `asks`; a count elsewhere in the scope
-    /// moves nothing (mission-104).
     /// words-back: a reply refused for words left in the terminal's input
     /// tells the core those words, one `그대로 보내기` found empty tells it
     /// an empty string, and any other refusal tells it nothing of the input.
@@ -3364,76 +3374,67 @@ mod tests {
         assert_eq!(super::unsent_held(&Unwritten::Busy("agent_busy")), None);
     }
 
+    /// mission-135 phone: the core's notice list reaches the phone's notices
+    /// frame through the snapshot the phone loop reads, a finished mission's
+    /// ask and an automation's line on this computer, and a count elsewhere
+    /// in the scope moves no phone input.
     #[test]
-    fn the_cores_needs_you_lines_reach_the_phones_frames_through_the_rest() {
-        use hide_core::automations::{
-            AgentChoice, AutomationSnapshot, AutomationsSnapshot, Folder,
-        };
+    fn the_cores_notice_list_reaches_the_phones_notices_frame() {
+        use hide_core::agent_state::AgentGroup;
+        use hide_core::agent_state::notice_table::NoticeKind;
+        use hide_core::agent_state::notices::{Alerts, Notice, NoticePlace};
         let options: hide_core::CoreOptions = serde_json::from_value(json!({
             "schema_version": 2, "node_id": "test-node", "app_state_path": ""
         }))
         .unwrap();
         let mut snapshot = hide_core::Snapshot::initial(&options);
-        snapshot.navigator.agent_scope.automation_asks = vec!["stopped".into()];
-        snapshot.navigator.agent_scope.automation_looks = vec!["once".into()];
-        snapshot.navigator.agent_scope.mission_asks = vec!["m1".into()];
-        // Hide Bot's asks stay on the desktop (PRD hide-bot-threads D-29).
-        snapshot.navigator.agent_scope.desk_asks = vec![3];
+        let item = |kind, place, group| Notice {
+            kind,
+            place,
+            group,
+            alerts: Alerts::of(kind),
+        };
+        snapshot.navigator.notices.items = vec![
+            item(
+                NoticeKind::FinishedMissionAsk,
+                NoticePlace::Mission {
+                    device: "test-node".into(),
+                    id: "m1".into(),
+                },
+                AgentGroup::NeedsYou,
+            ),
+            item(
+                NoticeKind::AutomationLook,
+                NoticePlace::Automation {
+                    device: "test-node".into(),
+                    id: "once".into(),
+                    run: None,
+                },
+                AgentGroup::Done,
+            ),
+        ];
         let first = hide_core::RestSections::capture(&snapshot, None, 1);
         let mut kept = Value::Null;
         assert!(projection::update_inputs(&mut kept, &first, 0).unwrap());
-        assert_eq!(kept["navigator"]["agent_scope"].get("desk_asks"), None);
-        // The missions section as the core writes one waiting mission.
-        kept["missions"] = json!({"items": [{
-            "id": "m1", "title": "Ship", "device_id": "test-node", "status": "running",
-            "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude",
-                          "present": true, "takes_answers": true},
-            "created_at_unix_ms": 1,
-        }]});
-        let missions = PhoneMissions::project(&kept, "test-node", &project(&kept, "test-node"));
-        assert_eq!(missions.asks, ["m1"]);
-        let (asks, looks) = automation_asks(&kept);
+        let listed = &first.navigator.notices;
+        assert!(listed.revision > 0);
+        let frame = phone::notices_frame(&PhoneNotices::project(
+            &listed.value,
+            &project(&kept, "test-node"),
+        ));
+        assert_eq!(frame["needs_you"], 1);
+        let places: Vec<(&Value, &Value)> = frame["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| (&item["place"]["id"], &item["group"]))
+            .collect();
         assert_eq!(
-            (asks.as_slice(), looks.as_slice()),
-            (&["stopped".to_owned()][..], &["once".to_owned()][..])
-        );
-
-        let item = |id: &str| AutomationSnapshot {
-            id: id.into(),
-            name: id.into(),
-            task: "Look".into(),
-            schedule: serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap(),
-            reads_as: serde_json::from_value(json!({"kind": "daily", "time": "09:00"})).unwrap(),
-            next_run_at_unix_ms: None,
-            agent: AgentChoice {
-                kind: "claude".into(),
-                profile: None,
-                model: None,
-                effort: None,
-            },
-            folder: Some(Folder {
-                path: "/srv/notes".into(),
-                default: true,
-                worktree: false,
-            }),
-            bot: None,
-            paused: None,
-            running: false,
-            done: id == "once",
-            look_run: (id == "once").then_some(1),
-            unseen: 0,
-            recent_spend: None,
-            records: Vec::new(),
-        };
-        let section = AutomationsSnapshot {
-            items: vec![item("stopped"), item("once"), item("other")],
-            ..AutomationsSnapshot::default()
-        };
-        let frame =
-            phone::automations_frame(&PhoneAutomations::project(Some(&section), &asks, &looks));
-        assert_eq!(
-            (&frame["asks"], &frame["looks"]),
-            (&json!(["stopped"]), &json!(["once"]))
+            places,
+            [
+                (&json!("m1"), &json!("needs_you")),
+                (&json!("once"), &json!("done"))
+            ]
         );
 
         snapshot.navigator.agent_scope.overview_needs_you = 7;
@@ -3442,10 +3443,7 @@ mod tests {
             !projection::update_inputs(&mut kept, &counted, 1).unwrap(),
             "a count moves no phone input"
         );
-        snapshot.navigator.agent_scope.automation_looks.clear();
-        let opened = hide_core::RestSections::capture(&snapshot, Some(&counted), 3);
-        assert!(projection::update_inputs(&mut kept, &opened, 2).unwrap());
-        assert_eq!(automation_asks(&kept).1, Vec::<String>::new());
+        assert!(counted.navigator.notices.revision <= 1, "nor the list");
     }
 
     #[test]

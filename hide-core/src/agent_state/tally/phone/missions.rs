@@ -44,21 +44,6 @@ pub struct PhoneMissions {
     /// Missions past the caps, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The listed missions that ask the operator anything (`PhoneMission::asks`),
-    /// each its own 내 차례 item, never a Conductor's row as well, oldest
-    /// first as the core counts them in Needs You
-    /// (`navigator.agent_scope.mission_asks`): the phone draws and counts
-    /// them in the group `own_groups.mission_asks` names, as the desktop
-    /// does, so the two show one number.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub asks: Vec<String>,
-    /// The core's asks of missions past the caps, which `asks` cannot name:
-    /// with it the phone knows 내 차례's whole count and that a mission's
-    /// notice missing from `asks` may still stand (mission-126). Always
-    /// sent, so a phone tells a computer that says none from an older one.
-    pub asks_omitted: usize,
-    /// The group each own line stands in, the scope's one table.
-    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
 }
 
 impl PhoneMissions {
@@ -1176,25 +1161,10 @@ impl PhoneMissions {
         let mut closed: Vec<PhoneMission> = closed.into_iter().map(project).collect();
         omitted += fit(&mut open, &mut closed, LIST_BUDGET);
         open.append(&mut closed);
-        let every: Vec<&str> = rest
-            .pointer("/navigator/agent_scope/mission_asks")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let asks: Vec<String> = every
-            .iter()
-            .filter(|id| open.iter().any(|mission| mission.id == **id))
-            .map(|id| (*id).to_owned())
-            .collect();
         Self {
             items: open,
             failed,
             omitted,
-            asks_omitted: every.len() - asks.len(),
-            asks,
-            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
         }
     }
 
@@ -1599,33 +1569,6 @@ mod tests {
 
     fn projected(rest: &Value) -> PhoneMissions {
         PhoneMissions::project(rest, "local", &project(rest, "local"))
-    }
-
-    /// A mission that is its own 내 차례 item reaches the phone named, in the
-    /// core's order, so the phone counts it where the desktop does; one the
-    /// frame does not list is not named but counted (`asks_omitted`), so the
-    /// phone neither closes its notice nor counts 내 차례 short.
-    #[test]
-    fn the_missions_the_core_counts_in_needs_you_reach_the_phone_named() {
-        let mut rest = rest(
-            vec![
-                mission("m1", 10, "running", vec![node("a", json!({}))]),
-                mission("m2", 11, "running", vec![node("a", json!({}))]),
-            ],
-            json!({}),
-        );
-        assert!(projected(&rest).asks.is_empty());
-        let none = serde_json::to_value(projected(&rest)).unwrap();
-        assert!(none.get("asks").is_none());
-        assert_eq!(none["asks_omitted"], json!(0), "said even when none");
-        rest["navigator"]["agent_scope"] = json!({"mission_asks": ["m2", "gone", "m1"]});
-        let missions = projected(&rest);
-        assert_eq!(missions.asks, ["m2", "m1"]);
-        assert_eq!(missions.asks_omitted, 1);
-        assert_eq!(
-            serde_json::to_value(&missions).unwrap()["asks"],
-            json!(["m2", "m1"])
-        );
     }
 
     /// Mission-126 A1: what a mission asks of the operator reaches the phone

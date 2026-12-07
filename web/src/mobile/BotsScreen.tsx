@@ -7,12 +7,14 @@
 // only. Everything drawn is the core's (`bots` frame); the words are the
 // desktop's.
 
+import type { TFunction } from "i18next";
 import { goBack, openAddress } from "./connection";
 import { mentionWords } from "../desk";
 import { Fragment, useEffect, useRef } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
+import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { BotFaceWithDot } from "../components/bot-mark";
@@ -200,6 +202,12 @@ function ModelChip({ bot }: { bot: PhoneBot }) {
   );
 }
 
+/** A thread's last reply as its row's one line: Hide AI's line about it or its words, or the letter it handed; none for a reply that only started a session. */
+function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | null {
+  if (!row.line) return null;
+  return row.line.kind === "text" ? mentionWords(row.line.text) : t("desk.list.handed", { name: row.line.name, line: row.line.line });
+}
+
 /** One day's caption over its first thread, the newest day `오늘`. */
 function DayCaption({ at }: { at: number }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -223,9 +231,7 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
   const showReplyDetails = hasReplies && row.state !== "waiting";
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   const stopped = row.state === "stopped";
-  const line = row.line
-    ? row.line.kind === "text" ? mentionWords(row.line.text) : t("desk.list.handed", { name: row.line.name, line: row.line.line })
-    : row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t);
+  const line = threadLine(row, t) ?? (row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t));
   return (
     <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
       <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
@@ -262,42 +268,28 @@ function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; o
 }
 
 /**
- * The bot rows of 내 차례 (Doop P5, B37): one row per thread that asks, its bot's face and what it asks, the thread's first post as its title; a press opens the thread with its card in sight. A session the bot started
- * has no row of its own here (B20).
+ * A Hide Bot thread's question as a line (Doop P5, B37): its bot's face and what it asks, the thread's first post as its title; a press
+ * opens the thread with its card in sight (`onOpen`, another computer's on that computer). One the operator read and left (`rest`)
+ * rests in 쉬는 중 as the desktop's 태스크 list rests it: the turn mark read and its words quiet. A session the bot started has no row
+ * of its own here (B20). `computer` is the gathered view's: the name of the computer the bot runs on, drawn under the line.
  */
-/** `computer` is the gathered view's: the name of the computer these bots run on, drawn under each line. */
-export function BotAskRows({ computer }: { computer?: string } = {}) {
-  const asks = usePhone((s) => s.bots?.asks);
-  const bots = usePhone((s) => s.bots?.bots);
-  if (!asks?.length) return null;
-  return (
-    <ul data-phone-bot-asks={asks.length}>
-      {asks.map((ask) => {
-        const bot = bots?.find((one) => one.id === ask.bot);
-        return bot ? <BotAskRow key={ask.id} ask={ask} bot={bot} computer={computer} onOpen={() => openThread(bot.id, ask.thread)} /> : null;
-      })}
-    </ul>
-  );
-}
-
-/** One bot's question as a line of 내 차례; another computer's in the gathered view opens on that computer (`onOpen`). */
-export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
+export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: PhoneBotAsk; bot: BotFaceOf; rest?: boolean; computer?: string; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const since = useElapsed(ask.since_unix_ms);
   return (
-    <li className="relative" data-phone-bot-ask={ask.id}>
+    <li className="relative" data-phone-bot-ask={ask.id} data-phone-bot-ask-rest={rest ? "true" : undefined}>
       <RowOverlayButton aria-label={`${ask.title} · ${bot.name} · ${deskAskLine(ask, t)}${computer ? `, ${computer}` : ""}`} hover={false} className="active:bg-accent" onClick={onOpen} />
-      {/* The desktop's 내 차례 line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
+      {/* The desktop's line of a bot (`SidebarDeskAskRow`), on its row part: the turn mark and the bot's face, the thread's
           title and time, what it asks, and in the gathered view the computer's letters; no line names the bot, whose face says it. */}
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><StatusMark mark="turn" /><BotFace bot={bot} size="mark" /></>}
+          mark={<><StatusMark mark="turn" read={rest} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{ask.title}</span>
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
           </>}
-          detail={<span className="min-w-0 truncate text-warning" data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
+          detail={<span className={cn("min-w-0 truncate", rest ? QUIET_LINE_TONE : "text-warning")} data-phone-bot-ask-line={ask.ask.kind}>{deskAskLine(ask, t)}</span>}
           foot={computer ? <DeviceTag label={computer} computer /> : null}
         />
       </div>
@@ -305,3 +297,31 @@ export function BotAskRow({ ask, bot, computer, onOpen }: { ask: PhoneBotAsk; bo
   );
 }
 
+/**
+ * A Hide Bot thread's finished reply to read, one line per thread in 읽을 것 (mission-132 bot-reads), as the desktop's
+ * `SidebarDeskReadRow` draws it: the done mark beside its bot's face, `#N` and its first post with the time its reply came, and the
+ * reply's one line; a press opens the thread, which reads it, and the line leaves. `computer` is the gathered view's.
+ */
+export function BotReadRow({ row, bot, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const since = useElapsed(row.last_reply_at_unix_ms ?? row.last_at_unix_ms);
+  const reply = threadLine(row, t);
+  const title = `#${row.number} ${row.title}`;
+  return (
+    <li className="relative" data-phone-bot-read={row.number}>
+      <RowOverlayButton aria-label={[title, bot.name, reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />
+      <div className="pointer-events-none relative flex">
+        <SessionRowBody
+          size="phone"
+          mark={<><StatusMark mark="done" /><BotFace bot={bot} size="mark" /></>}
+          head={<>
+            <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
+            {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}
+          </>}
+          detail={reply ? <span className="min-w-0 truncate text-foreground" data-phone-bot-read-line="true">{reply}</span> : null}
+          foot={computer ? <DeviceTag label={computer} computer /> : null}
+        />
+      </div>
+    </li>
+  );
+}

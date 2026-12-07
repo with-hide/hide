@@ -34,7 +34,7 @@
     },
     {
       "surface": "phone_tab",
-      "says": "The number on the phone's 알림 tab"
+      "says": "The number on the phone's 알림 tab and its app icon"
     },
     {
       "surface": "push",
@@ -42,7 +42,7 @@
     },
     {
       "surface": "app_badge",
-      "says": "The number on the app icon and the phone's icon"
+      "says": "The number on the desktop app's icon"
     },
     {
       "surface": "device_tile",
@@ -521,22 +521,6 @@
   ],
   "known_gaps": [
     {
-      "number": 2,
-      "kind": "finished_mission_ask",
-      "surface": "phone_missions",
-      "today": null,
-      "decider": "screen",
-      "reason": "The phone's Missions list keeps open missions only (web/src/missionList.ts missionEntry without the notice list)."
-    },
-    {
-      "number": 3,
-      "kind": "put_away_mission_ask",
-      "surface": "phone_missions",
-      "today": "needs_you",
-      "decider": "screen",
-      "reason": "The phone's Missions list regroups by a mission's asks, not the notice list, which skips a put-away mission (web/src/missionList.ts missionEntry without the notice list)."
-    },
-    {
       "number": 4,
       "kind": "peer_own_line",
       "surface": "sidebar",
@@ -559,54 +543,6 @@
       "today": null,
       "decider": "core",
       "reason": "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told)."
-    },
-    {
-      "number": 6,
-      "kind": "bot_thread_read_question",
-      "surface": "phone",
-      "today": null,
-      "decider": "core",
-      "reason": "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs)."
-    },
-    {
-      "number": 9,
-      "kind": "bot_thread_unread_reply",
-      "surface": "phone",
-      "today": null,
-      "decider": "core",
-      "reason": "The phone's bots frame carries the asks and no list to read; mission-135 brings the phone onto the desktop's list (hide-core/src/agent_state/tally/phone/bots.rs)."
-    },
-    {
-      "number": 7,
-      "kind": "automation_paused_by_operator",
-      "surface": "phone",
-      "today": "needs_you",
-      "decider": "screen",
-      "reason": "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks)."
-    },
-    {
-      "number": 7,
-      "kind": "automation_paused_by_operator",
-      "surface": "phone_tab",
-      "today": "counted",
-      "decider": "screen",
-      "reason": "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks)."
-    },
-    {
-      "number": 7,
-      "kind": "automation_paused_by_operator",
-      "surface": "app_badge",
-      "today": "counted",
-      "decider": "screen",
-      "reason": "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks)."
-    },
-    {
-      "number": 8,
-      "kind": "automation_past_phone_frame",
-      "surface": "phone_tab",
-      "today": null,
-      "decider": "screen",
-      "reason": "The phone's tab counts the lines its frame sent and not the ones it left out (web/src/mobile/store.ts useOwnLines)."
     }
   ]
 }

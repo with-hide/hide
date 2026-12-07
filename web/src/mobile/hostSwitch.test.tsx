@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
+import { PHONE_PROTOCOL } from "./phoneVersion";
 import type { PhoneAgent } from "./protocol";
 
 vi.hoisted(() => {
@@ -119,8 +120,8 @@ beforeEach(() => {
   });
   localStorage.clear();
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
-    { room: A, name: "Mac A", protocol: 5, lastSeen: null },
-    { room: B, name: "Mac B", protocol: 5, lastSeen: null },
+    { room: A, name: "Mac A", protocol: PHONE_PROTOCOL, lastSeen: null },
+    { room: B, name: "Mac B", protocol: PHONE_PROTOCOL, lastSeen: null },
   ]));
   localStorage.setItem("hide.phone.app-push", "on");
   container = document.body.appendChild(document.createElement("div"));
@@ -205,18 +206,17 @@ it("switches to a computer of the same version in place: the old one's socket en
 it("saves this bundle's protocol for a computer saved at an older one once its hello comes, so the start page opens it without asking", async () => {
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
     { room: A, name: "Mac A", protocol: 4, lastSeen: null },
-    { room: B, name: "Mac B", protocol: 5, lastSeen: null },
+    { room: B, name: "Mac B", protocol: PHONE_PROTOCOL, lastSeen: null },
   ]));
   await pageOnA();
-  const { PHONE_PROTOCOL } = await import("./phoneVersion");
   const saved = () => (JSON.parse(localStorage.getItem("hide.phone.hosts.app.v1") ?? "[]") as { room: string; protocol: number }[]).find((host) => host.room === A);
   await vi.waitFor(() => expect(saved()?.protocol).toBe(PHONE_PROTOCOL));
 });
 
 it("shows a computer by the name its hello gives, so a phone paired before shows the new name on its next connect", async () => {
   localStorage.setItem("hide.phone.hosts.app.v1", JSON.stringify([
-    { room: A, name: "mac-a.local", protocol: 5, lastSeen: null },
-    { room: B, name: "mac-b.local", protocol: 5, lastSeen: null },
+    { room: A, name: "mac-a.local", protocol: PHONE_PROTOCOL, lastSeen: null },
+    { room: B, name: "mac-b.local", protocol: PHONE_PROTOCOL, lastSeen: null },
   ]));
   vi.resetModules();
   const connection = await import("./connection");

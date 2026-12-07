@@ -4,7 +4,7 @@ import { ConnectionLine, OfflineText } from "./OfflineText";
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
 import { PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
@@ -31,14 +31,13 @@ import {
   headerLine,
   machinesName,
   noticeText,
-  OWN_LINE_KINDS,
   ownCount,
-  ownGroups,
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
 import { useAppNotices } from "./useAppNotices";
-import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
+import { drawnGroups, ownLinesOf, turnBeyond } from "./gather";
+import { closeSettings, ownListed, patch, useOwnRows, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -47,7 +46,7 @@ import { VersionScreen } from "./HostList";
 import { ADD_DEVICE_LINK, HOST_LIST_LINK, type PairedHost } from "./hosts";
 import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
-import { GatheredList, useDeviceLine, type GatheredStage } from "./Gathered";
+import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { phoneStillSource } from "./stills";
@@ -188,8 +187,11 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
   const relayError = usePhone((s) => s.relayError);
   // The lines with no agent row, each in the group the core puts it in: an automation stopped for a person, a mission's own item and a
   // Hide Bot thread that asks in 내 차례 (PRD automations D-12, B23; Hide Bot 2 B37), a once automation's result in 읽을 것 (2026-12-03).
-  const own = useOwnLines();
-  const ownGroupsOf = usePhone((s) => s.ownLineGroups);
+  const ownRows = useOwnRows();
+  const own = useMemo(() => ownLinesOf(ownRows), [ownRows]);
+  // 내 차례 counts what the core counts there; what the frames did not carry stands as one dim line at its end (mission-135).
+  const notices = usePhone((s) => s.notices);
+  const beyond = LIST_TAB_GROUPS[tab].includes("needs_you") ? turnBeyond(notices, groups, ownRows) : 0;
   const scope = usePhone((s) => s.listScope);
   const bots = usePhone((s) => s.bots);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
@@ -233,20 +235,21 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
       {tab === "agents" ? <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} /> : null}
       {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} shown={shown} empty={tab === "attention" ? "mobile.gather.empty" : "mobile.noAgents"} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group of the tab has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
-        {groups && groups.every((group) => !shown.includes(group.group) || group.count === 0) && own.every((line) => !shown.includes(line.group) || line.count === 0) ? (
+        {groups && groups.every((group) => !shown.includes(group.group) || group.count === 0) && own.every((line) => !shown.includes(line.group) || line.count === 0) && beyond === 0 ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty={tab}>
             {t(tab === "attention" ? "mobile.gather.empty" : "mobile.noAgents")}
           </p>
         ) : null}
-        {groups ? ownGroups(groups.map((group) => group.group), own).filter((id) => shown.includes(id)).map((id) => {
+        {groups ? drawnGroups(groups.map((group) => group.group), own, beyond).filter((id) => shown.includes(id)).map((id) => {
           const group = groups.find((one) => one.group === id);
-          const count = (group?.count ?? 0) + ownCount(own, id);
+          const count = (group?.count ?? 0) + ownCount(own, id) + (id === "needs_you" ? beyond : 0);
           if (count === 0) return null;
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GroupHead id={id} count={count} />
-              {OWN_LINE_KINDS.filter((kind) => ownGroupsOf[kind] === id).map((kind) => <OwnRows key={kind} kind={kind} group={id} />)}
+              {ownRows.filter((rows) => rows.group === id).map((rows) => <OwnRows key={rows.kind} own={rows} />)}
               {group && group.count > 0 ? <GroupRows group={group} /> : null}
+              {id === "needs_you" && beyond > 0 ? <TurnBeyondLine name={macName ?? "hide"} count={beyond} /> : null}
             </section>
           );
         }) : null}

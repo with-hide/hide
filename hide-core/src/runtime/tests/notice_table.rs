@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::agent_state::notice_table::{self, Decider, NoticeKind, Place, Surface};
 use crate::agent_state::notices::{NoticePlace, Notices};
-use crate::agent_state::phone::{PhoneAutomations, PhoneBots, PhoneMissions, Projection};
+use crate::agent_state::phone::{
+    PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, Projection,
+};
 use crate::agent_state::push::{OwnAsks, TurnList};
 use crate::agent_state::sessions::Revisit;
 use crate::agent_state::tally::scope::OwnGroups;
@@ -119,6 +121,26 @@ fn notices(runtime: &Runtime) -> Notices {
     crate::agent_state::notices::Memo::default().compose(&runtime.snapshot)
 }
 
+/// The notice list as the phone reads it (`PhoneNotices`, mission-135
+/// phone): what its frame carries and its 알림 tab counts.
+fn phone_notices(runtime: &Runtime) -> PhoneNotices {
+    PhoneNotices::project(&notices(runtime), &projection(runtime))
+}
+
+/// The group the phone's list stands an item at `place` in, when its words
+/// are in their frame (`framed`): where the phone draws its line.
+fn on_phone(
+    runtime: &Runtime,
+    place: impl Fn(&NoticePlace) -> bool,
+    framed: impl Fn(AgentGroup) -> bool,
+) -> Option<Place> {
+    phone_notices(runtime)
+        .items
+        .iter()
+        .find(|item| place(&item.place) && framed(item.group))
+        .map(|item| Place::Group(item.group))
+}
+
 /// Whether the notice list holds a `group` item of `kind` at `place`.
 fn listed(
     list: &Notices,
@@ -149,6 +171,10 @@ fn counts(runtime: &Runtime) -> Cells {
         },
     );
     cells.insert(Surface::AppBadge, counted(scope.needs_you_lines > 0));
+    cells.insert(
+        Surface::PhoneTab,
+        counted(phone_notices(runtime).needs_you > 0),
+    );
     cells.insert(
         Surface::AutomationCount,
         counted(
@@ -259,14 +285,13 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::Sidebar, line);
             cells.insert(Surface::Tasks, line);
             let frame = PhoneMissions::project(&rest(runtime), &local(runtime), &phone);
-            let listed = frame.asks.iter().any(|ask| ask == id);
             cells.insert(
                 Surface::Phone,
-                if listed {
-                    place(frame.own_groups.mission_asks)
-                } else {
-                    None
-                },
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Mission { id: listed, .. } if listed == id),
+                    |_| frame.find(id).is_some(),
+                ),
             );
             cells.insert(Surface::Push, counted(rung(id)));
         }
@@ -286,19 +311,15 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 |place| matches!(place, NoticePlace::Automation { id: listed, run: Some(_), .. } if listed == id),
             );
             cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
-            let frame = PhoneAutomations::project(
-                runtime.snapshot.automations.as_deref(),
-                &scope.automation_asks,
-                &scope.automation_looks,
+            let frame = PhoneAutomations::project(runtime.snapshot.automations.as_deref());
+            cells.insert(
+                Surface::Phone,
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Automation { id: listed, .. } if listed == id),
+                    |_| frame.find(id).is_some(),
+                ),
             );
-            let listed = if frame.asks.iter().any(|ask| ask == id) {
-                place(frame.own_groups.automation_asks)
-            } else if frame.looks.iter().any(|look| look == id) {
-                place(frame.own_groups.automation_looks)
-            } else {
-                None
-            };
-            cells.insert(Surface::Phone, listed);
             cells.insert(Surface::Push, counted(rung(id)));
         }
         Item::Request(id) => {
@@ -353,7 +374,23 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::RowMark, mark(row.mark, row.mark_read, row.unread));
             let phone_bots = bots(runtime);
             let ask = phone_bots.asks.iter().find(|ask| ask.thread == *number);
-            cells.insert(Surface::Phone, ask.and(place(desk_group)));
+            // Each group's line draws its words from its own part of the
+            // bots frame: a question its ask, a reply its row, a read
+            // question its resting line.
+            let framed = |group| match group {
+                AgentGroup::NeedsYou => ask.is_some(),
+                AgentGroup::Done => phone_bots.row(*number).is_some(),
+                AgentGroup::Seen => phone_bots.resting.iter().any(|line| line.thread == *number),
+                AgentGroup::Working => false,
+            };
+            cells.insert(
+                Surface::Phone,
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Bot { thread, .. } if thread == number),
+                    framed,
+                ),
+            );
             cells.insert(Surface::Push, counted(ask.is_some_and(|ask| rung(&ask.id))));
         }
     }
@@ -1232,4 +1269,81 @@ fn a_thread_waiting_for_its_seat_is_not_at_work_and_one_that_thinks_is() {
     assert!(!working(&mut runtime), "a wait for a seat is not work");
     runtime.test_turn_start();
     assert!(working(&mut runtime), "a turn under way is");
+}
+
+/// What the phone's 알림 tab counts is what it draws: its agents frame's
+/// 내 차례, its own lines there and what its frames left out (mission-135
+/// phone), and the desktop app's number too; a root put away while it asks
+/// and a delegated child that asks are counted by neither.
+#[test]
+fn the_phones_count_is_what_it_draws_and_the_desktops_number() {
+    let mut runtime = runtime();
+    let local_id = local(&runtime);
+    let mut rows = project_agents(
+        serde_json::from_value(json!({"agents": [
+            {"pane_id": "asks", "agent": "claude", "agent_status": "idle", "state_change_seq": 1},
+            {"pane_id": "away", "agent": "claude", "agent_status": "idle", "state_change_seq": 1},
+            {"pane_id": "child", "agent": "claude", "agent_status": "idle", "state_change_seq": 1},
+        ]}))
+        .unwrap(),
+    )
+    .agents;
+    for row in &mut rows {
+        row.last_activity = "1".into();
+        stand(row, "needs_you", "question", "stopped");
+        row.state.request_since = Some(30);
+    }
+    rows[1].resolved = Some(crate::agent_state::sessions::Resolution {
+        at_unix_ms: 1,
+        source: crate::agent_state::sessions::ResolveSource::Operator,
+        session: None,
+        activity: "stopped".into(),
+    });
+    rows[2].delegated = true;
+    rows[2].lineage_parent_pane_id = Some("asks".into());
+    for row in &mut rows {
+        row.mark = RowMark::of(row);
+    }
+    runtime.snapshot.navigator.agents = rows;
+    let mut project = workspace(
+        "ide",
+        "ide",
+        "/ide",
+        ["asks", "away", "child"]
+            .into_iter()
+            .map(|id| {
+                checkout(
+                    id,
+                    id,
+                    &format!("/ide/{id}"),
+                    Some(pane(id, &format!("/ide/{id}"))),
+                )
+            })
+            .collect(),
+    );
+    project.device_id.clone_from(&local_id);
+    runtime.snapshot.navigator.workspaces = vec![project];
+    assert!(runtime.refresh_agent_scopes());
+
+    let phone = phone_notices(&runtime);
+    let rows_drawn = projection(&runtime)
+        .groups
+        .iter()
+        .find(|group| group.group == "needs_you")
+        .map_or(0, |group| group.count);
+    let own = phone
+        .items
+        .iter()
+        .filter(|item| item.group == AgentGroup::NeedsYou)
+        .count();
+    assert_eq!(
+        phone.needs_you,
+        rows_drawn + own + phone.omitted,
+        "the tab counts the rows it draws, its own lines and what its frames left out"
+    );
+    assert_eq!(
+        phone.needs_you, runtime.snapshot.navigator.agent_scope.needs_you_lines,
+        "the phone's number is the desktop app's"
+    );
+    assert_eq!(phone.needs_you, 1, "only the root that asks");
 }
