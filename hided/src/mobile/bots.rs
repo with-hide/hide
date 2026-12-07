@@ -225,7 +225,9 @@ fn run(
             send,
         )
         // Files sent from the phone, counted as a reply's are.
-        .inspect(|_| core.note_feature_used(hide_core::product_analytics::Feature::PhoneAttachments))
+        .inspect(|_| {
+            core.note_feature_used(hide_core::product_analytics::Feature::PhoneAttachments)
+        })
         .map_err(|code| match code.as_str() {
             // A stage released with a lost connection, or never closed: the
             // phone uploads it again, as for a session's reply.
