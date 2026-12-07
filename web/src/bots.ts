@@ -1,18 +1,12 @@
-// How a bot looks (PRD Hide Bot 2 D-19): one of seven animals on one of
-// seven tile colours. An outside tool's bot (`hide bot request`) and a Hide
+// How a bot looks (PRD Hide Bot 2 D-19): a glowing pixel figure in one of
+// seven colours on a black ground (operator 2026-12-08). The core still keeps
+// one of seven animals with the colour; no face draws it any more. An outside tool's bot (`hide bot request`) and a Hide
 // Bot whose look was never picked both read theirs from the name, so the
 // same bot looks the same on the rail, in Settings, on a pane head, in the
 // sidebar and on the phone; the core reads a Hide Bot's the same way
 // (`DeskBotLook::of_name`). Every desktop surface draws it through `BotFace`
 // (`components/bot-mark.tsx`); the phone reads the same data from here.
 
-import cat from "./assets/bots/cat.png";
-import fox from "./assets/bots/fox.png";
-import frog from "./assets/bots/frog.png";
-import koala from "./assets/bots/koala.png";
-import otter from "./assets/bots/otter.png";
-import penguin from "./assets/bots/penguin.png";
-import rabbit from "./assets/bots/rabbit.png";
 import type { AccessMode, DeskAttachment, DeskBotLook, ToolWork } from "./snapshot";
 
 /** In the core's order (`desk_bot_animal`, `desk_bot_color`), which the name's hash indexes. */
@@ -22,10 +16,7 @@ export type BotAnimal = (typeof BOT_ANIMALS)[number];
 export type BotColor = (typeof BOT_COLORS)[number];
 export type BotLook = DeskBotLook;
 
-/** Each animal's face, a transparent square the tile's colour shows around (images made for Hide, D-19). */
-export const BOT_ANIMAL_SRC: Record<BotAnimal, string> = { fox, cat, otter, penguin, rabbit, frog, koala };
-
-/** Each tile colour's fill (`--bot-*` in `design/tokens.json`). */
+/** Each colour as a fill, a settings swatch's (`--bot-*` in `design/tokens.json`). */
 export const BOT_COLOR_CLASS: Record<BotColor, string> = {
   slate: "bg-bot-slate",
   coral: "bg-bot-coral",
@@ -35,6 +26,20 @@ export const BOT_COLOR_CLASS: Record<BotColor, string> = {
   sage: "bg-bot-sage",
   charcoal: "bg-bot-charcoal",
 };
+
+/** Each colour as the pixel figure's own, which it draws in and glows with. */
+export const BOT_FIGURE_CLASS: Record<BotColor, string> = {
+  slate: "text-bot-slate",
+  coral: "text-bot-coral",
+  teal: "text-bot-teal",
+  lavender: "text-bot-lavender",
+  mustard: "text-bot-mustard",
+  sage: "text-bot-sage",
+  charcoal: "text-bot-charcoal",
+};
+
+/** The default bot's colour: Hide's lime. */
+export const HIDE_BOT_COLOR: BotColor = "sage";
 
 /** FNV-1a over the name's UTF-16 units: the same name gives the same number in every window, on the phone and in the core. */
 function nameHash(name: string): number {
@@ -62,7 +67,7 @@ function nth<T>(list: readonly T[], value: number): T {
   return item;
 }
 
-/** What a Hide Bot's tile draws (D-19, B6): Hide's own icon for the default bot, else its picture, else its animal. */
+/** What a Hide Bot's tile draws (D-19, B6): Hide's lime figure for the default bot, else its picture, else its figure in its colour. */
 export type DeskBotFace = { kind: "hide" } | { kind: "photo"; photo: DeskAttachment } | { kind: "look"; look: BotLook };
 
 export function deskBotFace(bot: { default: boolean; name: string; look: BotLook | null; photo: DeskAttachment | null }): DeskBotFace {

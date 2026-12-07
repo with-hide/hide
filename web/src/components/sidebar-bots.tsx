@@ -4,6 +4,7 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
 import { botTileDot } from "../deskBots";
+import type { FigureMotion } from "../pixelFigure";
 import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
@@ -14,6 +15,11 @@ import { DIGITS } from "../shortcuts";
 
 /** One bot's tile: the bot, and what its one dot reads (B2; operator 2026-12-04), 내 차례 before unread before at work. */
 export type BotTile<Bot = DeskBot> = { bot: Bot; unread: boolean; turn: boolean; working: boolean };
+
+/** What a tile's figure does (operator 2026-12-08): waves while a line of its threads stands in 내 차례, runs while one works, else breathes. */
+export function botTileMotion(tile: { turn: boolean; working?: boolean }): FigureMotion {
+  return tile.turn ? "asking" : tile.working ? "working" : "idle";
+}
 
 export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delete";
 
@@ -78,7 +84,7 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
                     className={botTileClass("desktop", selected === bot.id)}>
-                    <BotTileBody face={<BotFace bot={bot} size="face" />} name={bot.name} dot={dot}>
+                    <BotTileBody face={<BotFace bot={bot} size="face" motion={botTileMotion(tile)} />} name={bot.name} dot={dot}>
                       {numbered && !reason && index < DIGITS.length ? <Keycap number={DIGITS[index]!} /> : null}
                     </BotTileBody>
                   </Button>

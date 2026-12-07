@@ -15,7 +15,7 @@ import { useElapsed } from "../components/elapsed";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
-import { BotTileBody, botTileClass } from "../components/sidebar-bots";
+import { BotTileBody, botTileClass, botTileMotion } from "../components/sidebar-bots";
 import { DeskEmpty } from "../components/desk/desk-chat";
 import { DeskThreadList } from "../components/desk/desk-thread-list";
 import { Button } from "../components/ui/button";
@@ -95,7 +95,7 @@ function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: st
   return (
     <li className="flex shrink-0" data-phone-bot={bot.id} data-phone-bot-host={room} data-phone-bot-dot={dot ?? undefined}>
       <Button variant="ghost" aria-label={computer ? `${name}, ${computer}` : name} className={botTileClass("phone")} onClick={onOpen}>
-        <BotTileBody face={<BotFace bot={bot} size="tile" />} name={bot.name} dot={dot}>
+        <BotTileBody face={<BotFace bot={bot} size="tile" motion={botTileMotion(bot)} />} name={bot.name} dot={dot}>
           {computer ? <DeviceTag label={computer} computer /> : null}
         </BotTileBody>
       </Button>

@@ -628,3 +628,99 @@ html[data-view-drag="row-resize"] * {
     color: var(--color-muted-foreground);
   }
 }
+
+/*
+ * A bot's face and the terminal's pet (components/pixel-figure.tsx): a pixel figure whose frames take turns in CSS, so
+ * no figure runs a timer. A frame of N shows for its 1/N of the cycle; each frame's delay puts it on its own share.
+ */
+.pixel-frame {
+  animation-timing-function: step-end;
+  animation-iteration-count: infinite;
+}
+@keyframes pixel-frame-2 {
+  0% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes pixel-frame-4 {
+  0% {
+    opacity: 1;
+  }
+  25%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/*
+ * The terminal's pet walks along its line to the end, rests, turns, walks back and rests again; its running frames
+ * show while it walks and its breathing ones while it rests, on the same clock as the walk.
+ */
+.terminal-pet {
+  animation: terminal-pet-trip var(--pet-trip) linear infinite;
+}
+.terminal-pet-gait {
+  animation: terminal-pet-gait var(--pet-trip) step-end infinite;
+}
+.terminal-pet-rest {
+  animation: terminal-pet-rest var(--pet-trip) step-end infinite;
+}
+@keyframes terminal-pet-trip {
+  0% {
+    transform: translateX(0) scaleX(1);
+  }
+  40%,
+  45% {
+    transform: translateX(var(--pet-span)) scaleX(1);
+  }
+  45.01%,
+  50% {
+    transform: translateX(var(--pet-span)) scaleX(-1);
+  }
+  90%,
+  95% {
+    transform: translateX(0) scaleX(-1);
+  }
+  95.01%,
+  100% {
+    transform: translateX(0) scaleX(1);
+  }
+}
+@keyframes terminal-pet-gait {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  40%,
+  90%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes terminal-pet-rest {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  40%,
+  90%,
+  100% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pixel-frame,
+  .terminal-pet,
+  .terminal-pet-gait,
+  .terminal-pet-rest {
+    animation: none;
+  }
+  .pixel-frame:not(:first-child),
+  .terminal-pet-gait {
+    opacity: 0;
+  }
+}

@@ -1,15 +1,16 @@
 import { RepeatIcon, UserIcon } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
-import hideBotFace from "../../../design/brand/hide-icon.svg";
 import { AgentLogo } from "../AgentLogo";
 import { agentProductName } from "../agentAdapters";
 import { useInterfaceTranslation } from "../i18n/client";
-import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS, botLook, deskBotFace, type BotLook, type BotModeKind } from "../bots";
+import { BOT_FIGURE_CLASS, HIDE_BOT_COLOR, botLook, deskBotFace, type BotColor, type BotLook, type BotModeKind } from "../bots";
 import { sentAttachment } from "../deskComposer";
 import { cn } from "../lib/utils";
 import { useSentPictures } from "../sentPictures";
 import type { DeskAttachment } from "../snapshot";
+import type { FigureMotion } from "../pixelFigure";
 import { MarkCircle } from "./mark-shapes";
+import { PixelFigure } from "./pixel-figure";
 import { markLook } from "./status-mark";
 
 /**
@@ -47,15 +48,18 @@ type BotFaceProps = {
   mode?: BotModeKind;
   /** The agent that wrote a message, whose logo goes at the message face's lower-right corner. */
   agent?: string | null;
+  /** What the figure does: a bot tile says what its threads do (breathing at rest, running at work, waving while it asks). */
+  motion?: FigureMotion;
   className?: string;
 } & ({ name: string; bot?: undefined } | { bot: DeskBotFaceOf; name?: undefined });
 
 /**
- * A bot's face (PRD Hide Bot 2 D-19): an outside tool's bot (`name`) wears
- * the animal and tile colour its name gives (`botLook`), so the same bot
- * looks the same wherever it is drawn; a Hide Bot (`bot`) wears Hide's own
- * icon when it is the default bot, else the picture it was given, else the
- * animal and colour picked or read from its name (`deskBotFace`). Given a
+ * A bot's face (PRD Hide Bot 2 D-19; operator 2026-12-08): a glowing pixel
+ * figure on a black ground. An outside tool's bot (`name`) wears the colour
+ * its name gives (`botLook`), so the same bot looks the same wherever it is
+ * drawn; a Hide Bot (`bot`) wears Hide's lime when it is the default bot,
+ * else the picture it was given, else the colour picked or read from its
+ * name (`deskBotFace`). Given a
  * kind, a full connection, which works as the operator, wears a person in
  * the face's lower corner; a bot connection none. Decorative: its name
  * is always beside it or in the control's accessible name.
@@ -76,13 +80,13 @@ const CORNER = {
 /** A badge on the face's lower-right corner, placed and sized from its `CORNER`. */
 const BOTTOM_BADGE = "pointer-events-none absolute -right-(--badge-bottom-out) -bottom-(--badge-bottom-out) flex size-(--badge-bottom-size) rounded-(--badge-bottom-radius)";
 
-export function BotFace({ name, bot, size, mode, agent = null, className }: BotFaceProps) {
+export function BotFace({ name, bot, size, mode, agent = null, motion = "idle", className }: BotFaceProps) {
   if (agent && size === "message") {
     // The logo sits on the face's corner, cut out of the face (`badge-hole-bottom`), so the message's own fill shows round it.
     return (
       <span aria-hidden="true" className={cn("relative flex shrink-0", CORNER.messageAgent, className)} data-bot-face-agent={agent}>
         <span className="flex badge-hole-bottom" data-bot-face-hole="agent">
-          {bot ? <BotFace bot={bot} size={size} /> : <BotFace name={name} size={size} />}
+          {bot ? <BotFace bot={bot} size={size} motion={motion} /> : <BotFace name={name} size={size} motion={motion} />}
         </span>
         <span className={BOTTOM_BADGE}>
           <AgentLogo kind={agent} className="size-(--badge-bottom-size)! rounded-(--badge-bottom-radius)!" />
@@ -93,13 +97,11 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   const face = bot ? deskBotFace(bot) : { kind: "look" as const, look: botLook(name) };
   const drawn =
     face.kind === "hide" ? (
-      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "full" && className)}>
-        <HideBotFace className="size-full rounded-none" />
-      </span>
+      <FigureFace color={HIDE_BOT_COLOR} motion={motion} className={cn(SIZE[size], mode !== "full" && className)} data-bot-face="hide" />
     ) : face.kind === "photo" ? (
-      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "full" ? className : undefined} />
+      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} motion={motion} className={mode !== "full" ? className : undefined} />
     ) : (
-      <LookFace look={face.look} size={size} className={mode !== "full" ? className : undefined} />
+      <LookFace look={face.look} size={size} motion={motion} className={mode !== "full" ? className : undefined} />
     );
   if (mode !== "full") return drawn;
   return (
@@ -112,19 +114,24 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   );
 }
 
-function LookFace({ look, size, className }: { look: BotLook; size: BotFaceSize; className?: string }) {
+/** The pixel figure in a bot's colour on the black ground, at the size its caller's class gives. */
+function FigureFace({ color, motion, className, ...data }: { color: BotColor; motion: FigureMotion; className?: string } & Record<`data-${string}`, string>) {
   return (
-    <span aria-hidden="true" data-bot-face={`${look.animal}:${look.color}`} className={cn("flex shrink-0 overflow-hidden", SIZE[size], BOT_COLOR_CLASS[look.color], className)}>
-      <img src={BOT_ANIMAL_SRC[look.animal]} alt="" draggable={false} className="size-full select-none" />
+    <span aria-hidden="true" {...data} className={cn("flex shrink-0 overflow-hidden bg-bot-face-ground", BOT_FIGURE_CLASS[color], className)}>
+      <PixelFigure motion={motion} />
     </span>
   );
 }
 
-/** A bot's picture, read back from Hide Bot's sent files on the core's machine; its animal stands in until the picture is read, or when it cannot be. */
-function BotPhoto({ photo, look, size, className }: { photo: DeskAttachment; look: BotLook; size: BotFaceSize; className?: string }) {
+function LookFace({ look, size, motion, className }: { look: BotLook; size: BotFaceSize; motion: FigureMotion; className?: string }) {
+  return <FigureFace color={look.color} motion={motion} className={cn(SIZE[size], className)} data-bot-face={`${look.animal}:${look.color}`} />;
+}
+
+/** A bot's picture, read back from Hide Bot's sent files on the core's machine; its figure stands in until the picture is read, or when it cannot be. */
+function BotPhoto({ photo, look, size, motion, className }: { photo: DeskAttachment; look: BotLook; size: BotFaceSize; motion: FigureMotion; className?: string }) {
   const files = useMemo(() => [sentAttachment(photo.path, photo.bytes)], [photo.path, photo.bytes]);
   const url = useSentPictures(files, null)[0]?.preview;
-  if (!url) return <LookFace look={look} size={size} className={className} />;
+  if (!url) return <LookFace look={look} size={size} motion={motion} className={className} />;
   return (
     <span aria-hidden="true" data-bot-face="photo" className={cn("flex shrink-0 overflow-hidden", SIZE[size], className)}>
       <img src={url} alt="" draggable={false} className="size-full select-none object-cover" />
@@ -134,14 +141,13 @@ function BotPhoto({ photo, look, size, className }: { photo: DeskAttachment; loo
 
 /**
  * The default bot's face, Hide (PRD hide-bot-threads D-01; Hide Bot 2 B6,
- * D-19): the Hide icon at rest (`design/brand/hide-icon.svg`, never the
- * blinking one, since a face at rest does not move) wherever Hide is named,
- * its sidebar tile, the room's head, a reply's line, a Needs You row, the
- * `@` menu's thread and Settings › Bots; decorative, since its name stands
- * beside it. `HideMark` stays the Hide AI mark.
+ * D-19; operator 2026-12-08): the pixel figure in Hide's lime on the black
+ * ground, breathing, wherever Hide is named and no `BotFace` is drawn, a
+ * row's mark, a group's, a tab's; decorative, since its name stands beside
+ * it. `HideMark` stays the Hide AI mark.
  */
 export function HideBotFace({ className = "" }: { className?: string }) {
-  return <img src={hideBotFace} alt="" aria-hidden="true" data-hide-bot-face="true" className={cn("size-(--size-icon) shrink-0 rounded-xs object-contain", className)} />;
+  return <FigureFace color={HIDE_BOT_COLOR} motion="idle" className={cn("size-(--size-icon) rounded-xs", className)} data-hide-bot-face="true" />;
 }
 
 /**

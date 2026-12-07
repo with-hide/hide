@@ -34,7 +34,7 @@ import { Toast, TOAST_INFO_MS } from "../components/ui/toast";
 import { Switch } from "../components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "../components/ui/toggle-group";
-import { BOT_ANIMAL_SRC, BOT_COLOR_CLASS } from "../bots";
+import { BOT_COLOR_CLASS } from "../bots";
 import { cn } from "../lib/utils";
 import { Hint, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip";
 import { GALLERY, type Section, type StateOf } from "./manifest";
@@ -446,15 +446,13 @@ function GalleryChips() {
   );
 }
 
-/** The swatch toggle a bot's settings pick its animal and colour with (PRD Hide Bot 2 B4): pictures and colours, the picked one ringed. */
+/** The swatch toggle a bot's settings pick its colour with (PRD Hide Bot 2 B4): the colours, the picked one ringed. */
 function GallerySwatch({ state }: { state?: "hover" | "focus" }) {
   return (
     <ToggleGroup type="single" variant="swatch" defaultValue="teal" aria-label="Colour">
       {(["teal", "coral", "lavender"] as const).map((color, at) => (
-        <ToggleGroupItem key={color} value={color} variant="swatch" size="swatch" aria-label={color} data-gallery-state={at === 1 ? state : undefined}>
-          <span aria-hidden="true" className={cn("flex size-(--size-control) overflow-hidden rounded-md", BOT_COLOR_CLASS[color])}>
-            <img src={BOT_ANIMAL_SRC.frog} alt="" draggable={false} className="size-full select-none" />
-          </span>
+        <ToggleGroupItem key={color} value={color} variant="swatch" size="swatch" aria-label={color} data-gallery-state={at === 1 ? state : undefined} className="rounded-full">
+          <span aria-hidden="true" className={cn("block size-(--size-icon-lg) rounded-full", BOT_COLOR_CLASS[color])} />
         </ToggleGroupItem>
       ))}
     </ToggleGroup>

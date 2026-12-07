@@ -17,7 +17,9 @@ import { sampleShot } from "../components/sample-shot";
 import { DeskApprovalCard, DeskChat, DeskEmpty, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskBotAskCard, type DeskBotAsk } from "../components/desk/bot-ask-card";
 import { PaneThreadChipView } from "../PaneThreadChip";
-import { HideBotFace } from "../components/bot-mark";
+import { BotFace, HideBotFace } from "../components/bot-mark";
+import { PixelPet } from "../components/pixel-figure";
+import { BOT_COLORS, type BotColor } from "../bots";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
@@ -72,6 +74,7 @@ export const DESK_SCENES = [
   { state: "s2", label: "2 대화: 맡기기 (B7, B16, B24)" },
   { state: "s2b", label: "2-1 현황 묻기 (B7, D-24)" },
   { state: "s3", label: "3 카드 상태 모음 (B16-B24, B36-B39)" },
+  { state: "bot-faces", label: "봇 얼굴: 픽셀 졸라맨과 터미널 펫" },
   { state: "s4", label: "4 Desk 옆에 연 세션 (B2, B6, B8, B9)" },
   { state: "glance", label: "개요: 최근 7일 한 줄, 프로젝트, 자동화, 외부 연결, 미션, 파일, 끝난 것과 나머지는 접힘" },
   { state: "glance-empty", label: "개요: 모을 것이 없는 봇도 시작 폴더 정하기, 자동화·외부 연결의 ＋와 한 줄, 흐린 최근 7일을 둠 (미션·파일은 없으면 숨김)" },
@@ -407,6 +410,38 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
   );
 }
 
+/**
+ * Every bot face the pixel figure draws (operator 2026-12-08): Hide's and a bot's at each motion, every colour at a
+ * message's size and a line's, and the terminal's pet walking along a prompt's line.
+ */
+function BotFaceStates() {
+  const bot = (name: string, color: BotColor) => ({ default: false, name, look: { animal: "fox" as const, color }, photo: null });
+  return (
+    <div className="flex flex-col gap-lg p-lg text-caption text-muted-foreground" data-gallery-bot-faces="true">
+      <div className="flex items-end gap-lg">
+        {([["Hide", null, "idle"], ["대기", "teal", "idle"], ["작업 중", "coral", "working"], ["내 차례", "mustard", "asking"]] as const).map(([label, color, motion]) => (
+          <span key={label} className="flex flex-col items-center gap-xs">
+            {color ? <BotFace bot={bot(label, color)} size="large" motion={motion} /> : <BotFace bot={{ default: true, name: "Hide", look: null, photo: null }} size="large" />}
+            {label}
+          </span>
+        ))}
+      </div>
+      <div className="flex items-center gap-sm">
+        {BOT_COLORS.map((color) => <BotFace key={color} bot={bot(color, color)} size="face" />)}
+      </div>
+      <div className="flex items-center gap-sm">
+        {BOT_COLORS.map((color) => <BotFace key={color} bot={bot(color, color)} size="message" />)}
+        {BOT_COLORS.map((color) => <BotFace key={color} bot={bot(color, color)} size="line" />)}
+        <HideBotFace className="size-(--size-agent-badge-compact)" />
+      </div>
+      <div className="relative h-(--size-bot-face-large) w-(--size-settings-control-w) rounded-sm border border-border bg-background font-mono text-foreground">
+        <PixelPet span="calc(var(--size-settings-control-w) - var(--size-control))" trip="8s" className="top-0 size-(--size-control) text-bot-sage" />
+        <span className="absolute inset-x-0 bottom-0 border-t border-border px-xs">&gt; </span>
+      </div>
+    </div>
+  );
+}
+
 export function DeskScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
   const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -466,6 +501,10 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "s3":
       sidebar = null;
       body = <CardStates />;
+      break;
+    case "bot-faces":
+      sidebar = null;
+      body = <BotFaceStates />;
       break;
     case "s4": {
       const gallery = deskJob(jobs.gallery!, { activity: "working", ask: null, question: null, now: "다크 모드 찍는 중", plan: { done: 3, total: 5 } });

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
+import { BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotColor } from "../../bots";
 import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
 import type { BotDraft } from "../../deskBots";
@@ -71,7 +71,7 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   const chars = [...draft.name].length;
   const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort, profile: draft.profile };
   const usage = useShellStore((s) => s.usage);
-  const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
+  const pickLook = (part: { color: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
     <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col text-body", onBack && "bg-background")} aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
@@ -93,12 +93,10 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
             {isDefault ? null : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-sm">
-                  <ToggleGroup type="single" variant="swatch" aria-label={t("deskBots.settings.animal")} value={photo ? "" : look.animal} onValueChange={(value) => (value ? pickLook({ animal: value as BotAnimal }) : undefined)} data-bot-settings-animals="true">
-                    {BOT_ANIMALS.map((animal) => (
-                      <ToggleGroupItem key={animal} value={animal} variant="swatch" size="swatch" aria-label={t(`deskBots.animal.${animal}`)} data-bot-settings-animal={animal}>
-                        <span aria-hidden="true" className={cn("flex size-(--size-control) overflow-hidden rounded-md", BOT_COLOR_CLASS[look.color])}>
-                          <img src={BOT_ANIMAL_SRC[animal]} alt="" draggable={false} className="size-full select-none" />
-                        </span>
+                  <ToggleGroup type="single" variant="swatch" aria-label={t("deskBots.settings.color")} value={photo ? "" : look.color} onValueChange={(value) => (value ? pickLook({ color: value as BotColor }) : undefined)} data-bot-settings-colors="true">
+                    {BOT_COLORS.map((color) => (
+                      <ToggleGroupItem key={color} value={color} variant="swatch" size="swatch" aria-label={t(`deskBots.color.${color}`)} data-bot-settings-color={color} className="rounded-full">
+                        <span aria-hidden="true" className={cn("block size-(--size-icon-lg) rounded-full", BOT_COLOR_CLASS[color])} />
                       </ToggleGroupItem>
                     ))}
                   </ToggleGroup>
@@ -107,13 +105,6 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
                     {draft.look !== null || photo ? <Button variant="text" size="inline" className="text-caption" onClick={() => set({ look: null, photo: { kind: "none" } })} data-bot-settings-from-name="true">{t("deskBots.settings.fromName")}</Button> : null}
                   </span>
                 </div>
-                <ToggleGroup type="single" variant="swatch" aria-label={t("deskBots.settings.color")} value={photo ? "" : look.color} onValueChange={(value) => (value ? pickLook({ color: value as BotColor }) : undefined)} data-bot-settings-colors="true">
-                  {BOT_COLORS.map((color) => (
-                    <ToggleGroupItem key={color} value={color} variant="swatch" size="swatch" aria-label={t(`deskBots.color.${color}`)} data-bot-settings-color={color} className="rounded-full">
-                      <span aria-hidden="true" className={cn("block size-(--size-icon-lg) rounded-full", BOT_COLOR_CLASS[color])} />
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
               </>
             )}
           </section>
