@@ -332,7 +332,7 @@ fn missions_frame(missions: &PhoneMissions) -> Value {
 
 /// The core's one notice list as the phone reads it (mission-135 phone,
 /// `PhoneNotices`): where each mission, automation and Hide Bot thread
-/// stands, and the 내 차례 count its 알림 tab and its icon show.
+/// stands, and the 내 차례 count its 에이전트 tab and its icon show.
 pub(super) fn notices_frame(notices: &PhoneNotices) -> Value {
     json!({
         "type": "notices", "items": notices.items, "omitted": notices.omitted,

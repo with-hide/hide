@@ -1029,7 +1029,7 @@ it("stands a merge wait whose core asks nothing in 머지 기다림 with no coun
   }
 });
 
-it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the 알림 tab, as the desktop counts it", async () => {
+it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the 에이전트 tab, as the desktop counts it", async () => {
   const now = Date.now();
   const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
   const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } })];

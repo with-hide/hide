@@ -265,7 +265,7 @@ it("sends a new pause after one whose answer was lost took effect and was undone
   }
 });
 
-it("draws an automation that stopped for a person as one line of 내 차례 with [다시 켜기], the tab's own press, counted on the 알림 tab", async () => {
+it("draws an automation that stopped for a person as one line of 내 차례 with [다시 켜기], the tab's own press, counted on the 에이전트 tab", async () => {
   const signedOut = automation("signed-out", { name: "Sort issues", paused: { reason: "login_expired", at_unix_ms: NOW }, next_run_at_unix_ms: null });
   const { container, list, click, sent, unmount } = await connect(null);
   try {
@@ -298,7 +298,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
 // operator's turn, so 내 차례 and the agents tab do not count it (operator
 // decision 2026-12-03).
 // The phone places an automation's lines by the group its computer's core's notice list stands them in, a section of their own
-// included, and the 알림 tab counts what the core counts (mission-135).
+// included, and the 에이전트 tab counts what the core counts (mission-135).
 it("places a once automation's result in the group the core's notice list stands it in", async () => {
   const ended = automation("migration", {
     name: "Check migration", schedule: { kind: "once", date: "2026-11-19", time: "07:56" }, next_run_at_unix_ms: null, done: true, look_run: 1,
