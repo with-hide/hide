@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { missionEntry } from "../../missionList";
-import { paneChipWords } from "../../missions";
+import { awaitsOperator, paneChipWords, turnItems } from "../../missions";
 import { missionListed, noticesOf } from "../../notices";
 import { frontCard, type WorkspaceView } from "../../workspace";
 import "../chapters";
@@ -75,10 +75,10 @@ describe("the mission flow's question, from 내 차례 to the map's banner (UI_B
     const waiting = drawn(asking());
     expect(missionEntry(waiting.mission!, () => null, waiting.notices).group).toBe("turn");
     expect(paneChipWords(waiting.mission!, missionListed(waiting.notices, waiting.mission!.id)).state).toBe("turn");
-    // Nothing in the practice is put away or asks after its close, so the list puts the mission where the rule before it did.
+    // Nothing in the practice is put away or asks after its close, so the list stands the mission in 내 차례 exactly while it asks.
     for (const model of [planning(), planned(), running(), asking(), answered(), finish(answered())]) {
       const { mission, notices } = drawn(model);
-      if (mission) expect(missionEntry(mission, () => null, notices).group).toBe(missionEntry(mission, () => null).group);
+      if (mission) expect(missionEntry(mission, () => null, notices).group === "turn").toBe(turnItems(mission, () => null).some(awaitsOperator));
     }
   });
 

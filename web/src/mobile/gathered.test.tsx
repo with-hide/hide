@@ -9,6 +9,7 @@ import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
 import type { AgentGroup, ListTab, PhoneAgent, PhoneAutomation, PhoneBot, PhoneMission } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
+import { notice } from "../../test/notices";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // What a row of another computer opens is its start-page address; how this page opens it (in place, or through the start page)
@@ -42,7 +43,7 @@ function stopped(...asks: { id: string; name: string; once: boolean }[]): Pick<P
   return {
     frames: { missions: null, automations, bots: null },
     notices: {
-      items: asks.map(({ id }) => ({ kind: "automation_paused", place: { kind: "automation", device: "local", id }, group: "needs_you", alerts: { dot: false, count: true, push: true } })),
+      items: asks.map(({ id }) => notice("automation_paused", { kind: "automation", device: "local", id }, "needs_you")),
       omitted: 0,
       needs_you: asks.length,
     },
@@ -397,7 +398,7 @@ it("gathers another computer's once automation results into 읽을 것", async (
       id: "once", name: "Check migration", schedule: { kind: "once", date: "2026-11-19", time: "07:56" }, next_run_at_unix_ms: null, done: true, look_run: 1, unseen: 1, running: false,
       records: [{ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 0, ended_at_unix_ms: 60_000, state: "succeeded", attempt: 1, unseen: true }],
     } as PhoneAutomation] },
-    notices: { items: [{ kind: "automation_look", place: { kind: "automation", device: "local", id: "once" }, group, alerts: { dot: true, count: true, push: false } }], omitted: 0, needs_you: group === "needs_you" ? 1 : 0 },
+    notices: { items: [notice("automation_look", { kind: "automation", device: "local", id: "once" }, group)], omitted: 0, needs_you: group === "needs_you" ? 1 : 0 },
   });
   await tell(MINI.room, looked("done"));
   expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-gathered-look]')).toBeNull();

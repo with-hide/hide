@@ -4,6 +4,7 @@ import type { Notices } from "./notices";
 import { workerEscalation } from "./missions";
 import { missionHome } from "./devices";
 import type { AgentRow, Device, Mission, MissionNode } from "./snapshot";
+import { notice } from "../test/notices";
 
 // The mission screen's table (PRD mission-screen D-06, B1, B3-B5, B10, B11;
 // PRD mission-tool B5, B7): which missions a device lists, its project chips,
@@ -22,7 +23,7 @@ const noRows = () => null;
 const own = (deviceId: string) => deviceId;
 /** The core's notice list holding the missions `ids` ask of the operator, and nothing else. */
 const listing = (...ids: string[]): Notices => ({
-  items: ids.map((id) => ({ kind: "mission_ask", place: { kind: "mission", device: "local", id }, group: "needs_you", alerts: { dot: true, count: true, push: true } })),
+  items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")),
   tiles: [],
 });
 const entryOf = (m: Mission, listed: boolean, rows: (node: MissionNode) => AgentRow | null = noRows) => missionEntry(m, (n) => workerEscalation(rows(n)), listed ? listing(m.id) : listing());

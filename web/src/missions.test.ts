@@ -10,13 +10,14 @@ import { kindWord } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
 import { missionEntries } from "./mobile/missionModel";
 import type { Notices } from "./notices";
+import { notice } from "../test/notices";
 import type { PhoneMission } from "./mobile/protocol";
 import { forgetCatalogs } from "./agentPicker";
 import { MISSION_ATTENTION_REASONS, type AgentRow, type BackgroundAi, type Device, type Mission, type MissionAttention, type MissionAttentionReason, type MissionCriterion, type MissionEvent, type MissionLanding, type MissionNode, type PullRequest, type SnapshotRest } from "./snapshot";
 
 /** The core's notice list holding the missions `ids` ask of the operator: whether a mission stands in 내 차례 is the list's (mission-135). */
 function held(...ids: string[]): Pick<Notices, "items"> {
-  return { items: ids.map((id) => ({ kind: "mission_ask", place: { kind: "mission", device: "local", id }, group: "needs_you", alerts: { dot: true, count: true, push: true } })) };
+  return { items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")) };
 }
 
 // What the map and the Conductor row read from a mission (PRD

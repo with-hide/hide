@@ -8,6 +8,7 @@ import { PROVIDER_KINDS } from "../agentPicker";
 import chartTemplate from "./demoChart.svg?raw";
 import guideTemplate from "./demoGuide.html?raw";
 import type { Notice } from "../notices";
+import { noticeItem } from "../noticeStandIn";
 import { card, pr, project } from "./prFixture";
 import type {
   AgentGroup, ConversationMessage, GroupRow, LookRow, PhoneAgent, PhoneAutomation, PhoneAutomationRecord, PhoneDevice, PhoneMission, PhoneMissionNode, PhonePr, PhonePrFeedback, ServerFrame, StartCatalog,
@@ -201,10 +202,9 @@ export function terminalText(t: T, state: DemoState, pane: string): string {
  * two agents that ask.
  */
 export function noticesFrame(state: DemoState): ServerFrame {
-  const alerts = { dot: false, count: true, push: true };
   const items: Notice[] = [
-    ...(state.answered ? [] : [{ kind: "mission_ask", place: { kind: "mission" as const, device: DEMO_DEVICE, id: "mission-release" }, group: "needs_you" as const, alerts }]),
-    ...(state.docsSignedIn ? [] : [{ kind: "automation_paused", place: { kind: "automation" as const, device: DEMO_DEVICE, id: SIGNED_OUT }, group: "needs_you" as const, alerts }]),
+    ...(state.answered ? [] : [noticeItem("mission_ask", { kind: "mission", device: DEMO_DEVICE, id: "mission-release" }, "needs_you")]),
+    ...(state.docsSignedIn ? [] : [noticeItem("automation_paused", { kind: "automation", device: DEMO_DEVICE, id: SIGNED_OUT }, "needs_you")]),
   ];
   return { type: "notices", items, omitted: 0, needs_you: 2 + items.length };
 }

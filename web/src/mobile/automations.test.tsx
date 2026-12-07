@@ -10,12 +10,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneAutomation, ServerFrame } from "./protocol";
 import { openPairing, pairingPage } from "./pairingPage";
+import { notice } from "../../test/notices";
 
 /** The computer's notice list: its automations' items in the groups its core stands them in, 내 차례 counted as the core counts it. */
 function notices(items: { id: string; kind: string; group: "needs_you" | "done" }[]): ServerFrame {
   return {
     type: "notices",
-    items: items.map(({ id, kind, group }) => ({ kind, place: { kind: "automation", device: "mac", id }, group, alerts: { dot: group === "done", count: true, push: group === "needs_you" } })),
+    items: items.map(({ id, kind, group }) => notice(kind, { kind: "automation", device: "mac", id }, group)),
     omitted: 0,
     needs_you: items.filter((item) => item.group === "needs_you").length,
   };

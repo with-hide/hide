@@ -11,6 +11,7 @@ import { missionOpen } from "../missions";
 import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
+import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -75,7 +76,7 @@ function asked(items: readonly PhoneMission[]): string[] {
 function listing(ids: string[]): Extract<ServerFrame, { type: "notices" }> {
   return {
     type: "notices",
-    items: ids.map((id) => ({ kind: "mission_ask", place: { kind: "mission", device: "local", id }, group: "needs_you", alerts: { dot: true, count: true, push: true } })),
+    items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")),
     omitted: 0,
     needs_you: ids.length,
   };

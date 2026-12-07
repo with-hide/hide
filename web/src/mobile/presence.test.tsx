@@ -7,6 +7,7 @@ import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
 import { LIST_TAB_GROUPS, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type ServerFrame } from "./protocol";
 import { patch, usePhone } from "./store";
+import { notice } from "../../test/notices";
 
 /** The sockets the watcher opened, in order; each is a stand-in the test speaks for. */
 const sockets = vi.hoisted(() => [] as { onmessage: ((event: { data: string }) => void) | null }[]);
@@ -45,7 +46,7 @@ function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; acti
 
 /** A computer's notice list frame standing these items in 내 차례, counted as its core counts them. */
 function listing(items: [string, PhoneNotices["items"][number]["place"]][]): Extract<ServerFrame, { type: "notices" }> {
-  return { type: "notices", items: items.map(([kind, place]) => ({ kind, place, group: "needs_you", alerts: { dot: true, count: true, push: true } })), omitted: 0, needs_you: items.length };
+  return { type: "notices", items: items.map(([kind, place]) => notice(kind, place, "needs_you")), omitted: 0, needs_you: items.length };
 }
 
 let root: Root;

@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { openPairing, pairingPage } from "./pairingPage";
+import { notice } from "../../test/notices";
 
 /** What the page scrolled into sight, which jsdom does not do itself. */
 const scrolled = vi.hoisted(() => {
@@ -68,7 +69,7 @@ const BOTS: ServerFrame = { type: "bots", bots: [bot("hide"), bot("deploy", { tu
 function askedList(asks: readonly PhoneBotAsk[]): ServerFrame {
   return {
     type: "notices",
-    items: asks.map((ask) => ({ kind: "bot_thread_asks", place: { kind: "bot", device: "local", bot: ask.bot, thread: ask.thread }, group: "needs_you", alerts: { dot: true, count: true, push: true } })),
+    items: asks.map((ask) => notice("bot_thread_asks", { kind: "bot", device: "local", bot: ask.bot, thread: ask.thread }, "needs_you")),
     omitted: 0,
     needs_you: asks.length,
   };

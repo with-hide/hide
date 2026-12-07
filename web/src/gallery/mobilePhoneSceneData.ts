@@ -3,6 +3,7 @@
 // Names, places and counts are fixtures, never operator data.
 
 import { ADD_HINTS_KEY } from "../mobile/addHint";
+import { noticeItem } from "../noticeStandIn";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
 import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
@@ -143,7 +144,7 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { id: "morning-report", name: "아침 리포트", schedule: { kind: "daily", time: "08:00" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [], paused: { reason: "login_expired", at_unix_ms: Date.now() - 120 * MINUTE } },
     ] },
     notices: { omitted: 0, needs_you: 2, items: [
-      { kind: "automation_paused", place: { kind: "automation", device: "imac", id: "morning-report" }, group: "needs_you", alerts: { dot: false, count: true, push: true } },
+      noticeItem("automation_paused", { kind: "automation", device: "imac", id: "morning-report" }, "needs_you"),
     ] },
     // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).
     bots: [
