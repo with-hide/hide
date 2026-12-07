@@ -555,6 +555,11 @@ pub mod phone {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turn: Option<crate::model::AgentTurnSnapshot>,
         pub line: Option<Line>,
+        /// The row's ask as the desktop's raised rows draw it on their second
+        /// line (`state.ask`, `AskLine`), which a machine tells the machines
+        /// that may open it (`peer_work::told`). Not sent to the phone.
+        #[serde(skip)]
+        pub ask: Option<Value>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
         #[serde(skip)]
@@ -1291,6 +1296,10 @@ pub mod phone {
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
                 line: line(agent),
+                ask: agent
+                    .pointer("/state/ask")
+                    .filter(|ask| ask.is_object())
+                    .cloned(),
                 detail: agent
                     .get("detail")
                     .and_then(Value::as_str)

@@ -36,7 +36,7 @@ export type { LineMode };
 export type RowLine = { text: string; mode: LineMode; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject; look?: number };
 
 /** Whether the agent works: its turn's phase, the core's one answer; a Mac that predates the turn says it by the row's status. */
-export function turnWorks(agent: Pick<AgentRow, "turn" | "status_code">): boolean {
+export function turnWorks(agent: { turn?: Pick<RowTurn, "phase"> | null; status_code: AgentStatusCode }): boolean {
   return agent.turn ? agent.turn.phase === "working" : agent.status_code === "working";
 }
 

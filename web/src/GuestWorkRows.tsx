@@ -5,7 +5,8 @@ import { FoldRow } from "./components/fold-row";
 import { StatusMark } from "./components/status-mark";
 import { RowButton } from "./components/ui/row-button";
 import { AgentRowMark } from "./AgentRowMark";
-import { QUIET_LINE_TONE } from "./agentRow";
+import { QUIET_LINE_TONE, detailLine, lineText, turnWorks } from "./agentRow";
+import type { AgentStatusCode, PeerWorkRow, RowMark } from "./snapshot";
 import { Elapsed } from "./components/elapsed";
 import { RowPlace, SessionRowBody } from "./components/session-row";
 import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
@@ -13,6 +14,7 @@ import { AutomationMark } from "./components/automation-mark";
 import { KindIcon } from "./components/kind-mark";
 import { HideBotFace } from "./components/bot-mark";
 import { MissionAskLine } from "./components/sidebar-mission-row";
+import { AskLine } from "./components/agent-tree";
 import { missionAskMore, missionAskText } from "./missionList";
 import { missionAsks } from "./missions";
 import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
@@ -198,6 +200,19 @@ export function usePeerEntries(group: "needs_you" | "done"): PeerEntry[] {
 
 const NO_PEER_ENTRIES: PeerEntry[] = [];
 
+/** A told line's tone, as its own machine chose it for its phones. */
+const PEER_LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
+
+/**
+ * The second line another machine's row draws, by the rule this computer's rows draw theirs (`detailLine`) over the line and the
+ * facts it told; null when it told them and the rule draws none, or when it is a build before them (`line` absent).
+ */
+function peerLine(row: PeerWorkRow) {
+  if (!row.line) return null;
+  const status_code = row.status_code as AgentStatusCode;
+  return detailLine({ status_code, mark: row.mark as RowMark, state: { working: turnWorks({ turn: row.turn, status_code }) } }, row.line);
+}
+
 /** The mark a line of `kind` wears where an agent row wears its logo: the mission's, an automation's, Hide Bot's. */
 function PeerLineMark({ kind }: { kind: string }) {
   if (kind === "mission") return <KindIcon kind="mission" className="size-(--size-agent-badge-compact)" />;
@@ -280,7 +295,9 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
         if (!("row" in entry)) return <PeerLineRow key={`${entry.deviceId}:${entry.line.kind}:${entry.line.id}`} entry={entry} actions={actions} treeIndent={treeIndent} />;
         const { row, deviceId, machine } = entry;
         const reasonKey = peerReasonKey(row);
-        const reason = row.detail ?? (reasonKey ? t(reasonKey) : null);
+        const said = peerLine(row);
+        const reason = said ? lineText(t, { ...row, status_code: row.status_code as AgentStatusCode }, said) : row.line ? null : (row.detail ?? (reasonKey ? t(reasonKey) : null));
+        const tone = said ? PEER_LINE_TONE[said.tone ?? "subtle"] : group === "needs_you" ? "text-warning" : QUIET_LINE_TONE;
         return (
           <li key={`${deviceId}:${row.id}`} data-peer-machine={deviceId}>
             <RowButton
@@ -303,7 +320,10 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
                   <Elapsed since={row.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
                 </>}
                 // Why it waits is its question or its result; where it runs and the machine's chip stand on line three.
-                detail={reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", group === "needs_you" ? "text-warning" : QUIET_LINE_TONE)} data-peer-reason="true">{reason}</span> : null}
+                // What it asks leads its line in 내 차례, as this computer's raised rows draw it (`AskLine`).
+                detail={group === "needs_you" && row.ask
+                  ? <span aria-hidden="true" className="flex min-w-0 flex-1" data-peer-reason="true"><AskLine ask={row.ask} textHidden className="flex-1" /></span>
+                  : reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", tone)} data-peer-reason="true" data-peer-line-mode={said?.mode}>{reason}</span> : null}
                 foot={<>
                   {row.place ? <RowPlace>{row.place}</RowPlace> : null}
                   <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>

@@ -4560,6 +4560,21 @@ export type PeerWorkRow = {
   detail?: string | null;
   read?: boolean;
   changed_at_unix_ms?: number | null;
+  /**
+   * Its second line as that machine's phones receive it, and what else the shared row rules read to word it (`detailLine`,
+   * `lineText`); absent from a build before them, which is worded by `detail` and its status as before (mission-135 peer).
+   */
+  line?: { text: string; mode: LineMode; tone?: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject } | null;
+  turn?: Pick<RowTurn, "phase" | "left"> | null;
+  /** What it asks the operator, as that machine's raised rows draw it on their second line (`AskLine`). */
+  ask?: AgentRow["state"]["ask"];
+  wait?: AgentWait | null;
+  wait_count?: number;
+  wait_subagents?: number;
+  background_left?: number;
+  children_left?: number;
+  subagents_left?: number;
+  asks_behind?: number;
 };
 
 /**

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 pub use hide_peer_protocol::told::{
     GROUPS, LINE_MISSIONS_BUDGET, MAX_DETAIL_CHARS, MAX_LINE_MISSION_BYTES, MAX_NAME_CHARS,
-    MAX_ROWS, Told, WorkLine, WorkRow, valid,
+    MAX_ROW_LINE_BYTES, MAX_ROWS, Told, WorkLine, WorkRow, valid,
 };
 
 use crate::agent_state::phone::{GroupRow, PhoneAgent, PhoneBots, PhoneMissions, Projection};
@@ -38,7 +38,25 @@ fn clipped(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
+/// `value` written as a JSON object while it fits a row's line bytes.
+fn small(value: Option<impl Serialize>) -> Option<serde_json::Value> {
+    let value = serde_json::to_value(value?).ok()?;
+    let fits = serde_json::to_vec(&value).is_ok_and(|bytes| bytes.len() <= MAX_ROW_LINE_BYTES);
+    (fits && value.is_object()).then_some(value)
+}
+
 fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
+    // The row's line and the facts the shared row rules word it with, as
+    // this machine's phones receive them; a line past its bytes goes with
+    // its turn, so the reader words the row as a build before them.
+    let (line, turn) = match (small(agent.line.as_ref()), agent.turn.as_ref()) {
+        (Some(line), None) => (Some(line), None),
+        (Some(line), Some(turn)) => match small(Some(turn)) {
+            Some(turn) => (Some(line), Some(turn)),
+            None => (None, None),
+        },
+        (None, _) => (None, None),
+    };
     WorkRow {
         id: agent.pane_id.clone(),
         group: group.to_owned(),
@@ -56,6 +74,19 @@ fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
             .map(|detail| clipped(detail, MAX_DETAIL_CHARS)),
         read: agent.read,
         changed_at_unix_ms: agent.changed_at_unix_ms,
+        line,
+        turn,
+        ask: small(agent.ask.as_ref()),
+        wait: agent
+            .wait
+            .as_deref()
+            .map(|wait| clipped(wait, MAX_NAME_CHARS)),
+        wait_count: agent.wait_count,
+        wait_subagents: agent.wait_subagents,
+        background_left: agent.background_left,
+        children_left: agent.children_left,
+        subagents_left: agent.subagents_left,
+        asks_behind: agent.asks_behind,
     }
 }
 
@@ -187,7 +218,12 @@ mod tests {
     fn a_machine_tells_only_its_own_work_that_runs_on_it() {
         let rest = json!({
             "navigator": { "agents": [
-                agent("w1:p1", "needs_you", json!({})),
+                agent("w1:p1", "needs_you", json!({
+                    "state": {
+                        "line": {"text": "Which branch?", "mode": "request", "tone": {"kind": "warning"}},
+                        "ask": {"verb": "question", "what": "Which branch?", "more": 0},
+                    },
+                })),
                 agent("w1:p2", "done", json!({"status_code": "done"})),
                 agent("w1:p3", "working", json!({})),
                 agent("w1:p4", "needs_you", json!({"tool": {"name": "Conductor"}})),
@@ -216,6 +252,18 @@ mod tests {
         );
         assert_eq!(told.rows[0].title, "task w1:p1");
         assert_eq!(told.rows[0].detail.as_deref(), Some("Which branch?"));
+        // Its second line goes as this machine's phones receive it, for the
+        // reader to word by its own rows' rule.
+        let phone = projection
+            .agents()
+            .find(|agent| agent.pane_id == "w1:p1")
+            .unwrap();
+        assert!(phone.line.is_some());
+        assert_eq!(told.rows[0].line, serde_json::to_value(&phone.line).ok());
+        assert_eq!(
+            told.rows[0].ask,
+            Some(json!({"verb": "question", "what": "Which branch?", "more": 0}))
+        );
         assert!(valid(&told));
     }
 

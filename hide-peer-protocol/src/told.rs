@@ -23,6 +23,9 @@ pub const MAX_NAME_CHARS: usize = 160;
 pub const MAX_DETAIL_CHARS: usize = 400;
 /// The longest word a line's kind is.
 const MAX_KIND_BYTES: usize = 16;
+/// The most bytes a row's line, and its turn, take, each written as JSON: a
+/// row past it goes without, and reads as a build before them.
+pub const MAX_ROW_LINE_BYTES: usize = 1024;
 /// The most bytes one mission line's mission takes, written as JSON: a
 /// mission past it goes without, and its line says its kind.
 pub const MAX_LINE_MISSION_BYTES: usize = 16 * 1024;
@@ -40,7 +43,7 @@ pub const GROUPS: [&str; 2] = ["needs_you", "done"];
 pub const LINE_KINDS: [&str; 3] = ["mission", "automation", "bot"];
 
 /// One agent row of a machine's own work that waits on a person or is done.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct WorkRow {
     /// The work's id on its own machine: the pane its core knows it by. The
     /// machine that opens the row hands it back to say which work to show.
@@ -63,6 +66,46 @@ pub struct WorkRow {
     pub read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at_unix_ms: Option<u64>,
+    /// The row's second line as its machine's phones receive it (the
+    /// phone's row `line`: its text, mode, tone, pull request and subject),
+    /// and with it the rest of what the shared row rules read to word it
+    /// (`detailLine`, `lineText`): its turn, what it waits on and how many,
+    /// and what its last turn left. Each is absent, or zero, when the row
+    /// has none and from a build before them; `line` and `turn` are at most
+    /// [`MAX_ROW_LINE_BYTES`] each, and a row past it carries neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<serde_json::Value>,
+    /// What it asks the operator, as its machine's raised rows draw it on
+    /// their second line (`state.ask`: the verb, its words, how many more and
+    /// its subject); absent when it asks nothing and from a build before it,
+    /// at most [`MAX_ROW_LINE_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub wait_count: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub wait_subagents: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub background_left: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub children_left: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub subagents_left: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub asks_behind: u64,
+}
+
+fn is_zero_u64(number: &u64) -> bool {
+    *number == 0
+}
+
+/// Whether `value` is a JSON object of at most `bytes` bytes.
+fn small_object(value: &serde_json::Value, bytes: usize) -> bool {
+    value.is_object() && serde_json::to_vec(value).is_ok_and(|written| written.len() <= bytes)
 }
 
 /// One of a machine's own mission, automation or Hide Bot lines in its
@@ -135,6 +178,19 @@ pub fn valid(told: &Told) -> bool {
                 && name(&row.mark)
                 && name(&row.status_code)
                 && detail(row.detail.as_deref())
+                && row
+                    .line
+                    .as_ref()
+                    .is_none_or(|line| small_object(line, MAX_ROW_LINE_BYTES))
+                && row
+                    .turn
+                    .as_ref()
+                    .is_none_or(|turn| small_object(turn, MAX_ROW_LINE_BYTES))
+                && row
+                    .ask
+                    .as_ref()
+                    .is_none_or(|ask| small_object(ask, MAX_ROW_LINE_BYTES))
+                && row.wait.as_deref().is_none_or(name)
         });
     let mut lines = std::collections::HashSet::new();
     rows && told.lines.len() <= MAX_ROWS
@@ -179,6 +235,7 @@ mod tests {
             detail: None,
             read: false,
             changed_at_unix_ms: None,
+            ..Default::default()
         }
     }
 
@@ -217,6 +274,15 @@ mod tests {
         let mut long = row("w1:p1", "done");
         long.detail = Some("x".repeat(MAX_DETAIL_CHARS + 1));
         assert!(!valid(&told(vec![long], Vec::new())));
+        // A row's line is a small object.
+        let mut lined = row("w1:p1", "needs_you");
+        lined.line = Some(json!({"text": "", "mode": "request", "tone": "warning"}));
+        lined.wait_count = 2;
+        assert!(valid(&told(vec![lined.clone()], Vec::new())));
+        lined.line = Some(json!({"text": "x".repeat(MAX_ROW_LINE_BYTES)}));
+        assert!(!valid(&told(vec![lined.clone()], Vec::new())));
+        lined.line = Some(json!("request"));
+        assert!(!valid(&told(vec![lined], Vec::new())));
         assert!(!valid(&told(
             (0..=MAX_ROWS)
                 .map(|at| row(&format!("p{at}"), "done"))

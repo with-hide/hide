@@ -19,6 +19,8 @@ afterEach(() => {
 });
 
 // The row hands the same show its machine's notice hands (agentNotices.test.tsx): both carry the root agent's pane id there.
+// Its second line is what that computer's own row draws, by the same rule over the line it told (mission-135 peer); a row
+// from a build that told none says its status's words, as before.
 it("opens another computer's row on that computer's screen with the agent's pane chosen (D-78)", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const saved = useShellStore.getState();
@@ -37,12 +39,24 @@ it("opens another computer's row on that computer's screen with the agent's pane
           navigator: {
             devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
             peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
-            peer_work: [{ device_id: "mini", key, needs_you: 1, done: 0, rows: [{ id: "w1:p2", group: "needs_you", title: "Fix login", agent_kind: "claude", mark: "turn", status_code: "question" }] }],
+            peer_work: [{ device_id: "mini", key, needs_you: 4, done: 0, rows: [
+              { id: "w1:p2", group: "needs_you", title: "Fix login", agent_kind: "claude", mark: "turn", status_code: "question" },
+              { id: "w1:p3", group: "needs_you", title: "Deploy", agent_kind: "claude", mark: "turn", status_code: "blocked", asks_behind: 1,
+                line: { text: "Run the migration?", mode: "request", tone: "warning" } },
+              { id: "w1:p5", group: "needs_you", title: "Ship", agent_kind: "claude", mark: "turn", status_code: "idle", ask: { verb: "approval", what: null, more: 0 } },
+              { id: "w1:p4", group: "needs_you", title: "Refactor", agent_kind: "claude", mark: "turn", status_code: "working", turn: { phase: "working", left: { background: 0, children: 0, subagents: 0 } },
+                line: { text: "Reading files", mode: "quiet", tone: "subtle" } },
+            ] }],
           },
         },
       } as never);
       root.render(<TooltipProvider><PeerWorkRows group="needs_you" actions={actions} /></TooltipProvider>);
     });
+    const reason = (id: string) => document.querySelector(`[data-peer-row="mini:${id}"] [data-peer-reason]`)?.textContent ?? null;
+    expect(reason("w1:p2")).toBe("Waiting for an answer");
+    expect(reason("w1:p3")).toBe("Run the migration? · +1 more");
+    expect(reason("w1:p4")).toBeNull();
+    expect(reason("w1:p5")).toBe("Stopped at a permission request");
     await act(async () => (document.querySelector('[data-peer-row="mini:w1:p2"]') as HTMLButtonElement).click());
     expect(go.mock.calls).toEqual([[{ device: "mini", key, work: { op: "show", pane: "w1:p2" } }]]);
     expect(events).toEqual([]);
