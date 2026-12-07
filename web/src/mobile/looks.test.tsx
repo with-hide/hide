@@ -542,6 +542,19 @@ describe("the tray over the conversation's reply bar", () => {
     }
   });
 
+  // Review round 1, F2: past the phone's 300 messages no page before is read, and the line says the cap.
+  it("says the 300-message cap at the conversation's top and reads no page before it", async () => {
+    const { container, serve, unmount } = await openLooks([]);
+    try {
+      const messages = Array.from({ length: 300 }, (_, at) => ({ id: at + 10, who: "agent" as const, text: `turn ${at}`, truncated: false, at_ms: Date.now() - (300 - at) * 1_000 }));
+      await serve({ ...conversation, messages, before: 9 });
+      expect(container.querySelector("[data-phone-message-limit]")?.textContent).toBe("You can view the latest 300 messages");
+      expect(container.querySelector("[data-phone-conversation]")!.getAttribute("data-phone-older")).toBe("capped");
+    } finally {
+      await unmount();
+    }
+  });
+
   it("draws no tray for a computer that sends no question, no View and nothing running", async () => {
     const { container, serve, unmount } = await openLooks([]);
     try {
