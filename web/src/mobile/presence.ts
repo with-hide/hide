@@ -89,8 +89,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
           if (listed.gathered) tell();
         }
         if (frame.type === "notices") {
-          const { type: _, ...list } = frame;
-          notices = list;
+          notices = { items: frame.items, omitted: frame.omitted, needs_you: frame.needs_you };
           if (listed.gathered) tell();
         }
         if (frame.type === "notice_state") {

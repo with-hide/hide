@@ -591,8 +591,7 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "notices": {
-      const { type: _, ...notices } = frame;
-      patch({ notices });
+      patch({ notices: { items: frame.items, omitted: frame.omitted, needs_you: frame.needs_you } });
       return;
     }
     case "prs": {
