@@ -127,7 +127,8 @@ function SpawnLine({ session, actions, link, size }: { session: DeskSessionRef; 
   const facts = useSessionFacts(session);
   const target = sessionTarget(session, facts);
   const open = target ? () => actions.onSession({ ...session, pane_id: target }) : undefined;
-  return <NewSessionLine name={<SessionChip session={session} look="marked" card={size === "desktop"} onPress={open} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} size={size} />;
+  // On the phone the whole line is the press, a finger's height (`NewSessionLine`), so its name is no press of its own.
+  return <NewSessionLine name={<SessionChip session={session} look="marked" card={size === "desktop"} onPress={size === "desktop" ? open : undefined} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} size={size} />;
 }
 
 /** A line of an opened run (B25): a thought, a call, the agent's todo list, or the session's own plan. */
