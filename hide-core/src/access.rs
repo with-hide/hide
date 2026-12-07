@@ -1194,6 +1194,7 @@ pub fn delivery_need(command: &crate::delivery::Command) -> Need {
             | Agents::End { .. } => Need::Full,
             Agents::RegisterSelf { .. }
             | Agents::Register { .. }
+            | Agents::Adopt { .. }
             | Agents::AskHuman { .. }
             | Agents::AskHumanClear => Need::Agent,
         },

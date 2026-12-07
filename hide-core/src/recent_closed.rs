@@ -248,6 +248,26 @@ impl ClosedItem {
         }
     }
 
+    /// The checkout path of the pane holding registration `id` inside this
+    /// closed item, if any.
+    pub fn registration_checkout_path(&self, id: &str) -> Option<&str> {
+        match self {
+            Self::Pane { context, pane, .. } => pane
+                .registration()
+                .filter(|registration| registration.id == id)
+                .map(|_| context.checkout_path.as_str()),
+            Self::Tab { context, panes, .. } => panes
+                .iter()
+                .filter_map(ClosedPane::registration)
+                .any(|registration| registration.id == id)
+                .then_some(context.checkout_path.as_str()),
+            Self::Tree { members, .. } => members
+                .iter()
+                .find_map(|member| member.item.registration_checkout_path(id)),
+            Self::Draft { .. } | Self::File { .. } => None,
+        }
+    }
+
     fn clear_start_claims(&mut self) {
         match self {
             Self::Pane { pane, .. } => {

@@ -18,7 +18,7 @@ herdr-ide  /Users/me/projects/herdr-ide
 
 Every pane is printed once.
 A pane whose agent has a live parent (the lineage the sidebar draws, [status-model.md](../status-model.md#where-a-parent-comes-from)) is printed under that parent, followed by `@` and where it lives when that is not the parent's tab, and is not printed again in its own tab; a tab or checkout that holds only such panes is not printed.
-An orphan, whose parent is gone, is a root again and prints in its own tab.
+An orphan, whose parent is gone, is a root again and prints in its own tab until another agent of the same project adopts it with `hide agent adopt <id>` ([Delivery commands](commands.md#commands-and-caller-identity)).
 A row reads: the pane's address as the caller passes it (bare on the caller's own machine, `remote:<device>:pane:<id>` on another), the agent's name and registration id, its kind, its state, its title in quotes, the open mission it conducts or works a node of, and who watches it; a pane with no agent reads `terminal` and its own title.
 A Conductor is named as one only while its pane runs the Conductor's session (the map's `present`), and a worker by its registration; when the mission record could not be read, the answer's `missions_unreadable` is true and the tree ends with a line that says so, rather than drawing no mission as if there were none.
 The state is the row's mark as every surface draws it ([status-model.md: The mark](../status-model.md#the-mark)): `turn`, `going`, `waiting`, `done`, `unread`, `quiet`, `unknown` or `asleep`, and `disconnected` for every agent on a device that does not answer.
