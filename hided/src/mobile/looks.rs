@@ -160,8 +160,30 @@ fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
-/// The list frame for the agent `key`: one row per View, with no path.
-pub fn list_frame(key: &AgentKey, looks: &LookViews) -> Value {
+/// Whose Views a phone reads: the agent of a pane it was shown, or a Hide
+/// Bot thread's, what its sessions and its bot made (mission-135,
+/// `Core::thread_looks`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Scope {
+    Agent(AgentKey),
+    Thread(u64),
+}
+
+impl Scope {
+    /// How a frame names it: the device and the pane, or the thread.
+    fn named(&self, frame: &mut Value) {
+        match self {
+            Self::Agent(key) => {
+                frame["device_id"] = json!(key.device_id);
+                frame["pane_id"] = json!(key.pane_id);
+            }
+            Self::Thread(thread) => frame["thread"] = json!(thread),
+        }
+    }
+}
+
+/// The list frame for `scope`: one row per View, with no path.
+pub fn list_frame(scope: &Scope, looks: &LookViews) -> Value {
     let views: Vec<Value> = looks
         .views
         .iter()
@@ -181,14 +203,21 @@ pub fn list_frame(key: &AgentKey, looks: &LookViews) -> Value {
             row
         })
         .collect();
-    json!({
-        "type": "looks", "device_id": key.device_id, "pane_id": key.pane_id,
-        "views": views, "omitted": looks.omitted,
-    })
+    let mut frame = json!({"type": "looks", "views": views, "omitted": looks.omitted});
+    scope.named(&mut frame);
+    frame
 }
 
-/// What a `look_open` may carry, and nothing else.
-const OPEN_FIELDS: [&str; 5] = ["type", "request_id", "device_id", "pane_id", "view_id"];
+/// What a `look_open` may carry, and nothing else: a pane's device and id,
+/// or a Hide Bot thread's number, beside the View's id.
+const OPEN_FIELDS: [&str; 6] = [
+    "type",
+    "request_id",
+    "device_id",
+    "pane_id",
+    "thread",
+    "view_id",
+];
 
 /// A request for one View's content, checked for shape.
 #[derive(Debug, Eq, PartialEq)]
@@ -1343,7 +1372,7 @@ mod tests {
         let mut web = view("site", DisplayKind::Browser);
         web.url = Some("https://example.com/".into());
         let frame = list_frame(
-            &key,
+            &Scope::Agent(key),
             &LookViews {
                 views: vec![local, web],
                 omitted: 0,
@@ -1363,7 +1392,7 @@ mod tests {
         };
         let shown = view("notes.md", DisplayKind::File);
         let frame = list_frame(
-            &key,
+            &Scope::Agent(key),
             &LookViews {
                 views: vec![shown],
                 omitted: 2,
@@ -1376,6 +1405,23 @@ mod tests {
         assert_eq!(frame["omitted"], 2);
     }
 
+    /// mission-135: a Hide Bot thread's list is named by the thread alone,
+    /// no pane, and names its Views as an agent's list does.
+    #[test]
+    fn a_threads_list_names_the_thread_and_never_a_path() {
+        let frame = list_frame(
+            &Scope::Thread(12),
+            &LookViews {
+                views: vec![view("notes.md", DisplayKind::File)],
+                omitted: 0,
+            },
+        );
+        assert_eq!(frame["thread"], 12);
+        assert!(frame.get("pane_id").is_none() && frame.get("device_id").is_none());
+        assert_eq!(frame["views"][0]["id"], "d-1");
+        assert!(!frame.to_string().contains("/repo"));
+    }
+
     #[test]
     fn sixty_four_long_views_still_fit_one_relay_message() {
         let key = AgentKey {
@@ -1385,7 +1431,7 @@ mod tests {
         let mut long = view(&"n".repeat(4000), DisplayKind::Browser);
         long.url = Some("u".repeat(4000));
         let frame = list_frame(
-            &key,
+            &Scope::Agent(key),
             &LookViews {
                 views: vec![long; 64],
                 omitted: 0,

@@ -649,6 +649,65 @@ async fn agent_looks(
         .map_err(|error| error.to_string())?
 }
 
+/// The Views of what Hide Bot thread `thread`'s sessions and bot made that
+/// are open now (mission-135, `Core::thread_looks`), asked on a blocking
+/// thread as an agent's are; none while Hide Bot is off or for a thread it
+/// does not hold.
+async fn thread_looks(
+    mobile: &Arc<Mobile>,
+    thread: u64,
+) -> Result<Option<hide_core::LookViews>, String> {
+    if mobile.bots().bots.is_empty() {
+        return Ok(None);
+    }
+    let core = Arc::clone(mobile.core());
+    tokio::task::spawn_blocking(move || core.thread_looks(thread))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// The Views `scope` reads.
+async fn scope_looks(
+    mobile: &Arc<Mobile>,
+    scope: &looks::Scope,
+) -> Result<Option<hide_core::LookViews>, String> {
+    match scope {
+        looks::Scope::Agent(key) => agent_looks(mobile, key).await,
+        looks::Scope::Thread(thread) => thread_looks(mobile, *thread).await,
+    }
+}
+
+/// A phone's `thread_looks`: the 볼 것 list of the Hide Bot thread whose
+/// head it pressed `뷰 N` on, sent once; the phone asks again when the
+/// thread's row says its Views moved. A thread it may read none of is
+/// answered `refused`, recorded as `scope.refused`.
+async fn thread_looks_frame(mobile: &Arc<Mobile>, phone_id: &str, message: &Value) -> Value {
+    let Some(thread) = message.get("thread").and_then(Value::as_u64) else {
+        refusal_logged("scope.refused", Some(phone_id), "thread_looks");
+        return json!({"type": "looks", "thread": message.get("thread"), "views": [], "omitted": 0, "refused": true});
+    };
+    let scope = looks::Scope::Thread(thread);
+    let refused = || {
+        let mut frame = looks::list_frame(&scope, &hide_core::LookViews::default());
+        frame["refused"] = json!(true);
+        frame
+    };
+    if mobile.still_admitted(phone_id).is_err() {
+        return refused();
+    }
+    match thread_looks(mobile, thread).await {
+        Ok(Some(looks)) => looks::list_frame(&scope, &looks),
+        Ok(None) => {
+            refusal_logged("scope.refused", Some(phone_id), "thread_not_readable");
+            refused()
+        }
+        Err(message) => {
+            looks_failed(&message);
+            refused()
+        }
+    }
+}
+
 /// The list of Views the agent has open, when it differs from the last one
 /// sent: a View opened, closed or looked at moves it. A pane the phone may
 /// read nothing of lists none.
@@ -667,7 +726,7 @@ async fn looks_step(
     if told.as_ref() == Some(&looks) {
         return None;
     }
-    let frame = looks::list_frame(key, &looks);
+    let frame = looks::list_frame(&looks::Scope::Agent(key.clone()), &looks);
     *told = Some(looks);
     Some(frame)
 }
@@ -1545,6 +1604,7 @@ async fn handle(
             None
         }
         "look_open" => look_open(mobile, phone_id, message, open, frames).await,
+        "thread_looks" => Some(thread_looks_frame(mobile, phone_id, message).await),
         "still_open" => still_open(mobile, phone_id, message, open, frames),
         "look_ack" => {
             match (
@@ -1889,7 +1949,7 @@ struct LookRefusal {
 /// View that closed, and a phone names only panes and Views it was shown. A
 /// pane under another device's name, one whose agent a tool keeps and an id
 /// that names no pane are refused.
-fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRefusal> {
+fn look_scope(message: &Value) -> Result<(looks::Scope, looks::Request<'_>), LookRefusal> {
     let request = looks::request(message).map_err(|error| match error {
         looks::Malformed::Beyond(field) => LookRefusal {
             reason: format!("look_field:{field}"),
@@ -1898,10 +1958,18 @@ fn look_scope(message: &Value) -> Result<(AgentKey, looks::Request<'_>), LookRef
             reason: "look_request".to_owned(),
         },
     })?;
-    let key = key_of(message).ok_or_else(|| LookRefusal {
+    let malformed = || LookRefusal {
         reason: "look_request".to_owned(),
-    })?;
-    Ok((key, request))
+    };
+    // A Hide Bot thread's View is named by the thread alone (mission-135).
+    let scope = match message.get("thread") {
+        Some(thread) if message.get("pane_id").is_none() && message.get("device_id").is_none() => {
+            looks::Scope::Thread(thread.as_u64().ok_or_else(malformed)?)
+        }
+        Some(_) => return Err(malformed()),
+        None => looks::Scope::Agent(key_of(message).ok_or_else(malformed)?),
+    };
+    Ok((scope, request))
 }
 
 /// The View a `look_open` or `look_seen` names, checked in the order that
@@ -1914,7 +1982,7 @@ async fn look_target(
     phone_id: &str,
     message: &Value,
 ) -> Result<(String, hide_core::LookView), Value> {
-    let (key, request) = match look_scope(message) {
+    let (scope, request) = match look_scope(message) {
         Ok(scope) => scope,
         Err(refusal) => {
             refusal_logged("scope.refused", Some(phone_id), &refusal.reason);
@@ -1924,7 +1992,7 @@ async fn look_target(
     if mobile.still_admitted(phone_id).is_err() {
         return Err(look_refused(message, ScopeAnswer::Refused));
     }
-    let looks = match agent_looks(mobile, &key).await {
+    let looks = match scope_looks(mobile, &scope).await {
         Ok(Some(looks)) => looks,
         Ok(None) => {
             refusal_logged("scope.refused", Some(phone_id), "pane_not_readable");
@@ -3270,6 +3338,31 @@ mod tests {
                 reason: "look_request".to_owned()
             })
         );
+    }
+
+    /// mission-135: a Hide Bot thread's View is named by the thread and the
+    /// View's id alone; a thread beside a pane, or one that is not a number,
+    /// is refused before the core is asked.
+    #[test]
+    fn a_threads_look_request_names_the_thread_and_a_view_id_alone() {
+        let thread =
+            json!({"type": "look_open", "request_id": "r-1", "thread": 12, "view_id": "view-1"});
+        let (scope, request) = look_scope(&thread).expect("a thread's View");
+        assert_eq!(scope, looks::Scope::Thread(12));
+        assert_eq!(request.view_id, "view-1");
+        let mut beside = thread.clone();
+        beside["pane_id"] = json!("w1:p1");
+        beside["device_id"] = json!("test-node");
+        let mut word = thread.clone();
+        word["thread"] = json!("12");
+        for message in [beside, word] {
+            assert_eq!(
+                look_scope(&message).err(),
+                Some(LookRefusal {
+                    reason: "look_request".to_owned()
+                })
+            );
+        }
     }
 
     /// mission-123 c3: the scope answers in words a phone bundle from before
