@@ -226,7 +226,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   const allOwnLines = ownLinesOf(allRows.map(({ own }) => own));
   // Only the lines of the tab's groups: each stands in the tab its group is in.
   const ownLines = allOwnLines.filter((line) => shown.includes(line.group));
-  // The 알림 tab's number is every computer's 내 차례 as its core counts it, whichever tab is on screen; one whose list has not
+  // The 에이전트 tab's number is every computer's 내 차례 as its core counts it, whichever tab is on screen; one whose list has not
   // come counts none yet.
   const needsYou = [
     ...(here ? [noticesHere?.needs_you ?? 0] : []),

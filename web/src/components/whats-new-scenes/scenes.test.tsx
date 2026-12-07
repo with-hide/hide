@@ -189,7 +189,7 @@ describe("the Hide Bot scene", () => {
 });
 
 describe("the phone scene", () => {
-  it("opens on every computer's 알림, presses 에이전트, opens an agent and puts its steps on the rail one at a time", async () => {
+  it("opens on every computer's 에이전트 list, opens an agent and puts its steps on the rail one at a time", async () => {
     const beats = [];
     for (const at of [0, 3_500, 5_200, 6_400, SCENES.phone.stillAt]) {
       const scene = await draw("phone", at);
@@ -198,7 +198,7 @@ describe("the phone scene", () => {
       beats.push([scene.dataset.sceneBeat, tab, groups, scene.querySelectorAll("[data-phone-writer]").length]);
     }
     expect(beats).toEqual([
-      ["attention", "attention", ["needs_you", "done"], 0], ["agents", "agents", ["working"], 0],
+      ["agents", "agents", ["needs_you", "done", "working"], 0], ["agents", "agents", ["needs_you", "done", "working"], 0],
       ["conversation", null, [], 1], ["conversation", null, [], 2], ["conversation", null, [], 3],
     ]);
   });

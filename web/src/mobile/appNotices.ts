@@ -24,7 +24,7 @@ export type ComputerTurn = { groups: readonly AgentGroup[]; agentsWhole: boolean
 /**
  * A computer's turn from its frames: the list and how many agents it left out, its core's notice list (`notices`, null before it
  * came) with its bot questions' ids (`asks`, the bots frame's, null before it came), and its set of what stands. The count is the
- * notice list's, the 알림 tab's number.
+ * notice list's, the 에이전트 tab's number.
  */
 export function computerTurn(groups: readonly AgentGroup[], omitted: number, notices: PhoneNotices | null, asks: readonly PhoneBotAsk[] | null, standing: NoticeStanding | null = null): ComputerTurn {
   return { groups, agentsWhole: omitted === 0, own: ownListedOf(notices, asks), count: notices?.needs_you ?? null, standing };

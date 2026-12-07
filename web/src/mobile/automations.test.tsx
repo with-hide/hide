@@ -137,7 +137,7 @@ it("lists no automations: the 에이전트 tab has no 자동화 line and no scre
   const { container, click, openPage, unmount } = await connect([automation("a"), automation("b")]);
   try {
     await click('[data-phone-tab="agents"]');
-    expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["attention", "agents", "missions", "prs"]);
+    expect([...container.querySelectorAll("[data-phone-tab]")].map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "prs"]);
     expect(container.querySelector("[data-phone-automations-line]")).toBeNull();
     expect(container.querySelector("[data-phone-automation]")).toBeNull();
     await openPage("a");
@@ -275,7 +275,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     expect([line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.querySelector("[data-automation-mark]")?.getAttribute("data-automation-mark")]).toEqual(["turn", "repeat"]);
     expect(line.textContent).toBe("Sort issuesAutomations Signed out · fix it, thenTurn on again");
     expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')!.textContent).toBe("1");
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
     await click('[data-phone-automation-ask="signed-out"] [data-phone-automation-press="resume"]');
     expect(sent()).toEqual([expect.objectContaining({ action: "resume", id: "signed-out" })]);
     // The line opens the automation's page.
@@ -284,7 +284,7 @@ it("draws an automation that stopped for a person as one line of 내 차례 with
     // Turned on again, the core takes the ask away and the line goes.
     await list([automation("on"), { ...signedOut, paused: undefined }], []);
     await click('[data-phone-back="automations"]');
-    await click('[data-phone-tab="attention"]');
+    await click('[data-phone-tab="agents"]');
     expect(container.querySelector("[data-phone-automation-ask]")).toBeNull();
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
   } finally {
@@ -307,7 +307,7 @@ it("places a once automation's result in the group the core's notice list stands
   const { container, serve, unmount } = await connect(null);
   try {
     const placed = () => [...container.querySelectorAll("[data-phone-group]")].map((group) => [group.getAttribute("data-phone-group"), group.querySelector("[data-phone-automation-look]") ? group.querySelector("[data-mark]")?.getAttribute("data-mark") : null]);
-    const count = () => container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count");
+    const count = () => container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count");
     await serve({ type: "automations", items: [ended], zone: ZONE });
     await serve(notices([{ id: "migration", kind: "automation_look", group: "needs_you" }]));
     expect(placed()).toEqual([["needs_you", "turn"]]);
@@ -339,7 +339,7 @@ it("makes no 읽을 것 line, count or unseen dot of a bot automation's run that
     expect(container.querySelector("[data-phone-automation-look]")).toBeNull();
     expect(container.querySelector('[data-phone-group="done"]')).toBeNull();
     // The bar's one number is 알림's (mission-131).
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await openPage("report");
     expect(container.querySelector('[data-phone-automation-page="report"]')).not.toBeNull();
     expect(container.querySelector('[data-phone-automation-page="report"] [aria-label="New runs"]')).toBeNull();
@@ -367,14 +367,14 @@ it("reads a once automation by its date on its page, and the one whose run ended
     const line = look.querySelector('[data-automation-look-line="ok"]')!;
     expect(line.textContent).toBe("Automation · once · Done · 4m");
     expect(line.querySelector("svg.text-success")).not.toBeNull();
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     // Opening the line looks at its run: the core is told once, with the run, and the automation's page opens.
     await click('[data-phone-automation-look="migration"] [data-slot="row-overlay-button"]');
     expect(sent()).toEqual([expect.objectContaining({ type: "automation", action: "look_seen", id: "migration", run: 1 })]);
     expect(container.querySelector('[data-phone-automation-page="migration"]')).not.toBeNull();
     // Back goes where the page was opened from, the 알림 list (mission-131).
     await click('[data-phone-back="automations"]');
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("aria-current")).toBe("page");
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("aria-current")).toBe("page");
     // A once automation still waiting reads its date with the clock on its page.
     await openPage("week");
     expect(container.querySelector('[data-phone-automation-page="week"] [data-phone-automation-once="true"]')!.textContent).toBe("Thu 11-26 09:00 · once");
@@ -382,9 +382,9 @@ it("reads a once automation by its date on its page, and the one whose run ended
     // Opened on the computer, the core takes the look away and the line and its count go.
     await serve(notices([]));
     await click('[data-phone-back="automations"]');
-    await click('[data-phone-tab="attention"]');
+    await click('[data-phone-tab="agents"]');
     expect(container.querySelector("[data-phone-automation-look]")).toBeNull();
-    expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
   } finally {
     await unmount();
   }

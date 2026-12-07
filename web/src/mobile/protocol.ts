@@ -786,7 +786,7 @@ export function noticeText(t: TFunction<"translation">, notice: Notice, words?: 
   return "limit" in notice ? t(notice.key, { limit: notice.limit }) : t(notice.key, words);
 }
 
-/** The core's one notice list as a computer's `notices` frame carries it (`PhoneNotices`): its items past the frame's budget left out and counted, and 내 차례's whole count, the 알림 tab's and the icon's number. */
+/** The core's one notice list as a computer's `notices` frame carries it (`PhoneNotices`): its items past the frame's budget left out and counted, and 내 차례's whole count, the 에이전트 tab's and the icon's number. */
 export type PhoneNotices = { items: ListNotice[]; omitted: number; needs_you: number };
 
 /**
@@ -892,18 +892,6 @@ export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): 
 }
 
 /** Each group's name, the desktop 태스크 list's own words; `seen` is 쉬는 중, an older computer's quiet rows included. */
-/** The two tabs the agent list stands on (mission-131). */
-export type ListTab = "attention" | "agents";
-
-/**
- * The groups each list tab shows, in the 태스크 list's order (mission-131): 알림 what waits on the operator, 내 차례 and 읽을 것, with
- * the own lines the core puts there; 에이전트 다시 볼 것, 작업 중 and 쉬는 중. Every group is in one tab, so a row is in one tab only.
- */
-export const LIST_TAB_GROUPS: Record<ListTab, readonly GroupId[]> = {
-  attention: ["needs_you", "done"],
-  agents: ["revisit", "working", "seen"],
-};
-
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
   needs_you: "taskLens.group.needs_you",
   done: "taskLens.group.done",

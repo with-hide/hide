@@ -97,14 +97,13 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
 
     const read = row(12, { unread: false, mark_read: !native, rev: 4 });
     await serve({ ...BOTS, rows: [read], asks: native ? [ask] : [] });
-    // Back goes where the thread was opened from, the 알림 list (mission-131).
+    // Back goes where the thread was opened from, the 에이전트 tab's list (mission-131, mission-135).
     await click('[data-desk-thread-close="back"]');
-    expect(q('[data-phone-tab="attention"]')!.getAttribute("aria-current")).toBe("page");
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("aria-current")).toBe("page");
     expect(q("[data-phone-bot-ask]") !== null).toBe(native);
-    expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
     // The bot's room shows the thread in the same read state.
-    await click('[data-phone-tab="agents"]');
-    await click('[data-phone-bot="deploy"] [data-slot="row-overlay-button"]');
+    await click('[data-phone-bot="deploy"] button');
     expect(q('[data-desk-thread-row="12"] [data-desk-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
   } finally {
     await unmount();
@@ -321,7 +320,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("draws four tabs, and the bots as the 에이전트 tab's first section above its agent rows, with no 자동화 line; no section without bots", async () => {
+it("draws three tabs, and the bots as one row of tiles above the 에이전트 tab's list, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {
     const working: PhoneAgent = { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: "Fix the login", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false };
@@ -329,14 +328,15 @@ it("draws four tabs, and the bots as the 에이전트 tab's first section above 
     await click('[data-phone-tab="agents"]');
     expect(q("[data-phone-bot-section]")).toBeNull();
     await serve(BOTS);
-    // The bar's four places, whether or not Hide Bot is on (mission-131, operator decision 2026-12-06).
-    expect(all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["attention", "agents", "missions", "prs"]);
-    // The question is counted in 내 차례 alone (B40), on 알림.
-    expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe("1");
-    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
-    // The section heads the list as the list's own sections read, `봇 N`, and stands before the first group of agent rows.
+    // The bar's three places, whether or not Hide Bot is on (operator decision 2026-12-07, mission-135).
+    expect(all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab"))).toEqual(["agents", "missions", "prs"]);
+    // The question is counted in 내 차례 alone (B40), on 에이전트, the one tab that carries a number.
+    expect(q('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    expect(q('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+    // The bots are one row of tiles with no head of their own, before the first group of the list (Doop IU3tK-WzHi ③).
     const section = q("[data-phone-bot-section]")!;
-    expect(section.querySelector("h2")!.textContent).toBe("Bots3");
+    expect(section.getAttribute("data-phone-bot-section")).toBe("3");
+    expect(section.querySelector("h2")).toBeNull();
     const rows = q("[data-phone-group]")!;
     expect(section.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(all("[data-phone-bot]").map((tile) => [tile.getAttribute("data-phone-bot"), tile.getAttribute("data-phone-bot-dot")])).toEqual([["hide", null], ["deploy", "turn"], ["notes", "unread"]]);
@@ -350,7 +350,7 @@ it("draws four tabs, and the bots as the 에이전트 tab's first section above 
     // Hide Bot turned off: the section goes, the tabs stay.
     await serve({ type: "bots", bots: [], rows: [] });
     expect(q("[data-phone-bot-section]")).toBeNull();
-    expect(all("[data-phone-tab]")).toHaveLength(4);
+    expect(all("[data-phone-tab]")).toHaveLength(3);
     expect(q("[data-phone-group]")).not.toBeNull();
   } finally {
     await unmount();
@@ -611,7 +611,7 @@ it("opens Settings from the top of every list and goes back to that list", async
     await serve(BOTS);
     await serve({ type: "missions", items: [], failed: false });
     const tabs = all("[data-phone-tab]").map((tab) => tab.getAttribute("data-phone-tab")!);
-    expect(tabs).toEqual(["attention", "agents", "missions", "prs"]);
+    expect(tabs).toEqual(["agents", "missions", "prs"]);
     for (const tab of tabs) {
       await click(`[data-phone-tab="${tab}"]`);
       await click("[data-phone-settings-open]");

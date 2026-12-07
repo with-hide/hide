@@ -15,7 +15,7 @@ import { useElapsed } from "../components/elapsed";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
-import { BotFaceWithDot } from "../components/bot-mark";
+import { BotTileBody, botTileClass } from "../components/sidebar-bots";
 import { DeskThreadList } from "../components/desk/desk-thread-list";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -31,7 +31,7 @@ import { DeviceTag } from "./parts";
 import { readOlderRows, refreshRoomRows } from "./botThreads";
 import { botLink } from "./hosts";
 import { ConnectionLine } from "./OfflineText";
-import { PageHead, SectionHead } from "./layout";
+import { PageHead } from "./layout";
 import type { Presence } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
 import { closeBot, openBot, openThread, usePhone } from "./store";
@@ -54,10 +54,11 @@ export function botTileItems(here: readonly PhoneBot[] | undefined, gathered?: {
 }
 
 /**
- * The 에이전트 tab's bot section (mission-131, Doop `폰 에이전트 탭 = 봇 + 에이전트` ②): `봇 N` as the list's own section heads read,
- * then each bot's tile, a press opening its room, another computer's on that computer as its rows open there. While the section
- * holds bots of two computers or more each tile carries its computer's letters under its name (`computerChip`, the rows' rule);
- * with none, no section, so a computer with Hide Bot off or from before it shows the agent rows alone.
+ * The 에이전트 tab's bots, one row of the desktop sidebar's tiles over its list (`BotTileBody`, operator 2026-12-07,
+ * mission-135; Doop IU3tK-WzHi ③), more than a row's width moving sideways; a press opens a bot's room, another computer's
+ * on that computer as its rows open there. While the row holds bots of two computers or more each tile carries its
+ * computer's letters under its name (`computerChip`, the rows' rule); with none, no row, so a computer with Hide Bot off or
+ * from before it shows the list alone.
  */
 export function BotSection({ tiles, dim }: { tiles: readonly BotTileItem[]; dim: boolean }) {
   const { t } = useInterfaceTranslation();
@@ -65,10 +66,9 @@ export function BotSection({ tiles, dim }: { tiles: readonly BotTileItem[]; dim:
   if (tiles.length === 0) return null;
   const chip = computerChip(tiles.flatMap(({ host }) => (host ? [{ host }] : [])));
   return (
-    <section className={cn("px-xl pt-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-bot-section={tiles.length}>
-      <SectionHead title={t("mobile.bots.title")} count={tiles.length} />
-      {unreadable ? <p role="status" className="pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
-      <ul className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-x-md gap-y-lg pt-xs">
+    <section aria-label={t("mobile.bots.title")} className={cn("px-lg pt-sm", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim} data-phone-bot-section={tiles.length}>
+      {unreadable ? <p role="status" className="px-sm pb-sm text-body text-muted-foreground" data-phone-bots-unreadable="true">{t("mobile.bots.unreadable")}</p> : null}
+      <ul className="flex gap-xxs overflow-x-auto overscroll-x-contain">
         {tiles.map(({ host, here, bot }) => {
           const computer = host ? chip(host) : undefined;
           return (
@@ -86,19 +86,18 @@ export function BotSection({ tiles, dim }: { tiles: readonly BotTileItem[]; dim:
   );
 }
 
-/** A bot's tile (Doop P1): its face with a green dot while a reply is unread, an orange one while its question waits, its name, and its computer's letters while the section mixes computers. */
+/** A bot's tile, the sidebar's at the phone's size: its face with a green dot while a reply is unread, an orange one while its question waits, its name, and its computer's letters while the row mixes computers. */
 function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: string | undefined; room: string | undefined; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const dot = bot.turn ? "turn" : bot.unread ? "unread" : null;
   const name = dot === "turn" ? t("mobile.bots.turn", { name: bot.name }) : dot === "unread" ? t("mobile.bots.unread", { name: bot.name }) : t("mobile.bots.open", { name: bot.name });
   return (
-    <li className="relative flex min-w-0 flex-col items-center gap-sm" data-phone-bot={bot.id} data-phone-bot-host={room} data-phone-bot-dot={dot ?? undefined}>
-      <RowOverlayButton aria-label={computer ? `${name}, ${computer}` : name} hover={false} className="rounded-xl active:bg-accent" onClick={onOpen} />
-      <BotFaceWithDot face={<BotFace bot={bot} size="tile" />} badge={dot ? { dot } : null} className="pointer-events-none" />
-      <span className="pointer-events-none flex max-w-full flex-col items-center gap-xxs">
-        <span className="line-clamp-2 max-w-full break-keep text-center text-micro font-medium text-foreground wrap-anywhere">{bot.name}</span>
-        {computer ? <DeviceTag label={computer} computer /> : null}
-      </span>
+    <li className="flex shrink-0" data-phone-bot={bot.id} data-phone-bot-host={room} data-phone-bot-dot={dot ?? undefined}>
+      <Button variant="ghost" aria-label={computer ? `${name}, ${computer}` : name} className={botTileClass("phone")} onClick={onOpen}>
+        <BotTileBody face={<BotFace bot={bot} size="tile" />} name={bot.name} dot={dot}>
+          {computer ? <DeviceTag label={computer} computer /> : null}
+        </BotTileBody>
+      </Button>
     </li>
   );
 }

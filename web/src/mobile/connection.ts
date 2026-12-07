@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automationOf, followBotAddress, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -510,7 +510,7 @@ export function openNoticed(key: AgentKey): void {
     return;
   }
   if (usePhone.getState().detail) closeDetail();
-  if (own.kind === "list") setPhoneTab("attention");
+  if (own.kind === "list") setPhoneTab("agents");
   else if (own.kind === "bot") openBotAsk(own.id);
   else if (own.kind === "mission") openMission(own.id);
   else openAutomation(own.id);
@@ -1482,7 +1482,7 @@ export function openAddress(address: string): void {
   if (room === relayHost?.room) {
     // The open computer: what the address asks of it, in front of any detail, or its list.
     asked += 1;
-    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); setPhoneTab(listTabOf(usePhone.getState().tab)); setListScope(listScopeOf(query)); }
+    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); setPhoneTab("agents"); setListScope(listScopeOf(query)); }
     openAsked(query);
     return;
   }

@@ -11,7 +11,7 @@ import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, ListTab, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -32,15 +32,11 @@ export type Screen =
   | "refused";
 
 /**
- * Where the phone stands while no detail is open: the bottom bar's places (mission-131, 2026-12-06: 알림, 에이전트, 미션, PR). A
- * bot's room and an automation's page open on the 에이전트 tab, whose bot section leads its list.
+ * Where the phone stands while no detail is open: the bottom bar's places, 에이전트, 미션 and PR (operator 2026-12-07,
+ * mission-135: 알림 and 에이전트 made one, as the desktop sidebar is one list). A bot's room and an automation's page open on
+ * the 에이전트 tab, whose bot tiles lead its list.
  */
-export type PhoneTab = "attention" | "agents" | "missions" | "prs";
-
-/** The list a tab returns to: its own when it is one of the agent list's two, else 알림. */
-export function listTabOf(tab: PhoneTab): ListTab {
-  return tab === "agents" ? "agents" : "attention";
-}
+export type PhoneTab = "agents" | "missions" | "prs";
 
 /**
  * A screen the phone can go back to (mission-131): a tab's list, a page on its tab, or an agent's detail over the place under it.
@@ -264,7 +260,7 @@ type PhoneState = {
   /** The agents the last list left out to fit one relay message, shown as a line under the list. */
   agentsOmitted: number;
   /**
-   * The 내 차례 count the 모든 기기 list last drew, every computer's rows and own lines together, which the 알림 tab's number says
+   * The 내 차례 count the 모든 기기 list last drew, every computer's rows and own lines together, which the 에이전트 tab's number says
    * while that list is the one shown (mission-131); null while the list is one computer's, whose own count the number says.
    */
   gatheredNeedsYou: number | null;
@@ -325,7 +321,7 @@ type PhoneState = {
   automationsZone: string | undefined;
   /**
    * The core's one notice list as this computer's last `notices` frame said (mission-135 phone): where each mission, automation and
-   * Hide Bot thread stands, which the lists, the Missions tab and the notifications read, and 내 차례's whole count, the 알림 tab's and
+   * Hide Bot thread stands, which the lists, the Missions tab and the notifications read, and 내 차례's whole count, the 에이전트 tab's and
    * the icon's number; null before it came.
    */
   notices: PhoneNotices | null;
@@ -418,7 +414,7 @@ const initial: PhoneState = {
   childrenOpen: {},
   foldsOpen: {},
   detail: null,
-  tab: "attention",
+  tab: "agents",
   backTrail: [],
   listScope: typeof location === "undefined" ? "all" : listScopeOf(new URLSearchParams(location.search)),
   deviceConnect: null,
@@ -488,10 +484,10 @@ export function patch(next: Partial<PhoneState>): void {
  * stays. The phone's own language and theme stay until the new computer's first list says them, so the page does not flash.
  */
 export function resetForHost(listScope: "all" | "one"): void {
-  const { interfaceLanguage, colorTheme, relayError, tab } = usePhone.getState();
+  const { interfaceLanguage, colorTheme, relayError } = usePhone.getState();
   // A page that could not load part of itself still says so: that is the page's, not the computer's. Another computer opens on the
-  // same list tab, so picking a computer from the 에이전트 tab's device line stays on that tab.
-  usePhone.setState({ ...initial, screen: "app", listScope, tab: listTabOf(tab), interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
+  // 에이전트 tab, where its device line was picked.
+  usePhone.setState({ ...initial, screen: "app", listScope, interfaceLanguage, colorTheme, relayError: relayError === "loadError" ? relayError : null }, true);
 }
 
 /** Switches the agents tab between every computer and this one, and keeps the choice in the address so a reload keeps it too. */
@@ -836,7 +832,7 @@ export function openBotAsk(id: string): void {
     const thread = ask?.thread ?? askThread(id);
     const bot = ask?.bot ?? state.bots.rows.find((row) => row.number === thread)?.bot;
     if (thread === null || !bot || !state.bots.bots.some((one) => one.id === bot)) {
-      return { tab: state.bots.bots.length > 0 ? "agents" : "attention", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
+      return { tab: "agents", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
     }
     // A notice waiting on the frame already recorded where it was tapped from.
     const to: PhonePlace = { kind: "thread", bot, thread };
@@ -937,7 +933,7 @@ export function useOwnRows(): KindRows[] {
   return useMemo(() => ownRowsOf(notices, { missions, automations, bots }), [notices, missions, automations, bots]);
 }
 
-/** The 알림 tab's and the icon's number on one computer: 내 차례's whole count, its core's (`PhoneNotices`); none before its list came. */
+/** The 에이전트 tab's and the icon's number on one computer: 내 차례's whole count, its core's (`PhoneNotices`); none before its list came. */
 export function attentionBadge(notices: PhoneNotices | null): number {
   return notices?.needs_you ?? 0;
 }
