@@ -132,7 +132,7 @@ export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const room = usePhone((s) => s.room);
   const scope = usePhone((s) => s.listScope);
   const deviceConnect = usePhone((s) => s.deviceConnect);
-  const local = usePhone((s) => s.devices.find((device) => device.local)?.needs_you);
+  const local = usePhone((s) => s.notices?.needs_you);
   const activeRoom = gathered?.room ?? room;
   const open = hosts?.find((host) => host.room === activeRoom);
   // Before this computer's hello on this page, its saved answer stands, so a computer that is off still gathers the others (B62).
@@ -140,7 +140,7 @@ export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const computers = offered && hosted && open && activeRoom && hosts && hosts.length > 1 ? hosts : null;
   const presence = usePresences(computers ?? [], activeRoom ?? "", gathered?.watch, computers !== null && scope === "all");
   const needs: Record<string, number> = {};
-  for (const [one, seen] of Object.entries(presence)) if (seen.online && seen.needs !== undefined) needs[one] = seen.needs;
+  for (const [one, seen] of Object.entries(presence)) if (seen.online && seen.notices) needs[one] = seen.notices.needs_you;
   if (activeRoom && local !== undefined) needs[activeRoom] = local;
   return { hosts, computers, activeRoom, presence, needs, line: computers && activeRoom ? <DeviceFold hosts={computers} activeRoom={activeRoom} needs={needs} /> : null };
 }
@@ -226,7 +226,7 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   // Only the lines of the tab's groups: each stands in the tab its group is in.
   const ownLines = allOwnLines.filter((line) => shown.includes(line.group));
   // The 알림 tab's number is every computer's 내 차례 as its core counts it, whichever tab is on screen; one whose list has not
-  // come counts its rows the list drew.
+  // come counts none yet.
   const needsYou = [
     ...(here ? [noticesHere?.needs_you ?? 0] : []),
     ...listed.map((host) => presence[host.room]?.notices?.needs_you ?? 0),

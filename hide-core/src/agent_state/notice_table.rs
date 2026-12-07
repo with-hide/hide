@@ -105,9 +105,9 @@ listed! {
         // reads the notice list ahead of it (mission-135 desktop).
         PhoneMissions = "phone_missions", "The 내 차례 of the phone's Missions list";
         Phone = "phone", "The phone's lists";
-        PhoneTab = "phone_tab", "The number on the phone's 알림 tab";
+        PhoneTab = "phone_tab", "The number on the phone's 알림 tab and its app icon";
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
-        AppBadge = "app_badge", "The number on the app icon and the phone's icon";
+        AppBadge = "app_badge", "The number on the desktop app's icon";
         DeviceTile = "device_tile", "The machine's tile on the device rail: its number or done dot";
     }
 }

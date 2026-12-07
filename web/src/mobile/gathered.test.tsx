@@ -489,3 +489,12 @@ it("counts in 내 차례's head every item each computer's core counts there, an
   const beyond = [...container.querySelectorAll('[data-phone-group="needs_you"] [data-phone-turn-beyond]')].map((line) => line.textContent);
   expect(beyond).toEqual(["3 more on 맥미니"]);
 });
+
+it("counts each computer in the 모든 기기 fold by its core's 내 차례, a mission that asks with no agent row included", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], notices: { items: [notice("mission_ask", { kind: "mission", device: "local", id: "m1" }, "needs_you")], omitted: 0, needs_you: 1 } });
+  await unfold();
+  expect(container.querySelector(`[data-phone-computer-choice="${MINI.room}"] [data-phone-computer-needs]`)?.textContent).toBe("1");
+});
