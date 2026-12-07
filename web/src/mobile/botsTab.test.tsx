@@ -324,7 +324,7 @@ afterEach(() => {
 it("stands a bot's question among 내 차례's agent rows by when it asked, as the desktop's 태스크 list does, the group's count unchanged", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {
-    const asking = (pane: string, since: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "needs_you", demand: "none", emphasized: false, holds_notification: false, request_since_unix_ms: since });
+    const asking = (pane: string, since: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "waiting", demand: "none", emphasized: false, holds_notification: false, request_since_unix_ms: since });
     // The core's order: the newer ask first. The bot asked 30 seconds ago, after the older agent and before the newer one.
     await serve({ type: "agents", groups: [{ group: "needs_you", count: 2, rows: [{ kind: "agent", ...asking("w1:p1", NOW - 10_000) }, { kind: "agent", ...asking("w1:p2", NOW - 3_600_000) }] }], devices: [], interface_language: "en", color_theme: null });
     await serve(BOTS);

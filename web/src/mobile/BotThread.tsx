@@ -108,11 +108,11 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         onClose={() => goBack(closeThread)}
       />
       <ConnectionLine dim={dim} waiting={false} />
-      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {!page || page.state === "reading" ? (
-          <p role="status" className="py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
+          <p role="status" className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="reading">{t("desk.panel.reading")}</p>
         ) : page.state === "gone" ? (
-          <p className="py-lg text-body text-muted-foreground" data-phone-bot-page="gone">{t("desk.panel.gone")}</p>
+          <p className="px-lg py-lg text-body text-muted-foreground" data-phone-bot-page="gone">{t("desk.panel.gone")}</p>
         ) : page.state === "failed" || !page.page ? (
           <ReadFailed text={t("desk.panel.readFailed")} tag="failed" thread={thread} />
         ) : (
@@ -200,7 +200,7 @@ function ReadFailed({ text, tag, thread }: { text: string; tag: "failed" | "stal
   const { t } = useInterfaceTranslation();
   const connected = usePhone((s) => s.connected);
   return (
-    <div className={cn("flex items-center justify-between gap-md", tag === "failed" ? "py-lg" : "py-md")} data-phone-bot-page-failed={tag}>
+    <div className={cn("flex items-center justify-between gap-md px-lg", tag === "failed" ? "py-lg" : "py-md")} data-phone-bot-page-failed={tag}>
       <p className="min-w-0 text-body text-warning">{text}</p>
       <Button variant="outline" size="sm" className="min-h-(--size-touch-target) shrink-0 rounded-full" disabled={!connected} data-phone-bot-read-again="true" onClick={() => readThread(thread)}>
         {t("mobile.bots.readAgain")}
@@ -291,7 +291,7 @@ function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFa
         <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={page.queued.length}>
           {page.queued.map((one, index) => (
             <li key={one.id} data-phone-bot-queued-id={one.id}>
-              <ThreadMessage face={<AuthorFace author={null} />} name={<AuthorName author={null} />} at={null} grouped={index > 0} ends={index === page.queued.length - 1} room={JOINED_ROOM}>
+              <ThreadMessage face={<AuthorFace author={null} />} name={<AuthorName author={null} />} at={null} grouped={index > 0} ends={index === page.queued.length - 1} room={JOINED_ROOM} size="phone">
                 <DeskUserMessage text={one.text} mentions={[]} queued={{}} />
               </ThreadMessage>
             </li>

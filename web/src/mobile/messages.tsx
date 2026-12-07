@@ -232,7 +232,7 @@ export function PhoneConversationRow({ agent, className, ...props }: PhoneRowPro
   const { writer } = place;
   return (
     <li className={cn("min-w-0", className)} data-phone-row={row.kind}>
-      {row.kind === "notices" ? body : writer === null ? <MessageAside>{body}</MessageAside> : (
+      {row.kind === "notices" ? body : writer === null ? <MessageAside size="phone">{body}</MessageAside> : (
         <ThreadMessage
           face={writerFace(writer.sender, agent)}
           name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentProductName(agent) ?? t("desk.thread.agent") })}
@@ -241,6 +241,7 @@ export function PhoneConversationRow({ agent, className, ...props }: PhoneRowPro
           grouped={place.grouped}
           ends={place.ends}
           room={messageRoom(row, place.link)}
+          size="phone"
           data-phone-writer={writer.sender.kind}
         >
           {body}

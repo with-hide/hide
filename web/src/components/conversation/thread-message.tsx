@@ -82,6 +82,18 @@ export function useMessageHover(): { lit: (head: number) => boolean; hover: (hea
 const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[calc(var(--spacing-sm)+var(--spacing-xxs))] px-lg";
 
 /**
+ * The phone's form of a message and an aside (operator 2026-12-07, option B of the phone thread's margin): no face column, so
+ * the words start at the screen's own inset, and a list steps in by about 18 px (`--md-list-step`) rather than 1.5em.
+ */
+const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--spacing-lg)+var(--spacing-xxs))]";
+
+/**
+ * The phone's face beside the name: the message's face drawn at the row icon's size. The face parts draw at
+ * `--size-control` (28 px), so it is scaled by `--size-icon-lg` over it, 20 / 28, inside a box of the small size.
+ */
+const PHONE_FACE = "flex size-(--size-icon-lg) shrink-0 self-center [&>*]:origin-top-left [&>*]:scale-[calc(5/7)]";
+
+/**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
  * no face or head, `room` above it inside the message (the joined room, a turn's part gap, none along a run's rail), so
  * the message lights unbroken, and its time in the face column on hover only when `timed`. `lit`, the pointer is
@@ -90,7 +102,7 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
  * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights, at half a
  * row's hover (`--message-hover`), since it lights many lines at once.
  */
-export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, children, ...data }: {
+export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, children, ...data }: {
   face: ReactNode;
   /** The writer's name, or the chip that goes to it (another session's). */
   name: ReactNode;
@@ -102,36 +114,54 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   lit?: boolean;
   onHover?: (on: boolean) => void;
   tools?: ReactNode;
+  /** `phone`: the face small beside the name on the head row and no face column, the words from the screen's inset (`PHONE_MESSAGE`). */
+  size?: "phone";
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
+  const phone = size === "phone";
+  const head = grouped ? null : (
+    <div className={cn("flex min-w-0 gap-sm", phone ? "items-center" : "items-baseline")} data-desk-message-head="true">
+      {phone ? <span className={PHONE_FACE} data-message-face="head">{face}</span> : null}
+      <b className="min-w-0 truncate text-body font-semibold text-foreground">{name}</b>
+      {at !== null ? <ThreadClock at={at} /> : null}
+    </div>
+  );
   return (
     <div
-      className={cn("group/message relative data-[lit=true]:bg-message-hover", MESSAGE_GRID, grouped ? room : "pt-sm", ends && "pb-sm")}
+      className={cn("group/message relative data-[lit=true]:bg-message-hover", phone ? PHONE_MESSAGE : MESSAGE_GRID, grouped ? room : "pt-sm", ends && "pb-sm")}
       data-lit={lit ? "true" : undefined}
       onPointerEnter={onHover ? () => onHover(true) : undefined}
       onPointerLeave={onHover ? () => onHover(false) : undefined}
       data-desk-message-grouped={grouped ? "true" : undefined}
       {...data}
     >
-      {grouped ? (
-        <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{timed && at !== null ? <ThreadClock at={at} className="tracking-tight" /> : null}</span>
-      ) : <span className="flex items-start">{face}</span>}
-      <div className="flex min-w-0 flex-col">
-        {grouped ? null : (
-          <div className="flex min-w-0 items-baseline gap-sm" data-desk-message-head="true">
-            <b className="min-w-0 truncate text-body font-semibold text-foreground">{name}</b>
-            {at !== null ? <ThreadClock at={at} /> : null}
+      {phone ? (
+        <>
+          {head}
+          {children}
+        </>
+      ) : (
+        <>
+          {grouped ? (
+            <span aria-hidden="true" className="flex h-[calc(var(--text-subhead)*1.625)] items-center justify-end opacity-0 group-hover/message:opacity-100">{timed && at !== null ? <ThreadClock at={at} className="tracking-tight" /> : null}</span>
+          ) : <span className="flex items-start" data-message-face="column">{face}</span>}
+          <div className="flex min-w-0 flex-col">
+            {head}
+            {children}
           </div>
-        )}
-        {children}
-      </div>
+        </>
+      )}
       {tools}
     </div>
   );
 }
 
-/** A row that is no one's message but stands in the messages' column (a letter from another session, a background task's end): it ends a group. */
-export function MessageAside({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string | undefined>) {
+/**
+ * A row that is no one's message but stands in the messages' column (a letter from another session, a background task's end): it
+ * ends a group. `phone`: at the phone's message inset, with no face column to stand beside.
+ */
+export function MessageAside({ size, children, ...data }: { size?: "phone"; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
+  if (size === "phone") return <div className={cn(PHONE_MESSAGE, "py-xs")} {...data}>{children}</div>;
   return (
     <div className={cn(MESSAGE_GRID, "py-xs")} {...data}>
       <span aria-hidden="true" />
