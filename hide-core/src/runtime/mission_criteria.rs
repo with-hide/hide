@@ -280,7 +280,7 @@ impl Runtime {
     }
 
     /// The checkout whose tabs hold `pane` on `machine`.
-    fn pane_checkout(&self, machine: &str, pane: &str) -> Option<&CheckoutSnapshot> {
+    pub(super) fn pane_checkout(&self, machine: &str, pane: &str) -> Option<&CheckoutSnapshot> {
         self.catalog_workspaces()
             .filter(|workspace| workspace.device_id == machine)
             .flat_map(|workspace| &workspace.checkouts)

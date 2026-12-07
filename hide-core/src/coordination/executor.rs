@@ -1115,12 +1115,19 @@ fn adopt(
         .iter()
         .find(|record| record.id == id)
         .ok_or("agent_unavailable")?;
-    if !sleeping.asleep.contains(&record.id)
-        && !sleeping.closed.contains(&record.id)
-        && let Ok(ctx) = context(client, &record.machine)
-    {
-        let _ = publish_tokens(client, ctx.engine.as_ref(), &id);
+    // The lineage writer's own plan writes the same tokens when this first
+    // write fails or the child's machine cannot be reached now; the adopt
+    // it describes is made.
+    if !sleeping.asleep.contains(&record.id) && !sleeping.closed.contains(&record.id) {
+        let written = context(client, &record.machine)
+            .and_then(|ctx| publish_tokens(client, ctx.engine.as_ref(), &id));
+        if let Err(error) = written {
+            crate::diagnostic!(json!({
+                "component": "lineage", "kind": "write_failed", "agent_id": id, "message": error,
+            }));
+        }
     }
+    // The adopt is made: a runtime that is gone has no session to read again.
     if let Some(runtime) = client.runtime.upgrade()
         && let Ok(mut runtime) = runtime.lock()
     {

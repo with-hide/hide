@@ -1214,6 +1214,7 @@ pub const COMMANDS: &[Spec] = &[
             "adopt_parent_alive",
             "adopt_mission_role",
             "adopt_other_project",
+            "adopt_intent_taken",
             "mission_unavailable",
         ],
     },

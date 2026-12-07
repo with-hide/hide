@@ -1095,89 +1095,55 @@ impl Runtime {
         ))
     }
 
-    /// The project `(device_id, root_path)` that owns `checkout` on `device`:
-    /// the worktree catalog's repository root, else the workspace in the
-    /// catalog holding that checkout, else the checkout itself when it is a
-    /// plain-folder project.
-    fn project_of_checkout(&self, device: &str, checkout: &str) -> Option<(String, String)> {
-        if let Some(project) = self.catalog_project_of(device, checkout) {
-            return Some((device.to_owned(), project.root_path.clone()));
-        }
-        if let Some(workspace) = self.catalog_workspaces().find(|workspace| {
-            workspace.device_id == device
-                && (workspace.path == checkout
-                    || workspace
-                        .checkouts
-                        .iter()
-                        .any(|listed| listed.path == checkout))
-        }) {
-            return Some((workspace.device_id.clone(), workspace.path.clone()));
-        }
-        (self.checkout_kind(device, checkout) == Some(super::projects::CheckoutKind::Folder))
-            .then(|| (device.to_owned(), checkout.to_owned()))
+    /// The project `(device_id, folder)` holding `checkout` on `device`: the
+    /// catalog's workspace whose folder, or one of whose checkouts, it is.
+    /// The one key `hide agent adopt` compares, for its caller and its
+    /// target alike, so two checkouts of one project never read as two.
+    fn project_holding(&self, device: &str, checkout: &str) -> Option<(String, String)> {
+        self.catalog_workspaces()
+            .find(|workspace| {
+                workspace.device_id == device
+                    && (workspace.path == checkout
+                        || workspace
+                            .checkouts
+                            .iter()
+                            .any(|listed| listed.path == checkout))
+            })
+            .map(|workspace| (workspace.device_id.clone(), workspace.path.clone()))
     }
 
-    /// The project `(device_id, root_path)` that `record` belongs to: the
-    /// workspace holding its live pane, else its dormant sleeping or
-    /// Reopen-closed record's checkout, else its spawn's repository or its
-    /// recorded checkout path.
-    fn agent_project(
-        &self,
-        ledger: &Ledger,
-        record: &crate::coordination::AgentRecord,
-    ) -> Option<(String, String)> {
-        let node = self.node.as_str();
-        let pane = record.pane_on(node);
-        if let Some(workspace) = self.catalog_workspaces().find(|workspace| {
-            workspace.device_id == record.machine
-                && workspace.checkouts.iter().any(|checkout| {
-                    checkout.tabs.iter().any(|tab| {
-                        tab.panes.iter().any(|listed| {
-                            crate::address::same_pane(node, &record.machine, &listed.id, &pane)
-                        })
+    /// The project `record` belongs to, by [`Self::project_holding`] of the
+    /// checkout it runs in: the one whose tabs hold its pane while it has one;
+    /// else the one it was started or registered in (`AgentRecord::project`,
+    /// a spawned child's always); else, for an agent the engine registered,
+    /// which names none, the one its pane was in before a sleep or a close
+    /// kept for Reopen took the pane away (an orphan can be asleep or closed).
+    fn agent_project(&self, record: &crate::coordination::AgentRecord) -> Option<(String, String)> {
+        let pane = record.pane_on(self.node.as_str());
+        let checkout = self
+            .pane_checkout(&record.machine, &pane)
+            .map(|checkout| checkout.path.as_str())
+            .or(record.project.as_deref())
+            .or_else(|| {
+                self.snapshot
+                    .ui_state
+                    .agent_sleep
+                    .dormant
+                    .values()
+                    .find(|dormant| {
+                        dormant
+                            .registration
+                            .as_ref()
+                            .is_some_and(|held| held.id == record.id)
                     })
-                })
-        }) {
-            return Some((workspace.device_id.clone(), workspace.path.clone()));
-        }
-        if let Some(dormant) = self
-            .snapshot
-            .ui_state
-            .agent_sleep
-            .dormant
-            .values()
-            .find(|dormant| {
-                dormant
-                    .registration
-                    .as_ref()
-                    .is_some_and(|held| held.actor.same_identity(&record.actor))
+                    .map(|dormant| dormant.context.checkout_path.as_str())
             })
-            && let Some(project) =
-                self.project_of_checkout(&record.machine, &dormant.context.checkout_path)
-        {
-            return Some(project);
-        }
-        if let Some(path) = self
-            .recent_closed
-            .iter()
-            .find_map(|item| item.registration_checkout_path(&record.id))
-            && let Some(project) = self.project_of_checkout(&record.machine, path)
-        {
-            return Some(project);
-        }
-        if let Some(spawn) = ledger
-            .spawns
-            .iter()
-            .find(|spawn| spawn.child.as_deref() == Some(record.id.as_str()))
-        {
-            return self
-                .project_of_checkout(&record.machine, &spawn.repo)
-                .or_else(|| Some((record.machine.clone(), spawn.repo.clone())));
-        }
-        record.project.as_deref().map(|path| {
-            self.project_of_checkout(&record.machine, path)
-                .unwrap_or_else(|| (record.machine.clone(), path.to_owned()))
-        })
+            .or_else(|| {
+                self.recent_closed
+                    .iter()
+                    .find_map(|item| item.registration_checkout_path(&record.id))
+            })?;
+        self.project_holding(&record.machine, checkout)
     }
 
     /// Runtime-owned admission facts for `hide agent adopt <target_id>`:
@@ -1194,16 +1160,13 @@ impl Runtime {
             return Err("mission_unavailable".into());
         }
         let ledger = self.delivery_state()?;
-        let caller_project = self
-            .catalog_checkout(&context.workspace_id, &context.checkout_id)
-            .map(|(workspace, _)| (workspace.device_id.clone(), workspace.path.clone()))
-            .or_else(|| self.project_of_checkout(&context.device_id, &context.checkout_path));
+        let caller_project = self.project_holding(&context.device_id, &context.checkout_path);
         let same_project = match (
             caller_project.as_ref(),
             ledger.agents.iter().find(|record| record.id == target_id),
         ) {
             (Some(caller_proj), Some(target)) => {
-                self.agent_project(&ledger, target).as_ref() == Some(caller_proj)
+                self.agent_project(target).as_ref() == Some(caller_proj)
             }
             _ => false,
         };

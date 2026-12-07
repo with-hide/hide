@@ -1764,6 +1764,12 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "adopt_other_project" => {
             "That agent belongs to another project; only an agent of the same project can adopt it"
         }
+        "adopt_intent_taken" => {
+            "You already started an agent under the intent that agent was started with, so one retry of that intent would answer two agents; end or finish your own first, then adopt it"
+        }
+        "parent_authority_required" => {
+            "Only the agent itself or its parent may do that; when the agent's parent has ended, take it over first with hide agent adopt <id>, then run the same command again"
+        }
         "mission_unavailable" => {
             "Hide could not read its mission records, so it cannot verify whether that agent holds an open mission role; fix the mission store and retry"
         }

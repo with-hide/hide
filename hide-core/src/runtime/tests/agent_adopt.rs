@@ -12,20 +12,21 @@ use serde_json::{Value, json};
 const PROJECT_A: &str = "/checkouts/fixture";
 const PROJECT_B: &str = "/checkouts/other";
 
-const PANES_A: [&str; 9] = [
+const PANES_A: [&str; 7] = [
     "old-lead",
     "new-lead",
     "child",
     "grandchild",
     "live-parent",
     "live-child",
-    "sleep-parent",
-    "sleep-child",
     "root-agent",
 ];
 
 const PANES_MISSION: [&str; 3] = ["conductor", "m-worker", "m-checker"];
 const PANES_B: [&str; 2] = ["other-parent", "other-child"];
+/// Agents the engine lists in no pane the catalog shows: away from their
+/// pane, as an asleep or a closed agent is.
+const PANES_AWAY: [&str; 5] = ["away-parent", "away-a", "away-b", "away-c", "away-d"];
 
 struct AdoptFixture {
     runtime: Arc<Mutex<Runtime>>,
@@ -43,6 +44,7 @@ impl AdoptFixture {
             .iter()
             .chain(PANES_MISSION.iter())
             .chain(PANES_B.iter())
+            .chain(PANES_AWAY.iter())
             .copied()
             .collect();
         let native = |pane: &str| {
@@ -183,6 +185,18 @@ impl AdoptFixture {
     }
 
     fn register(&self, caller_pane: &str, target_pane: &str, parent: Option<&str>) -> String {
+        self.register_in(caller_pane, target_pane, parent, None)
+    }
+
+    /// Registers `target_pane` as `caller_pane` asks, naming `project` as the
+    /// checkout it runs in.
+    fn register_in(
+        &self,
+        caller_pane: &str,
+        target_pane: &str,
+        parent: Option<&str>,
+        project: Option<&str>,
+    ) -> String {
         let value = self
             .run(
                 caller_pane,
@@ -196,7 +210,7 @@ impl AdoptFixture {
                         name: target_pane.into(),
                         pane: target_pane.into(),
                         parent: parent.map(str::to_owned),
-                        project: None,
+                        project: project.map(str::to_owned),
                     },
                 },
             )
@@ -342,7 +356,7 @@ fn an_adopted_orphan_reaches_its_new_parent_with_end_letters_and_reports() {
 }
 
 #[test]
-fn adopt_refuses_living_asleep_parentless_mission_other_project_and_ancestor_agents() {
+fn adopt_refuses_living_parentless_mission_other_project_and_ancestor_agents() {
     let f = AdoptFixture::start();
 
     // 1. Living parent (running).
@@ -359,40 +373,7 @@ fn adopt_refuses_living_asleep_parentless_mission_other_project_and_ancestor_age
         "adopt_parent_alive"
     );
 
-    // 2. Sleeping parent (asleep counts as alive).
-    let sleep_parent = f.register("sleep-parent", "sleep-parent", None);
-    let sleep_child = f.register("sleep-parent", "sleep-child", Some(&sleep_parent));
-    {
-        let mut guard = f.runtime.lock().unwrap();
-        let record: crate::agent_sleep::SleepRecord = serde_json::from_value(json!({
-            "phase": "sleeping",
-            "kind": "codex",
-            "session_id": "sleep-parent-session",
-            "identity_label": "sleep-parent",
-            "last_activity": "1",
-            "workspace_label": "fixture",
-            "since_unix_ms": 1
-        }))
-        .unwrap();
-        guard
-            .snapshot
-            .ui_state
-            .agent_sleep
-            .records
-            .insert("sleep-parent".into(), record);
-    }
-    assert_eq!(
-        f.run(
-            "new-lead",
-            Command::Agents {
-                command: AgentCommand::Adopt { id: sleep_child },
-            },
-        )
-        .unwrap_err(),
-        "adopt_parent_alive"
-    );
-
-    // 3. Operator's own root (never had a parent).
+    // 2. Operator's own root (never had a parent).
     let root_agent = f.register("root-agent", "root-agent", None);
     assert_eq!(
         f.run(
@@ -405,7 +386,7 @@ fn adopt_refuses_living_asleep_parentless_mission_other_project_and_ancestor_age
         "adopt_no_parent"
     );
 
-    // 4. Orphans working or checking a node of an open mission.
+    // 3. Orphans working or checking a node of an open mission.
     let conductor_id = f.register("conductor", "conductor", None);
     let worker_id = f.register("conductor", "m-worker", Some(&conductor_id));
     let checker_id = f.register("conductor", "m-checker", Some(&conductor_id));
@@ -497,7 +478,7 @@ fn adopt_refuses_living_asleep_parentless_mission_other_project_and_ancestor_age
             .id
     );
 
-    // 5. Orphan in another project.
+    // 4. Orphan in another project.
     let other_parent = f.register("other-parent", "other-parent", None);
     let other_child = f.register("other-parent", "other-child", Some(&other_parent));
     f.run(
@@ -522,7 +503,7 @@ fn adopt_refuses_living_asleep_parentless_mission_other_project_and_ancestor_age
         "adopt_other_project"
     );
 
-    // 6. Self or ancestor.
+    // 5. Self or ancestor.
     let old_lead = f.register("old-lead", "old-lead", None);
     let child = f.register("old-lead", "child", Some(&old_lead));
     let _grandchild = f.register("child", "grandchild", Some(&child));
@@ -764,4 +745,91 @@ fn an_agent_on_a_connected_device_adopts_an_orphan_of_its_project_there() {
     .unwrap();
     assert_eq!(ended["runtime"], "ended");
     drop(worker);
+}
+
+/// The project of an orphan away from its pane is the catalog Project holding
+/// the checkout it was registered in, else the one its pane was in before a
+/// sleep took it; both sides of an adopt are keyed by the catalog's Project,
+/// even where the worktree catalog names the repository by another root.
+#[test]
+fn an_orphan_away_from_its_pane_belongs_to_the_project_it_was_started_or_slept_in() {
+    let f = AdoptFixture::start();
+    let parent = f.register("away-parent", "away-parent", None);
+    let worktree = format!("{PROJECT_A}-wt");
+    let in_a = f.register_in("away-parent", "away-a", Some(&parent), Some(&worktree));
+    let in_b = f.register_in("away-parent", "away-b", Some(&parent), Some(PROJECT_B));
+    let slept = f.register("away-parent", "away-c", Some(&parent));
+    let nowhere = f.register("away-parent", "away-d", Some(&parent));
+    {
+        let mut guard = f.runtime.lock().unwrap();
+        // The repository's own root is not the folder registered as the
+        // Project, as for a Project registered below its repository's root.
+        guard.worktree_catalog.projects = vec![crate::model::ProjectWorktreesSnapshot {
+            root_path: "/repositories/fixture".into(),
+            worktrees: vec![crate::model::WorktreeSnapshot {
+                path: worktree.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        let held = crate::runtime::delivery::tests::observed(&guard, "away-c").actor;
+        let record: crate::agent_sleep::DormantRecord = serde_json::from_value(json!({
+            "phase": "sleeping",
+            "revision": 1,
+            "node_id": crate::node::TEST_NODE,
+            "connection_generation": 1,
+            "old_pane_id": "away-c",
+            "old_state_change_seq": 1,
+            "kind": "codex",
+            "native_session_id": "away-c-session",
+            "label_owner": "away-c",
+            "identity_label": "away-c",
+            "cwd": PROJECT_A,
+            "context": {
+                "workspace_id": "workspace",
+                "workspace_label": "fixture",
+                "workspace_ids_before_close": [],
+                "tab_ids_before_close": [],
+                "pane_ids_before_close": [],
+                "checkout_id": "checkout",
+                "checkout_path": PROJECT_A,
+                "tab_id": "tab",
+                "tab_label": "tab",
+                "tab_index": 0,
+                "agent_area": null
+            },
+            "since_unix_ms": 1,
+            "registration": {"id": slept, "actor": held}
+        }))
+        .unwrap();
+        guard
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .dormant
+            .insert(crate::agent_sleep::SleepId::new().unwrap(), record);
+    }
+    f.run(
+        "away-parent",
+        Command::Agents {
+            command: AgentCommand::End {
+                id: parent,
+                actor: None,
+                keep_pane: true,
+            },
+        },
+    )
+    .unwrap();
+    let adopt = |id: &str| {
+        f.run(
+            "new-lead",
+            Command::Agents {
+                command: AgentCommand::Adopt { id: id.into() },
+            },
+        )
+    };
+    assert_eq!(adopt(&in_a).unwrap()["id"], in_a);
+    assert_eq!(adopt(&in_b).unwrap_err(), "adopt_other_project");
+    assert_eq!(adopt(&slept).unwrap()["id"], slept);
+    assert_eq!(adopt(&nowhere).unwrap_err(), "adopt_other_project");
 }
