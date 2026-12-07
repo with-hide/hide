@@ -6,6 +6,7 @@ import { letterPeerName } from "../letter-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownMark } from "../../MarkdownText";
+import { FoundWash } from "../conversation/found-wash";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
 import { PlanChecklist } from "../plan-checklist";
@@ -24,7 +25,8 @@ import { foundMark, MarkedText, MarkedWords, useMentionChips, type MentionPress 
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
-import { ThreadAsks, type TrayViews } from "./thread-asks";
+import { ThreadAsks } from "./thread-asks";
+import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
 import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
@@ -148,21 +150,25 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
 /**
  * The agent's words (mockup v3 section 2), always shown in the agent's message (`ThreadMessage`): Markdown at chat size, `복사` of
  * the original words on every code block, its file paths as chips once the turn has said them. `lit` is the sentence
- * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가).
+ * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가), and
+ * `wash` the press that brought it there: each press lights the whole message once with the found fill, as a quoted
+ * post lights, the sentence lit or not.
  */
-function AgentWords({ line, words, lit, live, rail }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean; rail?: RailLink }) {
+function AgentWords({ line, words, lit, wash = null, live, rail }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; wash?: number | null; live: boolean; rail?: RailLink }) {
   // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]), and the sessions and
   // projects it names in Desk's spelling their own chips (operator 2026-12-04).
   const files = useFilePathChips(line.text, words.place, live, words.file);
   const named = useMentionChips(line.text, NO_MENTIONS, words.mention);
   const chips = useMemo(() => (named.chips.length === 0 ? files : [...named.chips, ...files]), [named.chips, files]);
   const markers = { "data-desk-thread-line": "agent", "data-desk-thread-message": line.id, "data-desk-thread-lit": lit ? "true" : undefined };
+  const washed = wash === null ? null : <FoundWash press={wash} />;
   if (rail) {
-    return <RailProgress link={rail} {...markers}><MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></RailProgress>;
+    return <RailProgress link={rail} {...markers}><div className="relative isolate -mx-xs min-w-0 rounded-md px-xs">{washed}<MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></div></RailProgress>;
   }
   return (
     <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" {...markers}>
-      <div className="-mx-xs min-w-0 rounded-md px-xs">
+      <div className="relative isolate -mx-xs min-w-0 rounded-md px-xs">
+        {washed}
         <MarkdownText text={named.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
       </div>
     </div>
@@ -226,9 +232,9 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       // The end stands in the agent's message as a letter from that session does, naming the session that ended.
       return <RailEnd end={row.end} link={link} name={<SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={row.live} />;
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={row.live} />;
     case "progress":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={false} rail={link} />;
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={false} rail={link} />;
     case "run":
       return <RailRun run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} link={link} />;
     case "work":
@@ -578,8 +584,8 @@ const LIT_MS = 2_000;
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_ROWS: readonly ConversationRow[] = [];
 
-/** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), and the row: a question or a piece of running work. */
-type Lit = { id: string; sentence: MarkdownMark | null; ask: string };
+/** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), the row (a question or a piece of running work), and which press it was. */
+type Lit = { id: string; sentence: MarkdownMark | null; ask: string; press: number };
 
 /** The message a find's hit is in, by its line id, and the term found; `at` names the hit, so each step brings its message into view again. */
 export type Found = { id: string; term: string; at: string };
@@ -621,7 +627,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, views = null, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -653,7 +659,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   /** 무시하기 and 되돌리기 on one of `asks`, as 내 차례 does it for the session; a view without it (an ended session's record) draws no question line. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
   /** The Views not looked at yet that the tray over the box lists as 볼 것 (`ThreadAsks`' `views`). */
-  views?: TrayViews | null;
+  views: TrayViews | null;
   /** Drawn in the input box's place, as an ended session's `이어서 하기` is. */
   foot?: ReactNode;
   /** The session's terminal, which a record it cannot read points to; none for a session whose pane is gone. */
@@ -706,7 +712,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   const gone = useMemo(() => new Set(asks.filter((ask) => places.get(ask.id)?.state === "gone").map((ask) => ask.id)), [asks, places]);
   // A pressed question not found yet reads the pages before, one at a time, until it is found or gone; a gone one does nothing.
   const [seek, setSeek] = useState<{ id: string; press: number } | null>(null);
-  const [lit, setLit] = useState<(Lit & { press: number }) | null>(null);
+  const [lit, setLit] = useState<Lit | null>(null);
   // The working line Desk's conversation draws too (feedback 1 c3), until the turn ends or waits on the operator, and the agent's own question.
   const working = running && !reading && !failure;
   const listed = settled && lines.length > 0;

@@ -26,7 +26,7 @@ import { useUiStore } from "../../ui";
 import { threadFound, threadInputHeld, threadScreen } from "../../threadView";
 import type { ReactNode } from "react";
 import type { AskLine } from "../open-asks";
-import type { TrayViews } from "./thread-asks";
+import type { TrayViews } from "./output-shelf";
 import { useComposerMenus } from "./composer-menus";
 import { SessionAgentBar } from "./desk-composer";
 import { FileDropZone } from "./file-drop";

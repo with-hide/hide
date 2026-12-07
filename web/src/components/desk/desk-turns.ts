@@ -303,3 +303,13 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
   if (live) turn(live, working);
   return { rows, items: partItems };
 }
+
+/**
+ * The key of the row that draws Desk item `item`, the one place an item is found among `deskRows`' rows: a reply's
+ * first row (keyed by the reply's id), an item's own row, or the row it stands in inside the reply it came in (a card
+ * the bot asked with while it answered, keyed `r<reply>~item<id>`); null when no row draws it.
+ */
+export function deskItemRow(rows: readonly DeskRow[], item: number): string | null {
+  const own = String(item);
+  return rows.find((row) => row.key === own || (row.kind === "item" && row.item.id === item))?.key ?? null;
+}

@@ -6,7 +6,7 @@ import type { DeskOutput } from "../../desk";
 import { useUiStore } from "../../ui";
 import type { AskLine } from "../open-asks";
 import { TooltipProvider } from "../ui/tooltip";
-import { OutputShelf, outputLines, trayViews } from "./output-shelf";
+import { OutputShelf, outputTrayViews } from "./output-shelf";
 import type { RunningWork } from "./running-work";
 import { ThreadAsks, type TrayRunning } from "./thread-asks";
 
@@ -43,7 +43,7 @@ function host() {
 /** The tray over a session's box, its Views being `outputs`, as `ThreadView` mounts it. */
 async function tray(outputs: DeskOutput[], opened: string[] = []) {
   const { element, root } = host();
-  const draw = (next: DeskOutput[]) => root.render(<TooltipProvider><ThreadAsks asks={[ASK]} onGo={vi.fn()} onSet={vi.fn()} views={trayViews(outputLines(next, (one) => opened.push(one.id)))} running={RUNNING} /></TooltipProvider>);
+  const draw = (next: DeskOutput[]) => root.render(<TooltipProvider><ThreadAsks asks={[ASK]} onGo={vi.fn()} onSet={vi.fn()} views={outputTrayViews(next, (one) => opened.push(one.id))} running={RUNNING} /></TooltipProvider>);
   await act(async () => draw(outputs));
   return { element, redraw: (next: DeskOutput[]) => act(async () => draw(next)) };
 }
