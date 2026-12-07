@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use hide_core::agent_state::phone::{PhoneBots, Projection};
+use hide_core::agent_state::phone::{PhoneBots, PhoneMissions, Projection};
 use hide_core::agent_state::push::OwnAsks;
 use hide_core::core_calls::{self, Agent, Asked, CoreItem, CoreLink, Letter, Outcome, Party};
 use hide_core::notice_place::Seat;
@@ -255,6 +255,9 @@ pub struct OwnList {
     pub agents: watch::Receiver<Arc<Projection>>,
     pub bots: watch::Receiver<Arc<PhoneBots>>,
     pub asks: watch::Receiver<Arc<OwnAsks>>,
+    /// The missions as this machine's phones receive them, which a mission
+    /// line carries for the reader to word what it asks.
+    pub missions: watch::Receiver<Arc<PhoneMissions>>,
 }
 
 impl OwnList {
@@ -264,6 +267,7 @@ impl OwnList {
             &self.agents.borrow_and_update(),
             &self.bots.borrow_and_update(),
             &self.asks.borrow_and_update(),
+            &self.missions.borrow_and_update(),
         )
     }
 
@@ -274,6 +278,7 @@ impl OwnList {
             moved = self.agents.changed() => moved.is_ok(),
             moved = self.bots.changed() => moved.is_ok(),
             moved = self.asks.changed() => moved.is_ok(),
+            moved = self.missions.changed() => moved.is_ok(),
         }
     }
 }
@@ -1810,8 +1815,10 @@ mod tests {
         /// The PC's own list, as its follower would read it: its agents,
         /// its Hide Bot questions and its missions' and automations' asks.
         pc_list: watch::Sender<Arc<Projection>>,
-        /// Held so the PC's list stays open: no test moves its bots.
+        /// Held so the PC's list stays open: no test moves its bots or
+        /// its phones' missions.
         _pc_bots: watch::Sender<Arc<PhoneBots>>,
+        _pc_missions: watch::Sender<Arc<PhoneMissions>>,
         pc_asks: watch::Sender<Arc<OwnAsks>>,
         /// The names the Mac's core shows its work on other machines by.
         mac_names: watch::Sender<crate::work_names::Told>,
@@ -1868,6 +1875,7 @@ mod tests {
             let pc_desktop = Arc::new(DesktopNotices::new());
             let (pc_list, _) = watch::channel(Arc::<Projection>::default());
             let (pc_bots, _) = watch::channel(Arc::<PhoneBots>::default());
+            let (pc_missions, _) = watch::channel(Arc::<PhoneMissions>::default());
             let (pc_asks, _) = watch::channel(Arc::<OwnAsks>::default());
             let (mac_names, _) = watch::channel(crate::work_names::Told::default());
             let (mac_kept, pc_kept) = (Arc::new(Kept::default()), Arc::new(Kept::default()));
@@ -1901,12 +1909,14 @@ mod tests {
                 agents: watch::channel(Arc::default()).1,
                 bots: watch::channel(Arc::default()).1,
                 asks: watch::channel(Arc::default()).1,
+                missions: watch::channel(Arc::default()).1,
             };
             let mac_service = serve(&mac, &mac_core, &mac_desktop, mac_list, mac_naming);
             let pc_list_now = OwnList {
                 agents: pc_list.subscribe(),
                 bots: pc_bots.subscribe(),
                 asks: pc_asks.subscribe(),
+                missions: pc_missions.subscribe(),
             };
             let pc_service = serve(&pc, &pc_core, &pc_desktop, pc_list_now, pc_naming);
             let link = paired(&pc, &mac).await;
@@ -1923,6 +1933,7 @@ mod tests {
                 pc_desktop,
                 pc_list,
                 _pc_bots: pc_bots,
+                _pc_missions: pc_missions,
                 pc_asks,
                 mac_names,
                 mac_wants,
@@ -1999,6 +2010,7 @@ mod tests {
             &latest,
             &PhoneBots::default(),
             &OwnAsks::default(),
+            &PhoneMissions::default(),
         ))
         .unwrap();
         pair.pc_list.send_replace(latest);

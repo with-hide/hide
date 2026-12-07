@@ -23,6 +23,13 @@ pub const MAX_NAME_CHARS: usize = 160;
 pub const MAX_DETAIL_CHARS: usize = 400;
 /// The longest word a line's kind is.
 const MAX_KIND_BYTES: usize = 16;
+/// The most bytes one mission line's mission takes, written as JSON: a
+/// mission past it goes without, and its line says its kind.
+pub const MAX_LINE_MISSION_BYTES: usize = 16 * 1024;
+/// The most bytes the missions of one list take together, which a sender
+/// keeps to so the list stays well within one message
+/// ([`crate::frame::MAX_MESSAGE`]); a line past it goes without its mission.
+pub const LINE_MISSIONS_BUDGET: usize = 384 * 1024;
 
 /// The groups a machine tells its agent rows of: the ones a person acts on.
 pub const GROUPS: [&str; 2] = ["needs_you", "done"];
@@ -74,6 +81,16 @@ pub struct WorkLine {
     /// Since when it waits, when its core knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at_unix_ms: Option<u64>,
+    /// The project it works in, as its own row names it; absent when it
+    /// names none, and from a build before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// A mission line's mission as its machine's phones receive it (the
+    /// phone's missions frame item), which the shared mission rules read to
+    /// word what it asks in the reader's own language; at most
+    /// [`MAX_LINE_MISSION_BYTES`], absent past it and from a build before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission: Option<serde_json::Value>,
 }
 
 /// What one machine tells: how many of its own top agent rows stand in
@@ -133,6 +150,14 @@ pub fn valid(told: &Told) -> bool {
                 && lines.insert((line.kind.as_str(), line.id.as_str()))
                 && name(&line.title)
                 && detail(line.detail.as_deref())
+                && line.place.as_deref().is_none_or(name)
+                && line.mission.as_ref().is_none_or(|mission| {
+                    line.kind == "mission"
+                        && mission.get("id").and_then(serde_json::Value::as_str)
+                            == Some(line.id.as_str())
+                        && serde_json::to_vec(mission)
+                            .is_ok_and(|bytes| bytes.len() <= MAX_LINE_MISSION_BYTES)
+                })
         })
 }
 
@@ -164,6 +189,8 @@ mod tests {
             title: "Fix the bug".into(),
             detail: None,
             changed_at_unix_ms: Some(7),
+            place: None,
+            mission: None,
         }
     }
 
@@ -213,6 +240,20 @@ mod tests {
         )));
         assert!(!valid(&told(Vec::new(), vec![line("Mission!", "m")])));
         assert!(!valid(&told(Vec::new(), vec![line("mission", "")])));
+        // A mission line carries its own mission, within its bytes.
+        let mut carried = line("mission", "m");
+        carried.place = Some("herdr-ide".into());
+        carried.mission = Some(json!({"id": "m", "title": "Fix the bug"}));
+        assert!(valid(&told(Vec::new(), vec![carried.clone()])));
+        let mut other = carried.clone();
+        other.mission = Some(json!({"id": "n"}));
+        assert!(!valid(&told(Vec::new(), vec![other])));
+        let mut bot = carried.clone();
+        bot.kind = "bot".into();
+        assert!(!valid(&told(Vec::new(), vec![bot])));
+        let mut long = carried;
+        long.mission = Some(json!({"id": "m", "title": "x".repeat(MAX_LINE_MISSION_BYTES)}));
+        assert!(!valid(&told(Vec::new(), vec![long])));
         let mut uncounted = told(Vec::new(), vec![line("mission", "m")]);
         uncounted.lines_needs_you = 0;
         assert!(!valid(&uncounted));

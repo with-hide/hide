@@ -4572,6 +4572,10 @@ export type PeerWorkLine = {
   title: string;
   detail?: string | null;
   changed_at_unix_ms?: number | null;
+  /** The project it works in, as its row there names it; absent when none, and from a build before it. */
+  place?: string | null;
+  /** A mission line's mission as that machine's phones receive it, which the shared mission rules word here; absent past its bytes and from a build before it. */
+  mission?: MissionBrief | null;
 };
 
 /**

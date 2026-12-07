@@ -874,7 +874,9 @@ fn bot_thread_read_while_off() -> Cells {
 /// as hided reads them (`peer_work::told`).
 fn told(sender: &Runtime) -> crate::peer_work::Told {
     let own = OwnAsks::read(&rest(sender), sender.snapshot.automations.as_deref());
-    crate::peer_work::told(&projection(sender), &bots(sender), &own)
+    let agents = projection(sender);
+    let missions = PhoneMissions::project(&rest(sender), &local(sender), &agents);
+    crate::peer_work::told(&agents, &bots(sender), &own, &missions)
 }
 
 /// What a machine that may open `sender` shows of it: `sender` tells its
@@ -1220,6 +1222,16 @@ fn a_machine_tells_the_own_lines_that_ring_there() {
                 [("mission".to_owned(), "mission-1".to_owned())]
             );
             assert_eq!(tells(sender), rung(sender));
+            // The line carries the mission as this machine's phones get it,
+            // so the reader words what it asks as its own rows do.
+            let line = told(sender).lines.remove(0);
+            let missions =
+                PhoneMissions::project(&rest(sender), &local(sender), &projection(sender));
+            assert_eq!(
+                line.mission,
+                Some(serde_json::to_value(&missions.items[0]).unwrap())
+            );
+            assert!(line.mission.unwrap()["asks"].as_array().is_some_and(|asks| !asks.is_empty()));
             Cells::new()
         },
     );
@@ -1272,6 +1284,8 @@ fn a_paired_machines_own_lines_stand_under_it_and_its_tile_counts_them() {
         title: format!("{kind} {id}"),
         detail: None,
         changed_at_unix_ms: Some(5),
+        place: None,
+        mission: None,
     };
     let told = |lines: Vec<crate::peer_work::WorkLine>, more: u32| crate::peer_work::Told {
         needs_you: 1,

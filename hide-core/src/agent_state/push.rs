@@ -386,6 +386,10 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct OwnAsks {
     rows: Vec<TurnRow>,
+    /// The project each asking mission works in, by mission id, as its row
+    /// names it from the catalog; what this machine tells the machines that
+    /// may open it (`peer_work::told`) and nothing it rings.
+    places: BTreeMap<String, String>,
 }
 
 /// What a mission's line reads of the core's mission (`MissionView`).
@@ -393,6 +397,10 @@ pub struct OwnAsks {
 struct MissionAsksIn {
     id: String,
     title: String,
+    #[serde(default)]
+    workspace_id: Option<String>,
+    #[serde(default)]
+    device_id: Option<String>,
     #[serde(default)]
     asks: Vec<PhoneAsk>,
 }
@@ -412,6 +420,7 @@ impl OwnAsks {
                 .collect()
         };
         let mut rows = Vec::new();
+        let mut places = BTreeMap::new();
         if OWN_GROUPS.mission_asks == AgentGroup::NeedsYou {
             let asking = ids("mission_asks");
             let missions = rest
@@ -426,7 +435,12 @@ impl OwnAsks {
                 });
             for item in missions {
                 match MissionAsksIn::deserialize(item) {
-                    Ok(mission) => rows.push(mission_row(&mission)),
+                    Ok(mission) => {
+                        if let Some(place) = catalog_label(rest, &mission) {
+                            places.insert(mission.id.clone(), place);
+                        }
+                        rows.push(mission_row(&mission));
+                    }
                     Err(error) => crate::diagnostic!(serde_json::json!({
                         "component": "notices", "kind": "notice.mission_unreadable",
                         "message": error.to_string(),
@@ -465,8 +479,40 @@ impl OwnAsks {
                 }
             }
         }
-        Self { rows }
+        Self { rows, places }
     }
+
+    /// The project the asking mission `id` works in, when the catalog names it.
+    pub fn mission_place(&self, id: &str) -> Option<&str> {
+        self.places.get(id).map(String::as_str)
+    }
+}
+
+/// The label of the project a mission works in, from this machine's catalog
+/// and its connected devices' (`catalogWorkspaces` on the screen), matched by
+/// the project's id and its device.
+fn catalog_label(rest: &Value, mission: &MissionAsksIn) -> Option<String> {
+    let id = mission.workspace_id.as_deref()?;
+    let local = rest.pointer("/navigator/workspaces").and_then(Value::as_array);
+    let remote = rest
+        .pointer("/status/remote")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.pointer("/session/workspaces").and_then(Value::as_array));
+    local
+        .into_iter()
+        .chain(remote)
+        .flatten()
+        .find(|workspace| {
+            workspace.get("id").and_then(Value::as_str) == Some(id)
+                && (mission.device_id.is_none()
+                    || workspace.get("device_id").and_then(Value::as_str)
+                        == mission.device_id.as_deref())
+        })
+        .and_then(|workspace| workspace.get("label").and_then(Value::as_str))
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
 }
 
 /// What a connection request's line reads of the core's

@@ -354,6 +354,8 @@ fn sample_told() -> crate::told::Told {
             title: text(),
             detail: Some(text()),
             changed_at_unix_ms: Some(0),
+            place: Some(text()),
+            mission: Some(serde_json::json!({})),
         }],
     }
 }
@@ -620,6 +622,8 @@ pub fn shape() -> Value {
                 "max_rows": crate::told::MAX_ROWS,
                 "max_name_chars": crate::told::MAX_NAME_CHARS,
                 "max_detail_chars": crate::told::MAX_DETAIL_CHARS,
+                "max_line_mission_bytes": crate::told::MAX_LINE_MISSION_BYTES,
+                "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
             },
             "items": names!(Item: Agent, Pane),
             "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage),

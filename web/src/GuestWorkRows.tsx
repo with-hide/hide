@@ -12,6 +12,9 @@ import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
 import { AutomationMark } from "./components/automation-mark";
 import { KindIcon } from "./components/kind-mark";
 import { HideBotFace } from "./components/bot-mark";
+import { MissionAskLine } from "./components/sidebar-mission-row";
+import { missionAskMore, missionAskText } from "./missionList";
+import { missionAsks } from "./missions";
 import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
 import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { ownWindow } from "./pairing";
@@ -212,20 +215,23 @@ function ownLine(line: PeerLine["line"]): OwnLine | null {
 /**
  * Another machine's own mission, automation or Hide Bot line in 내 차례
  * (mission-135 peer), drawn as this computer's own lines are: the turn mark
- * and the kind's mark, the title and the time since it asked, why it asks,
- * then that machine's chip. It opens on that machine's screen as its notice
- * does (`openComputerLine`), or that machine's tile.
+ * and the kind's mark, the title and the time since it asked, why it asks
+ * (a mission's in the words this computer's own mission rows use, read from
+ * the mission it carried, `MissionAskLine`), then the project and that
+ * machine's chip. It opens on that machine's screen as its notice does
+ * (`openComputerLine`), or that machine's tile.
  */
 function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions: Actions; treeIndent: boolean }) {
   const { t } = useInterfaceTranslation();
   const { line, deviceId, machine } = entry;
   const kindWord = line.kind === "mission" ? t("kind.mission") : line.kind === "bot" ? t("desk.name") : line.kind === "automation" ? t("automationScreen.title") : null;
-  const reason = line.detail ?? kindWord;
+  const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks([line.mission], [line.id]) : []), [line.kind, line.mission, line.id]);
+  const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (line.detail ?? kindWord);
   const open = ownLine(line);
   return (
     <li data-peer-machine={deviceId}>
       <RowButton
-        aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason].filter(Boolean).join(", ")}
+        aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason, line.place].filter(Boolean).join(", ")}
         data-peer-line={`${deviceId}:${line.kind}:${line.id}`}
         data-peer-group="needs_you"
         data-task-focus="row"
@@ -242,8 +248,13 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
             <span className={cn("min-w-0 flex-1 truncate text-foreground", treeIndent && "font-medium")}>{line.title}</span>
             <Elapsed since={line.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
           </>}
-          detail={reason ? <span aria-hidden="true" className="min-w-0 truncate text-warning" data-peer-reason="true">{reason}</span> : null}
-          foot={<span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>}
+          detail={ask
+            ? <span aria-hidden="true" className="flex min-w-0 flex-1" data-peer-reason="true"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>
+            : reason ? <span aria-hidden="true" className="min-w-0 truncate text-warning" data-peer-reason="true">{reason}</span> : null}
+          foot={<>
+            {line.place ? <RowPlace data-peer-place={line.place}>{line.place}</RowPlace> : null}
+            <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
+          </>}
         />
       </RowButton>
     </li>

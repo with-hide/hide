@@ -14,10 +14,11 @@
 use serde::{Deserialize, Serialize};
 
 pub use hide_peer_protocol::told::{
-    GROUPS, MAX_DETAIL_CHARS, MAX_NAME_CHARS, MAX_ROWS, Told, WorkLine, WorkRow, valid,
+    GROUPS, LINE_MISSIONS_BUDGET, MAX_DETAIL_CHARS, MAX_LINE_MISSION_BYTES, MAX_NAME_CHARS,
+    MAX_ROWS, Told, WorkLine, WorkRow, valid,
 };
 
-use crate::agent_state::phone::{GroupRow, PhoneAgent, PhoneBots, Projection};
+use crate::agent_state::phone::{GroupRow, PhoneAgent, PhoneBots, PhoneMissions, Projection};
 use crate::agent_state::push::{LineKind, OwnAsks, TurnList};
 
 const MAX_ID_BYTES: usize = 256;
@@ -66,7 +67,18 @@ fn row(agent: &PhoneAgent, group: &str) -> WorkRow {
 /// another machine is not passed on, an external tool's work is the tool's,
 /// in no one's shared list (D-50), and a connection request stays on this
 /// machine (`LineKind::stays_here`).
-pub fn told(agents: &Projection, bots: &PhoneBots, own: &OwnAsks) -> Told {
+///
+/// A mission line carries the project it works in and the mission as this
+/// machine's phones receive it (`missions`), which the reader's screen words
+/// with the rules its own mission rows use; a mission past
+/// [`MAX_LINE_MISSION_BYTES`], or past [`LINE_MISSIONS_BUDGET`] with the ones
+/// before it, or one the phones' frame left out, goes without.
+pub fn told(
+    agents: &Projection,
+    bots: &PhoneBots,
+    own: &OwnAsks,
+    missions: &PhoneMissions,
+) -> Told {
     let mut told = Told::default();
     for name in GROUPS {
         let Some(group) = agents.groups.iter().find(|group| group.group == name) else {
@@ -91,6 +103,7 @@ pub fn told(agents: &Projection, bots: &PhoneBots, own: &OwnAsks) -> Told {
             }
         }
     }
+    let mut budget = LINE_MISSIONS_BUDGET;
     for turn in TurnList::of(agents, bots, own).rows() {
         let notice = &turn.notice;
         if !matches!(
@@ -103,6 +116,15 @@ pub fn told(agents: &Projection, bots: &PhoneBots, own: &OwnAsks) -> Told {
         }
         told.lines_needs_you += 1;
         if told.lines.len() < MAX_ROWS {
+            let id = notice.key.pane_id.as_str();
+            let (place, mission) = match notice.kind {
+                LineKind::Mission => (
+                    own.mission_place(id)
+                        .map(|place| clipped(place, MAX_NAME_CHARS)),
+                    carried(missions, id, &mut budget),
+                ),
+                _ => (None, None),
+            };
             told.lines.push(WorkLine {
                 kind: notice.kind.as_str().to_owned(),
                 id: notice.key.pane_id.clone(),
@@ -112,10 +134,29 @@ pub fn told(agents: &Projection, bots: &PhoneBots, own: &OwnAsks) -> Told {
                     .as_deref()
                     .map(|detail| clipped(detail, MAX_DETAIL_CHARS)),
                 changed_at_unix_ms: turn.since_unix_ms,
+                place,
+                mission,
             });
         }
     }
     told
+}
+
+/// The mission `id` as the phones' frame holds it, while it fits its line's
+/// bytes and what is left of the list's.
+fn carried(missions: &PhoneMissions, id: &str, budget: &mut usize) -> Option<serde_json::Value> {
+    let mission = missions.items.iter().find(|mission| mission.id == id)?;
+    let value = serde_json::to_value(mission).ok()?;
+    let bytes = serde_json::to_vec(&value).ok()?.len();
+    if bytes > MAX_LINE_MISSION_BYTES || bytes > *budget {
+        crate::diagnostic!(serde_json::json!({
+            "component": "peer_work", "kind": "peer_work.mission_left_out",
+            "mission": id, "bytes": bytes, "left": *budget,
+        }));
+        return None;
+    }
+    *budget -= bytes;
+    Some(value)
 }
 
 #[cfg(test)]
@@ -159,7 +200,7 @@ mod tests {
             }]},
         });
         let projection = project(&with_tasks(rest), "mac");
-        let told = told(&projection, &PhoneBots::default(), &OwnAsks::default());
+        let told = told(&projection, &PhoneBots::default(), &OwnAsks::default(), &PhoneMissions::default());
         assert_eq!((told.needs_you, told.done), (1, 1));
         assert_eq!(
             told.rows
@@ -183,6 +224,7 @@ mod tests {
             &project(&with_tasks(json!({"navigator": {"agents": agents}})), "mac"),
             &PhoneBots::default(),
             &OwnAsks::default(),
+            &PhoneMissions::default(),
         );
         assert_eq!(told.needs_you as usize, MAX_ROWS + 5);
         assert_eq!(told.rows.len(), MAX_ROWS);
@@ -197,6 +239,10 @@ mod tests {
         let rest = json!({
             "navigator": {
                 "agents": [agent("w1:p1", "needs_you", json!({}))],
+                "workspaces": [
+                    {"id": "w1", "label": "elsewhere", "device_id": "mini"},
+                    {"id": "w1", "label": "herdr-ide", "device_id": "mac"},
+                ],
                 "agent_scope": {
                     "mission_asks": ["mission-1"],
                     "connection_requests": [{
@@ -204,11 +250,13 @@ mod tests {
                     }],
                 },
             },
-            "missions": {"items": [{"id": "mission-1", "title": "Fix the bug"}]},
+            "missions": {"items": [{
+                "id": "mission-1", "title": "Fix the bug", "workspace_id": "w1", "device_id": "mac",
+            }]},
         });
         let own = OwnAsks::read(&rest, None);
         let projection = project(&with_tasks(rest), "mac");
-        let told = told(&projection, &PhoneBots::default(), &own);
+        let told = told(&projection, &PhoneBots::default(), &own, &PhoneMissions::default());
         assert_eq!((told.needs_you, told.done), (1, 0));
         assert_eq!(told.lines_needs_you, 1);
         assert_eq!(
@@ -219,6 +267,10 @@ mod tests {
                 title: "Fix the bug".into(),
                 detail: None,
                 changed_at_unix_ms: None,
+                // Its project, as its row names it; its mission goes with it
+                // only while the phones' frame holds it.
+                place: Some("herdr-ide".into()),
+                mission: None,
             }]
         );
         assert!(valid(&told));

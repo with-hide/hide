@@ -215,6 +215,8 @@
         "detail",
         "id",
         "kind",
+        "mission",
+        "place",
         "title"
       ],
       "line_kinds": [
@@ -222,7 +224,9 @@
         "automation",
         "bot"
       ],
+      "line_missions_budget": 393216,
       "max_detail_chars": 400,
+      "max_line_mission_bytes": 16384,
       "max_name_chars": 160,
       "max_rows": 64,
       "row_fields": [

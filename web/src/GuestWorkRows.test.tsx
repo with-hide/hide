@@ -52,7 +52,8 @@ it("opens another computer's row on that computer's screen with the agent's pane
   }
 });
 
-// mission-135 peer: another computer's mission line opens there as its notice does (`openComputerLine`).
+// mission-135 peer: another computer's mission line opens there as its notice does (`openComputerLine`), and says what
+// it asks in this computer's mission row words, read from the mission it carried, with its project before the chip.
 it("opens another computer's own line on that computer's screen as its notice does", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const saved = useShellStore.getState();
@@ -70,8 +71,15 @@ it("opens another computer's own line on that computer's screen as its notice do
           navigator: {
             devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
             peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
-            peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_needs_you: 1, lines: [{ kind: "mission", id: "mission-1", title: "Ship it" }] }],
-            notices: { items: [{ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: "mission", id: "mission-1" }, group: "needs_you", alerts: { dot: false, count: true, push: true } }], tiles: [] },
+            peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_needs_you: 2, lines: [
+              { kind: "mission", id: "mission-1", title: "Ship it" },
+              { kind: "mission", id: "mission-2", title: "Payments", place: "herdr-ide", mission: {
+                id: "mission-2", status: "running", decision: "Where should refunds live?", answer: null, answer_failed: null, landing_order: [],
+                created_at_unix_ms: 1, closed_at_unix_ms: null, conductor_letters: null, safety_net: null, skipped_alone: [], question: null,
+                asks: [{ kind: "decision", since_unix_ms: 1 }], conductor: { present: true }, nodes: [],
+              } },
+            ] }],
+            notices: { items: ["mission-1", "mission-2"].map((id) => ({ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: "mission", id }, group: "needs_you", alerts: { dot: false, count: true, push: true } })), tiles: [] },
           },
         },
       } as never);
@@ -79,6 +87,11 @@ it("opens another computer's own line on that computer's screen as its notice do
     });
     const row = document.querySelector('[data-peer-line="mini:mission:mission-1"]') as HTMLButtonElement;
     expect(row.textContent).toContain("Ship it");
+    // A line from a build that carries no mission says its kind.
+    expect(row.querySelector("[data-peer-reason]")?.textContent).toBe("Mission");
+    const carried = document.querySelector('[data-peer-line="mini:mission:mission-2"]')!;
+    expect(carried.querySelector('[data-ask-line="mission"]')?.textContent).toBe("Where should refunds live?");
+    expect(carried.querySelector("[data-peer-place]")?.textContent).toBe("herdr-ide");
     await act(async () => row.click());
     expect(go.mock.calls).toEqual([[{ device: "mini", key, work: { op: "open", line: { kind: "mission", id: "mission-1" } } }]]);
   } finally {
