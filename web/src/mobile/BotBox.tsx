@@ -120,7 +120,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           {notice}
         </p>
       ) : pickFirst ? (
-        <p role="status" className="-mt-sm pb-md text-body text-warning" data-phone-bot-pick="true">{t("desk.composer.pickAgent")}</p>
+        <p role="status" className="-mt-sm pb-md text-body text-muted-foreground" data-phone-bot-pick="true">{t("desk.composer.pickAgent")}</p>
       ) : null}
     </footer>
   );

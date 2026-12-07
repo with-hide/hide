@@ -78,8 +78,9 @@ pub struct PhoneBot {
     pub effort: Option<String>,
     /// What its room's box has picked for the next post, by id: the
     /// desktop's `bots[].selection`, which a post goes on and which the
-    /// phone's agent bar draws and changes (mission-135). A bot with no
-    /// agent here is refused a post (`no_agent`), so the box asks for one.
+    /// phone's agent bar draws and changes (mission-135), the first agent
+    /// switched on while the bot has no pick (`desk_box_selection`). With
+    /// none here a post is refused (`no_agent`), so the box asks for one.
     pub selection: DeskSelection,
     /// A thread of it holds a reply no window has read (B2).
     pub unread: bool,

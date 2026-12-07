@@ -578,7 +578,8 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
       draft={draft}
       inputRef={box}
       tray={tray}
-      notice={notice ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
+      notice={notice}
+      hint={pickFirst ? t("desk.composer.pickAgent") : null}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}

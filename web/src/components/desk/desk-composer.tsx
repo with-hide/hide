@@ -149,7 +149,7 @@ export function SentAttachments({ files, small = false, more = 0, onOpen, menu }
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 const NO_SENT: readonly Recalled[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -176,6 +176,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   held?: boolean;
   /** One line under the box: why the last words were not sent, or why none can be. */
   notice?: string | null;
+  /** A quiet line under the box that says what it waits for, never a refusal: no agent to post on yet. */
+  hint?: string | null;
   menu?: ReactNode;
   menuOpen?: boolean;
   /** The open menu's list and highlighted row, which the box points at while the keyboard stays in it (`DeskMenuList`). */
@@ -306,7 +308,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           </PopoverContent>
         ) : null}
       </Popover>
-      {notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : null}
+      {notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className="px-xs text-caption text-muted-foreground" data-desk-composer-hint="true">{hint}</p> : null}
       {tray ? (
         <Input
           ref={picker}

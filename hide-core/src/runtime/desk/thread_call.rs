@@ -356,7 +356,7 @@ impl Runtime {
                 line.profile.clone(),
             ),
             None => {
-                let selection = self.desk_selection(&self.desk.bots.live(bot)?.id);
+                let selection = self.desk_box_selection(&self.desk.bots.live(bot)?.id);
                 (selection.agent, selection.profile.clone())
             }
         };
