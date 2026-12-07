@@ -767,12 +767,13 @@ function DeskAutomationSide({ id, actions }: { id: string; actions: Actions }) {
   useEffect(() => {
     if (gone && useUiStore.getState().deskRoom.automation === id) actions.deskGlanceBack();
   }, [gone, id, actions]);
-  const place = useMemo(() => ({ onBack: null, onEdit: () => actions.editAutomation(id, "bot") }), [actions, id]);
-  if (!automation) return null;
+  // Removed here, 개요 stands again once the section no longer holds it (above).
+  const place = useMemo(() => ({ onBack: null, onEdit: () => actions.editAutomation(id, "bot"), onRemoved: () => undefined }), [actions, id]);
+  // The way back stands whatever the section holds, so a side whose automations have not come yet still leads back.
   return (
-    <section className="@container/missions flex min-h-0 flex-1 flex-col" aria-label={automation.name} data-desk-automation-side={id}>
+    <section className="@container/missions flex min-h-0 flex-1 flex-col" aria-label={automation?.name ?? t("automationScreen.title")} data-desk-automation-side={id}>
       <GlanceCrumb title={t("automationScreen.title")} onBack={() => actions.deskGlanceBack()} />
-      <AutomationDetail automation={automation} run={null} actions={actions} place={place} />
+      {automation ? <AutomationDetail automation={automation} run={null} actions={actions} place={place} /> : null}
     </section>
   );
 }

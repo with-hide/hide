@@ -483,11 +483,12 @@ function RunNowButton({ automation, actions, icon = false }: { automation: Autom
  * (its `‹ 자동화` back to the table, `편집` its form in place), or a bot's room, whose right side draws the way back
  * (`‹ 개요`) and whose `편집` stands the form in a dialog over the bot (mission-135 bot-side-automation).
  */
-export type AutomationDetailPlace = { onBack: (() => void) | null; onEdit: () => void };
+export type AutomationDetailPlace = { onBack: (() => void) | null; onEdit: () => void; /** The automation's delete was confirmed: where the detail stood moves on. */ onRemoved: () => void };
 
 const ON_SCREEN: AutomationDetailPlace = {
   onBack: () => useUiStore.getState().setAutomations({ selected: null, run: null }),
   onEdit: () => useUiStore.getState().setAutomations({ form: "edit" }),
+  onRemoved: () => useUiStore.getState().setAutomations({ selected: null, run: null, form: null }),
 };
 
 /** One automation's detail: its facts, its task and its runs, or the run `run` (B11, B14-B17); the screen's and a bot room's right side's. */
@@ -563,7 +564,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
               {t("automationScreen.openFolder")}
             </Button>
           ) : null}
-          <RemoveButton automation={automation} actions={actions} />
+          <RemoveButton automation={automation} actions={actions} onRemoved={place.onRemoved} />
         </span>
       </div>
       {/* Narrow: one column that scrolls as a whole (name, facts, the task cut short, runs). Wide: the runs in the left column and the facts with the task in the fixed right one, each scrolling on its own (operator choice 2026-12-02). */}
@@ -918,7 +919,7 @@ function RunTerminal({ pane, actions }: { pane: PaneRow; actions: Actions }) {
  * Delete (B27, design principle 6): a confirm naming what goes and what
  * stays, with the run going said; no button is the default.
  */
-function RemoveButton({ automation, actions }: { automation: Automation; actions: Actions }) {
+function RemoveButton({ automation, actions, onRemoved }: { automation: Automation; actions: Actions; onRemoved: () => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -933,7 +934,7 @@ function RemoveButton({ automation, actions }: { automation: Automation; actions
         onOpenChange={setOpen}
         onConfirm={() => {
           actions.automation("remove", automation.id);
-          useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
+          onRemoved();
         }}
       />
     </>

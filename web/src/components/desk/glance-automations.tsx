@@ -101,7 +101,7 @@ export function AutomationDialog({ open, onClose, returnFocusTo, children }: { o
 
 /**
  * An automation a bot's reply names (`@automation(<id> <name>)`, PRD bot-automation B7): one chip of its name, schedule and
- * next time, pressed to open it on the automation screen. One the app no longer holds is its name as the reply wrote it.
+ * next time, pressed to open it (`onOpen`: at the bot's right in its room, on the automation screen elsewhere). One the app no longer holds is its name as the reply wrote it.
  */
 export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutomationMention; onOpen?: (id: string) => void }) {
   const words = useWords();

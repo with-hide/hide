@@ -9,41 +9,14 @@
 // the core's tests and the real run on a candidate.
 
 import { expect, test, type Page } from "@playwright/test";
-import { startRooms, type Stack } from "./hide-bot-stack";
-import { screenshot, sendEvent } from "./wire";
+import { automationCall, deskCall, look } from "./bot-calls";
+import { startRooms } from "./hide-bot-stack";
+import { screenshot } from "./wire";
 
 test.describe.configure({ timeout: 240_000 }); // wait-ok: an engine, a daemon with Hide Bot on, and the screens drawn in two themes
 
 const BOT = "아침 정리";
 const TASK = "새 이슈를 읽고 우선순위를 정리해줘. 급한 게 있을 때만 정리 페이지를 열어서 보여줘.";
-
-async function deskCall(stack: Stack, call: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const frame = await sendEvent(stack.page, stack.daemon, "desk_thread_call", { request_id: `e2e-${Date.now()}`, call }, "desk_thread_result");
-  const answer = (frame?.payload ?? {}) as { ok?: boolean; value?: Record<string, unknown>; code?: string };
-  if (!answer.ok || !answer.value) throw new Error(`the core refused ${JSON.stringify(call)}: ${answer.code}`);
-  return answer.value;
-}
-
-async function automationCall(stack: Stack, call: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const frame = await sendEvent(stack.page, stack.daemon, "automation_call", { request_id: `e2e-${Date.now()}`, call }, "automation_result");
-  const answer = (frame?.payload ?? {}) as { ok?: boolean; value?: Record<string, unknown>; code?: string };
-  if (!answer.ok || !answer.value) throw new Error(`the core refused ${JSON.stringify(call)}: ${answer.code}`);
-  return answer.value;
-}
-
-/** Korean and `theme`, chosen in Settings › General as the operator does. */
-async function look(page: Page, theme: "light" | "dark"): Promise<void> {
-  await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="general"]').click();
-  if ((await page.locator("html").getAttribute("lang")) !== "ko") {
-    await page.locator("[data-interface-language]").click();
-    await page.locator('[data-language-option="ko"]').click();
-    await expect(page.locator("html")).toHaveAttribute("lang", "ko");
-  }
-  await page.locator(`[data-theme-option="${theme}"]`).click();
-  await expect(page.locator("[data-theme-choice]")).toHaveAttribute("data-theme-choice", theme);
-  await page.locator("[data-settings-close]").click();
-}
 
 const card = (page: Page, runner: "bot" | "agent") => page.locator(`[data-automation-runner="${runner}"]`);
 
@@ -96,32 +69,11 @@ test("a bot automation is made in the form with its bot and project, stops its r
     await expect(page.locator("[data-desk-thread-automation]")).toHaveCount(0);
     await screenshot(page, "bot-automation-glance-light");
     // The row's `⋯` holds the automation screen's own actions (mission-134 decision 3): stopped for a person, it offers
-    // 다시 켜기 where a running one offers 멈춤, and 편집 opens its form in a dialog over the bot (mission-135).
+    // 다시 켜기 where a running one offers 멈춤; where its 편집 and the row's press land is bot-automation-side.spec.ts.
     await page.locator("[data-desk-glance-automation]").hover();
     await page.locator("[data-desk-glance-automation-more]").click();
     await expect(page.getByRole("menuitem")).toHaveText(["편집", "지금 실행", "다시 켜기", "삭제"]);
-    await page.getByRole("menuitem", { name: "편집" }).click();
-    const editing = page.locator('[data-desk-glance-automation-dialog] [data-automation-form="edit"]');
-    await expect(editing).toHaveAttribute("data-automation-dialog", "b1");
-    await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
-    await editing.locator("[data-automation-cancel]").click();
-    await expect(editing).toHaveCount(0);
-    // mission-135 bot-side-automation: the row's press stands the automation screen's own detail at the room's right,
-    // under `‹ 개요 › 자동화`, and the bot stays in front; its 편집 is the same dialog, and `‹ 개요` goes back.
-    await page.locator("[data-desk-glance-automation] button").first().click();
-    const side = page.locator("[data-desk-automation-side]");
-    await expect(side.locator("[data-automation-detail] [data-automation-bot]")).toContainText(BOT);
-    await expect(side.locator("[data-desk-glance-crumb]")).toContainText("자동화");
-    await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
-    await expect(page.locator("[data-desk-glance]")).toHaveCount(0);
-    await screenshot(page, "bot-automation-side-light");
-    await side.locator("[data-automation-edit]").click();
-    await expect(editing).toBeVisible();
-    await editing.locator("[data-automation-cancel]").click();
-    await expect(editing).toHaveCount(0);
-    await side.locator("[data-desk-glance-back]").click();
-    await expect(side).toHaveCount(0);
-    await expect(page.locator("[data-desk-glance-automation]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
     // mission-132 three-asks 3: `＋ 새 자동화` opens the same form in a dialog over the bot, 실행할 것 this bot, fixed;
     // 만들기 closes it and the bot stays in front with the new row; Esc makes nothing.
     const dialog = page.locator("[data-automation-dialog]");

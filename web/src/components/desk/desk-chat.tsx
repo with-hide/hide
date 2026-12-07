@@ -344,7 +344,7 @@ type DeskReplyWordsProps = {
   automations?: readonly DeskAutomationMention[];
   onMention?: (mention: DeskMention) => void;
   onMission?: (missionId: string) => void;
-  /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
+  /** An automation a reply names, pressed: its detail, at the bot's right in a bot's room (mission-135), else on the automation screen (PRD bot-automation B7). */
   onAutomation?: (id: string) => void;
   /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */
   onFile?: (file: FoundAnswerPath, external: boolean) => void;
@@ -662,7 +662,7 @@ export type DeskChatActions = DeskJobCardActions & {
   onMention: (mention: DeskMention) => void;
   /** A session a line names, pressed: its pane; absent where the screen opens no session (the phone, B40), so its name is words. */
   onHanded?: (paneId: string) => void;
-  /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
+  /** An automation a reply names, pressed: its detail, at the bot's right in a bot's room (mission-135), else on the automation screen (PRD bot-automation B7). */
   onAutomation?: (id: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
   onFile?: (file: FoundAnswerPath, external: boolean) => void;
