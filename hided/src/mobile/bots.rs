@@ -538,10 +538,8 @@ mod tests {
         }
         assert_eq!(frame["bots"][0]["model"], "Opus 5.5");
         assert_eq!(frame["bots"][0]["selection"]["agent"], Value::Null);
-        assert!(
-            frame.get("agents").is_none(),
-            "no agents list is sent while the core names none"
-        );
+        // Sent empty while no agent is on: only a Mac before it sends none.
+        assert_eq!(frame["agents"], json!([]));
     }
 
     #[test]

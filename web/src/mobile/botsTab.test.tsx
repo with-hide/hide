@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46; mission-131, mission-135; docs/ui-behavior/phone-app.md, The phone app): four tabs, the
+// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46; mission-131, mission-135; docs/ui-behavior/phone-app.md, The phone app): three tabs, the
 // 에이전트 tab's bot section above its agent rows and none against a Hide that sends no bots, the tiles with their dots, a
 // thread's question as one line of 내 차례 that
 // opens the thread at its card, a card answered by a choice or in the operator's own words, a box that keeps its words when
@@ -907,10 +907,12 @@ it("draws the desktop's agent bar in a room's box and sends a pick as the deskto
   }
 });
 
+// With an agent on, the core shows a bot with no pick on the first one (`desk_box_selection`); with none on, hided sends the
+// agents list empty, which a Mac before mission-135 never does, so the box asks for one rather than naming nothing.
 it("asks a bot with no agent for one under its box before a send, and says the core's no_agent refusal in the desktop's words", async () => {
   const { q, serve, click, type, store, unmount } = await connect();
   try {
-    await serve(PICKING);
+    await serve({ ...PICKING, agents: [] } as ServerFrame);
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=notes] button");
     expect(q("[data-phone-bot-pick]")?.textContent).toBe("Pick an agent first");

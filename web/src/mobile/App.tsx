@@ -23,7 +23,6 @@ import { BotThread } from "./BotThread";
 import { OwnRows } from "./OwnRows";
 import { ScreenHead, SectionHead } from "./layout";
 import {
-  GROUP_ORDER,
   GROUP_TITLE,
   type GroupId,
   REFUSAL_NOTICE,
@@ -204,8 +203,6 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const bots = usePhone((s) => s.bots);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const { hosts, computers, activeRoom, presence, line: deviceLine } = useDeviceLine(hosted, gathered);
-  // One list, the desktop sidebar's: 내 차례, 읽을 것, 다시 볼 것, 작업 중 and 쉬는 중 (operator 2026-12-07, mission-135).
-  const shown = GROUP_ORDER;
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
   // agent's while the list left agents out.
   const listed = usePhone((s) => JSON.stringify(ownListed(s)));
@@ -242,14 +239,14 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}
       <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} />
-      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} shown={shown} empty="mobile.noAgents" /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
+      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
         {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
-        {groups && groups.every((group) => !shown.includes(group.group) || group.count === 0) && own.every((line) => !shown.includes(line.group) || line.count === 0) && beyond === 0 ? (
+        {groups && groups.every((group) => group.count === 0) && own.every((line) => line.count === 0) && beyond === 0 ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="agents">
             {t("mobile.noAgents")}
           </p>
         ) : null}
-        {groups ? drawnGroups(groups.map((group) => group.group), own, beyond).filter((id) => shown.includes(id)).map((id) => {
+        {groups ? drawnGroups(groups.map((group) => group.group), own, beyond).map((id) => {
           const group = groups.find((one) => one.group === id);
           const count = (group?.count ?? 0) + ownCount(own, id) + (id === "needs_you" ? beyond : 0);
           if (count === 0) return null;
