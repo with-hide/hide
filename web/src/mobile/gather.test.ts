@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gatherGroups, groupLines, hostLine, listScopeOf, type KindRows } from "./gather";
+import { gatherGroups, groupFolds, groupLines, hostLine, listScopeOf, type KindRows } from "./gather";
 import type { PhoneBotAsk } from "./protocol";
 import type { AgentGroup, GroupRow, PhoneAgent } from "./protocol";
 
@@ -107,6 +107,12 @@ describe("groupLines", () => {
     const one = groupLines("seen", [rest("a", 200), rest("b", 100)], [asks("desk_rests", "seen", ask("new", 300), ask("read", 150))], (r) => r, 1);
     expect(drawn(one)).toEqual([["new"], ["a"]]);
     expect(one.folded).toBe(2);
+    // 쉬는 중 always folds, as the desktop's does: a read question with no agent row beside it folds alone.
+    expect(groupFolds("seen", [])).toBe(true);
+    expect(groupFolds("needs_you", [])).toBe(false);
+    const alone = groupLines("seen", [], owns, (r: GroupRow) => r, 0);
+    expect(drawn(alone)).toEqual([]);
+    expect(alone.folded).toBe(1);
   });
 
   it("leads any other group's rows with its items, which stand by no time there", () => {

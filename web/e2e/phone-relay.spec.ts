@@ -35,6 +35,8 @@ test.describe("narrow heads", () => {
     const face = (await page.locator('[data-phone-writer="me"] [data-message-face="head"]').first().boundingBox())!;
     expect(mine.y).toBeGreaterThanOrEqual(face.y + face.height);
     expect(Math.abs(mine.x - face.x)).toBeLessThanOrEqual(1);
+    // At the message's own 16 px inset, with no second padding round the list.
+    expect(Math.abs(mine.x - 16)).toBeLessThanOrEqual(1);
     expect(mine.x + mine.width).toBeLessThanOrEqual(320);
 
     await page.locator('[data-phone-back="true"]').tap();
