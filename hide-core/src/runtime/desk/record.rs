@@ -978,6 +978,43 @@ mod tests {
         );
     }
 
+    /// A newest page read again after a refused cursor holds an end the
+    /// last read already took: it lowers the unlisted count no second time,
+    /// so the start past [`MAX_RUNNING`] whose end has not come still runs
+    /// (verify round 3).
+    #[test]
+    fn verifier_cursor_recovery_does_not_end_a_different_unlisted_job() {
+        let mut record = record();
+        record.turn(7, 100);
+        let starts: Vec<Value> = (0..=MAX_RUNNING as u64)
+            .map(|at| start(&format!("b{at}"), Some(150 + at)))
+            .collect();
+        let ends: Vec<Value> = (1..MAX_RUNNING as u64)
+            .map(|at| end(&format!("b{at}"), Some(6_000)))
+            .collect();
+        let pages = Pages::of([
+            page(1, json!(starts), false),
+            page(2, json!([end("b0", Some(5_000))]), false),
+            refused("thread_cursor_stale"),
+            page(3, json!([end("b0", Some(5_000))]), false),
+            page(4, json!(ends), false),
+        ]);
+        for _ in 0..5 {
+            record.read(&pages);
+        }
+        assert!(record.running().is_empty());
+        assert_eq!(
+            pages.reads().iter().map(position).collect::<Vec<_>>(),
+            [None, Some(1), Some(2), None, Some(3)]
+        );
+        assert_eq!(
+            record.unlisted().other,
+            1,
+            "b{MAX_RUNNING} started and has no end: b0's end read again must not take it off"
+        );
+        assert!(record.runs(), "the unlisted start still runs");
+    }
+
     /// Every Desk agent whose thread Hide reads has its record read, Pi's
     /// too, whose record writes no background end but marks where it
     /// compacted.
