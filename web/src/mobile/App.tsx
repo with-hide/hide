@@ -101,11 +101,15 @@ function Shared({ children }: { children: ReactNode }) {
  */
 const PHONE_LINKS: LinkOpener = {
   open: (url) => {
+    // In the page for the moment of the press: a link outside the document follows nowhere (HTML, following hyperlinks).
     const link = document.createElement("a");
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    link.hidden = true;
+    document.body.append(link);
     link.click();
+    link.remove();
   },
   modifier: () => false,
 };
