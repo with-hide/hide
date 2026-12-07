@@ -22,9 +22,10 @@ import { CountedName, Folded, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } fr
 // (mission-132 three-asks 3). Each row is an automation that writes to
 // this bot, its name and next time over its schedule, the agent its posts
 // take (`봇 설정대로` while it follows the bot), its newest marks and its
-// last thread; its press opens it on the automation screen, and its `⋯`
-// edits it, runs it now, pauses or resumes it, or deletes it after the
-// automation screen's own confirm. The part's name carries the automation
+// last thread; its press opens its detail at the room's right, and its `⋯`
+// edits it in a dialog over the bot, runs it now, pauses or resumes it, or
+// deletes it after the automation screen's own confirm (mission-135
+// bot-side-automation). The part's name carries the automation
 // icon once and no row repeats it (operator 2026-12-06, Doop `YGr_N3Z_iL` A).
 // A once automation reads as a booking, `예약` by its name, its time in the
 // name's ink and `한 번 · <date time>` under it; one whose time was taken
@@ -77,22 +78,30 @@ export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction
       <Folded rows={automations} ended={onceEnded} more={(count) => t("desk.glance.ended", { count })} data="automations">
         {(automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />}
       </Folded>
-      {newForm ? (
-        <Dialog open={creating} onOpenChange={setCreating}>
-          {creating ? (
-            <DialogContent aria-describedby={undefined} className="w-(--size-dialog-wide)" returnFocusTo={() => add.current} data-desk-glance-automation-dialog="true">
-              {newForm(() => setCreating(false))}
-            </DialogContent>
-          ) : null}
-        </Dialog>
-      ) : null}
+      {newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{creating ? newForm(() => setCreating(false)) : null}</AutomationDialog> : null}
     </section>
   );
 }
 
 /**
+ * The dialog over a bot's screen that holds the automation screen's own form (`AutomationForm` with `dialog`): `＋ 새
+ * 자동화` in 개요 and `편집` pressed inside the room open it (mission-132 three-asks 3, mission-135 bot-side-automation).
+ */
+export function AutomationDialog({ open, onClose, returnFocusTo, children }: { open: boolean; onClose: () => void; returnFocusTo?: () => HTMLElement | null; children: ReactNode }) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
+      {open ? (
+        <DialogContent aria-describedby={undefined} className="w-(--size-dialog-wide)" returnFocusTo={returnFocusTo} data-desk-glance-automation-dialog="true">
+          {children}
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+/**
  * An automation a bot's reply names (`@automation(<id> <name>)`, PRD bot-automation B7): one chip of its name, schedule and
- * next time, pressed to open it on the automation screen. One the app no longer holds is its name as the reply wrote it.
+ * next time, pressed to open it (`onOpen`: at the bot's right in its room, on the automation screen elsewhere). One the app no longer holds is its name as the reply wrote it.
  */
 export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutomationMention; onOpen?: (id: string) => void }) {
   const words = useWords();

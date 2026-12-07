@@ -71,7 +71,7 @@ export function AutomationScreen({ actions }: { actions: Actions }) {
       ) : place.form === "new" || (place.form === "edit" && editing) ? (
         <AutomationForm key={editing?.id ?? `new-${place.example ?? ""}`} section={section} automation={editing} example={place.example} actions={actions} />
       ) : selected ? (
-        <Detail key={selected.id} automation={selected} run={place.run} actions={actions} />
+        <AutomationDetail key={selected.id} automation={selected} run={place.run} actions={actions} />
       ) : (
         <>
           <Head count={section.items.filter((item) => !item.done).length} any={section.items.length > 0} />
@@ -478,7 +478,21 @@ function RunNowButton({ automation, actions, icon = false }: { automation: Autom
  * run opened from the list shows its terminal in place of the facts (B16,
  * B17). Opening it marks its runs seen (B11).
  */
-function Detail({ automation, run, actions }: { automation: Automation; run: number | null; actions: Actions }) {
+/**
+ * Where an automation's detail stands, which decides only where its way back and its `편집` lead: the automation screen
+ * (its `‹ 자동화` back to the table, `편집` its form in place), or a bot's room, whose right side draws the way back
+ * (`‹ 개요`) and whose `편집` stands the form in a dialog over the bot (mission-135 bot-side-automation).
+ */
+export type AutomationDetailPlace = { onBack: (() => void) | null; onEdit: () => void; /** The automation's delete was confirmed: where the detail stood moves on. */ onRemoved: () => void };
+
+const ON_SCREEN: AutomationDetailPlace = {
+  onBack: () => useUiStore.getState().setAutomations({ selected: null, run: null }),
+  onEdit: () => useUiStore.getState().setAutomations({ form: "edit" }),
+  onRemoved: () => useUiStore.getState().setAutomations({ selected: null, run: null, form: null }),
+};
+
+/** One automation's detail: its facts, its task and its runs, or the run `run` (B11, B14-B17); the screen's and a bot room's right side's. */
+export function AutomationDetail({ automation, run, actions, place = ON_SCREEN }: { automation: Automation; run: number | null; actions: Actions; place?: AutomationDetailPlace }) {
   const live = useShellStore((s) => s.connection === "live");
   const unseen = automation.unseen > 0;
   // Seen once the detail shows its runs, and again when a run ends while it shows (B11, B14).
@@ -488,7 +502,7 @@ function Detail({ automation, run, actions }: { automation: Automation; run: num
   const shown = run === null ? null : automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.number === run) ?? null;
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={automation.name} data-automation-detail={automation.id}>
-      {shown ? <RunView key={shown.number} automation={automation} run={shown} actions={actions} /> : run !== null ? <Skeleton /> : <Facts automation={automation} actions={actions} />}
+      {shown ? <RunView key={shown.number} automation={automation} run={shown} actions={actions} /> : run !== null ? <Skeleton /> : <Facts automation={automation} actions={actions} place={place} />}
     </section>
   );
 }
@@ -502,7 +516,7 @@ function BackButton({ label, onBack }: { label: string; onBack: () => void }) {
   );
 }
 
-function Facts({ automation, actions }: { automation: Automation; actions: Actions }) {
+function Facts({ automation, actions, place }: { automation: Automation; actions: Actions; place: AutomationDetailPlace }) {
   const words = useWords();
   const { t } = words;
   const folder = automation.folder;
@@ -514,16 +528,19 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
   const ownRoot = useShellStore((s) => s.automations?.own_folder_root);
   const back = useRef<HTMLDivElement>(null);
   // Opened from the table, the keys land in the detail, so Escape-less keyboard use goes on from its first action (B38).
+  // In a bot's room the way back is the right side's own (`‹ 개요`), which takes the keys there.
+  const onBack = place.onBack;
   useEffect(() => {
+    if (!onBack) return;
     const active = document.activeElement;
     if (!active || active === document.body || !active.isConnected) back.current?.querySelector<HTMLElement>("button")?.focus();
-  }, []);
+  }, [onBack]);
   return (
     <>
       {/* Only the actions stay put; a task of any length scrolls with the facts and runs under it. */}
       <div ref={back} className="flex shrink-0 flex-wrap items-center gap-x-sm gap-y-xs px-lg pt-sm pb-md" data-automation-detail-bar="true">
-        <BackButton label={t("automationScreen.back")} onBack={() => useUiStore.getState().setAutomations({ selected: null, run: null })} />
-        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-xs">
+        {onBack ? <BackButton label={t("automationScreen.back")} onBack={onBack} /> : null}
+        <span className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-xs", onBack && "justify-end")}>
           <RunNowButton automation={automation} actions={actions} />
           {/* A once automation whose time was taken has none left to pause for; [편집] with a new date turns it on again (S-3). */}
           {onceTaken(automation) ? null : automation.paused ? (
@@ -537,7 +554,7 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
               {t("automationScreen.pause")}
             </Button>
           )}
-          <Button variant="secondary" size="sm" onClick={() => useUiStore.getState().setAutomations({ form: "edit" })} data-automation-edit={automation.id}>
+          <Button variant="secondary" size="sm" onClick={place.onEdit} data-automation-edit={automation.id}>
             <PencilIcon aria-hidden="true" />
             {t("automationScreen.edit")}
           </Button>
@@ -547,7 +564,7 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
               {t("automationScreen.openFolder")}
             </Button>
           ) : null}
-          <RemoveButton automation={automation} actions={actions} />
+          <RemoveButton automation={automation} actions={actions} onRemoved={place.onRemoved} />
         </span>
       </div>
       {/* Narrow: one column that scrolls as a whole (name, facts, the task cut short, runs). Wide: the runs in the left column and the facts with the task in the fixed right one, each scrolling on its own (operator choice 2026-12-02). */}
@@ -611,7 +628,7 @@ function Facts({ automation, actions }: { automation: Automation; actions: Actio
 /**
  * The task as the operator wrote it, in a box of its own. Wide, the box takes
  * what the side column has left and scrolls inside it. Narrow, the task is cut
- * to four lines with a fade at the cut, and `전체 보기` unfolds it in place
+ * to four lines with a fade at the cut, and `더 보기` unfolds it in place
  * and `접기` folds it back, so the runs below stay in the first screen.
  */
 function TaskBox({ task }: { task: string }) {
@@ -902,7 +919,7 @@ function RunTerminal({ pane, actions }: { pane: PaneRow; actions: Actions }) {
  * Delete (B27, design principle 6): a confirm naming what goes and what
  * stays, with the run going said; no button is the default.
  */
-function RemoveButton({ automation, actions }: { automation: Automation; actions: Actions }) {
+function RemoveButton({ automation, actions, onRemoved }: { automation: Automation; actions: Actions; onRemoved: () => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -917,7 +934,7 @@ function RemoveButton({ automation, actions }: { automation: Automation; actions
         onOpenChange={setOpen}
         onConfirm={() => {
           actions.automation("remove", automation.id);
-          useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
+          onRemoved();
         }}
       />
     </>

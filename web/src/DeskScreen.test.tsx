@@ -337,11 +337,15 @@ describe("Hide Bot's room", () => {
     expect(bar().querySelector("[data-bot-reply-agent]")).toBeNull();
     expect(bar().querySelector("time")).not.toBeNull();
     await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2, last_reply_at_unix_ms: answered.at_ms } }));
-    expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
+    expect(bar().querySelector("time")).toBeNull();
     expect(bar().querySelector("[data-working-line]")?.getAttribute("data-working-line")).toBe("waiting");
+    // While its turn runs the face keeps the thread's agent's logo, the mark it wears at rest (operator 2026-12-07, mission-135).
+    expect(bar().querySelector('[data-bot-face-with-dot="reply"] [data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
+    expect(bar().querySelector("[data-working-line]")).not.toBeNull();
+    expect(bar().querySelector('[data-bot-face-with-dot="reply"] [data-bot-reply-agent="claude"]')).not.toBeNull();
   });
 
   // PRD D-30, B7, B8 (Doop ReplyBar): the bar's line is Hide AI's summary, else the reply's first line without Markdown
@@ -543,6 +547,43 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-glance-back]");
     expect(useUiStore.getState().deskRoom.settings).toBeNull();
     expect(document.body.querySelector("[data-desk-glance-project='w-repo']")).not.toBeNull();
+  });
+
+  // mission-135 bot-side-automation (operator 2026-12-07): an automation pressed in 개요 stands its detail, the automation
+  // screen's own, at the room's right under `‹ 개요 › 자동화`, the room staying in front; its `편집` opens the form in a
+  // dialog over the bot; deleted, 개요 stands again.
+  it("keeps the operator in the bot when an automation in 개요 is pressed, its 편집 a dialog over the bot", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const task = Array.from({ length: 12 }, (_, line) => `${line + 1}. 열린 PR을 모아 정리해 주세요.`).join("\n");
+    const mine = { id: "a1", name: "매일 아침 PR 정리", task, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [], bot: { id: "hide" } };
+    const section = { items: [mine], unseen: 0 } as never;
+    await act(async () => useShellStore.setState({ automations: section }));
+    await render(withBots());
+    await press("[data-desk-glance-automation='a1'] button");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    const side = () => document.body.querySelector("[data-desk-automation-side='a1']");
+    expect(side()?.querySelector("[data-desk-glance-crumb]")?.textContent).toContain("Automations");
+    expect(side()?.querySelector("[data-automation-detail='a1'] [data-automation-detail-head] h1")?.textContent).toBe("매일 아침 PR 정리");
+    // The right side leads back itself, so the detail draws no way back of its own; the long task starts folded.
+    expect(side()?.querySelector("[data-automation-back]")).toBeNull();
+    expect(side()?.querySelector("[data-automation-task]")?.className).toContain("line-clamp-4");
+    expect(document.body.querySelector("[data-desk-glance]"), "개요 gave its place").toBeNull();
+    await press("[data-automation-edit='a1']");
+    const dialog = () => document.body.querySelector("[data-desk-glance-automation-dialog] [data-automation-form='edit'][data-automation-dialog='hide']");
+    expect(dialog()).not.toBeNull();
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    await press("[data-desk-glance-automation-dialog] [data-automation-cancel]");
+    expect(dialog()).toBeNull();
+    await press("[data-desk-glance-back]");
+    expect(side()).toBeNull();
+    expect(document.body.querySelector("[data-desk-glance-automation='a1']")).not.toBeNull();
+    // Deleted while its detail stands, 개요 stands again.
+    await press("[data-desk-glance-automation='a1'] button");
+    expect(side()).not.toBeNull();
+    await act(async () => useShellStore.setState({ automations: { items: [], unseen: 0 } as never }));
+    await settle();
+    expect(side()).toBeNull();
+    expect(useUiStore.getState().deskRoom.automation).toBeNull();
   });
 
   // PR 3553 review round 3, 3: a quiet bot whose threads all fell out of the section's newest rows still stands every

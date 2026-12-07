@@ -50,7 +50,8 @@ import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-sh
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { AutomationForm } from "./AutomationForm";
-import { botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
+import { AutomationDialog, botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
+import { AutomationDetail } from "./AutomationScreen";
 import { BotWeekDetail, BotWeekLine } from "./components/desk/bot-week";
 import { StartFolder } from "./components/desk/start-folder";
 import { automationRuns, botWeekRead, workedWeek } from "./botWeek";
@@ -434,7 +435,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
   // 한눈에 folded with nothing at the right: the head carries the way to unfold it.
-  const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.session === null && place.thread === null && place.settings === null;
+  const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.session === null && place.thread === null && place.settings === null && place.automation === null;
   useDeskAgentOpens();
 
   if (!desk) return null;
@@ -736,16 +737,62 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
     if (back?.isConnected) back.focus();
   }, [shown]);
   return (
+    <>
     <DeskRoom
       chat={chat}
       widths={lane}
       expanded={place.expanded}
       glance={side === "glance"}
-      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      session={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} deskActions={deskActions} room={room} /> : side === "session" && place.session ? <DeskSessionPanel key={place.session} paneId={place.session} actions={actions} deskActions={deskActions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? <DeskDeskView view={view} actions={deskActions} room={room} scope={place.explorer ? scope : null} expanded={place.expanded} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
     />
+    <DeskAutomationEdit bot={place.bot} editing={place.editing} actions={actions} />
+    </>
+  );
+}
+
+/**
+ * An automation pressed inside the room (mission-135 bot-side-automation, operator 2026-12-07): the automation screen's
+ * own detail at the right side's width under `‹ 개요 › 자동화`, which goes back to 개요; a run row there opens its
+ * thread in the same place and `편집` stands the form in a dialog over the bot. Once the automation is gone, removed
+ * here or anywhere, 개요 stands again.
+ */
+function DeskAutomationSide({ id, actions }: { id: string; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const section = useShellStore((s) => s.automations);
+  const automation = section?.items.find((one) => one.id === id) ?? null;
+  const gone = section !== null && automation === null;
+  useEffect(() => {
+    if (gone && useUiStore.getState().deskRoom.automation === id) actions.deskGlanceBack();
+  }, [gone, id, actions]);
+  // Removed here, 개요 stands again once the section no longer holds it (above).
+  const place = useMemo(() => ({ onBack: null, onEdit: () => actions.editAutomation(id, "bot"), onRemoved: () => undefined }), [actions, id]);
+  // The way back stands whatever the section holds, so a side whose automations have not come yet still leads back.
+  return (
+    <section className="@container/missions flex min-h-0 flex-1 flex-col" aria-label={automation?.name ?? t("automationScreen.title")} data-desk-automation-side={id}>
+      <GlanceCrumb title={t("automationScreen.title")} onBack={() => actions.deskGlanceBack()} />
+      {automation ? <AutomationDetail automation={automation} run={null} actions={actions} place={place} /> : null}
+    </section>
+  );
+}
+
+/**
+ * `편집` pressed inside the room (mission-135 bot-side-automation): the automation screen's form in the dialog `＋ 새
+ * 자동화` opens over the bot; a save or a cancel puts it away, and so does the automation going, or leaving this bot.
+ */
+function DeskAutomationEdit({ bot, editing, actions }: { bot: string; editing: string | null; actions: Actions }) {
+  const section = useShellStore((s) => s.automations);
+  const automation = editing === null ? null : (section?.items.find((one) => one.id === editing) ?? null);
+  const stays = automation !== null && automation.bot?.id === bot;
+  useEffect(() => {
+    if (editing !== null && section !== null && !stays) actions.closeAutomationEdit();
+  }, [editing, section, stays, actions]);
+  return (
+    <AutomationDialog open={stays} onClose={() => actions.closeAutomationEdit()}>
+      {stays && section ? <AutomationForm key={automation.id} section={section} automation={automation} dialog={{ bot, close: () => actions.closeAutomationEdit() }} actions={actions} /> : null}
+    </AutomationDialog>
   );
 }
 
@@ -1018,7 +1065,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
     onRequeue: (job) => actions.deskJobRequeue(job.id),
     onRetry: (job) => actions.deskJobRequeue(job.id),
     onMission: room.mission,
-    onAutomation: (id) => actions.openAutomation(id),
+    onAutomation: (id) => actions.openAutomation(id, null, "bot"),
     onApproval: (id, option, text) => actions.deskApproval(thread, id, option, text),
     onAsk: reply.answer,
     onNoticeAction,
@@ -1336,9 +1383,9 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
         <GlanceAutomations
           automations={automations}
           desk={desk}
-          onOpen={(id) => actions.openAutomation(id)}
+          onOpen={(id) => actions.openAutomation(id, null, "bot")}
           newForm={(close) => (automationSection ? <AutomationForm section={automationSection} automation={null} dialog={{ bot, close }} actions={actions} /> : null)}
-          onAction={(id, action) => (action === "edit" ? actions.editAutomation(id) : actions.automation(action, id))}
+          onAction={(id, action) => (action === "edit" ? actions.editAutomation(id, "bot") : actions.automation(action, id))}
         />
       )}
       threadLabel={threadLabel}
