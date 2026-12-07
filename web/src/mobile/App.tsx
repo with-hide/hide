@@ -20,7 +20,6 @@ import { StartSheet } from "./StartSheet";
 import { SettingsButton, TabBar } from "./TabBar";
 import { BotRoom, BotSection, botTileItems } from "./BotsScreen";
 import { BotThread } from "./BotThread";
-import { OwnRows } from "./OwnRows";
 import { ScreenHead, SectionHead } from "./layout";
 import {
   GROUP_TITLE,
@@ -253,8 +252,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GroupHead id={id} count={count} />
-              {ownRows.filter((rows) => rows.group === id).map((rows) => <OwnRows key={rows.kind} own={rows} />)}
-              {group && group.count > 0 ? <GroupRows group={group} /> : null}
+              <GroupRows group={group ?? { group: id, count: 0, rows: [] }} own={ownRows.filter((rows) => rows.group === id)} />
               {id === "needs_you" && beyond > 0 ? <TurnBeyondLine name={macName ?? "hide"} count={beyond} /> : null}
             </section>
           );

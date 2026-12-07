@@ -321,6 +321,48 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("stands a bot's question among 내 차례's agent rows by when it asked, as the desktop's 태스크 list does, the group's count unchanged", async () => {
+  const { q, all, serve, click, unmount } = await connect();
+  try {
+    const asking = (pane: string, since: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "waiting", demand: "none", emphasized: false, holds_notification: false, request_since_unix_ms: since });
+    // The core's order: the newer ask first. The bot asked 30 seconds ago, after the older agent and before the newer one.
+    await serve({ type: "agents", groups: [{ group: "needs_you", count: 2, rows: [{ kind: "agent", ...asking("w1:p1", NOW - 10_000) }, { kind: "agent", ...asking("w1:p2", NOW - 3_600_000) }] }], devices: [], interface_language: "en", color_theme: null });
+    await serve(BOTS);
+    await serve({ ...askedList([ASK]), needs_you: 3 } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    const group = q('[data-phone-group="needs_you"]')!;
+    const order = [...group.querySelectorAll<HTMLElement>("[data-phone-row], [data-phone-bot-ask]")].map((row) => row.getAttribute("data-phone-row") ?? row.getAttribute("data-phone-bot-ask"));
+    expect(order).toEqual(["local|w1:p1", ASK.id, "local|w1:p2"]);
+    expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("3");
+    expect(all("[data-phone-turn-beyond]")).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it("folds a read bot question with 쉬는 중's folded rows, as the desktop does, and stands it among them once opened", async () => {
+  const { q, all, serve, click, unmount } = await connect();
+  try {
+    const resting = (pane: string, at: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: at, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false, turn: { rested_start_unix_ms: at } as PhoneAgent["turn"] });
+    const read: PhoneBotAsk = { ...ASK, id: "desk:12:41", since_unix_ms: NOW - 120_000 };
+    await serve({ type: "agents", groups: [{ group: "seen", count: 2, rows: [], more: [{ kind: "agent", ...resting("w1:p1", NOW - 60_000) }, { kind: "agent", ...resting("w1:p2", NOW - 600_000) }] }], devices: [], interface_language: "en", color_theme: null });
+    await serve({ ...BOTS, asks: [], resting: [read] } as ServerFrame);
+    await serve({ type: "notices", items: [notice("bot_thread_read_question", { kind: "bot", device: "local", bot: read.bot, thread: read.thread }, "seen")], omitted: 0, needs_you: 0 });
+    await click('[data-phone-tab="agents"]');
+    const group = () => q('[data-phone-group="seen"]')!;
+    // The group's head counts what it did; the fold holds the question with the two rows.
+    expect(group().querySelector("[data-phone-group-count]")!.textContent).toBe("3");
+    expect(group().querySelector("[data-phone-bot-ask]")).toBeNull();
+    expect(group().querySelector("[data-phone-fold]")!.textContent).toContain("3");
+    await click('[data-phone-group="seen"] [data-phone-fold]');
+    const order = [...group().querySelectorAll<HTMLElement>("[data-phone-row], [data-phone-bot-ask]")].map((row) => row.getAttribute("data-phone-row") ?? row.getAttribute("data-phone-bot-ask"));
+    expect(order).toEqual(["local|w1:p1", read.id, "local|w1:p2"]);
+    expect(all('[data-phone-group="seen"] [data-phone-fold]')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws three tabs, and the bots as one row of tiles above the 에이전트 tab's list, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {
@@ -953,6 +995,10 @@ it("says when a thread could not be read, keeps a page already shown, and reads 
     // A reply cut on the computer says so, as the agent conversation does.
     expect(all('[data-desk-item="reply"]').at(-1)!.textContent).toContain("A very long report…");
     expect(q("[data-phone-bot-queued-cut]")!.getAttribute("data-phone-bot-queued-cut")).toBe("1");
+    // The scroller pads nothing (option B): every line under it keeps the messages' own inset, so none touches the screen's edge.
+    const scroller = q("[data-phone-bot-page]")!.parentElement!;
+    expect(scroller.className).not.toMatch(/\bpx-/);
+    expect(q("[data-phone-bot-queued-cut]")!.className).toContain("px-lg");
     // Its row moved; the read fails: the page stays, said to be old, and can be read again.
     await serve({ ...BOTS, rows: [row(12, { rev: 4 })] } as ServerFrame);
     await answer({ ok: false, code: "too_large" });

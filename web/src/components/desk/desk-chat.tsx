@@ -1193,7 +1193,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         <>
           <li className="relative isolate flex min-w-0 flex-col rounded-md" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
             {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
-            <ThreadMessage face={<AuthorFace author={first.author} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+            <ThreadMessage face={<AuthorFace author={first.author} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends size={size === "phone" ? "phone" : undefined} tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
               <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={openQuoted} found={hit?.item === first.item ? hit.term : null} />
             </ThreadMessage>
           </li>
@@ -1232,7 +1232,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           // carry their own gaps.
           <li key={row.key} className="relative isolate flex min-w-0 flex-col rounded-md" data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
+            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={size === "phone" ? "phone" : undefined} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
           </li>
         );
       })}
