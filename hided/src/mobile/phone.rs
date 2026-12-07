@@ -5643,7 +5643,12 @@ mod tests {
             .unwrap();
         let head = answer_to("s-15", format!("{long_stage}-holder.log")).await;
         assert_eq!(
-            (&head["type"], &head["mode"], &head["truncated"], &head["total"]),
+            (
+                &head["type"],
+                &head["mode"],
+                &head["truncated"],
+                &head["total"]
+            ),
             (
                 &json!("look_head"),
                 &json!("text"),
