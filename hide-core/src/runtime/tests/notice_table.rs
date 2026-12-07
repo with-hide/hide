@@ -1231,7 +1231,11 @@ fn a_machine_tells_the_own_lines_that_ring_there() {
                 line.mission,
                 Some(serde_json::to_value(&missions.items[0]).unwrap())
             );
-            assert!(line.mission.unwrap()["asks"].as_array().is_some_and(|asks| !asks.is_empty()));
+            assert!(
+                line.mission.unwrap()["asks"]
+                    .as_array()
+                    .is_some_and(|asks| !asks.is_empty())
+            );
             Cells::new()
         },
     );

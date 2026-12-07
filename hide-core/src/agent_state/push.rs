@@ -493,7 +493,9 @@ impl OwnAsks {
 /// the project's id and its device.
 fn catalog_label(rest: &Value, mission: &MissionAsksIn) -> Option<String> {
     let id = mission.workspace_id.as_deref()?;
-    let local = rest.pointer("/navigator/workspaces").and_then(Value::as_array);
+    let local = rest
+        .pointer("/navigator/workspaces")
+        .and_then(Value::as_array);
     let remote = rest
         .pointer("/status/remote")
         .and_then(Value::as_array)

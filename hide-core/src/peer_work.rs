@@ -200,7 +200,12 @@ mod tests {
             }]},
         });
         let projection = project(&with_tasks(rest), "mac");
-        let told = told(&projection, &PhoneBots::default(), &OwnAsks::default(), &PhoneMissions::default());
+        let told = told(
+            &projection,
+            &PhoneBots::default(),
+            &OwnAsks::default(),
+            &PhoneMissions::default(),
+        );
         assert_eq!((told.needs_you, told.done), (1, 1));
         assert_eq!(
             told.rows
@@ -256,7 +261,12 @@ mod tests {
         });
         let own = OwnAsks::read(&rest, None);
         let projection = project(&with_tasks(rest), "mac");
-        let told = told(&projection, &PhoneBots::default(), &own, &PhoneMissions::default());
+        let told = told(
+            &projection,
+            &PhoneBots::default(),
+            &own,
+            &PhoneMissions::default(),
+        );
         assert_eq!((told.needs_you, told.done), (1, 0));
         assert_eq!(told.lines_needs_you, 1);
         assert_eq!(
