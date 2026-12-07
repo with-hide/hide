@@ -1205,7 +1205,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} lit={seekLit} gone={questionGone} headed views={views} running={running} />
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} lit={seekLit} gone={questionGone} views={views} running={running} />
           <div className="relative min-w-0">
             <DraftComposer
               thread={thread}
