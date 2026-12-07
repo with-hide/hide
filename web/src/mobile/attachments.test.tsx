@@ -218,8 +218,8 @@ it("draws a photo the agent took in as an image over the message that names its 
 });
 
 // mission-135 phone-files: a picture another screen sent stands under the operator's words as the desktop draws it, read back by
-// the name Hide kept it under from the machine the session runs on, and opens large; a computer before it is asked for none.
-it("reads a picture another screen sent by its stored name from the session's machine, and opens it large", async () => {
+// the name Hide kept it under from the computer, and opens large; a computer before it is asked for none.
+it("reads a picture another screen sent by its stored name, and opens it large", async () => {
   const stored = "01234567-0123-4123-8123-0123456789ab-0-desk.png";
   const message = { id: 1, who: "you" as const, text: `"/Users/me/.hide/state/attachments/${stored}" 이거 봐 줘.`, truncated: false, at_ms: Date.now() };
   for (const sends of [false, true]) {
@@ -232,7 +232,7 @@ it("reads a picture another screen sent by its stored name from the session's ma
         expect(of("still_open")).toEqual([]);
         continue;
       }
-      expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), sent: stored, device_id: "local" }]);
+      expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), sent: stored }]);
       const request = (of("still_open")[0] as { request_id: string }).request_id;
       const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2];
       await serve({ type: "look_head", request_id: request, view_id: stored, mode: "image", size: png.length, total: png.length, truncated: false, chunks: 1 });

@@ -269,25 +269,22 @@ pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
 }
 
 /// What a `still_open` for a sent picture may carry, and nothing else.
-const SENT_FIELDS: [&str; 4] = ["type", "request_id", "sent", "device_id"];
+const SENT_FIELDS: [&str; 3] = ["type", "request_id", "sent"];
 
 /// A request for a picture the operator sent (mission-135 phone-files), by
-/// the name Hide kept it under, from `device`'s files: this computer's when
-/// `None`.
+/// the name Hide kept it under on this computer. A device's pane has no
+/// conversation on the phone and Hide Bot's files are the core's, so a
+/// phone never names another machine's.
 #[derive(Debug, Eq, PartialEq)]
 pub struct SentRequest<'a> {
     pub request_id: &'a str,
     pub name: &'a str,
-    pub device: Option<&'a str>,
 }
 
-/// Reads a `still_open` that names `sent`: a request id, a picture's name in
-/// the shape Hide gives a sent file on the machine it names (`sent_name` on
-/// this one, `staged_name` on a device), never a path, and the device, its
-/// id as the core writes one. `node` is this computer's id, which names it
-/// as no device.
-pub fn sent_request<'a>(message: &'a Value, node: &str) -> Result<SentRequest<'a>, Malformed> {
-    use hide_node_link::attachments::{picture_name, sent_name, staged_name};
+/// Reads a `still_open` that names `sent`: a request id and a picture's name
+/// in the shape Hide gives a sent file (`sent_name`), never a path.
+pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
+    use hide_node_link::attachments::{picture_name, sent_name};
     let Some(fields) = message.as_object() else {
         return Err(Malformed::Invalid);
     };
@@ -297,45 +294,17 @@ pub fn sent_request<'a>(message: &'a Value, node: &str) -> Result<SentRequest<'a
     {
         return Err(Malformed::Beyond(name.chars().take(32).collect()));
     }
-    let device = match message.get("device_id") {
-        None => None,
-        Some(device) => Some(
-            device
-                .as_str()
-                .filter(|device| valid_device_id(device))
-                .ok_or(Malformed::Invalid)?,
-        ),
-    }
-    .filter(|device| *device != node);
     let name = message
         .get("sent")
         .and_then(Value::as_str)
-        .filter(|name| picture_name(name))
-        .filter(|name| match device {
-            None => sent_name(name),
-            Some(_) => staged_name(name),
-        })
+        .filter(|name| picture_name(name) && sent_name(name))
         .ok_or(Malformed::Invalid)?;
     let request_id = message
         .get("request_id")
         .and_then(Value::as_str)
         .filter(|id| valid_request_id(id))
         .ok_or(Malformed::Invalid)?;
-    Ok(SentRequest {
-        request_id,
-        name,
-        device,
-    })
-}
-
-/// A device id as the core writes one: a short run of letters, digits and
-/// `-`, `_`, `.` or `:`, never a path.
-fn valid_device_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    Ok(SentRequest { request_id, name })
 }
 
 /// The kept pictures a mission frame lists on its steps: a connection keeps
@@ -577,11 +546,10 @@ pub fn open_still(
 }
 
 /// Starts sending a picture the operator sent, as [`open_still`] sends a
-/// kept one, under the name it asked by: on this computer from Hide's own
-/// folders of sent files (`Attachments::open_sent`), on a device from that
-/// device's staging through its link, the desktop's own readers of a sent
-/// picture; nothing else is read. A picture not kept any more is a
-/// `look_result` `not_found`, a device not linked `device_unreachable`.
+/// kept one, under the name it asked by, from Hide's own folders of sent
+/// files (`Attachments::open_sent`), the desktop's reader of a sent picture;
+/// nothing else is read. A picture not kept any more is a `look_result`
+/// `not_found`.
 pub fn open_sent(
     mobile: &Arc<Mobile>,
     pace: &Arc<Pace>,
@@ -591,16 +559,9 @@ pub fn open_sent(
     pace.begin(request.request_id);
     let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
     let (id, name) = (request.request_id.to_owned(), request.name.to_owned());
-    let device = request.device.map(str::to_owned);
     let task = tokio::spawn(async move {
-        let read = match device {
-            None => {
-                let opened = mobile.attachments().open_sent(&name);
-                read_still(&id, &name, "sent", opened, IMAGE_CAP).await
-            }
-            Some(device) => read_device_sent(&mobile, &id, &name, device, IMAGE_CAP).await,
-        };
-        match read {
+        let opened = mobile.attachments().open_sent(&name);
+        match read_still(&id, &name, "sent", opened, IMAGE_CAP).await {
             Ok(read) => send_read(&id, &name, "image", read, &frames, &pace).await,
             Err(state) => {
                 let _ = frames.send(result(&id, &name, state)).await;
@@ -608,43 +569,6 @@ pub fn open_sent(
         }
     });
     Transfer { task }
-}
-
-/// Reads the picture a device staged under `name` through its link, as the
-/// desktop's `file_bytes` read of a sent picture on a device does
-/// (`server::stream_device_file_bytes`), refused past `cap`.
-async fn read_device_sent(
-    mobile: &Arc<Mobile>,
-    request_id: &str,
-    name: &str,
-    device: String,
-    cap: u64,
-) -> Result<Read, &'static str> {
-    let core = Arc::clone(mobile.core());
-    let linked = {
-        let (core, device) = (Arc::clone(&core), device.clone());
-        tokio::task::spawn_blocking(move || core.node_link(&device).map(|_| ())).await
-    };
-    if let Some(state) = link_state(linked.unwrap_or(Ok(())), name) {
-        return Err(state);
-    }
-    let event = json!({
-        "schema_version": 2, "kind": "file_bytes",
-        "payload": {"request_id": request_id, "device_id": device, "path": name, "sent": true, "offset": 0, "length": cap},
-    });
-    let (sink, frames) = mpsc::channel::<Message>(2);
-    let (boundary, roots) = (mobile.boundary(), mobile.roots());
-    let reading = tokio::spawn(async move {
-        let _ = server::stream_device_file_bytes(sink, core, boundary, roots, device, event).await;
-    });
-    let outcome = collect(frames, name, cap, true).await;
-    reading.abort();
-    let (bytes, total) = outcome?;
-    Ok(Read {
-        bytes,
-        total,
-        page: None,
-    })
 }
 
 /// Reads the picture named `still` that `opened` opened, a kept one
@@ -1979,42 +1903,29 @@ mod tests {
     }
 
     /// mission-135 phone-files: a sent picture is named in the shape Hide
-    /// gives a sent file on the machine the request names, this computer's
-    /// own when it names none or names this one, and a device id never
-    /// carries a path.
+    /// gives a sent file on this computer, and nothing else rides along: no
+    /// device, no path, no other kind of name.
     #[test]
-    fn a_sent_request_names_a_picture_in_its_machine_s_shape() {
+    fn a_sent_request_names_a_picture_in_the_shape_hide_keeps_it_under() {
         let stored = "01234567-0123-4123-8123-0123456789ab-0-shot.png";
-        let staged = "hide-01234567-0123-4123-8123-0123456789ab-0.png";
-        let ask = |sent: &str, device: Option<&str>| {
-            let mut ask = json!({"type": "still_open", "request_id": "s-1", "sent": sent});
-            if let Some(device) = device {
-                ask["device_id"] = json!(device);
-            }
-            ask
-        };
-        let read = |sent: &str, device: Option<&str>| {
-            sent_request(&ask(sent, device), "mac-1")
-                .map(|request| (request.name.to_owned(), request.device.map(str::to_owned)))
-        };
-        assert_eq!(read(stored, None), Ok((stored.to_owned(), None)));
-        assert_eq!(read(stored, Some("mac-1")), Ok((stored.to_owned(), None)));
+        let ask = |sent: &str| json!({"type": "still_open", "request_id": "s-1", "sent": sent});
+        let read = |message: &Value| sent_request(message).map(|request| request.name.to_owned());
+        assert_eq!(read(&ask(stored)), Ok(stored.to_owned()));
+        let mut on_device = ask(stored);
+        on_device["device_id"] = json!("studio");
         assert_eq!(
-            read(staged, Some("studio")),
-            Ok((staged.to_owned(), Some("studio".to_owned())))
+            read(&on_device),
+            Err(Malformed::Beyond("device_id".to_owned()))
         );
-        assert_eq!(
-            read(staged, None),
-            Err(Malformed::Invalid),
-            "a device's name is not this computer's"
-        );
-        assert_eq!(read(stored, Some("studio")), Err(Malformed::Invalid));
-        assert_eq!(read(stored, Some("../studio")), Err(Malformed::Invalid));
-        assert_eq!(
-            read("01234567-0123-4123-8123-0123456789ab-notes.md", None),
-            Err(Malformed::Invalid),
-            "not a picture"
-        );
+        for refused in [
+            "hide-01234567-0123-4123-8123-0123456789ab-0.png",
+            "01234567-0123-4123-8123-0123456789ab-notes.md",
+            "/etc/01234567-0123-4123-8123-0123456789ab-0-shot.png",
+            "01234567-0123-4123-8123-0123456789ab-0-../shot.png",
+            "shot.png",
+        ] {
+            assert_eq!(read(&ask(refused)), Err(Malformed::Invalid), "{refused}");
+        }
     }
 
     /// mission-136 c1: a `still_open` names a request and a picture by the
