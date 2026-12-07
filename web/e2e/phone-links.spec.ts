@@ -40,8 +40,17 @@ test("a tap on a web link in the phone's conversation opens it in a new tab, its
     await expect(links).toHaveText([`${PAGE}?bare`, `${PAGE}?angle`, `${PAGE}?words`]);
     const here = phone.url();
     await context.route(`${PAGE}**`, (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
+    // A long address wraps onto a second line wherever the system's font runs wide (Linux's), and a tap at the middle of
+    // its box then lands between its two lines, off its words: a finger taps the words, here the middle of its first line.
+    const tapWords = async (form: string) => {
+      const at = await links.filter({ hasText: `?${form}` }).evaluate((link) => {
+        const line = link.getClientRects()[0]!;
+        return { x: line.x + line.width / 2, y: line.y + line.height / 2 };
+      });
+      await phone.touchscreen.tap(at.x, at.y);
+    };
     for (const form of ["bare", "angle", "words"]) {
-      const [tab] = await Promise.all([context.waitForEvent("page"), links.filter({ hasText: `?${form}` }).tap()]);
+      const [tab] = await Promise.all([context.waitForEvent("page"), tapWords(form)]);
       await expect.poll(() => tab.url()).toBe(`${PAGE}?${form}`);
       await tab.close();
     }
