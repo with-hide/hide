@@ -11,7 +11,8 @@ import { fixtureExecutable } from "./platform-fixture.ts";
 import { ownUntilWorkerExit } from "./worker-owned.ts";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-import type { LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, ServerFrame } from "../src/mobile/protocol";
+import { botRoom } from "./phone-bot-room-fixture.ts";
 
 /** The fixture's own chunk and its chunks ahead of the last ack: what the phone is shown to handle is many chunks, confirmed one
  * by one, whatever size and pace hided picks (`hided/src/mobile/looks.rs` holds and tests its own). */
@@ -112,7 +113,11 @@ export async function startPhoneRelay(port = 0) {
      * the operator read and left (`botRead`) and thread 6 a finished reply not read (`botReply`); `pastFrame` more missions ask past
      * the missions frame's caps and `pastList` items past the list's own budget, counted in 내 차례 all the same.
      */
-    finished: false, botRead: false, botReply: false, pastFrame: 0, pastList: 0 };
+    finished: false, botRead: false, botReply: false, pastFrame: 0, pastList: 0,
+    /** Hide Bot's room with the desktop's agents and picks, its threads read and its picks kept (`phone-bot-room-fixture.ts`, mission-135);
+     * `agentsOff`, no agent switched on, so a bot with no pick has none. */
+    botRoom: false, agentsOff: false };
+  const room = botRoom(() => state.agentsOff);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -145,7 +150,7 @@ export async function startPhoneRelay(port = 0) {
       attention: state.finished ? { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } : null }],
   }] } as ServerFrame);
   const botThread = (number: number, over: Record<string, unknown>) => ({ number, bot: "hide", at_unix_ms: Date.now() - 600_000, last_at_unix_ms: Date.now() - 120_000, last_reply_at_unix_ms: Date.now() - 120_000, agent: "claude", files: 0, replies: 1, sessions: 0, wait: null, blocked: null, rev: 1, unread: false, mark_read: false, ...over });
-  const bots = (): ServerFrame => ({ type: "bots", asks: [],
+  const bots = (): ServerFrame => state.botRoom ? room.frame() : ({ type: "bots", asks: [],
     bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: state.botReply, turn: false, counts: { asking: 0, active: 0 }, more: false }],
     rows: [
       ...(state.botRead ? [botThread(5, { title: "Rotate the signing key", state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "Make a new key?" } })] : []),
@@ -231,6 +236,8 @@ export async function startPhoneRelay(port = 0) {
     else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", kinds: [{ id: "claude", models: [] }], remembered: { kind: "claude", models: {} } });
     else if (data.type === "start_agent") await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: agent.pane_id });
     else if (data.type === "answer_mission") await send(id, { type: "mission_result", request_id: String(data.request_id), mission: String(data.mission), ok: !state.refuseMission, reason: state.refuseMission || null });
+    else if (data.type === "bot_thread" && state.botRoom) await send(id, { type: "bot_thread_result", request_id: String(data.request_id), ...room.answer(data.call as Record<string, Record<string, unknown>>) });
+    else if (data.type === "bot_select" && state.botRoom) { room.select(data.select as BotSelect); await send(id, bots()); }
     else if (data.type === "wake_agent") { state.sleeping = false; await send(id, { type: "sleep_result", request_id: String(data.request_id), sleep_id: `${agent.device_id}|${agent.pane_id}`, ok: true, reason: null }); await send(id, groups()); }
   };
   relay.on("connection", (ws) => {
