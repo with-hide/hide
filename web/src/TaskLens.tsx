@@ -157,9 +157,10 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const rests = useMemo(() => (filter || !local ? [] : listedRests(notices, section, threads, deviceId)), [filter, local, notices, section, threads, deviceId]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests]);
-  // A connected machine's own rows are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49).
+  // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
+  // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
-  const otherMachines = useShellStore((s) => (s.rest?.navigator?.peer_work ?? []).some((peer) => (peer.rows?.length ?? 0) > 0));
+  const otherMachines = usePeerEntries("needs_you").length + usePeerEntries("done").length > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
   return (
