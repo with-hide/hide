@@ -21,7 +21,7 @@ import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
 import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
-import { ThreadAsks } from "./thread-asks";
+import { ThreadAsks, type TrayViews } from "./thread-asks";
 import { threadRunningWork } from "./running-work";
 import { forgetScrolls } from "../../conversationScroll";
 import { drawnRows, layOutConversation, scrollConversation, watchResizes } from "./thread-test-layout";
@@ -98,7 +98,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
 });
 
-async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, paneConversation = false, onSessionWake, onSession = () => undefined }: { handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; paneConversation?: boolean; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
+async function mount(card: DeskJob | null = job, foot: ReactNode = null, { handedBy = null, asks = [], onCopy = () => Promise.resolve(true), onAsk = () => undefined, pane = "w1:p2", answer = false, asleep = null, paneConversation = false, onSessionWake, onSession = () => undefined, views = null }: { views?: TrayViews | null; handedBy?: Pick<DeskJob, "bot"> | null; asks?: AskLine[]; onCopy?: CopyText; onAsk?: (id: string, status: "open" | "dismissed") => void; pane?: string; answer?: boolean; asleep?: SleepingSession | null; paneConversation?: boolean; onSessionWake?: () => void; onSession?: (session: DeskSessionRef) => void } = {}) {
   const actions = { openThread: vi.fn(), openDeskThread: vi.fn(), closeThread: vi.fn(), readOlderThread: vi.fn(), readNewerThread: vi.fn(), readLatestThread: vi.fn(), switchThread: vi.fn(() => "switch-1"), observeCatalog: vi.fn(() => noop), requestFileIndex: vi.fn(), deskCommandsCheck: vi.fn(), inputQueue: vi.fn(), interruptThread: vi.fn(() => "stop-1"), wakeAgent: vi.fn(), wakeSleepingSession: vi.fn(), askPane: vi.fn(), answerPane: vi.fn(() => "answer-1"), deskTerminal: vi.fn(), copyText: vi.fn() };
   const container = document.createElement("div");
   document.body.append(container);
@@ -108,7 +108,7 @@ async function mount(card: DeskJob | null = job, foot: ReactNode = null, { hande
   const answered = vi.fn();
   const draw = (asked: boolean, shownCard: DeskJob | null = card) => root.render(
     <TooltipProvider>
-      <ThreadPanel paneConversation={paneConversation} job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
+      <ThreadPanel paneConversation={paneConversation} job={shownCard} paneId={pane} handedBy={handedBy} answer={asked} onAnswered={answered} actions={actions} foot={foot} asleep={asleep} onSessionWake={onSessionWake} asks={asks} onAsk={onAsk} views={views} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={onSession} onCopy={onCopy} />
     </TooltipProvider>,
   );
   await act(async () => draw(answer));
@@ -2613,7 +2613,7 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     document.body.append(host);
     const root = createRoot(host);
     onTestFinished(() => { act(() => root.unmount()); host.remove(); });
-    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed views={null} running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
     await act(async () => host.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
     const drawn = (scope: Element) => scope.querySelector('[data-desk-thread-asks] [data-running-tray="open"]')!.outerHTML;
     expect(drawn(host)).toBe(drawn(container));

@@ -11,6 +11,8 @@ import { checkoutOfPane, localDeviceId } from "./snapshot";
 import { useShellStore } from "./store";
 import { SessionChipProvider } from "./components/desk/session-chip";
 import { ThreadPanel } from "./components/desk/thread-panel";
+import { trayViews } from "./components/desk/output-shelf";
+import { usePaneViewLines } from "./ViewComments";
 import type { DeskSessionRef } from "./desk";
 import { useSessionChipSource } from "./sessionChipSource";
 import { LinkOpenContext, type LinkOpener } from "./linkOpen";
@@ -31,11 +33,15 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   const onSession = useCallback((session: DeskSessionRef) => { if (session.pane_id) actions.openListedAgent(session.pane_id); }, [actions]);
   // A name in the conversation shows the same card on a rest as in Desk's, Desk on or off.
   const chips = useSessionChipSource(onSession);
+  // 볼 것 over the box lists the pane head's `뷰 N` menu's Views not looked at yet, opening each as that menu does.
+  const lines = usePaneViewLines(paneId, actions);
+  const views = useMemo(() => trayViews(lines), [lines]);
   // A link in the conversation is this pane's, as one its terminal prints.
   const linkOpener = useMemo<LinkOpener>(() => ({ open: (url, modifier) => actions.openClickedLink(url, modifier, paneId), modifier: holdsCommandKey }), [actions, paneId]);
   return <LinkOpenContext.Provider value={linkOpener}><SessionChipProvider source={chips}><ThreadPanel
     job={job} paneId={paneId} actions={actions} paneConversation handedBy={handedBy} focused answer={answer} onAnswered={() => setAnswer(false)}
     asks={row?.open_asks?.items}
+    views={views}
     onAsk={(id, status) => { const session = row ? askingSession(row) : null; if (session) actions.setMissedStatus(session, id, status); }}
     onTerminal={() => actions.togglePaneConversation(paneId)}
     outputOf={(output, viewId) => outputNamed(job?.outputs ?? [], output, location, localDeviceId(useShellStore.getState().rest), viewId)}

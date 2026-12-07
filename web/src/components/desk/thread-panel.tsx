@@ -26,6 +26,7 @@ import { useUiStore } from "../../ui";
 import { threadFound, threadInputHeld, threadScreen } from "../../threadView";
 import type { ReactNode } from "react";
 import type { AskLine } from "../open-asks";
+import type { TrayViews } from "./thread-asks";
 import { useComposerMenus } from "./composer-menus";
 import { SessionAgentBar } from "./desk-composer";
 import { FileDropZone } from "./file-drop";
@@ -58,7 +59,7 @@ const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "u
  * shelf under it), the agent's choice card, the questions Hide found and
  * what stands in an ended session's box's place are the caller's.
  */
-export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_id ?? null, actions, handedBy = null, focused = false, answer = false, onAnswered, head = null, asks, onAsk, foot = null, asleep = null, onSessionWake, onTerminal, ...parts }: {
+export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_id ?? null, actions, handedBy = null, focused = false, answer = false, onAnswered, head = null, asks, onAsk, views, foot = null, asleep = null, onSessionWake, onTerminal, ...parts }: {
   /** The session's card; a session that is no job of Desk's opens before its card arrives, by its pane (D-87). */
   job: DeskJob | null;
   paneConversation?: boolean;
@@ -77,6 +78,8 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   asks?: readonly AskLine[];
   /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it no question line is drawn. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
+  /** The Views to look at the tray over the box lists (`ThreadAsks`' `views`): the ones the panel's head chip lists, null with none. */
+  views: TrayViews | null;
   foot?: ReactNode;
   /** The sleeping session this one is while its sleep closed its pane (Grok, Pi, omp), which wakes in a new pane; read only while the pane has no agent row. */
   asleep?: SleepingSession | null;
@@ -410,6 +413,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         ask={ask}
         asks={asks}
         onAsk={onAsk}
+        views={views}
         foot={foot}
         composer={sleep ? null : {
           value: text,

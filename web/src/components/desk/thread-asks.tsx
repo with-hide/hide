@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { useEscapeLayer } from "../ui/layer";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
+import { ViewRow, viewColumns, type ViewLine } from "./output-shelf";
 import type { RunningItem, RunningWork } from "./running-work";
 
 const NO_GONE: ReadonlySet<string> = new Set();
@@ -55,7 +56,7 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
  * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, headed = false, running }: {
+export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, headed = false, views, running }: {
   asks: readonly AskLine[];
   onGo: (ask: AskLine) => void;
   onSet: (id: string, status: "open" | "dismissed") => void;
@@ -69,6 +70,12 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
    * hands it, null where nothing runs or the screen has no list of it yet, so none can leave it out.
    */
   running: TrayRunning | null;
+  /**
+   * The Views the session, or the thread's sessions, opened that the operator has not looked at (`ViewsTray`), between
+   * the questions and the running work: every screen with a tray hands the list its head's `뷰 N` chip draws, null where
+   * there is none, so none can leave it out.
+   */
+  views: TrayViews | null;
 }) {
   const { t } = useInterfaceTranslation();
   const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
@@ -76,7 +83,8 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
   // While the list is unfolded, Esc folds it first, before it reaches what is under it (■'s stop beside Hide Bot).
   useEscapeLayer(listOpen && lines.length > 1, () => setListOpen(false));
   const first = lines[0];
-  if (!first && !running) return null;
+  const toLook = views && views.toLook.length > 0 ? views : null;
+  if (!first && !toLook && !running) return null;
   const open = lines.filter((ask) => !isAway(ask.id));
   const several = lines.length > 1;
   const row = (ask: AskLine, inList: boolean) => (
@@ -117,7 +125,9 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
             ) : null}
           </>
         )}
-        {first && running ? <TrayRule /> : null}
+        {first && toLook ? <TrayRule /> : null}
+        {toLook ? <ViewsTray {...toLook} /> : null}
+        {(first || toLook) && running ? <TrayRule /> : null}
         {running ? <RunningTray {...running} /> : null}
       </div>
     </div>
@@ -236,6 +246,48 @@ export function TrayHead({ open, onToggle, mark, lead, words = null, meta = null
       {line}
       <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
     </RowButton>
+  );
+}
+
+/**
+ * The Views to look at, handed to the tray (`ThreadAsks`' `views`, made by `trayViews`): the lines not looked at yet of
+ * the list the screen's `뷰 N` chip draws, newest first, each opening as that chip's row does.
+ */
+export type TrayViews = { toLook: readonly ViewLine[] };
+
+// A View's row is one line; the list is about four rows tall and scrolls past that.
+const VIEWS_HEIGHT = "max-h-[calc((1lh+var(--spacing-sm)*2+var(--size-hairline))*4)]";
+
+/**
+ * The Views not looked at yet, in the tray between the questions and the running work (Doop page `볼 것 더 잘 보이게
+ * (12-07)`, candidate B, frames ⑤ ⑥): one head row of the foreground dot, `볼 것 n` in bold and `<newest> 외 n`;
+ * unfolded, the `뷰 N` chip's own rows under it (`ViewRow`), each opening its View as there, which leaves the line once
+ * it is looked at, the line going with the last. Esc folds it.
+ */
+function ViewsTray({ toLook }: TrayViews) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  useEscapeLayer(open, () => setOpen(false));
+  const newest = toLook[0];
+  if (!newest) throw new Error("ViewsTray drawn with no View to look at");
+  const others = toLook.length - 1;
+  const columns = viewColumns(toLook);
+  return (
+    <div className="flex min-w-0 flex-col" data-tray-views={toLook.length} data-tray-views-open={open ? "true" : "false"}>
+      <TrayHead
+        open={open}
+        onToggle={() => setOpen(!open)}
+        mark={<StatusMark mark="look" />}
+        lead={<span className="font-semibold text-foreground">{t("desk.views.toLook", { count: toLook.length })}</span>}
+        words={others > 0 ? `${newest.label} ${t("agents.line.lookOthers", { count: others })}` : newest.label}
+        data-tray-views-head="true"
+      />
+      {open ? (
+        <ol className={cn("min-w-0 overflow-y-auto", columns.grid, VIEWS_HEIGHT)} data-tray-views-list={toLook.length}>
+          {toLook.map((line) => <li key={line.id} className="col-span-full grid grid-cols-subgrid"><span className="col-span-full"><TrayRule /></span><ViewRow line={line} columns={columns} place="tray" /></li>)}
+        </ol>
+      ) : null}
+    </div>
   );
 }
 
