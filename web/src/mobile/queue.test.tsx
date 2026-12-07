@@ -3,7 +3,8 @@
 // waiting words, takes ✕, 보내기, 이어 보내기, 모두 지우기 and 되돌리기 on them, and ■ while the agent works; one before it shows neither.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
 
@@ -85,7 +86,15 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   return { container, socket, serve, field, type, submit, inputs, send, unmount };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

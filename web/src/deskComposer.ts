@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
-import { markedMention, type DeskMention } from "./desk";
+import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
 import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
 
@@ -456,8 +456,9 @@ export function useComposerTray(keep: string | null = null, device: string | nul
 const SENT_KEPT = 32;
 const sentFiles = new Map<string, { name: string; preview: string | null }>();
 
-export function keepSent(stage: string, name: string, image: Blob | null): void {
-  sentFiles.set(stage, { name, preview: image ? URL.createObjectURL(image) : null });
+export function keepSent(stage: string, name: string, image: Blob | string | null): void {
+  // A picture already at an address (a scene's own) is kept as it is; letting it go later revokes nothing.
+  sentFiles.set(stage, { name, preview: typeof image === "string" ? image : image ? URL.createObjectURL(image) : null });
   while (sentFiles.size > SENT_KEPT) {
     const [oldest, kept] = sentFiles.entries().next().value!;
     if (kept.preview) URL.revokeObjectURL(kept.preview);
@@ -509,4 +510,19 @@ export function attachedOf(text: string): { paths: string[]; words: string } {
 export function sentWords(text: string): { files: SentAttachment[]; words: string } {
   const { paths, words } = attachedOf(text);
   return { files: paths.map((path) => sentAttachment(path)), words };
+}
+
+/**
+ * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
+ * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
+ * names none, one `photo` for each picture the record holds that this page was not sent the bytes of (a phone is sent a
+ * picture's type alone), a picture the record left out for its size drawing nothing.
+ */
+export function lineFiles(line: { text: string; images: readonly AcpContentBlock[] }, photo: string): { files: SentAttachment[]; words: string } {
+  const typed = sentWords(line.text);
+  const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
+  const files = [...typed.files, ...named];
+  // A picture the record left out for its size is no one's to draw, here or anywhere (`_meta.hide.truncated`).
+  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null }] : []));
+  return { files: [...files, ...unsent], words: typed.words };
 }

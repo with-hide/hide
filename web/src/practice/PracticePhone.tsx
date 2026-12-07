@@ -1,6 +1,6 @@
 // The phone a chapter about the phone puts beside the screen: one agent's
 // conversation as the phone draws it, from the phone's own parts
-// (`PhoneMessages`, `ActivityLine`, `AskCardView`, and for a reply's files
+// (`SceneConversation`, `ActivityLine`, `AskCardView`, and for a reply's files
 // `ComposerFiles`, the desktop's `SentFileList` and the reply bar), standing at the window's
 // foot like a phone held beside the computer. Its presses go to the world as
 // the computer would take them (`world.ts`, `PracticePhoneScreen`); nothing
@@ -14,7 +14,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { AskCardView } from "../mobile/AskCard";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "../mobile/Attachments";
 import { ActivityLine, Composer } from "../mobile/layout";
-import { PhoneMessages } from "../mobile/messages";
+import { SceneConversation } from "../mobile/SceneConversation";
 import type { CoreEvent, PracticePhoneScreen } from "./world";
 
 export function PracticePhone({ screen, send }: { screen: PracticePhoneScreen; send: (event: CoreEvent) => void }) {
@@ -33,7 +33,7 @@ export function PracticePhone({ screen, send }: { screen: PracticePhoneScreen; s
         <span className="rounded-full bg-secondary px-sm text-caption">{t("mobile.tab.conversation")}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-lg py-md">
-        <PhoneMessages className="-mx-lg" messages={said} agent={screen.kind} files={said.map((_, index) => screen.attached?.[index])} />
+        <div className="-mx-lg flex min-h-0 flex-1 flex-col"><SceneConversation messages={said} agent={screen.kind} files={said.map((_, index) => screen.attached?.[index])} /></div>
         {screen.running !== null ? <ActivityLine word={t("mobile.runningCommand")} since={screen.running} clock /> : null}
         {screen.ask ? (
           <AskCardView

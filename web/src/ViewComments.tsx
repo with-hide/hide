@@ -9,7 +9,6 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
 import { agentProductName } from "./agentAdapters";
-import { noteShellLayer } from "./browserViews";
 import { agentMarkOf } from "./agentLogos";
 import { useAgentLogosShown } from "./agentLogoMode";
 import { markTone, rowAccessibleName } from "./agentRow";
@@ -892,13 +891,10 @@ export function PageNoteLayer({ commentKey, displayId, workspace, actions, add, 
     if (!shown || !element) return undefined;
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
-    // The layer covers the page: the page shows its still until it goes.
-    noteShellLayer();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(element);
     return () => {
       observer?.disconnect();
-      noteShellLayer();
     };
   }, [shown]);
   // A comment deleted, or gone from another window, takes its card with it.

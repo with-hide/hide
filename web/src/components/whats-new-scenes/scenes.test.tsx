@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { SCENES, type SceneName } from ".";
+import { layOutConversation } from "../desk/thread-test-layout";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 let root: Root | null = null;
@@ -14,6 +15,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -190,12 +192,14 @@ describe("the Hide Bot scene", () => {
 
 describe("the phone scene", () => {
   it("opens on every computer's 에이전트 list, opens an agent and puts its steps on the rail one at a time", async () => {
+    // The phone's conversation is the desktop's, which draws the rows its viewport reaches: it is given one.
+    layOutConversation();
     const beats = [];
     for (const at of [0, 3_500, 5_200, 6_400, SCENES.phone.stillAt]) {
       const scene = await draw("phone", at);
       const tab = scene.querySelector<HTMLElement>("[data-phone-tabs]")?.dataset.phoneTabs ?? null;
       const groups = [...scene.querySelectorAll<HTMLElement>("[data-phone-group]")].map((group) => group.dataset.phoneGroup);
-      beats.push([scene.dataset.sceneBeat, tab, groups, scene.querySelectorAll("[data-phone-writer]").length]);
+      beats.push([scene.dataset.sceneBeat, tab, groups, scene.querySelectorAll("[data-desk-message]").length]);
     }
     expect(beats).toEqual([
       ["agents", "agents", ["needs_you", "done", "working"], 0], ["agents", "agents", ["needs_you", "done", "working"], 0],

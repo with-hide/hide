@@ -20,7 +20,10 @@ function agent(pane: string, title: string, ago: number, over: Partial<PhoneAgen
   return {
     device_id: "local", pane_id: pane, root_pane_id: pane, group: "working", mark: "going", wait: null, descendants_working: 0,
     agent_kind: "claude", title, place: null, device_label: null, changed_at_unix_ms: Date.now() - ago * MINUTE,
-    line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false, ...over,
+    line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false,
+    // A row of 내 차례 waits since its ask, which a line with no agent row stands among the rows by (`groupLines`).
+    ...(over.group === "needs_you" ? { request_since_unix_ms: Date.now() - ago * MINUTE } : {}),
+    ...over,
   };
 }
 
