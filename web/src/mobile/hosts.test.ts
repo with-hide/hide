@@ -63,6 +63,18 @@ it("opens only explicitly available protocol bundles, with no newest-version fal
   for (const version of [0, 2, -1, 1.5, NaN, Infinity]) expect(bundlePath(version, [1, 3])).toBeNull();
 });
 
+// mission-135: protocol 6 moved the phone onto the core's notice list. A Mac still at 5 opens the retained bundle 5 unchanged,
+// and a Mac at 6 the bundle 6, whichever the phone last saved.
+it("opens a computer at 5 in the retained bundle 5 and one at 6 in the bundle 6", () => {
+  const supported = [1, 3, 4, 5, 6];
+  expect(PHONE_PROTOCOL).toBe(6);
+  expect([bundlePath(5, supported), bundlePath(6, supported)]).toEqual(["/p/5/", "/p/6/"]);
+  // A computer saved at 5 is asked again, so one updated since opens the bundle 6, and one still at 5 the bundle 5.
+  expect(knownProtocol({ room: host.room, protocol: 5 }, new URLSearchParams(`host=${host.room}`), supported)).toBeNull();
+  // The bundle 6 that joined a computer at 5 hands 5 back, and the start page opens the bundle 5 at once.
+  expect(knownProtocol({ room: host.room, protocol: 6 }, new URLSearchParams(`host=${host.room}&protocol=5`), supported)).toBe(5);
+});
+
 it("opens a saved computer at its saved protocol, or at the one its join handed back, without asking the relay", () => {
   const own = PHONE_PROTOCOL;
   const supported = [1, 3, own];
