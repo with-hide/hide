@@ -59,7 +59,7 @@ describe("runningWork", () => {
       state: { line: line ? { text: line, mode: "quiet" } : null },
     }) as unknown as AgentRow;
     const rows = new Map([child("p2", "working", 5_000, "명령 실행 중"), child("p3", "resting", 100, null), child("p4", "waiting", 3_000, null)].map((one) => [one.pane_id, one]));
-    const work = runningWork({ ...row(0, 1), lineage_child_pane_ids: ["p2", "p3", "p4"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 2, done: 0 } }, record, rows)!;
+    const work = runningWork({ ...row(0, 1), lineage_child_pane_ids: ["p2", "p3", "p4"], direct_child_counts: { working: 2 } }, record, rows)!;
     expect(work).toMatchObject({ sessions: 2, background: 1 });
     expect(work.items.map(named)).toEqual([
       ["session", "결제 p4", "p4"],

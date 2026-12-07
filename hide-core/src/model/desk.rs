@@ -2377,8 +2377,10 @@ pub struct DeskThreadProject {
     pub gone: bool,
 }
 
-/// What a Hide Bot thread asks the operator (D-29).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// What a Hide Bot thread asks the operator (D-29). Read back by the phone's
+/// page of a thread (`tally::phone::bot_thread`), which reads its question in
+/// this one shape.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskThreadAskKind {
     /// A card waits; it stays until it is answered or closed.

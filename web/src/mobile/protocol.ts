@@ -15,6 +15,7 @@ import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, D
 import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
+import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
@@ -40,6 +41,10 @@ export type PhoneAgent = {
   subagents_left?: number;
   /** The open questions the operator read that wait behind the row's own news or ask, which its line ends with as `외 N건`; absent when none, and from a Mac that predates it. */
   asks_behind?: number;
+  /** The questions its session put to the operator that still wait, oldest first, which the tray over its conversation's box lists as 확인할 것 (`open_asks`, the desktop row's); absent when none waits and from a Mac that predates it. */
+  open_asks?: AskLine[];
+  /** How many of its direct children have a turn that has not finished, which the tray's 도는 중 counts as sessions (`direct_child_counts.working`); absent at none and from a Mac that predates it. */
+  children_working?: number;
   /** How many subagents its agent runs inside its own session, which its children toggle counts beside its children; absent for none, for a count Hide cannot read, and from a Mac that predates it. */
   subagents?: number;
   /** The first five of them, oldest first, with what its agent named of each, listed after its children (docs/UI_BEHAVIOR.md, Subagents); absent when it names none. */
@@ -707,7 +712,9 @@ export type PhoneBot = {
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> & {
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
+  /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
+  Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
   bot: string;
   /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
   automation?: string;
@@ -783,6 +790,8 @@ export type PhoneThreadPage = {
   context?: DeskContextUsage;
   /** The thread's agent, model, effort and profile, which its box's agent bar draws, its agent fixed; absent from a computer that takes no pick from the phone. */
   selection?: DeskSelection;
+  /** The thread's question, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`); absent while none and from a Mac that predates it. */
+  question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };
 
 /** A pick in a bot box's agent bar: for bot `bot`'s next post, or for thread `thread`, whose agent stays (D-10). */

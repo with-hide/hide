@@ -821,6 +821,44 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
   }
 });
 
+// mission-135 tray-phone: the tray over a thread's box is the desktop room's own: the thread's question, read or not, the Views
+// its sessions made not looked at yet, and the work its agent runs in the background. A View opens full screen by the thread, a
+// question has no ×, since the phone puts none away, and a computer that sends none of them draws no tray.
+it("draws the desktop's tray over a thread's box and opens its View full screen by the thread", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
+  try {
+    const made = { outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }] };
+    const busy = row(12, { made, subagents: 2, subagent_rows: [{ id: "a1", kind: "Explore", task: "Find the signing call", started_unix_ms: NOW - 60_000 }] });
+    await serve({ ...BOTS, rows: [busy] });
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), row: busy, question: { id: "desk:12:40", since_unix_ms: NOW - 30_000, ask: { kind: "bot", line: "Make a new signing key?" } } } satisfies PhoneThreadPage });
+    const tray = () => q("[data-phone-bot-box] [data-desk-thread-asks]");
+    expect(tray()!.querySelector("[data-desk-thread-ask-words]")!.textContent).toBe("Make a new signing key?");
+    expect(tray()!.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
+    expect(tray()!.querySelector("[data-tray-views-head]")!.textContent).toContain("plan.md");
+    expect(tray()!.querySelector("[data-running-head]")!.getAttribute("data-running-subagents")).toBe("2");
+    await click("[data-phone-bot-box] [data-tray-views-head]");
+    expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
+    expect(q("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("plan.md");
+  } finally {
+    await unmount();
+  }
+});
+
+it("draws no tray over a thread's box for a computer that sends none of its lines", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: page() });
+    expect(q("[data-phone-bot-box]")).not.toBeNull();
+    expect(q("[data-desk-thread-asks]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 // Review round 1 of mission-135, S1: an agent's detail is drawn over a thread whose 볼 것 is up, and owns the 볼 것 on screen, so a
 // View pressed there is asked of the agent's pane, not of the thread.
 it("opens a View of an agent's detail by its pane while a thread's 볼 것 was up under it", async () => {

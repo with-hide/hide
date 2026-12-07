@@ -21,7 +21,7 @@ import { NO_SESSION_DRAFTS, SESSION_DRAFT_BYTES } from "../../sessionDrafts";
 import { TooltipProvider } from "../ui/tooltip";
 import { forgetCatalogs } from "../../agentPicker";
 import { ThreadPanel } from "./thread-panel";
-import { ThreadAsks } from "./thread-asks";
+import { ROW_FACE, ThreadAsks } from "./thread-asks";
 import type { TrayViews } from "./output-shelf";
 import { threadRunningWork } from "./running-work";
 import { forgetScrolls } from "../../conversationScroll";
@@ -2621,7 +2621,7 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     document.body.append(host);
     const root = createRoot(host);
     onTestFinished(() => { act(() => root.unmount()); host.remove(); });
-    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} views={null} running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} views={null} running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true, face: ROW_FACE }} /></TooltipProvider>));
     await act(async () => host.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
     const drawn = (scope: Element) => scope.querySelector('[data-desk-thread-asks] [data-running-tray="open"]')!.outerHTML;
     expect(drawn(host)).toBe(drawn(container));

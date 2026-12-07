@@ -1,9 +1,16 @@
 import type { ThreadLine } from "../../desk";
-import type { AgentRow, DeskThreadRow, SubagentRow } from "../../snapshot";
+import type { AgentRow, DescendantCounts, DeskThreadRow, RowTurn, SubagentRow } from "../../snapshot";
 import { subagentsOf } from "../subagent-row";
 
 /** What the `도는 중` tray reads from a session's row: the counts the core publishes for it, and its children. */
-export type RunningRow = Pick<AgentRow, "subagents" | "subagent_rows" | "turn" | "lineage_child_pane_ids" | "direct_child_counts">;
+export type RunningRow = Pick<AgentRow, "subagents" | "subagent_rows" | "turn" | "lineage_child_pane_ids"> & { direct_child_counts?: Pick<DescendantCounts, "working"> };
+
+/**
+ * What the tray reads of a session it names as running: its pane, its turn and its latest prompt. Desk's and a pane's
+ * conversation hand the snapshot's row (`AgentRow`), the phone its own row of the same agent, each drawn by the
+ * screen's own row part (`SessionFace` in `thread-asks.tsx`).
+ */
+export type RunningChild = { pane_id: string; turn?: RowTurn | null; last_prompt_at_unix_ms?: number | null };
 
 /**
  * One piece of work still running, as the tray lists it: a session this one started, drawn as the sidebar draws its
@@ -11,8 +18,8 @@ export type RunningRow = Pick<AgentRow, "subagents" | "subagent_rows" | "turn" |
  * line, its command or the description its start gave as the task. `since` is when it started, from the core, the
  * hook or the record, null when none says.
  */
-export type RunningItem =
-  | { id: string; kind: "session"; since: number | null; child: AgentRow }
+export type RunningItem<C extends RunningChild = AgentRow> =
+  | { id: string; kind: "session"; since: number | null; child: C }
   | { id: string; kind: "subagent"; since: number | null; subagent: SubagentRow }
   | { id: string; kind: "background"; since: number | null; subagent: SubagentRow };
 
@@ -21,10 +28,10 @@ export type RunningItem =
  * it started, subagents and background jobs the core counts for its row, the ones it can name (sessions, subagents,
  * then background jobs, as its line counts them, each oldest first), and since when the oldest runs.
  */
-export type RunningWork = { sessions: number; subagents: number; background: number; items: RunningItem[]; since: number | null };
+export type RunningWork<C extends RunningChild = AgentRow> = { sessions: number; subagents: number; background: number; items: RunningItem<C>[]; since: number | null };
 
 /** A child whose turn has not finished: it works, or it waits on work it started, as the core's count of them reads it. */
-const childRuns = (child: AgentRow) => child.turn?.phase === "working" || child.turn?.phase === "waiting";
+const childRuns = (child: RunningChild) => child.turn?.phase === "working" || child.turn?.phase === "waiting";
 
 /**
  * The running work of a session, or null when nothing runs. Every count is the core's: its direct children whose turn
@@ -35,7 +42,7 @@ const childRuns = (child: AgentRow) => child.turn?.phase === "working" || child.
  * the newest of them as many as the core counts (an older one whose end the record never wrote is not running); a
  * subagent the record started in the background is the hooks' to count, not the record's.
  */
-export function runningWork(row: RunningRow | null | undefined, lines: readonly ThreadLine[], rows: ReadonlyMap<string, AgentRow> = new Map()): RunningWork | null {
+export function runningWork<C extends RunningChild = AgentRow>(row: RunningRow | null | undefined, lines: readonly ThreadLine[], rows: ReadonlyMap<string, C> = new Map()): RunningWork<C> | null {
   if (!row) return null;
   const subagents = subagentsOf(row);
   const sessionCount = row.direct_child_counts?.working ?? 0;
@@ -46,7 +53,7 @@ export function runningWork(row: RunningRow | null | undefined, lines: readonly 
     const child = rows.get(pane);
     return child ? [child] : [];
   });
-  const started: RunningItem[] = [];
+  const started: RunningItem<C>[] = [];
   for (const line of lines) {
     if (line.kind !== "tool" || !line.background || line.background.ended || line.background.kind === "subagent") continue;
     const words = (line.input ?? line.background.description ?? line.subject ?? "").trim().split("\n", 1)[0];
@@ -79,15 +86,15 @@ export function threadRunningWork(row: RunningThread | null | undefined, session
  * The work in the tray's order: the kinds as its line counts them, each oldest first, no more sessions than counted, a
  * session's start its turn's, and since when the oldest runs.
  */
-function gathered(counts: Pick<RunningWork, "sessions" | "subagents" | "background">, children: readonly AgentRow[], subagents: readonly SubagentRow[], background: readonly RunningItem[]): RunningWork {
+function gathered<C extends RunningChild>(counts: Pick<RunningWork, "sessions" | "subagents" | "background">, children: readonly C[], subagents: readonly SubagentRow[], background: readonly RunningItem<C>[]): RunningWork<C> {
   const sessions = children
     .filter(childRuns)
-    .map((child): RunningItem => ({ id: `session:${child.pane_id}`, kind: "session", since: child.turn?.started_at_unix_ms ?? child.last_prompt_at_unix_ms ?? null, child }))
+    .map((child): RunningItem<C> => ({ id: `session:${child.pane_id}`, kind: "session", since: child.turn?.started_at_unix_ms ?? child.last_prompt_at_unix_ms ?? null, child }))
     .sort(byStart)
     .slice(0, counts.sessions);
   const items = [
     ...sessions,
-    ...subagents.map((one): RunningItem => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })).sort(byStart),
+    ...subagents.map((one): RunningItem<C> => ({ id: `subagent:${one.id}`, kind: "subagent", since: one.started_unix_ms ?? null, subagent: one })).sort(byStart),
     ...[...background].sort(byStart),
   ];
   const times = items.flatMap((item) => (item.since === null ? [] : [item.since]));
@@ -95,7 +102,7 @@ function gathered(counts: Pick<RunningWork, "sessions" | "subagents" | "backgrou
 }
 
 /** Oldest first, the ones with no start time last. */
-const byStart = (a: RunningItem, b: RunningItem) => (a.since ?? Infinity) - (b.since ?? Infinity);
+const byStart = (a: { since: number | null }, b: { since: number | null }) => (a.since ?? Infinity) - (b.since ?? Infinity);
 
 /** A turn as `workPlace` looks in it: the operator's message and every piece of the agent's words (`ConversationTurn`). */
 type MessagesOfTurn = { user: Extract<ThreadLine, { kind: "user" }> | null; texts: readonly Extract<ThreadLine, { kind: "agent" }>[] };

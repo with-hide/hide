@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { conversationRows, conversationTurns, runCounts, type ConversationRow } from "../components/conversation/rows";
 import { letterPeerName } from "../components/letter-mark";
-import { phoneBots, phoneLines, phoneMessages } from "./messages";
+import { phoneBots, phoneLines } from "./messages";
+import { conversationMessages } from "../components/conversation/writers";
 import { MESSAGE_CHARS, mergeConversation, type Conversation, type PhoneAgent, type PhoneBot, type PhoneThreadRow, type PhoneThreadUpdate } from "./protocol";
 
 // What a Mac sends a phone that reads the thread (hided/src/mobile/conversation.rs): a call's kind, state and time, its title
@@ -183,7 +184,7 @@ describe("the phone's conversation, drawn with the desktop's rows from what the 
     const rows = rowsOf(conversation([notice("n1"), letter("l1", 12), say("agent_message_chunk", "볼게요.", "a1"), letter("l2", 40), notice("n2")]));
     const bot = { id: "b2", name: "배포 점검", default: false, look: null } as PhoneBot;
     const held = { bots: [bot], rows: [{ number: 12, bot: "b2" } as PhoneThreadRow] };
-    const writers = (bots: ReturnType<typeof phoneBots>) => phoneMessages(rows, (message) => ({ message }), bots).places.map((place) => place.writer?.sender.kind === "bot" ? `bot:${place.writer.sender.bot.name}` : place.writer?.sender.kind ?? "none");
+    const writers = (bots: ReturnType<typeof phoneBots>) => conversationMessages(rows, bots).map((place) => place.writer?.sender.kind === "bot" ? `bot:${place.writer.sender.bot.name}` : place.writer?.sender.kind ?? "none");
     expect(writers(phoneBots(held))).toEqual(["none", "bot:배포 점검", "agent", "none", "none"]);
     // With no bots held (Hide Bot off, an older computer), the letter is no one's, never Hide's.
     expect(writers(phoneBots(null))).toEqual(["none", "none", "agent", "none", "none"]);
