@@ -78,7 +78,7 @@ describe("groupLines", () => {
   const face = { id: "deploy", name: "Deploy", default: false, look: null };
   const ask = (id: string, since: number): PhoneBotAsk => ({ id, thread: 1, bot: "deploy", title: id, since_unix_ms: since, ask: { kind: "bot", line: "?" } });
   const asks = (kind: "desk_asks" | "desk_rests", group: "needs_you" | "seen", ...rows: PhoneBotAsk[]): { own: KindRows } => ({ own: { kind, group, rows: rows.map((one) => ({ ask: one, bot: face })) } });
-  const drawn = (runs: ReturnType<typeof groupLines<GroupRow, { own: KindRows }>>) => runs.map((run) => ("rows" in run ? run.rows.map((r) => (r.kind === "agent" ? r.pane_id : r.sleep_id)) : run.own.own.rows.map((one) => ("ask" in one ? one.ask.id : ""))));
+  const drawn = ({ runs }: ReturnType<typeof groupLines<GroupRow, { own: KindRows }>>) => runs.map((run) => ("rows" in run ? run.rows.map((r) => (r.kind === "agent" ? r.pane_id : r.sleep_id)) : run.own.own.rows.map((one) => ("ask" in one ? one.ask.id : ""))));
 
   it("stands 내 차례's items by when each row's request began, newest first, and keeps neighbours in one run", () => {
     const rows = [row("new", null, { request_since_unix_ms: 300 }), row("old", null, { request_since_unix_ms: 100 })];
@@ -90,6 +90,23 @@ describe("groupLines", () => {
   it("stands 쉬는 중's items by the time each row shows, an item of a row's own time before it", () => {
     const rows = [row("rest", null, { group: "seen", turn: { started_at_unix_ms: 200 } as PhoneAgent["turn"] }), row("older", null, { group: "seen", turn: { started_at_unix_ms: 50 } as PhoneAgent["turn"] })];
     expect(drawn(groupLines("seen", rows, [asks("desk_rests", "seen", ask("same", 200), ask("mid", 100))], (r) => r))).toEqual([["same"], ["rest"], ["mid"], ["older"]]);
+  });
+
+  it("folds an item that stands among the folded rows with them, as the desktop's 쉬는 중 does, and counts it in the fold", () => {
+    const rest = (pane: string, at: number) => row(pane, null, { group: "seen", turn: { started_at_unix_ms: at } as PhoneAgent["turn"] });
+    const owns = [asks("desk_rests", "seen", ask("read", 150))];
+    // 쉬는 중 with every row folded (the core's `more`): the read question folds too, and 더 보기 counts three.
+    const closed = groupLines("seen", [rest("a", 200), rest("b", 100)], owns, (r) => r, 0);
+    expect(drawn(closed)).toEqual([]);
+    expect(closed.folded).toBe(3);
+    // Opened, it stands among them.
+    const opened = groupLines("seen", [rest("a", 200), rest("b", 100)], owns, (r) => r);
+    expect(drawn(opened)).toEqual([["a"], ["read"], ["b"]]);
+    expect(opened.folded).toBe(0);
+    // One row open: what stands up to it stays, the rest folds.
+    const one = groupLines("seen", [rest("a", 200), rest("b", 100)], [asks("desk_rests", "seen", ask("new", 300), ask("read", 150))], (r) => r, 1);
+    expect(drawn(one)).toEqual([["new"], ["a"]]);
+    expect(one.folded).toBe(2);
   });
 
   it("leads any other group's rows with its items, which stand by no time there", () => {

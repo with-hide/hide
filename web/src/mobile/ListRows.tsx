@@ -37,22 +37,22 @@ import { foldKey, openFold, setChildrenOpen, usePhone } from "./store";
 
 /**
  * A group's rows: the first few, then the folded ones once "더 보기" opened them (B7), with this computer's own lines (`own`) stood
- * among the rows drawn as the desktop's 태스크 list stands them (`groupLines`).
+ * among them as the desktop's 태스크 list stands them, an own line among the folded rows folded with them (`groupLines`).
  */
 export function GroupRows({ group, own = [] }: { group: AgentGroup; own?: readonly KindRows[] }) {
   const { t } = useInterfaceTranslation();
   const key = foldKey.group(group.group);
   const opened = usePhone((s) => s.foldsOpen[key] === true);
   const more = group.more ?? [];
-  const runs = groupLines(group.group, [...group.rows, ...(opened ? more : [])], own.map((rows) => ({ own: rows })), (row) => row);
+  const { runs, folded } = groupLines(group.group, [...group.rows, ...more], own.map((rows) => ({ own: rows })), (row) => row, opened ? undefined : group.rows.length);
   return (
     <>
       {runs.map((run) => ("rows" in run ? (
         <ul key={rowKey(run.rows[0]!)}>{run.rows.map((row) => <TopRow key={rowKey(row)} row={row} />)}</ul>
       ) : <OwnRows key={ownRunKey(run.own.own)} own={run.own.own} />))}
-      {more.length > 0 && !opened ? (
+      {folded > 0 ? (
         <FoldButton
-          label={t("mobile.more", { count: more.length })}
+          label={t("mobile.more", { count: folded })}
           note={group.more_asleep ? t("mobile.moreAsleep", { count: group.more_asleep }) : null}
           data-phone-fold={key}
           onOpen={() => openFold(key)}

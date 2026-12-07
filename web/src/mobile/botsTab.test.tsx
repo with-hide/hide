@@ -340,6 +340,29 @@ it("stands a bot's question among 내 차례's agent rows by when it asked, as t
   }
 });
 
+it("folds a read bot question with 쉬는 중's folded rows, as the desktop does, and stands it among them once opened", async () => {
+  const { q, all, serve, click, unmount } = await connect();
+  try {
+    const resting = (pane: string, at: number): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: null, device_label: null, changed_at_unix_ms: at, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false, turn: { rested_start_unix_ms: at } as PhoneAgent["turn"] });
+    const read: PhoneBotAsk = { ...ASK, id: "desk:12:41", since_unix_ms: NOW - 120_000 };
+    await serve({ type: "agents", groups: [{ group: "seen", count: 2, rows: [], more: [{ kind: "agent", ...resting("w1:p1", NOW - 60_000) }, { kind: "agent", ...resting("w1:p2", NOW - 600_000) }] }], devices: [], interface_language: "en", color_theme: null });
+    await serve({ ...BOTS, asks: [], resting: [read] } as ServerFrame);
+    await serve({ type: "notices", items: [notice("bot_thread_read_question", { kind: "bot", device: "local", bot: read.bot, thread: read.thread }, "seen")], omitted: 0, needs_you: 0 });
+    await click('[data-phone-tab="agents"]');
+    const group = () => q('[data-phone-group="seen"]')!;
+    // The group's head counts what it did; the fold holds the question with the two rows.
+    expect(group().querySelector("[data-phone-group-count]")!.textContent).toBe("3");
+    expect(group().querySelector("[data-phone-bot-ask]")).toBeNull();
+    expect(group().querySelector("[data-phone-fold]")!.textContent).toContain("3");
+    await click('[data-phone-group="seen"] [data-phone-fold]');
+    const order = [...group().querySelectorAll<HTMLElement>("[data-phone-row], [data-phone-bot-ask]")].map((row) => row.getAttribute("data-phone-row") ?? row.getAttribute("data-phone-bot-ask"));
+    expect(order).toEqual(["local|w1:p1", read.id, "local|w1:p2"]);
+    expect(all('[data-phone-group="seen"] [data-phone-fold]')).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws three tabs, and the bots as one row of tiles above the 에이전트 tab's list, with no 자동화 line; no section without bots", async () => {
   const { q, all, serve, click, unmount } = await connect();
   try {

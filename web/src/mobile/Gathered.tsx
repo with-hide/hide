@@ -360,7 +360,7 @@ function GatheredSection({ group, own, owns, dim, chip, beyond }: { group: Gathe
   const [opened, setOpened] = useState(false);
   const id = group.group;
   const rowKey = (item: GatheredRow) => `${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`;
-  const runs = groupLines(id, [...group.rows, ...(opened ? group.more : [])], owns, (item) => item.row);
+  const { runs, folded } = groupLines(id, [...group.rows, ...group.more], owns, (item) => item.row, opened ? undefined : group.rows.length);
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
       <GatheredHead group={id} count={group.count + own} />
@@ -369,9 +369,9 @@ function GatheredSection({ group, own, owns, dim, chip, beyond }: { group: Gathe
           {run.rows.map((item) => <GatheredRowItem key={rowKey(item)} item={item} dim={dim} computer={chip(item.host)} />)}
         </ul>
       ) : <OwnLineRun key={`${run.own.host.room}|${ownRunKey(run.own.own)}`} run={run.own} chip={chip} />))}
-      {group.more.length > 0 && !opened ? (
+      {folded > 0 ? (
         <FoldButton
-          label={t("mobile.more", { count: group.more.length })}
+          label={t("mobile.more", { count: folded })}
           note={group.moreAsleep > 0 ? t("mobile.moreAsleep", { count: group.moreAsleep }) : null}
           data-phone-fold={`gather:${id}`}
           onOpen={() => setOpened(true)}
