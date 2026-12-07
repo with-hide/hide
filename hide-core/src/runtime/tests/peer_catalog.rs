@@ -112,8 +112,7 @@ fn omp_on_its_screen(pair: &Pair) -> bool {
         .devices
         .iter()
         .find(|device| device.id == node)
-        .and_then(|device| device.kit.as_ref())
-        .and_then(|kit| kit.agents.iter().find(|agent| agent.id == "omp"))
+        .and_then(|device| device.kit.agents.iter().find(|agent| agent.id == "omp"))
         .map(|agent| agent.enabled)
         .expect("the Mac mini's own row lists omp")
 }

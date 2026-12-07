@@ -82,11 +82,7 @@ impl Runtime {
         if !peer.agent_catalog {
             return Err(CATALOG_UPDATE_NEEDED.into());
         }
-        let link = self
-            .core_letters
-            .link
-            .clone()
-            .ok_or("machine_unavailable")?;
+        let link = self.core_link().ok_or("machine_unavailable")?;
         Ok(Catalog::Asked(CatalogAsk {
             link,
             key,
