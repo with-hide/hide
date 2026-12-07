@@ -18,12 +18,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Hint } from "./components/ui/tooltip";
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { StatusMark } from "./components/status-mark";
+import { ViewRow, viewColumns, viewWhere, type ViewLine } from "./components/desk/output-shelf";
 import { useInterfaceTranslation } from "./i18n/client";
 import { allAgents } from "./paneAgents";
-import { useMinuteClock } from "./components/elapsed";
-import { relativeActivity } from "./projects";
 import { areasOf } from "./areaLayout";
-import { frontCheckout, type AgentRow, type OpenedView, type ViewLayoutSnapshot, type ViewComment, type ViewCommentAnchor, type ViewDisplaySnapshot, type ViewFeedback, type ViewFeedbackGroup, type ViewFeedbackSend, type ViewOpener, type ViewRect } from "./snapshot";
+import { checkoutOfPane, frontCheckout, type AgentRow, type OpenedView, type ViewLayoutSnapshot, type ViewComment, type ViewCommentAnchor, type ViewDisplaySnapshot, type ViewFeedback, type ViewFeedbackGroup, type ViewFeedbackSend, type ViewOpener, type ViewRect } from "./snapshot";
 import { useShellStore } from "./store";
 import { cn } from "./lib/utils";
 import { displayMark } from "./ViewAreas";
@@ -152,48 +151,39 @@ export function usePaneViewRows(paneId: string) {
   return useMemo(() => (opened ?? []).filter((row) => row.pane_id === paneId), [opened, paneId]);
 }
 
-/** The grid's tracks by how many right-hand columns are drawn: the mark, the name, then the comment count, the time and the eye that are in use. */
-const PANE_VIEWS_GRID = ["grid-cols-[auto_minmax(0,1fr)]", "grid-cols-[auto_minmax(0,1fr)_auto]", "grid-cols-[auto_minmax(0,1fr)_auto_auto]", "grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]"] as const;
-
 /**
- * The rows of the list, mounted when the menu opens so each time reads the
- * shell's one minute clock then and ticks on it while the list is open: the
- * menu is uncontrolled, so rows built in `PaneViews` would keep the time of
- * the last snapshot. A fragment, so each row stays a direct child of the grid.
+ * A pane's Views as the lines its `뷰 N` menu draws (`ViewRow`), in the list's order: its kind, its name, where it is
+ * under the pane's checkout, its comment count and when it was last opened, its full path or address on a rest, and
+ * a press bringing it forward. The tray over the pane's conversation lists the same lines' unseen ones (`trayViews`).
  */
-function PaneViewRows({ rows, columns, actions }: { rows: OpenedView[]; columns: { comments: boolean; times: boolean; unseen: boolean }; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const now = useMinuteClock();
-  return (
-    <>
-      {rows.map((row) => {
-        const opened = relativeActivity(row.opened_unix_ms, now, t);
-        return (
-          <DropdownMenuItem key={row.view_id} data-pane-view={row.view_id} onSelect={() => actions.revealView(row.view_id)} className="col-span-full grid grid-cols-subgrid items-baseline gap-y-0">
-            <span className="flex size-(--size-icon) shrink-0 items-center justify-center self-center">{displayMark({ kind: row.kind, label: row.label })}</span>
-            <span className="truncate text-foreground">{row.label}</span>
-            {columns.comments ? <span className="text-right text-caption tabular-nums text-muted-foreground">{row.comments > 0 ? t("feedback.views.comments", { count: row.comments }) : null}</span> : null}
-            {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
-            {columns.times ? <span data-pane-view-opened={opened ? row.view_id : undefined} className="text-right font-mono text-caption tabular-nums text-muted-foreground">{opened}</span> : null}
-            {/* At the right end: a View the operator has not looked at yet wears the row's 볼 것 mark (PRD unseen-agent-views B10). */}
-            {columns.unseen ? <span className="flex justify-end self-center">{row.unseen ? <StatusMark mark="look" label={t("agents.mark.look")} data-pane-view-unseen={row.view_id} /> : null}</span> : null}
-            {/* The address or path has the whole row under the name. */}
-            <span className="col-start-2 -col-end-1 truncate font-mono text-micro text-muted-foreground">{row.url ?? row.path}</span>
-          </DropdownMenuItem>
-        );
-      })}
-    </>
-  );
+export function openedLines(rows: readonly OpenedView[], checkout: string | null, actions: Pick<Actions, "revealView">): ViewLine[] {
+  return rows.map((row) => ({
+    id: row.view_id,
+    mark: displayMark({ kind: row.kind, label: row.label }),
+    label: row.label,
+    where: viewWhere({ url: row.url, path: row.url ? null : row.path, checkout }),
+    address: row.url ?? row.path,
+    comments: row.comments,
+    ...(row.opened_unix_ms === undefined ? {} : { opened: row.opened_unix_ms }),
+    unseen: row.unseen === true,
+    open: () => actions.revealView(row.view_id),
+  }));
+}
+
+/** A pane's Views as `openedLines` draws them, read where its `뷰 N` menu reads them. */
+export function usePaneViewLines(paneId: string, actions: Pick<Actions, "revealView">): ViewLine[] {
+  const rows = usePaneViewRows(paneId);
+  const checkout = useShellStore((s) => checkoutOfPane(s.rest, paneId)?.checkout.path ?? null);
+  return useMemo(() => openedLines(rows, checkout, actions), [rows, checkout, actions]);
 }
 
 export function PaneViews({ paneId, name, actions }: { paneId: string; name: string; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const rows = usePaneViewRows(paneId);
-  if (rows.length === 0) return null;
-  const label = t("feedback.views", { count: rows.length });
-  const unseen = rows.some((row) => row.unseen);
-  // The right-hand columns a row can fill; a column no row fills is not drawn, so it leaves no gap.
-  const columns = { comments: rows.some((row) => row.comments > 0), times: rows.some((row) => row.opened_unix_ms !== undefined), unseen };
+  const lines = usePaneViewLines(paneId, actions);
+  if (lines.length === 0) return null;
+  const label = t("feedback.views", { count: lines.length });
+  const unseen = lines.some((line) => line.unseen);
+  const columns = viewColumns(lines);
   return (
     <DropdownMenu>
       <Hint label={t("feedback.views.hint")}>
@@ -214,10 +204,10 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
           </button>
         </DropdownMenuTrigger>
       </Hint>
-      {/* One grid for the whole list, each row on its subgrid, so the comment counts, the times and the 볼 것 eyes each line up down the list. */}
-      <DropdownMenuContent align="start" className={cn("grid w-(--size-view-note) max-w-full gap-x-sm", PANE_VIEWS_GRID[Number(columns.comments) + Number(columns.times) + Number(columns.unseen)])} data-pane-views-list={paneId}>
+      {/* One grid for the whole list, each row on its subgrid, so where each is, the comment counts, the times and the 볼 것 marks each line up down the list. */}
+      <DropdownMenuContent align="start" className={cn("w-(--size-view-note) max-w-full", columns.grid)} data-pane-views-list={paneId}>
         <DropdownMenuLabel className="col-span-full">{t("feedback.views.header", { name })}</DropdownMenuLabel>
-        <PaneViewRows rows={rows} columns={columns} actions={actions} />
+        {lines.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
       </DropdownMenuContent>
     </DropdownMenu>
   );

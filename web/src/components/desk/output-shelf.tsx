@@ -4,6 +4,8 @@ import type { DeskOutput } from "../../desk";
 import { pullNumber } from "../../deskDesk";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { relativeActivity } from "../../projects";
+import { useMinuteClock } from "../elapsed";
 import { cn } from "../../lib/utils";
 import type { AgentRow, SessionPull } from "../../snapshot";
 import { FileMark } from "../file-mark";
@@ -11,9 +13,11 @@ import { MadeParts } from "../made-parts";
 import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { UnseenMark } from "./desk-job-card";
-import { PreviewPicture, PreviewTile, tileOf } from "./preview-tile";
+import { PreviewPicture, PreviewTile, tileOf, type TileFile } from "./preview-tile";
+import type { TrayViews } from "./thread-asks";
 
 const ICON = "size-(--size-icon-sm) shrink-0 text-muted-foreground";
 
@@ -38,6 +42,25 @@ export function shelfViews(outputs: readonly DeskOutput[]): { toLook: DeskOutput
   return { toLook: views.filter((output) => !output.seen), seen: views.filter((output) => output.seen) };
 }
 
+/** What the tray over the input box lists as 볼 것 (`ThreadAsks`' `views`): the lines of the Views not looked at yet, none when all are. */
+export function trayViews(lines: readonly ViewLine[]): TrayViews | null {
+  const toLook = lines.filter((line) => line.unseen);
+  return toLook.length > 0 ? { toLook } : null;
+}
+
+/** A session's Views as the lines its `뷰 N` list draws (`ViewRow`), newest first, each opening as `onOpen` opens it. */
+export function outputLines(outputs: readonly DeskOutput[], onOpen: (output: DeskOutput) => void): ViewLine[] {
+  return outputs.filter((output) => output.kind !== "pr").map((output) => ({
+    id: output.id,
+    mark: <ViewMark output={output} />,
+    label: output.label,
+    where: viewWhere(output),
+    unseen: !output.seen,
+    tile: tileOf(output),
+    open: () => onOpen(output),
+  }));
+}
+
 /**
  * The session's pull requests as the PR mark takes them: its own list, then any a View showed that the list does not
  * hold, each once; `shown` keeps the View of each of those, which opens as that View (its project's card).
@@ -59,7 +82,7 @@ export function shelfPulls(outputs: readonly DeskOutput[], pulls: readonly Sessi
 }
 
 /** Where a View is (B23): a file's folder under its checkout, a page's address. */
-export function viewWhere(output: DeskOutput): string | null {
+export function viewWhere(output: { url?: string | null; path: string | null; checkout: string | null }): string | null {
   if (output.url) return output.url.replace(/^[a-z]+:\/\//iu, "").replace(/\/$/u, "");
   if (!output.path) return null;
   const root = output.checkout ? `${output.checkout.replace(/\/$/u, "")}/` : null;
@@ -159,6 +182,8 @@ function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[];
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   const count = toLook.length + seen.length;
+  const lines = { toLook: outputLines(toLook, onOpen), seen: outputLines(seen, onOpen) };
+  const columns = viewColumns([...lines.toLook, ...lines.seen]);
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -169,33 +194,94 @@ function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[];
           <Chevron aria-hidden="true" className={ICON} />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" aria-label={t("desk.views.title")} className="max-h-(--size-desk-shelf-list) w-(--size-pr-popover) overflow-y-auto" data-desk-views-list={count}>
+      <DropdownMenuContent align="start" aria-label={t("desk.views.title")} className={cn("max-h-(--size-desk-shelf-list) w-(--size-pr-popover) overflow-y-auto", columns.grid)} data-desk-views-list={count}>
         {toLook.length > 0 ? <>
-          <DropdownMenuLabel data-desk-views-group="to_look">{t("desk.views.toLook", { count: toLook.length })}</DropdownMenuLabel>
-          {toLook.map((output) => <ViewRow key={output.id} output={output} unseen onOpen={onOpen} />)}
+          <DropdownMenuLabel className="col-span-full" data-desk-views-group="to_look">{t("desk.views.toLook", { count: toLook.length })}</DropdownMenuLabel>
+          {lines.toLook.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
         </> : null}
-        {toLook.length > 0 && seen.length > 0 ? <DropdownMenuSeparator /> : null}
+        {toLook.length > 0 && seen.length > 0 ? <DropdownMenuSeparator className="col-span-full" /> : null}
         {seen.length > 0 ? <>
-          <DropdownMenuLabel data-desk-views-group="seen">{t("desk.views.seen", { count: seen.length })}</DropdownMenuLabel>
-          {seen.map((output) => <ViewRow key={output.id} output={output} unseen={false} onOpen={onOpen} />)}
+          <DropdownMenuLabel className="col-span-full" data-desk-views-group="seen">{t("desk.views.seen", { count: seen.length })}</DropdownMenuLabel>
+          {lines.seen.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
         </> : null}
-        {more ? <p className="px-sm py-xs text-caption text-muted-foreground" data-desk-views-older="true">{t("desk.views.older")}</p> : null}
+        {more ? <p className="col-span-full px-sm py-xs text-caption text-muted-foreground" data-desk-views-older="true">{t("desk.views.older")}</p> : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** One View in the list (B23, B24): its kind, its name, where it is, the turn mark while not looked at; its preview tile beside it under the pointer. */
-function ViewRow({ output, unseen, onOpen }: { output: DeskOutput; unseen: boolean; onOpen: (output: DeskOutput) => void }) {
-  const where = viewWhere(output);
+/**
+ * One View as every list of them draws it: the pane head's `뷰 N` menu (`PaneViews`), the `뷰 N` chip's menu of a
+ * session beside Desk and of a Hide Bot thread (`ShelfChips`), and the 볼 것 line of the tray over the input box
+ * (`ThreadAsks`). Each screen hands its own Views as these values (`outputLines`, `openedLines`).
+ */
+export type ViewLine = {
+  id: string;
+  /** Its kind's mark: a document's file type, a page's globe, an image's small picture. */
+  mark: ReactNode;
+  label: string;
+  /** Where it is (`viewWhere`): a file's folder under its checkout, a page's address. */
+  where: string | null;
+  /** Its full path or address, under its name on a rest, for a View that has no preview tile. */
+  address?: string | null;
+  /** The operator's comments on it, where the list knows them (the pane's). */
+  comments?: number;
+  /** When it was last opened, in unix milliseconds, where the list knows it (the pane's). */
+  opened?: number;
+  unseen: boolean;
+  /** Its preview tile beside it on a rest, for a View the list can draw one of. */
+  tile?: TileFile | null;
+  open: () => void;
+};
+
+/** The grid's tracks by how many of the comment count, the time and the 볼 것 mark are drawn after the mark, the name and where it is. */
+const VIEW_GRID = [
+  "grid-cols-[auto_minmax(0,1fr)_fit-content(40%)]",
+  "grid-cols-[auto_minmax(0,1fr)_fit-content(40%)_auto]",
+  "grid-cols-[auto_minmax(0,1fr)_fit-content(40%)_auto_auto]",
+  "grid-cols-[auto_minmax(0,1fr)_fit-content(40%)_auto_auto_auto]",
+] as const;
+
+/** Which right-hand columns a list of lines fills, and the grid that holds them: a column no line fills is not drawn, so it leaves no gap, and each line stands on the list's columns. */
+export type ViewColumns = { comments: boolean; opened: boolean; unseen: boolean; grid: string };
+
+export function viewColumns(lines: readonly ViewLine[]): ViewColumns {
+  const comments = lines.some((line) => (line.comments ?? 0) > 0);
+  const opened = lines.some((line) => line.opened !== undefined);
+  const unseen = lines.some((line) => line.unseen);
+  return { comments, opened, unseen, grid: cn("grid gap-x-sm", VIEW_GRID[Number(comments) + Number(opened) + Number(unseen)]) };
+}
+
+/**
+ * One View's row (B23, B24; PRD unseen-agent-views B10): its kind, its name, where it is, then the comment count, when
+ * it was last opened and the 볼 것 mark while not looked at, each in the list's own column; its preview tile, or its
+ * full address, beside it on a rest. In a menu it is the menu's item; in the tray (`place="tray"`) a row of the tray.
+ */
+export function ViewRow({ line, columns, place = "menu" }: { line: ViewLine; columns: ViewColumns; place?: "menu" | "tray" }) {
+  const { t } = useInterfaceTranslation();
+  const now = useMinuteClock();
+  const opened = line.opened === undefined ? null : relativeActivity(line.opened, now, t);
+  const marks = { "data-desk-view-row": line.id, "data-desk-view-unseen": line.unseen ? "true" : undefined };
+  const row = "col-span-full grid grid-cols-subgrid items-center";
+  const face = (
+    <>
+      <span className="flex h-(--size-icon) min-w-(--size-icon) shrink-0 items-center justify-center">{line.mark}</span>
+      <span className="truncate text-foreground">{line.label}</span>
+      <span className="truncate text-caption text-muted-foreground" data-desk-view-where={line.where ? "true" : undefined}>{line.where}</span>
+      {columns.comments ? <span className="text-right text-caption tabular-nums text-muted-foreground" data-desk-view-comments={line.comments ? line.id : undefined}>{line.comments ? t("feedback.views.comments", { count: line.comments }) : null}</span> : null}
+      {/* When it was last opened, in the short form the sidebar's ages use; a View stored before opens were stamped shows none. */}
+      {columns.opened ? <span className="text-right font-mono text-caption tabular-nums text-muted-foreground" data-desk-view-opened={opened ? line.id : undefined}>{opened}</span> : null}
+      {columns.unseen ? <span className="flex justify-end">{line.unseen ? <UnseenMark /> : null}</span> : null}
+    </>
+  );
+  const hint = line.address ? `${line.label}\n${line.address}` : line.label;
   return (
-    <Hint label={output.label} side="left" content={<PreviewTile file={tileOf(output)} />}>
-      <DropdownMenuItem data-desk-view-row={output.id} data-desk-view-unseen={unseen ? "true" : undefined} onSelect={() => onOpen(output)}>
-        <span className="flex size-(--size-icon) shrink-0 items-center justify-center"><ViewMark output={output} /></span>
-        <span className="min-w-0 flex-1 truncate text-foreground">{output.label}</span>
-        {where ? <span className="max-w-[40%] shrink-0 truncate text-caption text-muted-foreground" data-desk-view-where="true">{where}</span> : null}
-        {unseen ? <UnseenMark /> : null}
-      </DropdownMenuItem>
+    <Hint label={hint} side="left" content={line.tile ? <PreviewTile file={line.tile} /> : undefined}>
+      {place === "menu" ? (
+        <DropdownMenuItem className={row} {...marks} onSelect={line.open}>{face}</DropdownMenuItem>
+      ) : (
+        <RowButton className={cn(row, "rounded-none px-md py-sm")} onClick={line.open} {...marks}>{face}</RowButton>
+      )}
     </Hint>
   );
 }
