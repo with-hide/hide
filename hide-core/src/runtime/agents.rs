@@ -2839,7 +2839,7 @@ impl Runtime {
 
     /// Whether `device` is a machine whose Settings are its own
     /// ([`crate::model::LinkOrigin::keeps_own_settings`]).
-    fn keeps_own_settings(&self, device: &str) -> bool {
+    pub(super) fn keeps_own_settings(&self, device: &str) -> bool {
         self.link_origin(device)
             .is_some_and(crate::model::LinkOrigin::keeps_own_settings)
     }

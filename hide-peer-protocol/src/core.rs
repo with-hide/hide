@@ -68,9 +68,9 @@ pub struct Agent {
 /// [`crate::hello::USAGE_DAYS`]: a build before it cannot read the kind.
 ///
 /// `catalog` asks the answering machine for its own agent catalog, which
-/// it keeps since it runs a Hide of its own (with-hide/hide#3747); its
-/// command is `{"timed_out": bool}`, whether the asking caller's wait for a
-/// model read is over. It is sent only to a machine whose hello named
+/// it keeps since it runs a Hide of its own (with-hide/hide#3747), answered
+/// once that machine's own wait for a model read is over; it names no one
+/// and takes no command. It is sent only to a machine whose hello named
 /// [`crate::hello::AGENT_CATALOG`]: a build before it cannot read the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -793,7 +793,7 @@ mod tests {
             call: 11,
             from: None,
             ask: Ask::Catalog,
-            command: serde_json::json!({"timed_out": false}),
+            command: serde_json::json!({}),
         })
         .unwrap();
         assert!(serde_json::from_slice::<Earlier>(&catalog).is_err());

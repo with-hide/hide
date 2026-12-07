@@ -87,7 +87,6 @@ impl Runtime {
             link,
             key,
             device: device_id,
-            timed_out,
         }))
     }
 

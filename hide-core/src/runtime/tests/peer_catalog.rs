@@ -2,8 +2,9 @@
 //! a device that runs a Hide of its own keeps its own Settings, so its
 //! agents' switches change on its own screen, and this core hears nothing of
 //! that. Its catalog is therefore its own core's, asked over the connection,
-//! never what this core last heard from the machine's helper; a machine
-//! whose Hide cannot take that ask is refused at once.
+//! never what this core last heard from the machine; a machine whose Hide
+//! cannot take that ask is refused at once, and a start this core makes
+//! there reads the machine's switch again before refusing it.
 
 use super::core_letters::{Pair, mini_key};
 use super::*;
@@ -172,5 +173,39 @@ fn a_machine_answers_its_catalog_only_to_one_that_opens_it() {
     assert_eq!(
         mac.core_catalog(&mini_key(), true).unwrap_err(),
         crate::access::MACHINE_NOT_PERMITTED
+    );
+}
+
+/// The kit report the MacBook keeps of the Mac mini is as old as its last
+/// pass there, so a start this core makes there of an agent that report has
+/// off asks a pass first and is refused only if the Mac mini's own switch
+/// still says off; a device the MacBook runs, which keeps no Settings of its
+/// own, is refused at once as before.
+#[test]
+fn a_start_on_a_paired_device_reads_its_switch_again_before_refusing_it_off() {
+    use crate::runtime::start_hook::{HookRefusal, StartHook};
+    let pair = Pair::start();
+    mac_hears(&pair, true);
+    switched_on_there(&pair);
+    let mut mac = pair.mac.runtime.lock().unwrap();
+    assert_eq!(
+        mac.start_hook(MINI, "omp", None),
+        StartHook::Pass(HookRefusal::Off)
+    );
+
+    let registration = mac
+        .snapshot
+        .ui_state
+        .device_registrations
+        .iter_mut()
+        .find(|registration| registration.id == MINI)
+        .unwrap();
+    registration.origin = crate::model::LinkOrigin::Dialed {
+        ssh_alias: MINI.to_owned(),
+        naming: crate::model::DeviceNaming::Named,
+    };
+    assert_eq!(
+        mac.start_hook(MINI, "omp", None),
+        StartHook::Refused(HookRefusal::Off)
     );
 }

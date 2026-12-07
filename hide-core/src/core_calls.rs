@@ -125,11 +125,11 @@ pub trait CoreLink: Send + Sync {
 
     /// Asks the core of machine `key` for its own agent catalog, which it
     /// keeps as a Hide of its own (with-hide/hide#3747), and waits for its
-    /// answer at most `within`: the catalog, or the refusal's code.
-    /// `timed_out` says the asking caller's wait for a model read is over.
-    /// Asked only of a machine this one opens whose hello named
-    /// `agent_catalog`. Called off the core's lock.
-    fn catalog(&self, key: &str, timed_out: bool, within: Duration) -> Result<Value, String>;
+    /// answer at most `within`: the catalog, once that machine's own wait
+    /// for a model read is over, or the refusal's code. Asked only of a
+    /// machine this one opens whose hello named `agent_catalog`. Called off
+    /// the core's lock.
+    fn catalog(&self, key: &str, within: Duration) -> Result<Value, String>;
 
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
@@ -343,14 +343,13 @@ pub struct CatalogAsk {
     /// names: a device switched from a helper keeps an id its machine need
     /// not name itself by.
     pub(crate) device: String,
-    pub(crate) timed_out: bool,
 }
 
 impl CatalogAsk {
     /// The paired machine's own catalog, named by the device id this core
     /// knows it by, or the refusal's code.
     pub fn run(self, within: Duration) -> Result<Value, String> {
-        let mut answer = self.link.catalog(&self.key, self.timed_out, within)?;
+        let mut answer = self.link.catalog(&self.key, within)?;
         let Some(fields) = answer.as_object_mut() else {
             return Err("invalid_response".to_owned());
         };

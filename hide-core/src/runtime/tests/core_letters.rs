@@ -71,9 +71,11 @@ impl CoreLink for Wire {
         read.run(ask)
     }
 
-    fn catalog(&self, _: &str, timed_out: bool, _: Duration) -> Result<Value, String> {
+    /// The other core's catalog as its daemon answers once its own wait
+    /// for a model read is over.
+    fn catalog(&self, _: &str, _: Duration) -> Result<Value, String> {
         let there = self.there.upgrade().ok_or("machine_unavailable")?;
-        there.lock().unwrap().core_catalog(&self.here, timed_out)
+        there.lock().unwrap().core_catalog(&self.here, true)
     }
 
     /// The other core's store, read by its kit worker, which the test
