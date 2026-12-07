@@ -11,7 +11,7 @@ import { deskOn } from "./desk";
 import { directDevice, frontDeviceId, sidebarBody } from "./devices";
 import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
-import { botInGroup, type Notices } from "./notices";
+import { botWorking, type Notices } from "./notices";
 import type { SnapshotRest } from "./snapshot";
 import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
@@ -78,7 +78,7 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
 export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots"> | null | undefined, notices: Notices): BotTile<Bot>[] {
   return bots.map((bot) => {
     const own = botThreads(section, bot.id);
-    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: botInGroup(notices, bot.id, "working") };
+    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: botWorking(notices, bot.id) };
   });
 }
 
