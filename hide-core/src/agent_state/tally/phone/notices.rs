@@ -93,20 +93,21 @@ mod tests {
     }
 
     fn agents(devices: &[(&str, bool)]) -> Projection {
-        let mut projection = Projection::default();
-        projection.devices = devices
-            .iter()
-            .map(|(id, connected)| super::super::PhoneDevice {
-                device_id: (*id).into(),
-                label: None,
-                local: false,
-                connected: *connected,
-                needs_you: 0,
-                working: 0,
-                link: None,
-            })
-            .collect();
-        projection
+        Projection {
+            devices: devices
+                .iter()
+                .map(|(id, connected)| super::super::PhoneDevice {
+                    device_id: (*id).into(),
+                    label: None,
+                    local: false,
+                    connected: *connected,
+                    needs_you: 0,
+                    working: 0,
+                    link: None,
+                })
+                .collect(),
+            ..Projection::default()
+        }
     }
 
     /// The phone's list holds what the table shows a phone, on the machines
