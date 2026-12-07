@@ -2668,6 +2668,28 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
   });
 
+  // mission-135 tray-session-line (operator 2026-12-07): a working session's row says under its title, in grey, what it
+  // does now, the words its Desk card shows (`now`, the row's `detail`); a row with none stays the title alone, and a
+  // line the sidebar gives it, such as its question, keeps the place.
+  it("draws under a working session's title what it does now in grey, nothing for one with no words, and keeps a question's line", async () => {
+    const { container } = await mount(job, null);
+    const child = (pane: string, title: string, extra: Partial<AgentRow>) => ({ ...claudeRow, pane_id: pane, identity_label: title, agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2",
+      state: { ...claudeRow.state, working: true, asking: false, line: null, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } }, ...extra }) as AgentRow;
+    const doing = child("w1:p7", "결제 테스트 정리", { detail: "  thread-asks.tsx 머리 줄 합치는 중 " });
+    const silent = child("w1:p8", "로그인 화면 문구", { detail: null });
+    const asking = child("w1:p9", "배포 확인", { mark: "turn", status_code: "question", detail: "배포 로그 읽는 중", state: { ...claudeRow.state, working: false, asking: true, line: { text: "지금 배포할까요?", mode: "request" }, mark_tone: { kind: "question", read: false }, chip_tone: { kind: "question", read: false } }, turn: { phase: "waiting", started_at_unix_ms: 450, left: { background: 0, children: 0, subagents: 0 } } });
+    const parent = { ...runningRow(undefined, 0), lineage_child_pane_ids: ["w1:p7", "w1:p8", "w1:p9"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 3, done: 0 } } as AgentRow;
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, doing, silent, asking] }));
+    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    const row = (pane: string) => container.querySelector<HTMLElement>(`[data-running-row="session:${pane}"]`)!;
+    const now = row("w1:p7").querySelector<HTMLElement>("[data-session-row-detail] [data-running-now]");
+    expect(now?.textContent).toBe("thread-asks.tsx 머리 줄 합치는 중");
+    expect(now?.className).toContain("text-muted-foreground");
+    expect(row("w1:p8").querySelector("[data-session-row-detail]"), "no words, no second line").toBeNull();
+    expect(row("w1:p9").querySelector("[data-session-row-detail]")?.textContent).toBe("지금 배포할까요?");
+    expect(row("w1:p9").querySelector("[data-running-now]")).toBeNull();
+  });
+
   // verify round 1: the ones a kind counts but does not name stay with that kind, so `외 N개` never reads as the next kind's.
   it("closes each kind with its own n more, in the line's order of kinds", async () => {
     const { container } = await mount(job, null);

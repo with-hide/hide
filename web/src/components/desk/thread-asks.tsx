@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronUpIcon, TerminalIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgentRowMark } from "../../AgentRowMark";
-import { detailLine, lineParts, lineTone, markTone, sidebarLine } from "../../agentRow";
+import { QUIET_LINE_TONE, detailLine, lineParts, lineTone, markTone, sidebarLine } from "../../agentRow";
 import { botStarter } from "../../bots";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -406,10 +406,15 @@ function RunningRow({ item, lit, onPress }: { item: RunningItem; lit: boolean; o
   );
 }
 
-/** A child session's row as the sidebar draws it in the project tree, where the rows above already say the project. */
+/**
+ * A child session's row as the sidebar draws it in the project tree, where the rows above already say the project.
+ * The tray lists a session only while it works, so where the sidebar gives it no line its second line is what it does
+ * now in the row's grey, the row's `detail` that its Desk card reads as `now`; with none, the row is the title alone.
+ */
 function SessionLine({ child }: { child: AgentRow }) {
   const { t } = useInterfaceTranslation();
   const line = detailLine(child, sidebarLine(child, { lookChip: true }));
+  const now = line ? null : child.detail?.trim() || null;
   return (
     <SessionRowBody
       mark={<>
@@ -421,7 +426,8 @@ function SessionLine({ child }: { child: AgentRow }) {
         <AgentRecordTitle agent={child} className={child.state.title_emphasized ? "text-foreground" : "text-subtle-foreground"} />
         <Elapsed since={child.last_prompt_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" />
       </>}
-      detail={line ? <RowLineText aria-hidden="true" parts={lineParts(t, child, line)} className={cn("flex-1", lineTone(line, child))} /> : null}
+      detail={line ? <RowLineText aria-hidden="true" parts={lineParts(t, child, line)} className={cn("flex-1", lineTone(line, child))} />
+        : now ? <RowLineText aria-hidden="true" parts={{ lead: null, text: now, tail: null }} className={cn("flex-1", QUIET_LINE_TONE)} data-running-now="true" /> : null}
     />
   );
 }
