@@ -16,6 +16,7 @@ import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { BotTileBody, botTileClass } from "../components/sidebar-bots";
+import { DeskEmpty } from "../components/desk/desk-chat";
 import { DeskThreadList } from "../components/desk/desk-thread-list";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
@@ -28,13 +29,13 @@ import { BotBoxComposer, useBotBar } from "./BotBox";
 import { deskRowOf } from "./botDesk";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag } from "./parts";
-import { readOlderRows, refreshRoomRows } from "./botThreads";
+import { boxKey, readOlderRows, refreshRoomRows, sendBot } from "./botThreads";
 import { botLink } from "./hosts";
 import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { Presence } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
-import { closeBot, openBot, openThread, usePhone } from "./store";
+import { closeBot, openBot, openThread, setBotDraft, usePhone } from "./store";
 
 /** A bot's tile in the section, with the computer it runs on; `here` is the computer this page is open on. */
 export type BotTileItem = { host: GatheredHost | null; here: boolean; bot: BotTileOf };
@@ -123,6 +124,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
   const room = usePhone((s) => s.room);
   const dim = unreachable && !connected;
   const box = useBotBar({ bot });
+  const postBox = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
   const rows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []).map(deskRowOf), [bot.id, frameRows, older?.rows]);
   const more = older ? older.more : bot.more;
   // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
@@ -178,18 +180,15 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
             open={null}
             jobs={NO_JOBS}
             bot={face}
-            empty={(
-              <div className="flex flex-col gap-xs px-xl py-xxl text-center" data-phone-bot-room-empty="true">
-                <p className="text-title text-muted-foreground">{t("mobile.bots.empty")}</p>
-                <p className="text-body text-subtle-foreground">{t("mobile.bots.emptyHint", { name: bot.name })}</p>
-              </div>
-            )}
+            // The desktop's empty room: what to hand the bot, over four examples a press posts, or puts in the box while it
+            // cannot send yet, as the desktop's does.
+            empty={<div className="flex py-xl"><DeskEmpty bot={face} onExample={(text) => (connected && !box.pickFirst ? sendBot(postBox, text) : setBotDraft(boxKey(postBox), text))} /></div>}
             onMore={() => readOlderRows(bot.id)}
             onOpen={(thread) => openThread(bot.id, thread)}
           />
         )}
       </div>
-      <BotBoxComposer box={{ kind: "post", bot: bot.id }} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} bar={box.bar} pickFirst={box.pickFirst} />
+      <BotBoxComposer box={postBox} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} bar={box.bar} pickFirst={box.pickFirst} />
     </main>
   );
 }

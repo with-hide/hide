@@ -520,7 +520,9 @@ it("posts to a bot from its room, keeps the words when the computer is out of re
     await serve(BOTS);
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=notes] button");
-    expect(q("[data-phone-bot-room-empty]")).not.toBeNull();
+    // The desktop's empty room, its examples among them.
+    expect(q("[data-desk-empty]")).not.toBeNull();
+    expect(q('[data-desk-example="look"]')).not.toBeNull();
     await type('[data-phone-bot-input="bot:notes"]', "Sum up today's PRs");
     await click('[data-phone-bot-box="bot:notes"] [data-phone-bot-send]');
     const first = calls().at(-1)!;
@@ -638,7 +640,7 @@ it("reads a room's threads from the bot's newest when the frame carries none of 
     await click("[data-phone-bot=deploy] button");
     expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: NEWEST } });
     expect(q("[data-phone-bot-room-reading]")).not.toBeNull();
-    expect(q("[data-phone-bot-room-empty]")).toBeNull();
+    expect(q("[data-desk-empty]")).toBeNull();
     await answer({ ok: true, value: { rows: [row(20), row(21)], more: true } });
     expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["20", "21"]);
     await click("[data-desk-thread-more]");
@@ -822,6 +824,7 @@ it("asks a bot with no agent for one under its box before a send, and says the c
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=notes] button");
     expect(q("[data-phone-bot-pick]")?.textContent).toBe("Pick an agent first");
+    expect(q("[data-phone-bot-pick]")?.className).toContain("text-muted-foreground");
     expect(q('[data-phone-bot-box="bot:notes"] [data-desk-bar="agent"]')?.getAttribute("data-desk-bar-pick")).toBe("true");
     await type('[data-phone-bot-input="bot:notes"]', "Summarize the week");
     expect(q('[data-phone-bot-box="bot:notes"] [data-phone-bot-send]')?.hasAttribute("disabled")).toBe(true);
