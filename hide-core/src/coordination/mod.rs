@@ -2775,10 +2775,11 @@ pub(crate) fn apply_with(
             if !caller.hide_itself() {
                 return Err("parent_authority_required".into());
             }
-            let adopted = register_root_heir(ledger, &heir.actor, heir, holds).and_then(|conductor| {
-                adopt_mission_workers(ledger, mission, &conductor, Some(former))
-                    .map(|moved| json!({"id": conductor, "moved": moved}))
-            });
+            let adopted =
+                register_root_heir(ledger, &heir.actor, heir, holds).and_then(|conductor| {
+                    adopt_mission_workers(ledger, mission, &conductor, Some(former))
+                        .map(|moved| json!({"id": conductor, "moved": moved}))
+                });
             // Posted with no one waiting on its answer, so a refusal is said here.
             adopted.inspect_err(|code| {
                 crate::diagnostic!(json!({
@@ -8289,7 +8290,12 @@ mod tests {
         let found = earlier_spawn(&ledger, &heir.actor, Some(&heir_id), "review").unwrap();
         assert_eq!(found.child.as_deref(), Some(own_id.as_str()));
         assert_ne!(
-            ledger.agents.iter().find(|r| r.id == orphan_id).unwrap().parent,
+            ledger
+                .agents
+                .iter()
+                .find(|r| r.id == orphan_id)
+                .unwrap()
+                .parent,
             Some(heir_id)
         );
     }
