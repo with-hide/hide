@@ -145,7 +145,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     const letter = conversation.locator('[data-conversation-letter="sent"]');
     await letter.locator("button[aria-expanded]").tap();
     await expect(letter.locator("[data-letter-text]")).toContainText("테스트는 통과했어요");
-    await conversation.locator("[data-desk-hide-part="spawn"] button").tap();
+    await conversation.locator('[data-desk-hide-part="spawn"] button').tap();
     await expect(phone.locator(`[data-phone-detail$="|${second}"]`)).toBeVisible();
   } finally {
     await context?.close();

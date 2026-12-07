@@ -531,7 +531,7 @@ describe("the tray over the conversation's reply bar", () => {
   });
 
   it("opens a running child's detail from the tray", async () => {
-    const { container, serve, last, press, unmount } = await openLooks([]);
+    const { serve, last, press, unmount } = await openLooks([]);
     try {
       await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
       await serve(conversation);
@@ -543,7 +543,7 @@ describe("the tray over the conversation's reply bar", () => {
   });
 
   it("draws no tray for a computer that sends no question, no View and nothing running", async () => {
-    const { container, serve, press, unmount } = await openLooks([]);
+    const { container, serve, unmount } = await openLooks([]);
     try {
       await serve(conversation);
       expect(container.querySelector("[data-phone-conversation]")).not.toBeNull();
