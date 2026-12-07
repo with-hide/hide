@@ -11,7 +11,10 @@
 //! A send is an effect: claimed by its request id as a mission's answer is,
 //! so a repeat of the same press, on this socket or another, reaches the core
 //! once; a new post also carries its intent, which the core answers with the
-//! thread the first one made.
+//! thread the first one made. A post or a reply names the files the phone
+//! uploaded for its box (`stages`, `uploads.rs`), which the desktop's own
+//! send commits (`desk_thread_call::phone_send`) to a computer whose hello
+//! says `sent_files`.
 
 use std::sync::Arc;
 
@@ -30,8 +33,8 @@ pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
     frame
 }
 
-/// The calls a phone makes, and nothing else of a window's: no files, no
-/// chips, no bot settings, no taking a post back.
+/// The calls a phone makes, and nothing else of a window's: no chips, no bot
+/// settings, no taking a post back; files only as the stages it uploaded.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Call {
@@ -63,11 +66,21 @@ struct Send {
     way: Option<String>,
     #[serde(default)]
     intent: Option<String>,
+    /// The files the phone uploaded for the box, by their stages.
+    #[serde(default)]
+    stages: Vec<String>,
+}
+
+/// What a phone's call asks the core: the call, or a send with the files
+/// it uploaded, which goes as a window's send naming their stages.
+enum CoreCall {
+    Call(hide_core::DeskThreadCall),
+    Files(Value),
 }
 
 /// What a `bot_thread` asks, judged against the bots the phone was sent:
 /// the core's call, or why it goes no further.
-fn core_call(call: &Call, bots: &PhoneBots) -> Result<hide_core::DeskThreadCall, &'static str> {
+fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
     if bots.bots.is_empty() {
         return Err("desk_off");
     }
@@ -90,13 +103,26 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<hide_core::DeskThreadCall,
             if send.thread.is_none() && !send.bot.as_deref().is_some_and(listed) {
                 return Err("gone");
             }
+            // A card's answer is words alone.
+            if send.ask.is_some() && !send.stages.is_empty() {
+                return Err("invalid_request");
+            }
             json!({"send": {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
             }})
         }
     };
-    serde_json::from_value(value).map_err(|_| "invalid_request")
+    let typed = serde_json::from_value(value.clone()).map_err(|_| "invalid_request")?;
+    match call {
+        Call::Send(send) if !send.stages.is_empty() => {
+            let stages = super::phone::stages_of(&json!({"stages": send.stages}))?;
+            let mut send = value["send"].clone();
+            send["stages"] = json!(stages);
+            Ok(CoreCall::Files(send))
+        }
+        _ => Ok(CoreCall::Call(typed)),
+    }
 }
 
 /// The core's answer, as the phone reads it: a page and a list through the
@@ -186,23 +212,33 @@ fn run(
     phone_id: &str,
     request_id: &str,
     send: bool,
-    call: hide_core::DeskThreadCall,
+    call: CoreCall,
 ) -> Result<Value, String> {
     mobile.still_admitted(phone_id).map_err(str::to_owned)?;
+    let core = &mobile.config.core;
+    let ask = |call: CoreCall| match call {
+        CoreCall::Call(call) => core.desk_thread_call(call, ActiveSurface::Phone),
+        CoreCall::Files(send) => crate::desk_thread_call::phone_send(
+            core,
+            &mobile.config.attachments,
+            &mobile.config.desk_calls,
+            send,
+        )
+        .map_err(|code| match code.as_str() {
+            // A stage released with a lost connection, or never closed: the
+            // phone uploads it again, as for a session's reply.
+            "unknown_stage" | "stage_incomplete" => "attachment_lost".to_owned(),
+            _ => code,
+        }),
+    };
     if !send {
-        return mobile
-            .config
-            .core
-            .desk_thread_call(call, ActiveSurface::Phone);
+        return ask(call);
     }
     match mobile.reserve_input(phone_id, request_id) {
         Reservation::Write => {}
         Reservation::Seen(state) => return claimed(state).map_err(str::to_owned),
     }
-    let answer = mobile
-        .config
-        .core
-        .desk_thread_call(call, ActiveSurface::Phone);
+    let answer = ask(call);
     let state = answer.is_ok().then_some(InputState::Written);
     mobile.settle_input(phone_id, request_id, state);
     answer
@@ -346,7 +382,7 @@ mod tests {
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
         let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();
-        let hide_core::DeskThreadCall::List(refresh) =
+        let CoreCall::Call(hide_core::DeskThreadCall::List(refresh)) =
             core_call(&refresh, &bots(&["hide"])).unwrap()
         else {
             panic!("a room refresh is a list page");
@@ -357,7 +393,6 @@ mod tests {
         let post = call(json!({"send": {"bot": "hide", "text": "x", "intent": "k1"}})).unwrap();
         assert!(core_call(&post, &bots(&["hide"])).is_ok());
         for refused in [
-            json!({"send": {"bot": "hide", "text": "x", "stages": ["a.png"]}}),
             json!({"send": {"bot": "hide", "text": "x", "files": []}}),
             json!({"send": {"thread": 1, "text": "x", "mentions": []}}),
             json!({"cancel": {"thread": 1}}),
@@ -385,13 +420,44 @@ mod tests {
     #[test]
     fn a_card_s_answer_is_the_thread_s_reply_with_its_card_and_way() {
         let answer = call(json!({"send": {"thread": 2, "bot": "hide", "text": "새로 만들기", "ask": 7, "way": "choice"}})).unwrap();
-        let hide_core::DeskThreadCall::Send(send) = core_call(&answer, &bots(&["hide"])).unwrap()
+        let CoreCall::Call(hide_core::DeskThreadCall::Send(send)) =
+            core_call(&answer, &bots(&["hide"])).unwrap()
         else {
             panic!("a send");
         };
         assert_eq!((send.thread, send.ask, send.bot), (Some(2), Some(7), None));
         assert!(send.way.is_some());
         assert!(send.files.is_empty() && send.kept.is_empty() && !send.check);
+    }
+
+    /// mission-135 phone-files: a post or a reply names the files the phone
+    /// uploaded by their stages and goes as a window's send naming them; a
+    /// stage of another shape, one named twice, past a send's count, or on a
+    /// card's answer is refused before anything is asked of the core.
+    #[test]
+    fn a_send_names_its_uploaded_files_by_their_stages_only() {
+        let stage = |n: usize| format!("{n:08}-0123-4123-8123-0123456789ab");
+        let post = call(json!({"send": {"bot": "hide", "text": "봐 줘", "intent": "k1", "stages": [stage(1)]}})).unwrap();
+        let CoreCall::Files(send) = core_call(&post, &bots(&["hide"])).unwrap() else {
+            panic!("a send with files goes as a window's send");
+        };
+        assert_eq!(
+            (&send["bot"], &send["intent"], &send["stages"]),
+            (&json!("hide"), &json!("k1"), &json!([stage(1)]))
+        );
+        assert!(send.get("files").is_none_or(Value::is_null), "never a path");
+        let reply = call(json!({"send": {"thread": 3, "text": "", "stages": [stage(1), stage(2)]}})).unwrap();
+        assert!(matches!(core_call(&reply, &bots(&["hide"])), Ok(CoreCall::Files(_))));
+        let nine: Vec<String> = (0..9).map(stage).collect();
+        for refused in [
+            json!({"send": {"bot": "hide", "text": "x", "stages": ["../a.png"]}}),
+            json!({"send": {"bot": "hide", "text": "x", "stages": [stage(1), stage(1)]}}),
+            json!({"send": {"bot": "hide", "text": "x", "stages": nine}}),
+            json!({"send": {"thread": 1, "text": "x", "ask": 4, "stages": [stage(1)]}}),
+        ] {
+            let refused = call(refused).unwrap();
+            assert!(core_call(&refused, &bots(&["hide"])).is_err());
+        }
     }
 
     #[test]

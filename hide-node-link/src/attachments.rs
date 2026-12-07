@@ -51,6 +51,22 @@ pub fn staged_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
 }
 
+/// Whether `name` has the shape hided gives a sent file it keeps
+/// (`Attachments::begin` in hided): a UUID the screen made for the stage,
+/// `-`, and the rest of one plain component. The screens call it the file's
+/// stored name (`SentAttachment::stored` in `web/src/deskComposer.ts`), and
+/// a picture is read back by it.
+pub fn sent_name(name: &str) -> bool {
+    name.len() <= 255
+        && name.is_char_boundary(36)
+        && valid_request_id(&name[..36])
+        && name[36..].len() > 1
+        && name.as_bytes()[36] == b'-'
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control())
+}
+
 /// The pictures a window draws again from a file the operator sent, by its
 /// name's extension; any other sent file is never read back. The window's
 /// own list is `PICTURES` in `web/src/sentPictures.ts`.

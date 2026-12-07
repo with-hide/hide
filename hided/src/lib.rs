@@ -646,6 +646,8 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     // The phone reads the kept pictures through the desktop's own reader,
     // so the folder's owner exists before either.
     let page_stills = Arc::new(page_stills::PageStills::new(&env.state_dir));
+    // A phone's Hide Bot send with files runs under the windows' keys.
+    let desk_calls = Arc::new(desk_thread_call::KeyedCalls::default());
     let mobile = mobile::Mobile::start(mobile::Config {
         state_dir: env.state_dir.clone(),
         home: env.home.clone(),
@@ -668,6 +670,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         roots: Arc::clone(&roots),
         browser_control: Arc::clone(&browser_control),
         attachments: Arc::clone(&attachments),
+        desk_calls: Arc::clone(&desk_calls),
         page_stills: Arc::clone(&page_stills),
     });
     seat.starting("core.peers");
@@ -786,7 +789,7 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         watch: Arc::clone(&watch),
         index: Arc::clone(&index),
         attachments: Arc::clone(&attachments),
-        desk_calls: Arc::default(),
+        desk_calls,
         desk_talk: Arc::default(),
         opener,
         token: Arc::new(token.clone()),

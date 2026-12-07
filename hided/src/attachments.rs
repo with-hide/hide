@@ -111,19 +111,6 @@ fn safe_component(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Whether `name` has the shape `begin` gives a stage's file: a UUID the
-/// web made for the stage, `-`, and the rest of one plain component.
-fn sent_name(name: &str) -> bool {
-    name.len() <= 255
-        && name.is_char_boundary(36)
-        && valid_request_id(&name[..36])
-        && name[36..].len() > 1
-        && name.as_bytes()[36] == b'-'
-        && !name
-            .chars()
-            .any(|c| c == '/' || c == '\\' || c.is_control())
-}
-
 /// One staged file a commit hands on with its name (`commit_named`).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CommittedFile {
@@ -980,7 +967,8 @@ impl Attachments {
     /// bounds removed is not found. Blocks on the disk.
     pub fn open_sent(&self, name: &str) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
         use crate::boundary::Refusal;
-        if !sent_name(name) || !hide_node_link::attachments::picture_name(name) {
+        use hide_node_link::attachments::{picture_name, sent_name};
+        if !sent_name(name) || !picture_name(name) {
             return Err(Refusal::OutsideCheckout);
         }
         for folder in [&self.input_dir, &self.desk_dir, &self.dir] {

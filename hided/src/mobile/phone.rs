@@ -1248,6 +1248,12 @@ async fn run(
     // offers to attach files to a reply (`uploads.rs`) only on a computer
     // that says it takes them; an older bundle ignores the field.
     hello["attachments"] = json!(true);
+    // An addition (docs/adr/0059-mobile-companion/frames-and-push.md): a
+    // bundle offers a Hide Bot box's `+` (`bot_thread` sends with `stages`)
+    // and reads a sent picture back by the name Hide gave it (`still_open`
+    // with `sent`) only on a computer that says it does; an older bundle
+    // ignores the field.
+    hello["sent_files"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -2674,7 +2680,7 @@ fn claim_answer(answer: &impl Fn(bool, Option<&str>) -> Value, state: InputState
 
 /// The stages a reply attaches (`uploads.rs`), in order; `Err` for a field of
 /// another shape, more files than one input attaches, or a stage named twice.
-fn stages_of(message: &Value) -> Result<Vec<String>, &'static str> {
+pub(super) fn stages_of(message: &Value) -> Result<Vec<String>, &'static str> {
     let Some(stages) = message.get("stages") else {
         return Ok(Vec::new());
     };
