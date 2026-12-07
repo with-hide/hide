@@ -767,17 +767,10 @@ function DeskAutomationSide({ id, actions }: { id: string; actions: Actions }) {
   useEffect(() => {
     if (gone && useUiStore.getState().deskRoom.automation === id) actions.deskGlanceBack();
   }, [gone, id, actions]);
-  const box = useRef<HTMLElement>(null);
-  const drawn = automation !== null;
-  // Opened from a 개요 row, the keys land on `‹ 개요`, as the automation screen's detail puts them on its way back.
-  useEffect(() => {
-    const active = document.activeElement;
-    if (drawn && (!active || active === document.body || !active.isConnected)) box.current?.querySelector<HTMLElement>("[data-desk-glance-back]")?.focus();
-  }, [drawn]);
   const place = useMemo(() => ({ onBack: null, onEdit: () => actions.editAutomation(id, "bot") }), [actions, id]);
   if (!automation) return null;
   return (
-    <section ref={box} className="@container/missions flex min-h-0 flex-1 flex-col" aria-label={automation.name} data-desk-automation-side={id}>
+    <section className="@container/missions flex min-h-0 flex-1 flex-col" aria-label={automation.name} data-desk-automation-side={id}>
       <GlanceCrumb title={t("automationScreen.title")} onBack={() => actions.deskGlanceBack()} />
       <AutomationDetail automation={automation} run={null} actions={actions} place={place} />
     </section>
