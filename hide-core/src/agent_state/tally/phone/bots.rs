@@ -34,9 +34,10 @@ pub struct PhoneBots {
     /// The agents a bot's box picks from, each with its models, efforts and
     /// profiles and why one cannot be picked: the desktop snapshot's own
     /// list (`desk.agents`), so the phone's box draws the desktop's agent
-    /// bar (operator 2026-12-07, mission-135). An addition: a phone page
-    /// that reads none draws no bar.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// bar (operator 2026-12-07, mission-135). An addition sent always,
+    /// empty while no agent is switched on, so a phone tells that box, which
+    /// asks for an agent, from a Mac before it, which sends none and whose
+    /// bar only names the bot's.
     pub agents: Vec<DeskAgentSnapshot>,
     /// The threads the core's section lists, its newest and the live ones
     /// older than them, oldest first; a room loads a bot's older ones by
