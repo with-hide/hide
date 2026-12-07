@@ -136,9 +136,9 @@ export async function startPhoneRelay(port = 0) {
   ] });
   // One mission that waits on the Conductor's question, as the core's `missions` frame lists it; finished, it keeps a raise it asks.
   const missions = (): ServerFrame => ({ type: "missions", failed: false, items: [{
-    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, stale: false,
+    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: Date.now() - 5 * 3_600_000, started_at_unix_ms: Date.now() - 5 * 3_600_000, stale: false,
     ...(state.finished
-      ? { status: "done", closed_at_unix_ms: 2, decision: null, question: null, asks: [{ kind: "attention", node: "a", since_unix_ms: 1 }] }
+      ? { status: "done", closed_at_unix_ms: Date.now() - 40 * 60_000, decision: null, question: null, asks: [{ kind: "attention", node: "a", since_unix_ms: 1 }] }
       : { status: "running", closed_at_unix_ms: null, decision: "Sign the build?", question: { key: 2, why: "The certificate expired", options: ["Sign it", "Wait"], recommend: 1, node: null, asked_at_unix_ms: 1 } }),
     conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: state.conductor ? { device_id: agent.device_id, pane_id: state.pane } : null },
     nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null,

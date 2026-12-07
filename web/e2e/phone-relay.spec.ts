@@ -915,6 +915,8 @@ test("a finished mission that still asks stands in the Missions tab's 내 차례
   await page.locator('[data-phone-tab="missions"]').click();
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator('[data-phone-mission-group="closed"] [data-phone-mission="mission-one"]')).toHaveCount(0);
+  // It is no longer under way: the subtitle counts open missions only.
+  await expect(page.locator("[data-phone-missions-open]")).toHaveAttribute("data-phone-missions-open", "0");
 });
 
 test("a read bot question rests in 쉬는 중, and a thread's unread reply is one line of 읽을 것 until read, never counted in 내 차례", async ({ page, relay }) => {
