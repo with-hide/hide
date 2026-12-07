@@ -91,7 +91,7 @@ const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--sp
  * The phone's face beside the name: the message's face drawn at the row icon's size. The face parts draw at
  * `--size-control` (28 px), so it is scaled by `--size-icon-lg` over it, 20 / 28, inside a box of the small size.
  */
-const PHONE_FACE = "flex size-(--size-icon-lg) shrink-0 self-center [&>*]:origin-top-left [&>*]:scale-[calc(5/7)]";
+const PHONE_FACE = "block size-(--size-icon-lg) shrink-0 [&>*]:origin-top-left [&>*]:scale-[calc(5/7)]";
 
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
