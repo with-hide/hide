@@ -10,7 +10,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type DeskMention } from "./desk";
-import { attachedOf } from "./mobile/messageFiles";
 import type { DeskCommand, DeskMentions } from "./snapshot";
 import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
 
@@ -488,7 +487,25 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
   return { name: kept?.name ?? staged?.[2] ?? base, size, preview: kept?.preview ?? null, stored: stage ? base : null };
 }
 
-/** An operator's words in a session's record and the files a composer put before them as quoted paths, read as the phone reads them (`attachedOf`). */
+/**
+ * The files an operator's message attached, read from the front of its words: each a path in double quotes, as the computer types an
+ * attached file, then the words, with each file's path as written. A message that does not start with one is all words.
+ */
+export function attachedOf(text: string): { paths: string[]; words: string } {
+  const paths: string[] = [];
+  let rest = text;
+  for (;;) {
+    const match = /^"((?:[^"\\]|\\.)*)"(?: |$)/.exec(rest);
+    if (!match) break;
+    const path = match[1]!.replace(/\\(.)/g, "$1");
+    if (!/^(?:\/|[A-Za-z]:[\\/])/.test(path)) break;
+    paths.push(path);
+    rest = rest.slice(match[0].length);
+  }
+  return { paths, words: paths.length > 0 ? rest : text };
+}
+
+/** An operator's words in a session's record and the files a composer put before them as quoted paths (`attachedOf`). */
 export function sentWords(text: string): { files: SentAttachment[]; words: string } {
   const { paths, words } = attachedOf(text);
   return { files: paths.map((path) => sentAttachment(path)), words };

@@ -3,7 +3,8 @@
 // end as the operator can act on; a reply takes only the files it named, and its photos are kept as the desktop keeps what it sent.
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { attachPicked } from "./pickFiles";
-import { attachedOf, messageFiles } from "./messageFiles";
+import { attachedOf } from "../deskComposer";
+import { messageFiles } from "./messageFiles";
 import { MAX_FRAME_BYTES, type ConversationMessage, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 import {

@@ -163,6 +163,13 @@ test("a computer that takes no bot's files keeps the box without + and its pictu
   await expect(thread.locator("[data-desk-attachment-open]")).toHaveCount(0);
   await screenshot(page, "phone-bot-older-mac");
   expect(relay.received.some((message) => message.type === "still_open")).toBe(false);
+  // A session's reply bar still takes files there.
+  const back = () => page.getByRole("button", { name: "Back", exact: true }).tap();
+  await back();
+  await back();
+  await page.locator('[data-phone-agent="test-device|pane-one"]').tap();
+  await expect(page.locator("[data-phone-reply]")).toBeVisible();
+  await expect(page.locator("[data-phone-attach]")).toHaveCount(1);
 });
 
 // On a short screen, as with the keyboard up, the room scrolls: read above its newest line, it comes back to the line read
