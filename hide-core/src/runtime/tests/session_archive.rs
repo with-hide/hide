@@ -1010,3 +1010,43 @@ fn a_sleeping_child_is_archived_with_its_root_once_its_label_proves_the_conversa
     );
     assert_eq!(saved.members.len(), 5);
 }
+
+#[test]
+fn the_archive_command_recognizes_a_path_kind_agents_own_conversation() {
+    let session_path = "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-root.jsonl";
+    let mut runtime = tree_runtime(&[]);
+    ready_archive_protections(&mut runtime);
+    let mut payload = tree_payload(&["w1:p1"], &[]);
+    let root = &mut payload.agents[0];
+    root.agent = Some("omp".into());
+    root.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
+        kind: "path".into(),
+        value: session_path.into(),
+    });
+    root.lineage_session = crate::engine::tokens::session_digest(session_path);
+    root.facts = Some(crate::request_view::RowFacts {
+        native_session_id: Some("omp-root".into()),
+        native_reference: Some(crate::sidebar::SessionAgentSessionPayload {
+            kind: "path".into(),
+            value: session_path.into(),
+        }),
+        ..Default::default()
+    });
+    runtime.ingest_session_with_catalog(Ok(payload), Some(tree_catalog()));
+
+    let mut own = registered("w1:p1");
+    own.kind = "omp".into();
+    own.session = crate::engine::tokens::session_digest(session_path);
+    let mut other = own.clone();
+    other.session = crate::engine::tokens::session_digest(
+        "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-other.jsonl",
+    );
+    assert_eq!(
+        runtime.archive_registered("agent-1", &other, false),
+        Err("agent_unavailable".to_owned())
+    );
+    assert_eq!(
+        runtime.archive_registered("agent-1", &own, false),
+        Ok(serde_json::json!({"archived": "agent-1", "pane_id": "w1:p1"}))
+    );
+}

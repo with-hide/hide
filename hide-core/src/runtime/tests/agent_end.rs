@@ -151,7 +151,7 @@ fn ending() -> Ending {
         root,
         runtime,
         actor,
-        ("sender", worker, DEVICE_PANE),
+        ("sender", worker, DEVICE_PANE, SESSION),
         (panes, fake),
         path,
     )
@@ -202,7 +202,7 @@ fn ending_here() -> Ending {
         root,
         runtime,
         actor,
-        (HERE_CALLER, worker, HERE_PANE),
+        (HERE_CALLER, worker, HERE_PANE, SESSION),
         (panes, fake),
         path,
     )
@@ -240,7 +240,8 @@ fn show_here(runtime: &mut Runtime, conversation: Option<&str>) {
 }
 
 /// Registers `actor` as `agent-1` and `worker` as `agent-2` in
-/// `worker_pane` with `TERMINAL`, and starts the delivery store.
+/// `worker_pane` with `TERMINAL` and `worker_session`, and starts the
+/// delivery store.
 #[allow(clippy::too_many_arguments)] // the fixture's parts, each kept
 fn registered(
     (pane, engine_pane): (&'static str, &'static str),
@@ -248,7 +249,7 @@ fn registered(
     root: tempfile::TempDir,
     runtime: Arc<Mutex<Runtime>>,
     actor: Actor,
-    (caller_pane, worker, worker_pane): (&str, Actor, &str),
+    (caller_pane, worker, worker_pane, worker_session): (&str, Actor, &str, &str),
     (panes, fake): (Arc<Mutex<Panes>>, Fake),
     path: PathBuf,
 ) -> Ending {
@@ -265,7 +266,7 @@ fn registered(
         (
             &worker,
             worker.device_id.as_str(),
-            SESSION,
+            worker_session,
             worker_pane,
             Some(TERMINAL),
             Some("agent-1"),
@@ -999,5 +1000,572 @@ fn an_agent_ended_in_a_device_worktree_resumes_in_that_worktree() {
             "{:?}",
             launch.args
         );
+    }
+}
+
+/// What the engine and label reader report for the worker pane in one test.
+struct WorkerRow<'a> {
+    kind: &'a str,
+    /// The engine's `agent_session` (`("id" | "path", value)`), or `None` when
+    /// the pane runs an agent that has not reported a session yet.
+    reported: Option<(&'a str, &'a str)>,
+    /// Label-reader proof `(native_session_id, (ref_kind, ref_value))` once
+    /// confirmed.
+    proven: Option<(&'a str, (&'a str, &'a str))>,
+    telemetry_stale: bool,
+}
+
+fn show_here_row(runtime: &mut Runtime, worker: Option<&WorkerRow<'_>>) {
+    use super::tree_close::{tree_catalog, tree_payload};
+    let present: &[&str] = match worker {
+        Some(_) => &[HERE_CALLER, HERE_PANE],
+        None => &[HERE_CALLER],
+    };
+    let mut payload = tree_payload(present, &[]);
+    for agent in &mut payload.agents {
+        if agent.pane_id.as_deref() == Some(HERE_CALLER) {
+            agent.agent = Some("codex".into());
+            agent.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
+                kind: "id".into(),
+                value: "native-parent".into(),
+            });
+            agent.lineage_session = crate::engine::tokens::session_digest("native-parent");
+        } else if let Some(spec) = worker {
+            agent.agent = Some(spec.kind.into());
+            agent.agent_session =
+                spec.reported
+                    .map(|(kind, value)| crate::sidebar::SessionAgentSessionPayload {
+                        kind: kind.into(),
+                        value: value.into(),
+                    });
+            agent.lineage_session = spec
+                .reported
+                .and_then(|(_, value)| crate::engine::tokens::session_digest(value));
+            agent.facts = spec.proven.map(|(native_id, (ref_kind, ref_value))| {
+                crate::request_view::RowFacts {
+                    native_session_id: Some(native_id.into()),
+                    native_reference: Some(crate::sidebar::SessionAgentSessionPayload {
+                        kind: ref_kind.into(),
+                        value: ref_value.into(),
+                    }),
+                    ..Default::default()
+                }
+            });
+            agent.telemetry_stale = spec.telemetry_stale;
+        }
+    }
+    runtime.ingest_session_with_catalog(Ok(payload.clone()), Some(tree_catalog()));
+    runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, None);
+}
+
+fn show_remote_row(runtime: &mut Runtime, worker: Option<&WorkerRow<'_>>) {
+    let tabs: &[(&str, &str)] = match worker {
+        Some(_) => &[(DEVICE_PANE, PATH)],
+        None => &[],
+    };
+    let mut reported = session(vec![engine_workspace(DEVICE, "w1", PATH, tabs)]);
+    if let Some(spec) = worker {
+        let mut payload: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({
+            "agents": [{
+                "id": PANE,
+                "pane_id": PANE,
+                "agent": spec.kind,
+                "agent_status": "idle",
+                "state_change_seq": 1,
+                "cwd": PATH,
+            }]
+        }))
+        .unwrap();
+        let agent = &mut payload.agents[0];
+        agent.agent_session =
+            spec.reported
+                .map(|(kind, value)| crate::sidebar::SessionAgentSessionPayload {
+                    kind: kind.into(),
+                    value: value.into(),
+                });
+        agent.lineage_session = spec
+            .reported
+            .and_then(|(_, value)| crate::engine::tokens::session_digest(value));
+        agent.facts =
+            spec.proven.map(
+                |(native_id, (ref_kind, ref_value))| crate::request_view::RowFacts {
+                    native_session_id: Some(native_id.into()),
+                    native_reference: Some(crate::sidebar::SessionAgentSessionPayload {
+                        kind: ref_kind.into(),
+                        value: ref_value.into(),
+                    }),
+                    ..Default::default()
+                },
+            );
+        agent.telemetry_stale = spec.telemetry_stale;
+        reported.agents = project_agents(payload).agents;
+    }
+    runtime.ingest_remote_session(DEVICE, Ok(reported));
+}
+
+/// Registers caller `agent-1` and worker `agent-2` on this machine, with the
+/// worker registered under `registered_session` (the engine's reported session
+/// value — an id or a file path) and showing `row` in `HERE_PANE`.
+fn ending_here_kind(kind: &str, registered_session: &str, row: &WorkerRow<'_>) -> Ending {
+    let turn = crate::coordination::SPAWN_TURN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, mut actor, _, path) = fixture(root.path());
+    actor.pane_id = HERE_CALLER.into();
+    actor.session = crate::engine::tokens::session_digest("native-parent");
+    let panes = Arc::new(Mutex::new(Panes {
+        open: vec![(HERE_PANE.to_owned(), TERMINAL.to_owned())],
+        close_refused: false,
+    }));
+    let fake = pane_engine(panes.clone());
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard.restore_hint_pending = false;
+        guard.live = Some(fake.live());
+        show_here_row(&mut guard, Some(row));
+    }
+    let worker = Actor {
+        pane_id: HERE_PANE.into(),
+        name: "worker".into(),
+        kind: kind.into(),
+        device_id: crate::node::TEST_NODE.into(),
+        session: crate::engine::tokens::session_digest(registered_session),
+    };
+    registered(
+        (HERE_PANE, HERE_PANE),
+        turn,
+        root,
+        runtime,
+        actor,
+        (HERE_CALLER, worker, HERE_PANE, registered_session),
+        (panes, fake),
+        path,
+    )
+}
+
+/// Registers caller `agent-1` on this machine and worker `agent-2` on `DEVICE`,
+/// with the worker registered under `registered_session` and showing `row`.
+fn ending_remote_kind(kind: &str, registered_session: &str, row: &WorkerRow<'_>) -> Ending {
+    let turn = crate::coordination::SPAWN_TURN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, mut actor, _, path) = fixture(root.path());
+    actor.session = crate::engine::tokens::session_digest("native-parent");
+    let caller: crate::sidebar::SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+        {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"working",
+            "state_change_seq":1,"lineage_session":actor.session},
+    ]}))
+    .unwrap();
+    runtime
+        .lock()
+        .unwrap()
+        .observe_delivery_laid(crate::node::TEST_NODE, &caller, None, None);
+    let panes = Arc::new(Mutex::new(Panes {
+        open: vec![(DEVICE_PANE.to_owned(), TERMINAL.to_owned())],
+        close_refused: false,
+    }));
+    let fake = pane_engine(panes.clone());
+    {
+        let mut guard = runtime.lock().unwrap();
+        guard
+            .snapshot
+            .ui_state
+            .device_registrations
+            .push(crate::model::DeviceRegistration {
+                id: DEVICE.to_owned(),
+                label: DEVICE.to_owned(),
+                origin: crate::model::LinkOrigin::Dialed {
+                    ssh_alias: DEVICE.to_owned(),
+                    naming: crate::model::DeviceNaming::Named,
+                },
+                host_consent: None,
+            });
+        guard.snapshot.status.remote.push(RemoteStatusSnapshot {
+            target_id: DEVICE.to_owned(),
+            state: "connected".to_owned(),
+            message: None,
+            session: None,
+            files: RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            unreachable_since_unix_ms: None,
+        });
+        guard
+            .device_machine_ids
+            .insert(DEVICE.to_owned(), "machine-mini".to_owned());
+        guard.install_remote_control(RemoteControlContext::new(
+            DEVICE,
+            fake.engine(),
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+        ));
+        show_remote_row(&mut guard, Some(row));
+    }
+    let worker = Actor {
+        pane_id: PANE.into(),
+        name: "worker".into(),
+        kind: kind.into(),
+        device_id: DEVICE.into(),
+        session: crate::engine::tokens::session_digest(registered_session),
+    };
+    registered(
+        (PANE, DEVICE_PANE),
+        turn,
+        root,
+        runtime,
+        actor,
+        ("sender", worker, DEVICE_PANE, registered_session),
+        (panes, fake),
+        path,
+    )
+}
+
+/// with-hide/hide#3714: an omp agent registers with its session file path while
+/// the label reader proves the header id. `hide agent end` compares like with
+/// like (engine session digest with engine session digest), closing the pane on
+/// both this machine and a connected device, archiving when proven and still
+/// closing when the label reader has not confirmed the file yet.
+#[test]
+fn ending_an_omp_agent_closes_its_pane_and_archives_its_proven_conversation() {
+    let session_path = "/srv/home/.omp/agent/sessions/--srv-repo--/2026-12-07_omp-header-1.jsonl";
+    let proven_row = WorkerRow {
+        kind: "omp",
+        reported: Some(("path", session_path)),
+        proven: Some(("omp-header-1", ("path", session_path))),
+        telemetry_stale: false,
+    };
+    for remote in [false, true] {
+        let ending = if remote {
+            ending_remote_kind("omp", session_path, &proven_row)
+        } else {
+            ending_here_kind("omp", session_path, &proven_row)
+        };
+        let (answer, records) = crate::diagnostics::capture(|| ending.end(false));
+        let answer = answer.unwrap();
+        assert_eq!(answer["pane"], "closed");
+        assert_eq!(answer["conversation"], "archived");
+        assert!(ending.worker_ended());
+        assert!(ending.open().is_empty(), "the omp pane closed");
+        assert_eq!(ending.closes(), 1);
+        assert!(
+            records
+                .iter()
+                .any(|record| record["kind"] == "agent.end_pane" && record["outcome"] == "closed"),
+            "{records:?}"
+        );
+        let [record] = ending.archive().try_into().expect("one archived session");
+        let member = record.root();
+        assert_eq!(member.kind, "omp");
+        assert_eq!(member.native_session_id, "omp-header-1");
+        assert_eq!(
+            member
+                .source_reference
+                .as_ref()
+                .map(|r| (r.kind.as_str(), r.value.as_str())),
+            Some(("path", session_path))
+        );
+    }
+
+    // Before the label reader confirms the file, `row.session_id` is None, but
+    // the engine session still matches the registration so the pane closes.
+    let unproven_row = WorkerRow {
+        kind: "omp",
+        reported: Some(("path", session_path)),
+        proven: None,
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("omp", session_path, &unproven_row);
+    assert!(
+        ending
+            .runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .any(|row| row.pane_id == HERE_PANE && row.session_id.is_none()),
+        "unproven omp row carries no native session id yet"
+    );
+    let (answer, records) = crate::diagnostics::capture(|| ending.end(false));
+    let answer = answer.unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "none");
+    assert!(ending.open().is_empty());
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "agent.end_pane"
+                && record["outcome"] == "closed"
+                && record["reason"] == "session_unknown"),
+        "{records:?}"
+    );
+}
+
+/// with-hide/hide#3714: a Pi agent registers with its session file path while
+/// the label reader proves the header id. Ending it closes its pane and keeps
+/// its proven conversation for 이어가기.
+#[test]
+fn ending_a_pi_agent_closes_its_pane_and_archives_its_proven_conversation() {
+    let session_path = "/srv/home/.pi/agent/sessions/--srv-repo--/2026-12-07_pi-header-1.jsonl";
+    let proven_row = WorkerRow {
+        kind: "pi",
+        reported: Some(("path", session_path)),
+        proven: Some(("pi-header-1", ("path", session_path))),
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("pi", session_path, &proven_row);
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+    assert!(ending.worker_ended());
+    assert!(ending.open().is_empty(), "the Pi pane closed");
+    assert_eq!(ending.closes(), 1);
+    let [record] = ending.archive().try_into().expect("one archived session");
+    let member = record.root();
+    assert_eq!(member.kind, "pi");
+    assert_eq!(member.native_session_id, "pi-header-1");
+    assert_eq!(
+        member
+            .source_reference
+            .as_ref()
+            .map(|r| (r.kind.as_str(), r.value.as_str())),
+        Some(("path", session_path))
+    );
+    drop(ending);
+
+    let unproven_row = WorkerRow {
+        kind: "pi",
+        reported: Some(("path", session_path)),
+        proven: None,
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("pi", session_path, &unproven_row);
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "none");
+    assert!(ending.open().is_empty());
+}
+
+/// with-hide/hide#3714: Grok requires native file proof, so before the label
+/// reader confirms its file `row.session_id` is None, and when its engine
+/// reference is a path its proven `native_session_id` is the summary id. Both
+/// close the pane; once proven, the conversation is archived with its path
+/// reference.
+#[test]
+fn ending_a_grok_agent_closes_its_pane_before_and_after_file_proof() {
+    let updates_path = "/srv/home/.grok/sessions/%2Fsrv%2Frepo/grok-session-1/updates.jsonl";
+
+    // Path reference + proven summary id (path vs id mismatch before the fix).
+    let path_row = WorkerRow {
+        kind: "grok",
+        reported: Some(("path", updates_path)),
+        proven: Some(("grok-session-1", ("path", updates_path))),
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("grok", updates_path, &path_row);
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+    assert!(ending.open().is_empty(), "the Grok path-kind pane closed");
+    let [record] = ending.archive().try_into().expect("one archived session");
+    assert_eq!(record.root().kind, "grok");
+    assert_eq!(record.root().native_session_id, "grok-session-1");
+    drop(ending);
+
+    // Id reference before label proof (`row.session_id` is None before the fix).
+    let unproven_id_row = WorkerRow {
+        kind: "grok",
+        reported: Some(("id", "grok-session-2")),
+        proven: None,
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("grok", "grok-session-2", &unproven_id_row);
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "none");
+    assert!(ending.open().is_empty(), "unproven Grok pane closed");
+    drop(ending);
+
+    // Id reference after label proof (`native_reference` is the updates.jsonl
+    // path while registration stores the id digest).
+    let proven_id_row = WorkerRow {
+        kind: "grok",
+        reported: Some(("id", "grok-session-3")),
+        proven: Some((
+            "grok-session-3",
+            (
+                "path",
+                "/srv/home/.grok/sessions/%2Fsrv%2Frepo/grok-session-3/updates.jsonl",
+            ),
+        )),
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("grok", "grok-session-3", &proven_id_row);
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+    assert!(ending.open().is_empty());
+}
+
+/// Claude Code ends keep their existing close, archive and other-conversation
+/// protection unchanged (beside the Codex CLI tests above).
+#[test]
+fn ending_a_claude_code_agent_closes_its_pane_and_leaves_another_conversation_open() {
+    let claude_row = WorkerRow {
+        kind: "claude",
+        reported: Some(("id", "claude-native-1")),
+        proven: None,
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("claude", "claude-native-1", &claude_row);
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+    assert!(ending.open().is_empty());
+    drop(ending);
+
+    let ending = ending_here_kind("claude", "claude-native-1", &claude_row);
+    let other_row = WorkerRow {
+        kind: "claude",
+        reported: Some(("id", "claude-native-2")),
+        proven: None,
+        telemetry_stale: false,
+    };
+    show_here_row(&mut ending.runtime.lock().unwrap(), Some(&other_row));
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "other_agent");
+    assert_eq!(ending.open(), [HERE_PANE]);
+    assert_eq!(ending.closes(), 0);
+}
+
+/// A path-kind pane that genuinely hosts another conversation (another omp
+/// file or another runtime altogether) stays open and keeps its process.
+#[test]
+fn a_path_kind_pane_running_another_conversation_keeps_its_process() {
+    let original = "/srv/home/.omp/agent/sessions/--srv-repo--/2026-12-07_omp-a.jsonl";
+    let replacement = "/srv/home/.omp/agent/sessions/--srv-repo--/2026-12-07_omp-b.jsonl";
+    let initial = WorkerRow {
+        kind: "omp",
+        reported: Some(("path", original)),
+        proven: Some(("omp-a", ("path", original))),
+        telemetry_stale: false,
+    };
+    for intruder in [
+        WorkerRow {
+            kind: "omp",
+            reported: Some(("path", replacement)),
+            proven: Some(("omp-b", ("path", replacement))),
+            telemetry_stale: false,
+        },
+        WorkerRow {
+            kind: "omp",
+            reported: Some(("path", replacement)),
+            proven: None,
+            telemetry_stale: false,
+        },
+        WorkerRow {
+            kind: "claude",
+            reported: Some(("id", "claude-takeover")),
+            proven: None,
+            telemetry_stale: false,
+        },
+    ] {
+        let ending = ending_here_kind("omp", original, &initial);
+        show_here_row(&mut ending.runtime.lock().unwrap(), Some(&intruder));
+        let (answer, records) = crate::diagnostics::capture(|| ending.end(false));
+        let answer = answer.unwrap();
+        assert_eq!(answer["pane"], "other_agent");
+        assert_eq!(answer["conversation"], "none");
+        assert_eq!(ending.open(), [HERE_PANE], "other conversation kept alive");
+        assert_eq!(ending.closes(), 0);
+        assert!(ending.archive().is_empty());
+        assert!(
+            records
+                .iter()
+                .any(|record| record["kind"] == "agent.end_pane"
+                    && record["outcome"] == "left"
+                    && record["reason"] == "other_conversation"),
+            "{records:?}"
+        );
+    }
+}
+
+/// When an agent shows in the pane but Hide cannot tell whose conversation it
+/// runs (no session reported on the row yet, stale telemetry, or a registration
+/// without a session), `hide agent end` refuses with `pane_close_failed`
+/// instead of answering `runtime: ended`, leaves the pane running, and closes
+/// it when run again once the conversation is known.
+#[test]
+fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known() {
+    let session_path = "/srv/home/.omp/agent/sessions/--srv-repo--/2026-12-07_omp-u.jsonl";
+    let unknown_row = WorkerRow {
+        kind: "omp",
+        reported: None,
+        proven: None,
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("omp", session_path, &unknown_row);
+    let (refusal, records) = crate::diagnostics::capture(|| ending.end(false));
+    assert_eq!(refusal, Err("pane_close_failed".to_owned()));
+    assert_eq!(ending.open(), [HERE_PANE], "undecidable pane left open");
+    assert_eq!(ending.closes(), 0);
+    assert!(ending.archive().is_empty());
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "agent.end_pane"
+                && record["outcome"] == "left"
+                && record["reason"] == "conversation_unknown"),
+        "{records:?}"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "agent.end_pane_failed"
+                && record["detail"] == "conversation_unknown"),
+        "{records:?}"
+    );
+
+    // Once the pane's session is reported, running the same command closes it.
+    let known_row = WorkerRow {
+        kind: "omp",
+        reported: Some(("path", session_path)),
+        proven: Some(("omp-u", ("path", session_path))),
+        telemetry_stale: false,
+    };
+    show_here_row(&mut ending.runtime.lock().unwrap(), Some(&known_row));
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+    assert!(ending.open().is_empty());
+    drop(ending);
+
+    // Stale telemetry is undecidable even when the stale row carried a match.
+    let stale_row = WorkerRow {
+        kind: "omp",
+        reported: Some(("path", session_path)),
+        proven: Some(("omp-u", ("path", session_path))),
+        telemetry_stale: true,
+    };
+    let ending = ending_here_kind("omp", session_path, &stale_row);
+    assert_eq!(ending.end(false), Err("pane_close_failed".to_owned()));
+    assert_eq!(ending.open(), [HERE_PANE]);
+    assert_eq!(ending.closes(), 0);
+
+    // A missing registration session never matches a missing or present row.
+    {
+        let mut runtime = ending.runtime.lock().unwrap();
+        show_here_row(&mut runtime, Some(&unknown_row));
+        assert!(matches!(
+            runtime.end_pane_plan(HERE_PANE, None),
+            crate::runtime::session_archive::EndPlan::Unknown
+        ));
+        show_here_row(&mut runtime, Some(&known_row));
+        assert!(matches!(
+            runtime.end_pane_plan(HERE_PANE, None),
+            crate::runtime::session_archive::EndPlan::Unknown
+        ));
     }
 }

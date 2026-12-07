@@ -140,14 +140,9 @@ impl PaneSessions {
 
     /// Whether the agent in the row's pane and session is one of these.
     pub fn holds(&self, agent: &SidebarAgentSnapshot) -> bool {
-        self.0.get(&agent.pane_id).is_some_and(|sessions| {
-            sessions.contains(
-                &agent
-                    .session_id
-                    .as_deref()
-                    .and_then(crate::engine::tokens::session_digest),
-            )
-        })
+        self.0
+            .get(&agent.pane_id)
+            .is_some_and(|sessions| sessions.contains(&agent.session_digest()))
     }
 }
 
@@ -1047,7 +1042,7 @@ mod tests {
             declared_parent_pane_id: None,
             spawned_from_machine_id: None,
             declared_parent_session: None,
-            lineage_session: None,
+            lineage_session: crate::engine::tokens::session_digest("session-a"),
             refused: None,
             server_mark: None,
             delegated: false,
