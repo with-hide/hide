@@ -1011,12 +1011,16 @@ test.describe("the Android app's notifications", () => {
     relay.state.missionAsk = true;
     relay.state.pastFrame = 30;
     relay.state.pastList = 12;
+    relay.state.macName = "MacBook Pro";
     await openAndroidApp(page, relay, { list: true, shows: [relay.pairing.room] });
     await expect(page.locator('[data-phone-tab="attention"]')).toHaveAttribute("data-phone-tab-count", "44");
     await expect.poll(() => page.evaluate(() => localStorage.getItem("fixture.icon"))).toBe("44");
-    // The rows it can draw stand in 내 차례: the agent and the mission; the rest are counted only.
+    // The rows it can draw stand in 내 차례: the agent and the mission; its head counts all 44 as the tab does, and one dim line at
+    // its end says how many more the computer holds (operator decision 2026-12-07).
     await expect(page.locator('[data-phone-group="needs_you"] [data-phone-agent="test-device|pane-one"]')).toBeVisible();
     await expect(page.locator('[data-phone-group="needs_you"] [data-phone-mission="mission-one"]')).toBeVisible();
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-group-count]')).toHaveAttribute("data-phone-group-count", "44");
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-turn-beyond]')).toHaveText("42 more on MacBook Pro");
   });
 
   const registrations = (relay: Awaited<ReturnType<typeof startPhoneRelay>>) => relay.received.filter((frame) => String(frame.type).endsWith("_registration"));

@@ -15,16 +15,18 @@ import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { StatusMark } from "../components/status-mark";
+import { SubagentLine } from "../components/subagent-row";
 import { AutomationAskBody, AutomationLookBody } from "./AutomationRows";
 import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
-import { computerChip, gatherGroups, hereLine, hostLine, ownLinesOf, ownRowsOf, type GatheredGroup, type GatheredHost, type HostLine, type KindRows } from "./gather";
+import { computerChip, drawnGroups, gatherGroups, hereLine, hostLine, ownLinesOf, ownRowsOf, turnBeyond, type GatheredGroup, type GatheredHost, type HostLine, type KindRows } from "./gather";
 import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, ownCount, ownGroups, type GroupId, type PhoneNotices } from "./protocol";
+import { botAskTag, GROUP_TITLE, ownCount, type GroupId, type PhoneNotices } from "./protocol";
 import { SectionHead } from "./layout";
 import { patch, setListScope, useOwnRows, usePhone } from "./store";
 
@@ -245,6 +247,12 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
       return line ? [{ host, line }] : [];
     }),
   ];
+  // 내 차례 counts what every computer's core counts there; what a computer's frames did not carry stands as one dim line of its own.
+  const beyond = shown.includes("needs_you") ? [
+    ...(here ? [{ host: here, count: turnBeyond(noticesHere, groups, rowsHere) }] : []),
+    ...listed.map((host) => ({ host, count: turnBeyond(presence[host.room]!.notices ?? null, presence[host.room]!.gathered!, allRows.filter((rows) => rows.host.room === host.room).map(({ own }) => own)) })),
+  ].filter(({ count }) => count > 0) : [];
+  const beyondCount = beyond.reduce((sum, { count }) => sum + count, 0);
   const omitted = [
     ...(here && groups && omittedHere > 0 ? [{ host: here, count: omittedHere }] : []),
     ...listed.flatMap((host) => {
@@ -255,18 +263,20 @@ export function GatheredList({ hosts, activeRoom, dim, presence, shown, empty }:
   return (
     <OtherRowMissions.Provider value={rowMissions}>
       <div data-phone-gathered-list="">
-        {ownGroups(gathered.map((group) => group.group), ownLines).map((id) => {
+        {drawnGroups(gathered.map((group) => group.group), ownLines, beyondCount).map((id) => {
           const group = gathered.find((one) => one.group === id);
-          const own = ownCount(ownLines, id);
+          const own = ownCount(ownLines, id) + (id === "needs_you" ? beyondCount : 0);
           const ownRows = <OwnLineRows rows={allRows.filter(({ own }) => own.group === id)} chip={chip} />;
-          return group ? <GatheredSection key={id} group={group} own={own} ownRows={ownRows} dim={dim} chip={chip} /> : (
+          const beyondLines = id === "needs_you" ? beyond.map(({ host, count }) => <TurnBeyondLine key={host.room} name={host.name} count={count} />) : null;
+          return group ? <GatheredSection key={id} group={group} own={own} ownRows={ownRows} dim={dim} chip={chip} beyond={beyondLines} /> : (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GatheredHead group={id} count={own} />
               {ownRows}
+              {beyondLines}
             </section>
           );
         })}
-        {gathered.length === 0 && ownLines.every((line) => line.count === 0) && (groups || listed.length > 0) ? (
+        {gathered.length === 0 && ownLines.every((line) => line.count === 0) && beyondCount === 0 && (groups || listed.length > 0) ? (
           <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-gathered-empty="">{t(empty)}</p>
         ) : null}
         {omitted.map(({ host, count }) => (
@@ -361,7 +371,7 @@ function GatheredHead({ group, count }: { group: GroupId; count: number }) {
 }
 
 /** `own` and `ownRows`: the lines with no agent row the core counts in the group, 내 차례's asks or 읽을 것's once automation results. */
-function GatheredSection({ group, own, ownRows, dim, chip }: { group: GatheredGroup; own: number; ownRows: React.ReactNode; dim: boolean; chip: Chip }) {
+function GatheredSection({ group, own, ownRows, dim, chip, beyond }: { group: GatheredGroup; own: number; ownRows: React.ReactNode; dim: boolean; chip: Chip; beyond: React.ReactNode }) {
   const { t } = useInterfaceTranslation();
   const [opened, setOpened] = useState(false);
   const id = group.group;
@@ -382,8 +392,18 @@ function GatheredSection({ group, own, ownRows, dim, chip }: { group: GatheredGr
           </li>
         ) : null}
       </ul>
+      {beyond}
     </section>
   );
+}
+
+/**
+ * The dim line at the end of 내 차례 for the `count` items `name`'s core counts there that its frames did not carry (mission-135),
+ * on the line the desktop's 도는 중 says `외 N개` with.
+ */
+export function TurnBeyondLine({ name, count }: { name: string; count: number }) {
+  const { t } = useInterfaceTranslation();
+  return <SubagentLine row={{ id: "more:turn", task: t("mobile.gather.turnBeyond", { name, count }) }} size="body" mark={<StatusMark mark="turn" />} className="pt-sm" data-phone-turn-beyond={count} />;
 }
 
 /** One other computer whose rows are not here: connecting with the spinner, out of reach, or "<computer> 업데이트 필요" (D-69). */

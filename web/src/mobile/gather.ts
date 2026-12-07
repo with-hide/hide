@@ -6,7 +6,7 @@
 // its rows are not there yet. Pure, so every rule is tested without a socket.
 
 import { isOnce } from "../automationWords";
-import { GROUP_ORDER, listedIds, listedThreads, ownListOf, type AgentGroup, type GroupId, type GroupRow, type OwnLines, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type PhoneThreadRow } from "./protocol";
+import { GROUP_ORDER, listedIds, ownGroups, listedThreads, ownListOf, type AgentGroup, type GroupId, type GroupRow, type OwnLines, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type PhoneThreadRow } from "./protocol";
 import type { Presence } from "./presence";
 
 /** The groups the gathered view carries, in the same order as a single computer's list. */
@@ -185,6 +185,23 @@ export function ownRowsOf(notices: PhoneNotices | null, frames: OwnFrames): Kind
 }
 
 /** Each kind of own lines with how many rows it draws (`ownRowsOf`). */
+/**
+ * How many of a computer's 내 차례 items its core counts (`needs_you`) that its frames did not carry to the phone (mission-135,
+ * operator decision 2026-12-07): the count less the agents its agents frame counts there and the own lines drawn there; none
+ * before both its list and its agents frame came.
+ */
+export function turnBeyond(notices: PhoneNotices | null, groups: readonly AgentGroup[] | null, own: readonly KindRows[]): number {
+  if (!notices || !groups) return 0;
+  const agents = groups.find((group) => group.group === "needs_you")?.count ?? 0;
+  const lines = own.reduce((sum, rows) => sum + (rows.group === "needs_you" ? rows.rows.length : 0), 0);
+  return Math.max(0, notices.needs_you - agents - lines);
+}
+
+/** The groups a list draws: those of `ids` and of the own `lines`, with 내 차례 while its core counts items beyond the frames. */
+export function drawnGroups(ids: readonly GroupId[], lines: readonly OwnLines[], beyond: number): GroupId[] {
+  return ownGroups(beyond > 0 && !ids.includes("needs_you") ? ["needs_you", ...ids] : ids, lines);
+}
+
 export function ownLinesOf(rows: readonly KindRows[]): OwnLines[] {
   return rows.map((own) => ({ kind: own.kind, group: own.group, count: own.rows.length }));
 }

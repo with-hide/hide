@@ -479,3 +479,13 @@ it("counts on the 알림 tab every computer's 내 차례 the 모든 기기 list 
   expect(shown()).toBe("1");
   expect(number()).toBe("1");
 });
+
+it("counts in 내 차례's head every item each computer's core counts there, and says at its end how many each one's frames left out", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }], notices: { items: [], omitted: 3, needs_you: 4 } });
+  expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')?.textContent).toBe("5");
+  const beyond = [...container.querySelectorAll('[data-phone-group="needs_you"] [data-phone-turn-beyond]')].map((line) => line.textContent);
+  expect(beyond).toEqual(["3 more on 맥미니"]);
+});
