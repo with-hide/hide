@@ -867,20 +867,21 @@ describe("Hide Bot's room", () => {
     expect(waiting.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING, "the card stands above the box").toBeTruthy();
   });
 
-  // final.html ④, operator 2026-12-06: a thread's question stands under the head `확인할 것 N` with its orange dot, and
-  // while a session's stands there the box says the bot passes the answer on; the bot's own keeps the plain words.
-  it("heads its question with 확인할 것 N and its dot, and says the bot passes a session's answer on", async () => {
+  // one-regular.html ①, operator 2026-12-07: a thread's one question is its own row, `확인할 것 · <question>`, as a
+  // session's is (the 12-06 head over it is gone), and a press goes to it; while a session's question stands there the
+  // box says the bot passes the answer on; the bot's own keeps the plain words.
+  it("draws its one question as its own row with no head over it, and says the bot passes a session's answer on", async () => {
     const session: DeskThreadAsk = { id: "desk:1:2", thread: 1, title: "first post", since_unix_ms: 1, ask: { kind: "session", name: "fixer", pane_id: "w1:p2", line: "Move the flaky issue?" } };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([], { state: "asking", row: { mark: "turn", mark_read: true }, question: session }));
     await act(async () => actions.openDeskThread(1));
     await settle();
     const tray = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks]")!;
-    expect(tray.querySelector("[data-desk-thread-ask-lead]")?.textContent).toBe("To check 1");
-    expect(tray.querySelector("[data-desk-thread-asks-head]")?.getAttribute("data-tray-head"), "one question has nothing to fold").toBe("fixed");
+    expect(tray.querySelector("[data-tray-head]"), "one question has no head over it").toBeNull();
     const row = tray.querySelector<HTMLElement>("[data-desk-thread-ask-row='desk:1:2']")!;
-    expect(row.querySelector("[data-desk-thread-ask-dot]")?.className).toContain("bg-open-ask");
+    expect(row.querySelector("[data-desk-thread-ask-lead]")?.textContent).toBe("To check");
     expect(row.querySelector("[data-desk-thread-ask-words]")?.textContent).toContain("Move the flaky issue?");
+    expect(row.querySelector("[data-desk-thread-ask]"), "the row itself is the press").not.toBeNull();
     const said = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [aria-placeholder]")!.getAttribute("aria-placeholder");
     expect(said()).toBe("Write an answer and the bot passes it to that session");
 
@@ -940,13 +941,11 @@ describe("Hide Bot's room", () => {
     await render(desk(), undefined, thread(items, { row: { made: made([page("draft", false), view("notes", true)]) } }));
     await act(async () => useShellStore.setState({ deskJobs: jobs }));
     const head = () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-asks] [data-tray-views-head]`);
-    expect(head()?.textContent).toBe("To look at 1·draft.md");
+    // One View is its own row (one-regular.html ①): its name, and a press opens it at once.
+    expect(head()?.textContent).toBe("To look at·draft.md");
     // The head's chip still says it, as before.
     expect(document.body.querySelector(`${OPEN} [data-desk-views]`)?.getAttribute("data-desk-views-unseen")).toBe("true");
     await act(async () => head()!.click());
-    const rows = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-tray-views-list] [data-desk-view-row]`)];
-    expect(rows.map((row) => row.dataset.deskViewRow)).toEqual(["draft"]);
-    await act(async () => rows[0]!.click());
     expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "output", id: "draft" });
     // Looked at: the line goes.
     await act(async () => useShellStore.setState({ deskThreads: threadsOf(thread(items, { row: { made: made([page("draft", true), view("notes", true)]) } }), 9) }));
@@ -1929,11 +1928,9 @@ describe("Hide Bot's room", () => {
     const seen: DeskOutput = { ...unseen, id: "view-4", label: "old.md", path: "/home/me/repo/old.md", seen: true };
     await remoteSessionShowed([], [unseen, seen]);
     const head = document.body.querySelector<HTMLElement>("[data-desk-thread-asks] [data-tray-views-head]")!;
-    expect(head.textContent).toBe("To look at 1·plan.md");
+    // One View is its own row (one-regular.html ①): a press opens it at once.
+    expect(head.textContent).toBe("To look at·plan.md");
     await act(async () => head.click());
-    const rows = [...document.body.querySelectorAll<HTMLElement>("[data-tray-views-list] [data-desk-view-row]")];
-    expect(rows.map((row) => [row.dataset.deskViewRow, row.querySelector("[data-desk-view-where]")?.textContent])).toEqual([["view-3", "docs"]]);
-    await act(async () => rows[0]!.click());
     expect(lastOpen()).toEqual({ kind: "output", thread: null, device_id: "deepbox", checkout: "/home/me/repo", id: "view-3" });
   });
 
