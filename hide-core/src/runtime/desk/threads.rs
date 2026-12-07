@@ -1153,7 +1153,7 @@ impl Runtime {
                 };
                 made.entry(line.number)
                     .or_default()
-                    .card(&found.card, found.row, &opened);
+                    .card(&found.card, found.row, opened);
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
                 // that starts in no registered project names none, one
