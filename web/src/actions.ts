@@ -104,7 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -174,6 +174,20 @@ function knownThreadBot(thread: number): string | null {
   if (ask) return rowBot(ask);
   const mention = shell.deskMentions?.threads?.find((one) => one.number === thread);
   return mention ? rowBot(mention) : null;
+}
+
+/** Where a press on an automation came from: anywhere in the app, or inside a bot's room (mission-135 bot-side-automation). */
+export type AutomationPress = "app" | "bot";
+
+/**
+ * Whether automation `id`, pressed inside a bot's room, stays in that bot: Hide Bot's screen is in front, not under the
+ * Overview, and the automation writes to the room's bot. Any other press opens the automation screen.
+ */
+function inRoomOf(id: string): boolean {
+  const state = useUiStore.getState();
+  if (state.screen?.kind !== "desk" || state.overviewOpen) return false;
+  const automation = useShellStore.getState().automations?.items.find((one) => one.id === id);
+  return automation?.bot?.id === state.deskRoom.bot;
 }
 
 export function laneCalled(event: Parameters<DispatchFn>[0]): boolean {
@@ -2445,8 +2459,17 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * One automation on the automation screen, with the run whose terminal
      * the detail shows, if any (B11, B15-B17): the sidebar's row, a Needs You
      * line or a run agent's row brings it, whatever the center showed.
+     * Pressed inside a bot's room (`from` `bot`: a 개요 row, a reply's
+     * automation chip) on an automation that writes to that room's bot, its
+     * detail stands at the room's right instead and the operator stays in
+     * the bot (mission-135 bot-side-automation, operator 2026-12-07); this is
+     * the one place that decides it.
      */
-    openAutomation(id: string, run: number | null = null) {
+    openAutomation(id: string, run: number | null = null, from: AutomationPress = "app") {
+      if (from === "bot" && run === null && inRoomOf(id)) {
+        ui().setDeskRoom((room) => openAutomationSide(room, id));
+        return;
+      }
       const state = ui();
       if (state.overviewOpen) state.setOverviewOpen(false);
       leaveDirectDevice();
@@ -2454,10 +2477,23 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (state.screen?.kind !== "automations") state.setScreen({ kind: "automations" });
     },
 
-    /** An automation's edit form on the automation screen, as its detail's `편집` opens it (a bot's 개요 row menu, mission-134). */
-    editAutomation(id: string) {
+    /**
+     * An automation's edit form, as its detail's `편집` opens it: on the automation screen, or, pressed inside the room of
+     * the bot it writes to (its detail at the room's right, a 개요 row's `⋯`), in a dialog over the bot's screen, the
+     * form `＋ 새 자동화` opens there (mission-135 bot-side-automation), decided as `openAutomation` decides.
+     */
+    editAutomation(id: string, from: AutomationPress = "app") {
+      if (from === "bot" && inRoomOf(id)) {
+        ui().setDeskRoom((room) => editAutomationOver(room, id));
+        return;
+      }
       this.openAutomation(id);
       ui().setAutomations({ form: "edit" });
+    },
+
+    /** The dialog `editAutomation` stood over the bot's screen is put away: cancelled, saved or its automation gone. */
+    closeAutomationEdit() {
+      ui().setDeskRoom((room) => editAutomationOver(room, null));
     },
 
     /**
@@ -2997,11 +3033,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * A View a thread opened, pressed on its line outside its room (mission-132 bot-reads): the thread comes forward in
-     * its room and the View opens on its desk, as its chip there opens it.
+     * its room and the View opens on its desk, as its chip there opens it, by its id as the thread's made lists it.
      */
     openThreadOutput(thread: number, output: import("./snapshot").DeskOutput, project: string | null) {
       this.openDeskThread(thread);
-      this.deskOpen({ kind: "output", output, project });
+      this.deskOpen({ kind: "output", output, project, listed: true });
     },
 
     /** A bot's room (PRD Hide Bot 2 B7), from any screen; the sidebar's tile leaves it when pressed again (`pressBotTile`). */

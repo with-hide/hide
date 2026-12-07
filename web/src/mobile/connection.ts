@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -534,7 +534,9 @@ export function openDetail(key: AgentKey, tab: DetailTab = "conversation"): void
   const view: DetailView = "conversation";
   dropTransfer();
   if (!sameKey(state.detail?.key ?? null, key)) dropFilesOf(REPLY_BAR);
-  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, inputError: null, pendingInput: null });
+  // The detail is drawn over every page, a thread's 볼 것 among them, and owns the 볼 것 on screen (`lookOn`): a thread's list left up
+  // under it, its read just dropped, is closed, so a View pressed in the detail is the agent's.
+  patch({ detail: { key, view, tab, rows: null, moreAskedAt: null, conversation: null, olderAskedAt: null, looks: null, look: null, ask: null, running: null, queue: null, leftover: null }, threadLooks: null, inputError: null, pendingInput: null });
   // `thread`: this bundle draws the thread with the desktop's rows; a computer before it ignores the word and sends messages.
   send({ type: "open", device_id: key.device_id, pane_id: key.pane_id, view, thread: true, background_end: true, turn_end: true });
 }
@@ -573,14 +575,14 @@ export function closeDetail(): void {
   send({ type: "close" });
 }
 
-/** Opens one View full screen and asks hided for its content by id alone (B13, D-16). */
+/** Opens one View full screen and asks hided for its content by id alone (B13, D-16), an agent's or a Hide Bot thread's (`lookOn`). */
 export function openLook(row: LookRow): void {
-  const detail = usePhone.getState().detail;
-  if (!detail) return;
+  const on = lookOn();
+  if (!on) return;
   const requestId = newRequestId();
   dropTransfer();
-  const sent = send({ type: "look_open", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: row.id });
-  patch({ detail: { ...detail, look: { row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false } } });
+  const sent = send({ type: "look_open", request_id: requestId, ...on.scope, view_id: row.id });
+  putLook({ row, requestId, content: sent ? { state: "loading" } : { state: "failed" }, shown: false, refreshing: false });
 }
 
 /**
@@ -589,47 +591,63 @@ export function openLook(row: LookRow): void {
  * nothing is sent and nothing changes (B45); another kind of View starts over as a new read.
  */
 export function refreshLook(): void {
-  const detail = usePhone.getState().detail;
-  const look = detail?.look;
-  if (!detail || !look) return;
+  const on = lookOn();
+  const look = on?.look;
+  if (!on || !look) return;
   if (look.content.state !== "shot" && look.content.state !== "page") {
     openLook(look.row);
     return;
   }
   if (look.refreshing) return;
   const requestId = newRequestId();
-  if (!send({ type: "look_open", request_id: requestId, device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: look.row.id })) return;
+  if (!send({ type: "look_open", request_id: requestId, ...on.scope, view_id: look.row.id })) return;
   dropTransfer();
-  patch({ detail: { ...detail, look: { ...look, requestId, refreshing: true } } });
+  putLook({ ...look, requestId, refreshing: true });
 }
 
 /** "다시": the same View from the start, under a new request, so nothing of the failed read is reused (B23). */
 export function retryLook(): void {
-  const row = usePhone.getState().detail?.look?.row;
+  const row = lookOn()?.look?.row;
   if (row) openLook(row);
 }
 
 /** Back to the list; a read still going is dropped. */
 export function closeLook(): void {
-  const detail = usePhone.getState().detail;
-  if (!detail?.look) return;
+  if (!lookOn()?.look) return;
   dropTransfer();
-  patch({ detail: { ...detail, look: null } });
+  putLook(null);
+  pumpStills();
+}
+
+/**
+ * `뷰 N` on a Hide Bot thread's head (mission-135): its 볼 것, the Views of what its sessions and its bot made, listed as an
+ * agent's are, asked of hided by the thread alone. Asked again while it stays up when the thread's row says its Views moved.
+ */
+export function openThreadLooks(thread: number): void {
+  const shown = usePhone.getState().threadLooks;
+  if (shown?.thread !== thread) patch({ threadLooks: { thread, looks: null, look: null, refused: false } });
+  send({ type: "thread_looks", thread });
+}
+
+/** Back from a thread's 볼 것 to its replies; a View's read still going is dropped. */
+export function closeThreadLooks(): void {
+  if (usePhone.getState().threadLooks?.look) dropTransfer();
+  patch({ threadLooks: null });
   pumpStills();
 }
 
 /** A read the lost socket cut off is a failed read, with 다시 (B23). */
 function failLoadingLook(): void {
-  const detail = usePhone.getState().detail;
-  if (detail?.look?.refreshing) {
+  const look = lookOn()?.look;
+  if (look?.refreshing) {
     // The screen on view stays; the refresh that was cut off is simply not coming.
     dropTransfer();
-    patch({ detail: { ...detail, look: { ...detail.look, refreshing: false } } });
+    putLook({ ...look, refreshing: false });
     return;
   }
-  if (detail?.look?.content.state !== "loading") return;
+  if (look?.content.state !== "loading") return;
   dropTransfer();
-  patch({ detail: { ...detail, look: { ...detail.look, content: { state: "failed" } } } });
+  putLook({ ...look, content: { state: "failed" } });
 }
 
 /**
@@ -650,11 +668,11 @@ function seen(content: LookContent): boolean {
 
 /** The View on screen was opened and the phone drew its answer: it is seen, once, here and on the desktop (B24, D-15). */
 function markLookSeen(): void {
-  const detail = usePhone.getState().detail;
-  const look = detail?.look;
-  if (!detail || !look || look.shown || !seen(look.content)) return;
-  const sent = send({ type: "look_seen", device_id: detail.key.device_id, pane_id: detail.key.pane_id, view_id: look.row.id });
-  if (sent) patch({ detail: { ...detail, look: { ...look, shown: true } } });
+  const on = lookOn();
+  const look = on?.look;
+  if (!on || !look || look.shown || !seen(look.content)) return;
+  const sent = send({ type: "look_seen", ...on.scope, view_id: look.row.id });
+  if (sent) putLook({ ...look, shown: true });
 }
 
 /** Asks for the next page of older rows once per page (B25). */

@@ -24,6 +24,7 @@ mod connections;
 mod glance;
 pub(super) mod jobs;
 mod lists;
+mod made;
 mod named;
 mod opens;
 mod overview;

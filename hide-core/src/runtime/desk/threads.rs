@@ -25,10 +25,10 @@ use crate::desk::thread_store::{
     ThreadSpawned, ThreadStore, ThreadsMigrated, ThreadsRestored,
 };
 use crate::model::{
-    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskHostState, DeskJobActivity,
-    DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked,
-    DeskThreadCounts, DeskThreadPreview, DeskThreadProject, DeskThreadRow, DeskThreadState,
-    DeskThreadsSection, SidebarAgentSnapshot,
+    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskGlanceFile, DeskHostState,
+    DeskJobActivity, DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind,
+    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadProject,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection, SidebarAgentSnapshot,
 };
 
 /// The characters of a thread's title (D-05, D-14).
@@ -111,6 +111,10 @@ pub(super) struct Threads {
     /// Desk's cards read them; in memory only, and only threads whose
     /// sessions ask, hold a place or were cancelled.
     spawned: BTreeMap<u64, SpawnedFacts>,
+    /// What the sessions each thread started made (`made.rs`), as the last
+    /// pass of Desk's cards read it; in memory only, and only threads whose
+    /// sessions or bot made something.
+    made: BTreeMap<u64, DeskThreadMade>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -163,6 +167,7 @@ pub(super) struct ThreadSessionsRead {
     /// line, where its thread does not record it yet (D-14, B10): a session
     /// still waiting may yet be cancelled and go nowhere.
     placed: Vec<(u64, ThreadProject)>,
+    made: BTreeMap<u64, DeskThreadMade>,
 }
 
 impl Default for Threads {
@@ -178,6 +183,7 @@ impl Default for Threads {
             next_rev: 0,
             sweep_rev: 0,
             spawned: BTreeMap::new(),
+            made: BTreeMap::new(),
             context: HashMap::new(),
             over_cap: false,
             after_index: crate::latest_file::AfterWrites::default(),
@@ -424,6 +430,31 @@ impl Threads {
         let mut read = self.spawned.clone();
         read.insert(thread, facts);
         self.read_spawned(read);
+    }
+
+    /// What thread `number`'s sessions made, whole; `None` for a thread
+    /// it does not hold, an empty one while they made nothing.
+    pub(super) fn made(&self, number: u64) -> Option<&DeskThreadMade> {
+        static NOTHING: DeskThreadMade = DeskThreadMade {
+            outputs: Vec::new(),
+            more: false,
+            missions: Vec::new(),
+            pulls: Vec::new(),
+            cut: false,
+        };
+        self.lines
+            .contains_key(&number)
+            .then(|| self.made.get(&number).unwrap_or(&NOTHING))
+    }
+
+    /// Takes a pass's read of what the threads' sessions made; whether it
+    /// moved, which moves the rows but no thread's page.
+    fn read_made(&mut self, read: BTreeMap<u64, DeskThreadMade>) -> bool {
+        if read == self.made {
+            return false;
+        }
+        self.made = read;
+        true
     }
 
     fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
@@ -1077,10 +1108,42 @@ impl Runtime {
 
     /// What one pass reads of the sessions every thread started: what each
     /// thread's sessions do, and the session each runs now.
-    pub(super) fn desk_thread_sessions_read(&self, index: &CardIndex<'_>) -> ThreadSessionsRead {
+    pub(super) fn desk_thread_sessions_read(
+        &self,
+        index: &CardIndex<'_>,
+        files: &[DeskGlanceFile],
+    ) -> ThreadSessionsRead {
         let lines = || self.desk.threads.lines();
         let cards = self.desk_thread_cards(index, lines().flat_map(|line| &line.spawned));
         let mut facts: BTreeMap<u64, SpawnedFacts> = BTreeMap::new();
+        let mut made: BTreeMap<u64, super::made::Gather> = BTreeMap::new();
+        let opened_at: HashMap<(&str, &str, &str), super::made::Opened> = index
+            .displays
+            .iter()
+            .map(|((device, checkout), display)| {
+                (
+                    (device.as_str(), checkout.as_str(), display.id.as_str()),
+                    (
+                        display.agent_opened_unix_ms.unwrap_or_default(),
+                        display.opened_stamp,
+                    ),
+                )
+            })
+            .collect();
+        // A View the index does not hold (none: the cards and the bot's files
+        // are read from it) would sort as the oldest.
+        let opened = |output: &crate::model::DeskJobOutput| {
+            output
+                .device_id
+                .as_deref()
+                .zip(output.checkout.as_deref())
+                .and_then(|(device, checkout)| {
+                    opened_at
+                        .get(&(device, checkout, output.id.as_str()))
+                        .copied()
+                })
+                .unwrap_or_default()
+        };
         let mut seen = Vec::new();
         let mut placed = Vec::new();
         for line in lines() {
@@ -1088,6 +1151,9 @@ impl Runtime {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
                 };
+                made.entry(line.number)
+                    .or_default()
+                    .card(&found.card, found.row, opened);
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
                 // that starts in no registered project names none, one
@@ -1159,10 +1225,25 @@ impl Runtime {
                 }
             }
         }
+        for file in files {
+            if let Some(thread) = file.thread
+                && self.desk.threads.line(thread).is_some()
+            {
+                made.entry(thread)
+                    .or_default()
+                    .file(file, opened(&file.output));
+            }
+        }
+        let made = made
+            .into_iter()
+            .map(|(number, gather)| (number, gather.done()))
+            .filter(|(_, made)| !made.is_empty())
+            .collect();
         ThreadSessionsRead {
             facts,
             seen,
             placed,
+            made,
         }
     }
 
@@ -1178,7 +1259,8 @@ impl Runtime {
             .desk
             .threads
             .sessions_seen(read.seen, read.placed, &self.desk.projects);
-        if self.desk.threads.read_spawned(read.facts) || placed {
+        let made = self.desk.threads.read_made(read.made);
+        if self.desk.threads.read_spawned(read.facts) || placed || made {
             self.compose_desk_threads();
         }
     }
@@ -1359,6 +1441,12 @@ impl Runtime {
                     && (facts.spawned_calling
                         || ask.is_some_and(|(_, read_reply)| read_reply.is_none()))),
             blocked: self.desk_thread_blocked(line),
+            made: self
+                .desk
+                .threads
+                .made(line.number)
+                .map(super::made::row_cut)
+                .unwrap_or_default(),
             rev: self.desk.threads.rev(line.number),
         }
     }

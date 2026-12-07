@@ -457,6 +457,11 @@ export function recordWords(t: TFunction<"translation">, agent: Pick<AgentRow, "
 export function rowSentence(t: TFunction<"translation">, agent: AgentRow): string | null {
   const line = rowLine(agent);
   if (line?.mode === "waiting" || line?.subject) return lineText(t, agent, line);
+  return ownSentence(agent);
+}
+
+/** The agent's own sentence, what it says it does now (`detail`); blank is none. */
+export function ownSentence(agent: Pick<AgentRow, "detail">): string | null {
   return agent.detail?.trim() || null;
 }
 
