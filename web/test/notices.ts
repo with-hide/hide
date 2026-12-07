@@ -3,7 +3,7 @@
 // sections: a screen test hands its screen the list the core would publish.
 // Never import this in live code.
 
-import { noticeItem } from "../src/noticeItem";
+import { noticeItem } from "../src/noticeStandIn";
 import type { Notice, Notices, NoticeTile } from "../src/notices";
 
 /** One item of the list, alerting as its kind's row of the notice table says. */

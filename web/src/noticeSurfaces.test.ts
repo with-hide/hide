@@ -7,7 +7,7 @@ import { tileCounts } from "./devices";
 import { peerRows } from "./guestWork";
 import { missionEntry } from "./missionList";
 import { missionTurn } from "./missions";
-import { noticeItem } from "./noticeItem";
+import { noticeItem } from "./noticeStandIn";
 import { missionListed, type Notice, type NoticePlace } from "./notices";
 import { missionEntries } from "./mobile/missionModel";
 import { asksOf, botAsksOf, looksOf, missionAsksOf } from "./mobile/gather";

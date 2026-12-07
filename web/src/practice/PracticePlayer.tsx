@@ -35,7 +35,7 @@ import { PracticePhone } from "./PracticePhone";
 import { holdPageClipboard, practiceClipboard } from "./clipboard";
 import { holdPageOutside } from "./outside";
 import type { CoreEvent } from "./world";
-import { withNotices } from "./worlds/kit";
+import { withNotices } from "../noticeStandIn";
 
 type UiState = NonNullable<SnapshotRest["ui_state"]>;
 

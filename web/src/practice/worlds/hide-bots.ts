@@ -18,7 +18,7 @@ import type { DeskThreadCall } from "../../deskThreadCall";
 import type { BotWeek, NodeUsage } from "../../generated/hided-ws";
 import type { MessageKey } from "../../i18n/catalogs";
 import { clientI18n } from "../../i18n/translator";
-import { noticeItem } from "../../noticeItem";
+import { noticeItem } from "../../noticeStandIn";
 import type { DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskItem, DeskJob, DeskSection, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import type { CallAnswer } from "../../windowCall";
 import type { CoreEvent, HideBotSections, PracticeWorld, WorldSnapshot } from "../world";

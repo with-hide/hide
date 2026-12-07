@@ -3,7 +3,7 @@ import { botTiles } from "../../deskBots";
 import "../chapters";
 import { noticesOf } from "../../notices";
 import type { CoreEvent } from "../world";
-import { withNotices } from "./kit";
+import { withNotices } from "../../noticeStandIn";
 import { HIDE_BOTS_WORLD, INVEST, type HideBotsModel } from "./hide-bots";
 
 const drawn = (model: HideBotsModel) => {

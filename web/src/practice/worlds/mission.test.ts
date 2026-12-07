@@ -6,7 +6,7 @@ import { frontCard, type WorkspaceView } from "../../workspace";
 import "../chapters";
 import chapter from "../chapters/mission";
 import type { CoreEvent } from "../world";
-import { withNotices } from "./kit";
+import { withNotices } from "../../noticeStandIn";
 import { BEATS, CONDUCTOR, MISSION_WORLD, type MissionModel } from "./mission";
 
 const doneAt = (id: string, model: MissionModel) => chapter.steps.find((step) => step.id === id)!.done!(model);

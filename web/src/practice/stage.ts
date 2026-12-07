@@ -15,7 +15,7 @@ import { useUiStore } from "../ui";
 import type { PracticeChapter } from "./chapter";
 import { standInHost } from "./mount";
 import type { CoreEvent } from "./world";
-import { withNotices } from "./worlds/kit";
+import { withNotices } from "../noticeStandIn";
 
 export const NOW = Date.UTC(2026, 9, 23, 12);
 
