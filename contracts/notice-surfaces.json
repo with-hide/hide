@@ -34,7 +34,7 @@
     },
     {
       "surface": "phone_tab",
-      "says": "The number on the phone's 알림 tab"
+      "says": "The number on the phone's 알림 tab and its app icon"
     },
     {
       "surface": "push",
@@ -42,7 +42,7 @@
     },
     {
       "surface": "app_badge",
-      "says": "The number on the app icon and the phone's icon"
+      "says": "The number on the desktop app's icon"
     },
     {
       "surface": "device_tile",

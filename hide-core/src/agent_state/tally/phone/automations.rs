@@ -405,8 +405,7 @@ mod tests {
 
     #[test]
     fn records_past_the_phone_cap_are_counted_and_the_newest_kept() {
-        let projected =
-            PhoneAutomations::project(Some(&section(vec![automation("a", 50)])));
+        let projected = PhoneAutomations::project(Some(&section(vec![automation("a", 50)])));
         let item = &projected.items[0];
         assert_eq!(item.records.len(), MAX_RECORDS);
         assert_eq!(item.records_omitted, 50 - MAX_RECORDS);
@@ -429,10 +428,7 @@ mod tests {
 
     #[test]
     fn no_section_is_an_empty_list() {
-        assert_eq!(
-            PhoneAutomations::project(None),
-            PhoneAutomations::default()
-        );
+        assert_eq!(PhoneAutomations::project(None), PhoneAutomations::default());
     }
 
     /// B39: the phone's run rows and automation carry what the runs spent,

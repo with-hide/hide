@@ -798,8 +798,11 @@ export type PhoneNotices = { items: ListNotice[]; omitted: number; needs_you: nu
 export const OWN_LINE_KINDS = ["desk_asks", "automation_asks", "mission_asks", "automation_looks", "desk_reads", "desk_rests"] as const;
 export type OwnLineKind = (typeof OWN_LINE_KINDS)[number];
 
-/** Which line draws an item of each kind of the notice table that a phone reads (`contracts/notice-surfaces.json`). */
-const OWN_LINE_OF: Record<string, OwnLineKind> = {
+/**
+ * Which line draws an item of each kind of the notice table that a phone reads (`contracts/notice-surfaces.json`); a kind the table
+ * shows a phone that is neither here nor an agent row's fails `protocol.test.ts`, so none falls silently into 내 차례's `N개 더`.
+ */
+export const OWN_LINE_OF: Record<string, OwnLineKind> = {
   bot_thread_asks: "desk_asks",
   automation_paused: "automation_asks",
   bot_automation_paused: "automation_asks",

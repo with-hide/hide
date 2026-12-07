@@ -5,6 +5,7 @@ import { RelaySocket } from "./relaySocket";
 
 export type Presence = {
   online: boolean;
+  /** Its 내 차례 as its core counts it (its notice list's `needs_you`), once its list came. */
   needs?: number;
   working?: number;
   lastSeen: number | null;
@@ -51,12 +52,12 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let protocolMismatch: number | undefined;
     let revoked = false;
     // The list, the automations and the missions arrive in separate frames; each keeps the others' last value.
-    let listed: Pick<Presence, "needs" | "working" | "gathered" | "omitted"> = {};
+    let listed: Pick<Presence, "working" | "gathered" | "omitted"> = {};
     let frames: OwnFrames = { missions: null, automations: null, bots: null };
     let bots: BotTileOf[] | undefined;
     let notices: PhoneNotices | undefined;
     let noticeStanding: NoticeStanding | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, frames, ...(bots ? { bots } : {}), ...(notices ? { notices } : {}), ...(noticeStanding ? { noticeStanding } : {}) });
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, frames, ...(bots ? { bots } : {}), ...(notices ? { notices, needs: notices.needs_you } : {}), ...(noticeStanding ? { noticeStanding } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -67,7 +68,6 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         if (frame.type === "hello") { attempt = 0; lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
         if (frame.type === "agents") {
           listed = {
-            needs: frame.groups.find((g) => g.group === "needs_you")?.count ?? 0,
             working: frame.groups.find((g) => g.group === "working")?.count ?? 0,
             gathered: gatheredOf(frame.groups),
             omitted: frame.omitted ?? 0,

@@ -249,7 +249,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
               <GroupHead id={id} count={count} />
               {ownRows.filter((rows) => rows.group === id).map((rows) => <OwnRows key={rows.kind} own={rows} />)}
               {group && group.count > 0 ? <GroupRows group={group} /> : null}
-              {id === "needs_you" && beyond > 0 && macName ? <TurnBeyondLine name={macName} count={beyond} /> : null}
+              {id === "needs_you" && beyond > 0 ? <TurnBeyondLine name={macName ?? "hide"} count={beyond} /> : null}
             </section>
           );
         }) : null}
