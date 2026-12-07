@@ -92,7 +92,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         )}
       </div>
       <AskRefusal thread={thread} />
-      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} bar={box.bar} context={page?.page?.context ?? null} />
+      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} bar={box.bar} sends={box.sends} context={page?.page?.context ?? null} />
     </main>
   );
 }

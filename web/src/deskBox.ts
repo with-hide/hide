@@ -4,6 +4,7 @@
 
 import type { TFunction } from "i18next";
 import { refusalText } from "./attachments";
+import { deskTakesMessage } from "./desk";
 import type { DeskAgent, DeskSection } from "./snapshot";
 
 /**
@@ -12,6 +13,14 @@ import type { DeskAgent, DeskSection } from "./snapshot";
  */
 export function deskChosenAgent(selection: DeskSection["selection"], agents: readonly DeskAgent[]): DeskAgent | undefined {
   return selection.agent === null ? undefined : agents.find((one) => one.id === selection.agent);
+}
+
+/**
+ * Whether a box sends to its agent now: one chosen that the core takes a message to (`deskTakesMessage`). Otherwise send
+ * waits, the agent bar saying why beside the agent, as the core would refuse the post (`agent_not_ready`, `no_agent`).
+ */
+export function deskBoxSends(agent: DeskAgent | null | undefined): boolean {
+  return deskTakesMessage(agent?.state);
 }
 
 const PROFILE_REFUSED_HINT = {

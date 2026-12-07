@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { useConversationFoot } from "./useConversationFoot";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, deskTakesMessage, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -65,7 +65,7 @@ import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
-import { deskChosenAgent, deskSendRefusal } from "./deskBox";
+import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
 import { threadRunningWork, threadWorkItem } from "./components/desk/running-work";
@@ -348,7 +348,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const agent = deskChosenAgent(selection, desk?.agents ?? NO_AGENTS);
-  const canSend = deskTakesMessage(agent?.state) && !(threads?.unreadable ?? false);
+  const canSend = deskBoxSends(agent) && !(threads?.unreadable ?? false);
   const post = useThreadSend({
     thread: null,
     bot: named ? botId : null,
@@ -1183,7 +1183,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
             state={paused ? "paused" : held ? "held" : "waiting"}
             lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once }))}
             cleared={cleared}
-            sendable={!answering && deskTakesMessage(agent?.state)}
+            sendable={!answering && deskBoxSends(agent)}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}

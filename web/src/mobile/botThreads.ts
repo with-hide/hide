@@ -8,8 +8,9 @@
 // core takes it once.
 
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
-import { MAX_FRAME_BYTES } from "./protocol";
+import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
 import { patch, usePhone, type BotPage, type BotRoomOlder } from "./store";
+import { filesTaken, replyFiles, reuploadFiles } from "./uploads";
 
 type Send = (message: PhoneMessage) => boolean;
 
@@ -40,7 +41,7 @@ type Waiting =
   | { kind: "read"; thread: number; before: number | null; refresh: boolean }
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
-  | { kind: "send"; box: string; text: string; unanswered: string };
+  | { kind: "send"; box: string; text: string; files: readonly string[]; unanswered: string };
 
 /** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
 type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: number };
@@ -48,8 +49,8 @@ type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: nu
 /** The calls sent that hided has not answered, by request id; a lost connection answers none of them. */
 const waiting = new Map<string, Waiting>();
 
-/** A send no answer settled: a press again on the same words in its box goes under the same id and intent. */
-type Unanswered = { text: string; requestId: string; intent: string | null };
+/** A send no answer settled: a press again on the same words and files in its box goes under the same id and intent. */
+type Unanswered = { text: string; files: readonly string[]; requestId: string; intent: string | null };
 
 /**
  * How many boxes keep an unanswered send. None is forgotten while unanswered, since the core may have taken it: at the cap a
@@ -133,32 +134,37 @@ export function refreshRoomRows(bot: string, rev: number): void {
   if (refreshFailed !== older.refreshFailed) patch({ botRoomOlder: { ...older, refreshFailed } });
 }
 
-/** The message a send makes; `fits` says whether it is one phone message hided reads. */
-function sendCall(box: BotBox, text: string, intent: string | null): BotThreadCall {
+/** The message a send makes, with the stages of the box's files; `fits` says whether it is one phone message hided reads. */
+function sendCall(box: BotBox, text: string, intent: string | null, stages: readonly string[]): BotThreadCall {
+  const files = stages.length > 0 ? { stages: [...stages] } : {};
   switch (box.kind) {
     case "post":
-      return { send: { bot: box.bot, text, ...(intent ? { intent } : {}) } };
+      return { send: { bot: box.bot, text, ...(intent ? { intent } : {}), ...files } };
     case "reply":
-      return { send: { thread: box.thread, text } };
+      return { send: { thread: box.thread, text, ...files } };
     case "answer":
       return { send: { thread: box.thread, text, ask: box.ask, way: box.way } };
   }
 }
 
-/** Whether `text` from `box` fits one message hided reads (`MAX_FRAME_BYTES`). */
-export function botSendFits(box: BotBox, text: string): boolean {
-  const message: PhoneMessage = { type: "bot_thread", request_id: "x".repeat(40), call: sendCall(box, text, "x".repeat(40)) };
+/** Whether `text` from `box`, with `files` files, fits one message hided reads (`MAX_FRAME_BYTES`). */
+export function botSendFits(box: BotBox, text: string, files = 0): boolean {
+  const stages = Array.from({ length: files }, () => "x".repeat(STAGE_CHARS));
+  const message: PhoneMessage = { type: "bot_thread", request_id: "x".repeat(40), call: sendCall(box, text, "x".repeat(40), stages) };
   return new TextEncoder().encode(JSON.stringify(message)).length <= MAX_FRAME_BYTES;
 }
 
 /**
- * Sends a box's words: a new post to its bot, a reply to its thread, or a card's answer (B36, B46). One send at a time; the
- * words stay in their box until the core took them, and a refusal stays under the box until the words change.
+ * Sends a box's words and the files picked in it (`uploads.ts`), once the computer has every one: a new post to its bot, a reply to
+ * its thread, or a card's answer (B36, B46). One send at a time; the words and files stay in their box until the core took them,
+ * and a refusal stays under the box until the words change.
  */
 export function sendBot(box: BotBox, text: string): boolean {
   const state = usePhone.getState();
   const key = boxKey(box);
-  if (state.botSending || !text.trim()) return false;
+  const own = box.kind !== "answer" && state.filesFor === key && state.files.length > 0;
+  const attached = own ? replyFiles() : { ids: [], stages: [] };
+  if (state.botSending || !attached || (!text.trim() && attached.ids.length === 0)) return false;
   const kept = unansweredKey(key);
   const last = unanswered.get(kept);
   // The box's own unanswered send is replaced by its new words; another box's never is.
@@ -166,11 +172,12 @@ export function sendBot(box: BotBox, text: string): boolean {
     patch({ botRefusal: { box: key, code: "unanswered_full" } });
     return false;
   }
-  const again = last?.text === text ? last : null;
+  // The files by what was picked, not by their stages: a file uploaded again after a lost connection is the same send's.
+  const again = last?.text === text && last.files.join(",") === attached.ids.join(",") ? last : null;
   const id = again?.requestId ?? requestId();
   const intent = box.kind === "post" ? (again?.intent ?? requestId()) : null;
-  unanswered.set(kept, { text, requestId: id, intent });
-  const sent = call(id, sendCall(box, text, intent), { kind: "send", box: key, text, unanswered: kept });
+  unanswered.set(kept, { text, files: attached.ids, requestId: id, intent });
+  const sent = call(id, sendCall(box, text, intent, attached.stages), { kind: "send", box: key, text, files: attached.ids, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -266,6 +273,9 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       // Words written while the send was on its way stay in the box.
       if (frame.ok && drafts[pending.box] === pending.text) delete drafts[pending.box];
       patch({ botSending: null, botDrafts: drafts, botRefusal: frame.ok ? null : { box: pending.box, code: frame.code ?? "failed" } });
+      if (frame.ok) filesTaken(pending.files);
+      // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.
+      else if (frame.code === "attachment_lost") reuploadFiles();
       return;
     }
   }

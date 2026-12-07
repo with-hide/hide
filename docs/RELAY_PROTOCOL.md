@@ -353,7 +353,7 @@ A phone offers files only to a computer whose `hello` carries `attachments: true
 | `attach_cancel` | `stage` | `attach_ack {stage, cancelled: true}` once the stage and its file are dropped |
 
 Every upload frame is answered exactly once; a refusal is `attach_ack {stage, failed}` with the store's reason (`too_large`, `too_many_files`, `batch_too_large`, `staging_full`, `size_mismatch`, `invalid_request` and the store's others); a frame that names no stage of the phone's shape is refused as a request is, with no `attach_ack`.
-The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty); hided commits them from the store when the reply is written, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
+The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty), and a Hide Bot post's in its `bot_thread` `send` the same way to a computer whose `hello` carries `sent_files: true`; hided commits them from the store when the reply is written, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
 
 Pacing keeps every hop inside its cap without a new limit:
 

@@ -479,7 +479,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -587,6 +587,8 @@ export type PhoneMessage =
   | { type: "look_seen"; device_id: string; pane_id: string; view_id: string }
   /** A done step's kept picture by the name its mission frame lists (`stills.ts`), answered as a View's image read under that name. */
   | { type: "still_open"; request_id: string; still: string }
+  /** A picture the operator sent, by the name the computer's Hide kept it under, to a computer whose hello says `sent_files`. */
+  | { type: "still_open"; request_id: string; sent: string }
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
   | { type: "wake_agent"; request_id: string; device_id: string; pane_id: string; fresh?: boolean }
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
@@ -716,7 +718,15 @@ export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; a
 export type BotThreadCall =
   | { read: { thread: number; before?: number } }
   | { list: { bot: string; before: number; since?: number } }
-  | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string } };
+  | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[] } };
+
+/**
+ * A file the operator sent with a thread's message: its name, and the name Hide kept it under when it has one (`stored`, the
+ * desktop's `SentAttachment.stored`), by which a picture is read back (`still_open` with `sent`); the folder stays on the computer.
+ */
+export type PhoneFile = { name: string; stored?: string };
+/** A message's file as the computer sends it: a `PhoneFile`, or from a computer at this protocol before stored names, its name alone. */
+export type PhoneFileWire = PhoneFile | string;
 
 /** A chip in the operator's words, drawn as `@<name>`. */
 export type PhoneMention = { kind: DeskMention["kind"]; name: string };
@@ -726,7 +736,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
-  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
@@ -742,7 +752,7 @@ export type PhoneItem =
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
 export type PhoneThreadPage = {
   row: PhoneThreadRow;
-  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: string[]; at_unix_ms: number };
+  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: PhoneFileWire[]; at_unix_ms: number };
   items: PhoneItem[];
   /** Older items of the thread exist before `items`. */
   more: boolean;
@@ -981,7 +991,7 @@ export function replyMessage(key: AgentKey, text: string, requestId: string, sta
 }
 
 /** A stage's length (a UUID), for measuring a reply whose files are still uploading. */
-const STAGE_CHARS = 36;
+export const STAGE_CHARS = 36;
 
 /** Whether a reply fits one phone message as JSON, its escapes and its files' stages counted (a new line, a quote and a tab take two bytes each). */
 export function replyFits(key: AgentKey, text: string, requestId = "x".repeat(REQUEST_ID_BYTES), files = 0): boolean {

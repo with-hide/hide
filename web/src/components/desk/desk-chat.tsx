@@ -5,7 +5,7 @@ import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
 import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
-import { sentAttachment } from "../../deskComposer";
+import { sentAttachment, type SentAttachment } from "../../deskComposer";
 import { splitQuote, type SentQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
@@ -43,7 +43,7 @@ import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
-import { useSentPictures } from "../../sentPictures";
+import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
@@ -224,27 +224,47 @@ export function SentFiles({ attachments, small, more, row = false, menu }: {
   const { t } = useInterfaceTranslation();
   const [place, onScreen] = useOnScreen<HTMLDivElement>();
   const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes >= 0 ? file.bytes : null), name: file.name })), [attachments]);
-  const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
+  const phone = useContext(ChatSize) === "phone" && !small;
+  const pick = (index: number, action: PostAction | FileAction, open: (index: number) => void, preview: boolean) => {
+    if (!menu) return;
+    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
+    // A picture opens large here; any other file goes to its default application.
+    if (action === "open" && preview) return open(index);
+    menu.actions.onFile(attachments[index]!, action);
+  };
+  const around = menu ? (index: number, face: ReactNode, open: (index: number) => void, preview: boolean) => (
+    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, preview)} onSelect={(action) => pick(index, action, open, preview)} data-desk-file-menu={attachments[index]?.name ?? ""}>
+      {face}
+    </EntryContextMenu>
+  ) : undefined;
+  const list = <SentFileList files={sent} device={null} reads={row ? { read: onScreen, later: true } : undefined} small={small} size={phone ? "phone" : undefined} more={more} menu={around} />;
+  return row ? <div ref={place}>{list}</div> : list;
+}
+
+/**
+ * A message's sent files (`SentAttachment`), each a picture or its name: a picture this page holds no thumbnail of is read
+ * back by the name Hide kept it under, from `device`'s files (the core's machine when null), and opens large under the nearest
+ * `PicturePreview`; the rest are `SentAttachments`'. Hide Bot's messages draw it through `SentFiles`, and a session's on the
+ * phone directly (`size="phone"`).
+ */
+export function SentFileList({ files: sent, device, reads, small, size, more, menu }: {
+  files: readonly SentAttachment[];
+  device: string | null;
+  reads?: PictureReads;
+  small?: boolean;
+  size?: "phone";
+  more?: number;
+  /** Wraps a file's face with its menu, given how to open the pictures and whether this one is drawn. */
+  menu?: (index: number, face: ReactNode, open: (index: number) => void, preview: boolean) => ReactNode;
+}) {
+  const files = useSentPictures(sent, device, reads);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
   const open = (index: number) => {
     const at = pictures.files[index];
     if (openPicture && at != null) openPicture(pictures.images, at);
   };
-  const pick = (index: number, action: PostAction | FileAction) => {
-    if (!menu) return;
-    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
-    // A picture opens large here; any other file goes to its default application.
-    if (action === "open" && files[index]?.preview) return open(index);
-    menu.actions.onFile(attachments[index]!, action);
-  };
-  const around = menu ? (index: number, face: ReactNode) => (
-    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, Boolean(files[index]?.preview))} onSelect={(action) => pick(index, action)} data-desk-file-menu={attachments[index]?.name ?? ""}>
-      {face}
-    </EntryContextMenu>
-  ) : undefined;
-  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? open : undefined} menu={around} />;
-  return row ? <div ref={place}>{list}</div> : list;
+  return <SentAttachments files={files} small={small} size={size} more={more} onOpen={openPicture ? open : undefined} menu={menu ? (index, face) => menu(index, face, open, Boolean(files[index]?.preview)) : undefined} />;
 }
 
 /**

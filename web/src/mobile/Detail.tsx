@@ -34,8 +34,8 @@ import { carryKeys, conversationPhase, conversationRows, conversationTurns } fro
 import { WorkingLine } from "../components/desk/working-line";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
-import { shownFiles } from "./sentReplies";
-import { removeFile, retryFile } from "./uploads";
+import { messageFiles } from "./messageFiles";
+import { attachIn, removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   MAX_MESSAGES,
   agentWorking,
@@ -466,14 +466,14 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const content = useMemo(() => ({ rows, ask, answered }), [rows, ask, answered]);
   const first = conversation.updates[0]?.id ?? conversation.messages[0]?.id ?? 0;
   const { scroller, onScroll } = usePinnedScroll(content, first, loadOlder);
-  const sent = usePhone((s) => s.sent);
-  // The operator's messages that attached files: the files under the words, with this phone's thumbnails where it sent them
-  // (Doop 09). A message of images alone that this phone did not send, or whose photos it no longer holds, draws nothing.
+  // The operator's messages that attached files: the files under the words, as the desktop's conversation draws them, each
+  // picture read back from the computer (Doop 09, mission-135 phone-files); a device's pane shows no conversation here.
+  const photo = t("mobile.attach.photo");
   const files = useCallback<ShownFiles>((message: ConversationMessage) => {
-    const attached = key && message.who === "you" ? shownFiles(sent, key, message) : null;
+    const attached = key && message.who === "you" ? messageFiles(message, photo) : null;
     if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files };
     return message.who === "you" && message.text.trim().length === 0 ? null : { message };
-  }, [key, sent]);
+  }, [key, photo]);
   // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule.
   // A letter from a bot's thread the phone lists is that bot's message, as on the desktop (`phoneBots`).
   const held = usePhone((s) => s.bots);
@@ -557,8 +557,7 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing, onTerminal
   const error = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
-  const files = usePhone((s) => s.files);
-  const fileNotice = usePhone((s) => s.fileNotice);
+  const { files, notice: fileNotice } = useBoxFiles(REPLY_BAR);
   const filesReady = files.every((file) => file.state === "ready");
   // A computer that answers from the phone takes a reply of several lines, as long as one phone message holds.
   const lines = usePhone((s) => s.answer);
@@ -621,7 +620,7 @@ function ReplyBar({ disabled, about, keys, ask, working, onComposing, onTerminal
             about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={disabled}
-          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => void pickFiles().then(attachPicked)} /> : undefined}
+          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { attachIn(REPLY_BAR); void pickFiles().then(attachPicked); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),

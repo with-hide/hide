@@ -80,6 +80,8 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
     <div
       className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : "hover:bg-accent")}
       data-desk-thread-row={row.number}
+      // The room's place, kept by its foot (`useConversationFoot`) while a thread or another bot is open, is this row.
+      data-scroll-anchor={`t${row.number}`}
       data-desk-thread-grouped={grouped ? "true" : undefined}
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}

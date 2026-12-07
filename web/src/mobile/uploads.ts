@@ -1,15 +1,16 @@
-// The files attached to the reply being written (Doop 08, 09): each one uploaded to the computer as soon as it is picked, one at a
-// time, in `attach_chunk` frames of one phone message each (hided/src/mobile/uploads.rs owns the frames and their numbers), and sent
-// with the reply's words as one `input` naming their stages. The computer answers every upload frame once, so the phone counts the
+// The files attached to the reply being written (Doop 08, 09), on the open detail's reply bar or a Hide Bot box (one box's at a
+// time, `filesFor`): each one uploaded to the computer as soon as it is picked, one at a time, in `attach_chunk` frames of one phone
+// message each (hided/src/mobile/uploads.rs owns the frames and their numbers), and sent with the words as one `input` or one
+// `bot_thread` send naming their stages. The computer answers every upload frame once, so the phone counts the
 // frames of every kind it has out on the connection, whichever file they belong to, and keeps at most `WINDOW` unanswered: it never
 // fills the eight frames hided takes from it at once, not even across a cancel and the next file. A lost connection takes the
 // computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
 // under a new stage once the phone is back; the relay's daily limit ends the upload with its own line. A reply owns the files it
-// named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; the reply is kept
-// with its files' thumbnails for the conversation it went to (`sentReplies.ts`).
+// named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; each photo is
+// kept by its stage as the desktop keeps a file it sent (`keepSent`), so the message draws it at once (`messageFiles.ts`).
 
-import { keyTag, type AgentKey, type PhoneMessage } from "./protocol";
-import { withReply, type SentReply } from "./sentReplies";
+import { keepSent } from "../deskComposer";
+import type { PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The largest file one reply attaches, after a photo was made smaller (hided `uploads::FILE_BYTES`). */
@@ -52,9 +53,6 @@ export type FileNotice =
 
 /** A file as `addFile` takes it, once a photo was made smaller. */
 export type PreparedFile = { name: string; bytes: Uint8Array; kind: "photo" | "file"; thumb: string | null };
-
-/** A file of a sent reply, kept for its conversation on this phone. */
-export type SentFile = { stage: string; name: string; size: number; kind: "photo" | "file"; thumb: string | null };
 
 type Upload = { id: string; stage: string; bytes: Uint8Array; chunks: number; next: number; acked: number; ended: boolean };
 
@@ -179,8 +177,34 @@ export function dropFiles(): void {
   active = null;
   held.clear();
   stages.clear();
-  if (files().length > 0 || usePhone.getState().fileNotice) patch({ files: [], fileNotice: null });
+  const state = usePhone.getState();
+  if (state.files.length > 0 || state.fileNotice || state.filesFor !== null) patch({ files: [], fileNotice: null, filesFor: null });
   pump();
+}
+
+/** The open detail's reply bar, as the box its files are picked in (`filesFor`); a Hide Bot box is its `boxKey`. */
+export const REPLY_BAR = "reply";
+
+/** The files picked in `box` go, with their uploads; another box's stay with it (a bot box's when a session's detail closes). */
+export function dropFilesOf(box: string): void {
+  if (usePhone.getState().filesFor === box) dropFiles();
+}
+
+/** Files are about to be picked in `box`: the files another box holds leave first, so each box sends only its own. */
+export function attachIn(box: string): void {
+  if (usePhone.getState().filesFor === box) return;
+  dropFiles();
+  patch({ filesFor: box });
+}
+
+const NO_FILES: readonly ComposerFile[] = [];
+
+/** The files on `box` and the line under them; none while the files picked are another box's. */
+export function useBoxFiles(box: string): { files: readonly ComposerFile[]; notice: FileNotice | null } {
+  const mine = usePhone((s) => s.filesFor === box);
+  const files = usePhone((s) => s.files);
+  const notice = usePhone((s) => s.fileNotice);
+  return mine ? { files, notice } : { files: NO_FILES, notice: null };
 }
 
 /** The files a reply names, in the bar's order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. */
@@ -301,17 +325,17 @@ export function reuploadFiles(): void {
 }
 
 /**
- * The reply that named the files `ids` landed in `key`'s conversation: those files leave the bar, and the reply is kept with their
- * thumbnails under the stages it named (`sentReplies.ts`). A file picked while the reply was on its way is not the reply's, and stays.
+ * The computer took the files `ids` with the words that named them, a session's reply or a bot's post: they leave the bar, a file
+ * picked since stays, and each photo is kept by its stage with the bytes that went up, as the desktop keeps what it sent
+ * (`keepSent`), so the message draws it at once and opens it large.
  */
-export function filesSent(key: AgentKey, ids: readonly string[]): void {
-  const mine = files().filter((file) => ids.includes(file.id));
-  if (mine.length === 0) return;
-  const reply: SentReply = {
-    tag: keyTag(key),
-    files: mine.map((file) => ({ stage: stages.get(file.id) ?? "", name: file.name, size: file.size, kind: file.kind, thumb: file.thumb })),
-  };
-  patch({ sent: withReply(usePhone.getState().sent, reply) });
+export function filesTaken(ids: readonly string[]): void {
+  for (const file of files()) {
+    const stage = stages.get(file.id);
+    const bytes = held.get(file.id);
+    if (!ids.includes(file.id) || !stage) continue;
+    keepSent(stage, file.name, file.kind === "photo" && bytes ? new Blob([bytes as BlobPart], { type: "image/jpeg" }) : null);
+  }
   for (const id of ids) {
     held.delete(id);
     stages.delete(id);
@@ -336,6 +360,5 @@ export function forgetUploads(): void {
 /** Forgets what this module holds; for tests. */
 export function resetUploads(): void {
   forgetUploads();
-  patch({ sent: [] });
   sender = () => false;
 }

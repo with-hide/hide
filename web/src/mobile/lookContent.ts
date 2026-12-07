@@ -169,10 +169,16 @@ export function finishAssembly(assembly: Assembly): LookContent | null {
  * (a kept picture, `stills.ts`); null when the read is short or names no format the phone draws, as `finishAssembly` refuses.
  */
 export function assemblyImage(assembly: Assembly): Blob | null {
+  const image = assemblyPicture(assembly);
+  return image ? new Blob([image.bytes as BlobPart], { type: image.mime }) : null;
+}
+
+/** A whole image's bytes and the type its signature says, or null for anything else. */
+export function assemblyPicture(assembly: Assembly): { bytes: Uint8Array; mime: string } | null {
   if (assembly.mode !== "image" || assembly.parts.length !== assembly.chunks || assembly.bytes !== assembly.size) return null;
   const bytes = bytesOf(assembly.parts);
   const mime = IMAGE_SIGNATURES.find((candidate) => candidate.matches(bytes))?.mime;
-  return mime ? new Blob([bytes as BlobPart], { type: mime }) : null;
+  return mime ? { bytes, mime } : null;
 }
 
 /** The folder and the file name of a changed file's path: `hide-platform/src/path.rs` is `path.rs` in `hide-platform/src`. */
