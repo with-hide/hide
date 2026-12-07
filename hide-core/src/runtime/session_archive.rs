@@ -2433,7 +2433,7 @@ mod tests {
     /// it may.
     #[test]
     fn a_session_of_an_open_mission_or_a_waiting_plan_pins_its_archived_record() {
-        const OMP_FILE: &str = "/home/.omp/agent/sessions/--repo--/2026-12-07_omp.jsonl";
+        const OMP_FILE: &str = "/srv/home/.omp/agent/sessions/--repo--/2026-12-07_omp.jsonl";
         let mut open = crate::missions::tests::mission();
         open.status = MissionStatus::Running;
         open.conductor.session = Some(identity("conductor"));
