@@ -11,9 +11,9 @@ import { OfflineText } from "./OfflineText";
 
 import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
-import { CircleAlertIcon, ImageIcon, MoonIcon } from "lucide-react";
+import { CircleAlertIcon, MoonIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
-import { Elapsed, useElapsed } from "../components/elapsed";
+import { useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
@@ -24,10 +24,10 @@ import { DetailChildrenChip } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
-import { LookViewer, LooksList, useKindWord } from "./Looks";
+import { LookViewer, LooksList, ViewingHead } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
 import { PhoneConversationRow, phoneBots, phoneLines, phoneMessages, type ShownFiles } from "./messages";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
@@ -251,34 +251,6 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
         );
       })}
     </div>
-  );
-}
-
-/** The head of a View on screen (Doop 11): back to 볼 것, its name, then its kind, the agent that opened it and how long ago (B13). */
-function ViewingHead({ row, opener }: { row: { name: string; kind: LookKind; at: number }; opener: string }) {
-  const { t } = useInterfaceTranslation();
-  const word = useKindWord()(row.kind);
-  return (
-    <PageHead
-      back={{ label: t("mobile.tab.looks"), onClick: closeLook, tag: "looks" }}
-      title={<span className="break-all">{row.name}</span>}
-      line={
-        <>
-          {row.kind === "image" ? <ImageIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}
-          <span>{word}</span>
-          {opener ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="sr-only">{t("mobile.look.openedBy", { name: opener })}</span>
-              <span aria-hidden="true" className="min-w-0 break-keep" data-phone-viewing-opener="true">{opener}</span>
-            </>
-          ) : null}
-          <span aria-hidden="true">·</span>
-          <Elapsed since={row.at} className="font-mono" />
-        </>
-      }
-      data-phone-viewing={row.name}
-    />
   );
 }
 

@@ -3033,11 +3033,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * A View a thread opened, pressed on its line outside its room (mission-132 bot-reads): the thread comes forward in
-     * its room and the View opens on its desk, as its chip there opens it.
+     * its room and the View opens on its desk, as its chip there opens it, by its id as the thread's made lists it.
      */
     openThreadOutput(thread: number, output: import("./snapshot").DeskOutput, project: string | null) {
       this.openDeskThread(thread);
-      this.deskOpen({ kind: "output", output, project });
+      this.deskOpen({ kind: "output", output, project, listed: true });
     },
 
     /** A bot's room (PRD Hide Bot 2 B7), from any screen; the sidebar's tile leaves it when pressed again (`pressBotTile`). */

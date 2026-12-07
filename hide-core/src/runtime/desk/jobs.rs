@@ -1839,7 +1839,7 @@ impl Runtime {
         let glance = self.desk_glance(&[&cards, &workers, &named], &index);
         // The threads' sessions read from the same index, past the cards'
         // cap (review S2, S3).
-        let thread_sessions = self.desk_thread_sessions_read(&index);
+        let thread_sessions = self.desk_thread_sessions_read(&index, &glance.files);
         let records = self.desk_records(&moved);
         self.publish_desk_jobs(
             cards,
@@ -1882,7 +1882,7 @@ impl Runtime {
         let glance = self.desk_glance(&[&jobs, &workers, &named], &index);
         // A queue change moves no row, so the threads' sessions are read
         // here too (review round 2, S3).
-        let thread_sessions = self.desk_thread_sessions_read(&index);
+        let thread_sessions = self.desk_thread_sessions_read(&index, &glance.files);
         let records = self.desk_records(&moved);
         self.publish_desk_jobs(
             jobs,

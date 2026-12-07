@@ -1,29 +1,41 @@
 // A Hide Bot thread on the phone (PRD Hide Bot 2 B36, B37, B40, B46, B49; operator 2026-12-07, mission-135): the
 // desktop's own thread at the phone's size, its two-row head (`ThreadHead`) and its conversation (`DeskChat`), from the
 // page the computer sends the phone (`botDesk.ts`), opened at its newest line and left where the operator read
-// (`useConversationFoot`), and a box to reply. A session it names opens nothing on the phone (B40); a mission, an
-// automation and another thread it names open their phone pages while the phone holds them. Read with `bot_thread`
-// when it opens and again when its row moves; opening it reads its replies here and on the desktop.
+// (`useConversationFoot`), and a box to reply. Its head's second row draws what its sessions made as the core decided it on
+// its row (`made`): `뷰 N`, which opens the thread's 볼 것 as an agent's detail lists and opens its own (`LooksList`,
+// `LookViewer`), the missions and the pull requests, which open their phone pages; `작업공간 ↗` and `파일` stay off, as a
+// session opens nothing on the phone (B40). A mission, an automation and another thread its words name open their phone
+// pages while the phone holds them, in the desktop's chips. Read with `bot_thread` when it opens and again when its row
+// moves; opening it reads its replies here and on the desktop.
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { ThreadHead } from "../components/desk/desk-thread-panel";
-import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions } from "../components/desk/desk-chat";
+import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type ReplyChipSource } from "../components/desk/desk-chat";
+import type { MentionedAutomation } from "../components/desk/glance-automations";
+import { ViewsChipFace } from "../components/desk/output-shelf";
+import { MadeParts } from "../components/made-parts";
+import { MissionChipOf } from "../components/mission-chip";
+import { AgentPrMark } from "../components/pr-mark";
 import { AuthorFace, AuthorName } from "../components/desk/post-author";
 import { JOINED_ROOM, ThreadMessage } from "../components/conversation/thread-message";
 import { Button } from "../components/ui/button";
 import type { DeskMention } from "../desk";
+import type { SessionPull } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
+import { missionListed } from "../notices";
+import { threadTabName } from "../threadTabs";
 import { useConversationFoot } from "../useConversationFoot";
-import { goBack } from "./connection";
+import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
-import { usePhoneReplyChips } from "./botChips";
 import { deskPageOf } from "./botDesk";
 import { answerBot, openThreadPage, pageItems, readThread, seeThread, viewThread } from "./botThreads";
+import { LookViewer, LooksList, ViewingHead } from "./Looks";
+import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
-import { copyOnPhone } from "./parts";
-import type { PhoneBot } from "./protocol";
+import { copyOnPhone, PhoneChip } from "./parts";
+import type { PhoneBot, PhoneThreadMade } from "./protocol";
 import { closeThread, openAutomation, openMission, openThread, usePhone } from "./store";
 
 export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
@@ -62,6 +74,25 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const title = row?.title ?? page?.page?.row.title ?? "";
   const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null });
   const face = <BotFace bot={bot} size="line" />;
+  // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
+  // opened by its address outside the latest rows), else the room's older rows.
+  const made = row?.made;
+  const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
+  // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
+  // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
+  const viewsKey = `${connected}|${(made?.outputs ?? []).map((output) => `${output.id}:${Number(output.seen)}`).join(" ")}`;
+  const askedKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!looksUp) {
+      askedKey.current = null;
+      return;
+    }
+    if (askedKey.current === viewsKey) return;
+    const first = askedKey.current === null;
+    askedKey.current = viewsKey;
+    if (!first && connected) openThreadLooks(thread);
+  }, [connected, looksUp, thread, viewsKey]);
+  if (looksUp) return <ThreadLooksPage thread={thread} title={title} opener={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
       <ThreadHead
@@ -72,7 +103,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         replies={row?.replies ?? 0}
         at={row?.last_reply_at_unix_ms ?? row?.last_at_unix_ms ?? row?.at_unix_ms ?? 0}
         workspace={null}
-        made={null}
+        made={made ? <ThreadMadeChips thread={thread} made={made} /> : null}
         files={null}
         onClose={() => goBack(closeThread)}
       />
@@ -93,6 +124,70 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
       </div>
       <AskRefusal thread={thread} />
       <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} bar={box.bar} sends={box.sends} context={page?.page?.context ?? null} />
+    </main>
+  );
+}
+
+/** `뷰 N` sits inside a press area of a touch target's height, as an agent's detail's chips do, so the row stays light. */
+const VIEWS_PRESS = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
+
+/**
+ * What the thread's sessions made, as the core decided it, in the head's second row in the pane head's order (`MadeParts`): `뷰 N`
+ * with the 볼 것 mark, the desktop's face in the phone's chip, opening the thread's 볼 것; each mission the phone holds as the
+ * desktop's chip (`MissionChipOf`) and the pull requests its PR list holds as the desktop's PR mark (`AgentPrMark`), at the phone's
+ * size as the replies draw them, opening their pages. What the phone does not hold is not drawn, as it opens nothing.
+ */
+function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMade }) {
+  const { t } = useInterfaceTranslation();
+  const missions = usePhone((s) => s.missions);
+  const notices = usePhone((s) => s.notices ?? NO_NOTICES);
+  const prs = usePhone((s) => s.prs?.items ?? null);
+  const views = made.outputs ?? [];
+  const unseen = views.some((output) => !output.seen);
+  const held = useMemo(() => (made.missions ?? []).flatMap((id) => missions?.find((one) => one.id === id) ?? []), [made.missions, missions]);
+  const pulls = useMemo(() => (made.pulls ?? []).filter((pull) => prs?.some((pr) => pr.url === pull.url)), [made.pulls, prs]);
+  const openPull = (pull: SessionPull) => {
+    const pr = prs?.find((one) => one.url === pull.url);
+    if (!pr) throw new Error(`pull request ${pull.url} is not one the phone holds`);
+    openPrPage(pr.key);
+  };
+  return (
+    <MadeParts
+      views={views.length > 0 ? (
+        <Button variant="ghost" className={VIEWS_PRESS} aria-label={unseen ? `${t("desk.views.chip", { count: views.length })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count: views.length })} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} onClick={() => openThreadLooks(thread)}>
+          <PhoneChip className="text-subtle-foreground">
+            <ViewsChipFace count={views.length} unseen={unseen} icon="size-(--size-icon) shrink-0" />
+          </PhoneChip>
+        </Button>
+      ) : null}
+      work={held.map((mission) => <MissionChipOf key={mission.id} mission={mission} listed={missionListed(notices, mission.id)} lines={1} size="phone" onOpen={openMission} />)}
+      pr={pulls.length > 0 ? <AgentPrMark agent={null} pulls={pulls} size="phone" onOpen={openPull} /> : null}
+    />
+  );
+}
+
+/**
+ * A thread's 볼 것 (mission-135): the Views of what its sessions and its bot made, listed as an agent's detail lists its own
+ * (`LooksList`), its back to the thread; a press opens one full screen (`LookViewer`), whose back is to the list. Hided reads
+ * none while Hide Bot is off or for a thread it does not hold, which the page says.
+ */
+function ThreadLooksPage({ thread, title, opener }: { thread: number; title: string; opener: string }) {
+  const { t } = useInterfaceTranslation();
+  const shown = usePhone((s) => (s.threadLooks?.thread === thread ? s.threadLooks : null));
+  if (!shown) return null;
+  if (shown.look) {
+    const viewing = shown.look;
+    return (
+      <main className="flex h-full flex-col" data-phone-thread-looks={thread}>
+        <ViewingHead row={viewing.row} opener={opener} />
+        <LookViewer row={viewing.row} content={viewing.content} refreshing={viewing.refreshing} />
+      </main>
+    );
+  }
+  return (
+    <main className="flex h-full flex-col" data-phone-thread-looks={thread}>
+      <PageHead back={{ label: threadTabName(thread, title), onClick: closeThreadLooks, tag: "thread" }} title={t("mobile.tab.looks")} data-phone-thread-looks-head={thread} />
+      {shown.refused ? <p className="px-lg pt-md text-body text-muted-foreground" data-phone-thread-looks-refused="true">{t("mobile.look.refused")}</p> : <LooksList looks={shown.looks} />}
     </main>
   );
 }
@@ -124,6 +219,29 @@ function AskRefusal({ thread }: { thread: number }) {
 
 const NO_AGENTS: never[] = [];
 const nothing = () => undefined;
+const NO_NOTICES = { items: [] };
+
+/**
+ * Where a reply's chips read their values on the phone (mission-135): the missions, the notice list, the automations and the rows
+ * this phone holds, drawn in the desktop's chips at the phone's size (their cells and schedule left out, operator 2026-12-07); a `@` chip opens only another thread whose row the phone holds, and a session
+ * opens nothing on the phone (B40).
+ */
+const PHONE_REPLY_CHIPS: ReplyChipSource = {
+  size: "phone",
+  useHeld: (ids) => usePhone((s) => ids.filter((id) => s.missions?.some((one) => one.id === id)).join(" ")),
+  useMission: (id) => usePhone((s) => s.missions?.find((one) => one.id === id) ?? null),
+  useMissionListed: (id) => usePhone((s) => missionListed(s.notices ?? NO_NOTICES, id)),
+  useAutomation: (id) => {
+    const held = usePhone((s) => s.automations?.find((one) => one.id === id) ?? null);
+    return useMemo<MentionedAutomation | null>(() => (held ? { id: held.id, name: held.name, paused: held.paused, next_run_at_unix_ms: held.next_run_at_unix_ms, reads_as: held.schedule } : null), [held]);
+  },
+  useZone: () => usePhone((s) => s.automationsZone),
+  useOpens: () => {
+    const rows = usePhone((s) => s.bots?.rows);
+    const older = usePhone((s) => s.botRoomOlder?.rows);
+    return useCallback((mention) => mention.kind === "thread" && [...(rows ?? []), ...(older ?? [])].some((row) => row.number === Number(mention.id)), [rows, older]);
+  },
+};
 
 /** The thread's conversation, the desktop's `DeskChat` over the page the phone holds, its waiting replies under it. */
 function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFailed }: { bot: PhoneBot; thread: number; page: NonNullable<NonNullable<ReturnType<typeof usePhone.getState>["botPage"]>["page"]>; items: ReturnType<typeof pageItems>; olderMore: boolean; olderReading: boolean; olderFailed: boolean }) {
@@ -132,7 +250,6 @@ function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFa
   const rows = usePhone((s) => s.bots?.rows);
   const olderRows = usePhone((s) => s.botRoomOlder?.rows);
   const bots = usePhone((s) => s.bots?.bots);
-  const chips = usePhoneReplyChips();
   const missions = usePhone((s) => s.missions);
   const automations = usePhone((s) => s.automations);
   const desk = useMemo(() => deskPageOf(page, items), [page, items]);
@@ -167,7 +284,7 @@ function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFa
   ) : null;
   return (
     <>
-      <ReplyChips.Provider value={chips}>
+      <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
         <DeskChat size="phone" items={desk.items} first={desk.first} jobs={desk.jobs} agents={NO_AGENTS} bot={writer} earlier={earlier} {...actions} />
       </ReplyChips.Provider>
       {page.queued.length > 0 ? (

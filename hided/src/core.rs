@@ -328,6 +328,11 @@ enum Command {
         pane_id: String,
         reply: Sender<Result<Option<hide_core::LookViews>, String>>,
     },
+    /// The Views of what a Hide Bot thread's sessions made, for a phone.
+    ThreadLooks {
+        thread: u64,
+        reply: Sender<Result<Option<hide_core::LookViews>, String>>,
+    },
     /// The account a pane's agent runs in, for a phone's conversation.
     PaneAccount {
         pane_id: String,
@@ -1651,6 +1656,17 @@ impl CoreHandle {
         &self.holders
     }
 
+    /// The Views of what Hide Bot thread `thread`'s sessions made that are
+    /// open now; see `Core::thread_looks`.
+    pub fn thread_looks(&self, thread: u64) -> Result<Option<hide_core::LookViews>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::ThreadLooks { thread, reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped the looks reply".to_owned())?
+    }
+
     /// The Views the agent in `pane_id` has open; see `Core::agent_looks`.
     pub fn agent_looks(&self, pane_id: &str) -> Result<Option<hide_core::LookViews>, String> {
         let (reply, rx) = mpsc::channel();
@@ -2628,6 +2644,9 @@ fn owner_loop(
             }
             Command::AgentLooks { pane_id, reply } => {
                 let _ = reply.send(core.agent_looks(&pane_id));
+            }
+            Command::ThreadLooks { thread, reply } => {
+                let _ = reply.send(core.thread_looks(thread));
             }
             Command::PaneAccount { pane_id, reply } => {
                 let _ = reply.send(core.pane_account(&pane_id));

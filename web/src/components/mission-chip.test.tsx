@@ -7,7 +7,7 @@ import { initializeInterfaceI18n } from "../i18n/instance";
 import type { Mission, MissionNode, SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { missionsAsking } from "../../test/notices";
-import { DeskMissionChip, MissionChipOf } from "./mission-chip";
+import { DeskMissionChip, StoredMissionChip } from "./mission-chip";
 import { TooltipProvider } from "./ui/tooltip";
 
 // Desk's mission chip, in a job card, in an answer and in the head of the
@@ -54,6 +54,9 @@ async function chip(node: React.ReactNode): Promise<HTMLElement | null> {
 }
 
 
+/** The mission the window's store holds, as a desktop screen hands it to the chip. */
+const heldMission = () => useShellStore.getState().rest!.missions!.items[0]!;
+
 const shape = (one: HTMLElement | null) => [one?.textContent, one?.querySelector("[data-progress-cells]")?.getAttribute("data-progress-cells") ?? null];
 
 it("draws a carried mission in two lines for every status, its cells from the counts it carries", async () => {
@@ -72,7 +75,7 @@ it("draws a mission the store holds with the nodes' own cells, the same words, a
     for (const { status, nodes, text, cells } of STATES) {
       const held = mission("mission-1", { title: "Desk", status, nodes });
       useShellStore.setState({ rest: { missions: { items: [held] } } as unknown as SnapshotRest });
-      expect(shape(await chip(<MissionChipOf id="mission-1" onOpen={() => {}} />)), `${status} with ${nodes.length} nodes`).toEqual([text, cells]);
+      expect(shape(await chip(<StoredMissionChip mission={heldMission()} onOpen={() => {}} />)), `${status} with ${nodes.length} nodes`).toEqual([text, cells]);
     }
     const carried: DeskMission = { id: "mission-1", title: "Desk", status: "cancelled", done: 1, total: 2, turn: null, delay: null };
     expect((await chip(<DeskMissionChip mission={carried} onOpen={() => {}} />))?.className).toContain("opacity-(--opacity-dimmed)");
@@ -101,7 +104,7 @@ it("keeps orange and `!` for the operator's work only: a node raised to the Cond
     for (const { name, extra, cells, turn } of cases) {
       // The core lists the mission in 내 차례 exactly when it asks the operator.
       useShellStore.setState({ rest: { navigator: { notices: missionsAsking(turn ? ["mission-1"] : []) }, missions: { items: [mission("mission-1", { title: "Desk", ...extra })] } } as unknown as SnapshotRest });
-      const drawn = await chip(<MissionChipOf id="mission-1" onOpen={() => {}} />);
+      const drawn = await chip(<StoredMissionChip mission={heldMission()} onOpen={() => {}} />);
       expect(drawn?.querySelector("[data-progress-cells]")?.getAttribute("data-progress-cells"), name).toBe(cells);
       expect(drawn?.dataset.missionChipTurn, name).toBe(turn);
       expect(drawn?.className.includes("border-warning"), name).toBe(turn !== undefined);

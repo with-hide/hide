@@ -21,7 +21,7 @@ import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { BotsTab } from "../settings/BotsTab";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
 import type { BotWeek } from "../generated/hided-ws";
-import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskOutput, DeskSection, DeskThreadMade, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { NOTHING_UNDER_WAY } from "../pairing";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
@@ -365,6 +365,25 @@ function runningSession(now: number, cards: DeskJob[]): AgentRow {
   } as AgentRow;
 }
 
+/**
+ * What the core puts on an open thread's row as its sessions' made (`hide-core/src/runtime/desk/made.rs`), for the scene's invented
+ * cards, a gallery stand-in for the core it has not: each mission once, each View once, and each pull request of their rows once
+ * with the pane whose list holds it.
+ */
+function sceneMade(cards: readonly DeskJob[], rows: readonly AgentRow[], files: readonly DeskGlanceFile[]): DeskThreadMade {
+  const outputs: NonNullable<DeskThreadMade["outputs"]> = [];
+  const add = (output: DeskOutput, project: string | null) => {
+    if (!outputs.some((one) => one.id === output.id)) outputs.push({ ...output, project });
+  };
+  // The core's made holds Views alone; a card's pull request outputs are its row's PR list, gathered below.
+  for (const card of cards) for (const output of card.outputs) if (output.kind !== "pr") add(output, card.project.workspace_id);
+  for (const file of files) add(file, null);
+  const missions = [...new Set(cards.flatMap((card) => (card.mission ? [card.mission.id] : [])))];
+  const pulls = rows.flatMap((row) => (row.pulls?.pulls ?? []).map((pull) => ({ ...pull, pane: row.pane_id })))
+    .filter((pull, at, all) => all.findIndex((one) => one.url === pull.url) === at);
+  return { outputs, missions, pulls };
+}
+
 function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; mission: Mission } {
   // A working row's state, borrowed from the gallery's fixed wire values (`agentStates.json`), which name no Desk pane.
   const state = galleryAgentState("a1", null, now - 3 * MINUTE);
@@ -443,10 +462,19 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       return true;
     });
     // The thread worked in two projects, so its replies tab's 파일 asks which (Doop 12-04 ⑨, 3).
-    const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList, asks);
+    const files = state === "needs-you" ? [READ_FILE] : [];
+    // Each row carries what its own sessions and bot made, as the core puts it there.
+    const madeOf = (number: number) => {
+      const own = cards.filter((card) => card.thread === number);
+      const panes = new Set(own.map((card) => card.pane_id));
+      return sceneMade(own, (sessions?.agents ?? []).filter((row) => panes.has(row.pane_id)), files.filter((file) => file.thread === number));
+    };
+    const withMade = (many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList)
+      .map((row) => ({ ...row, made: madeOf(row.number) }));
+    const deskThreads = section(withMade, asks);
     const scope = { ...EMPTY_GALLERY_SCOPE, raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
-      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: state === "needs-you" ? [READ_FILE] : [] } }, deskLive: null,
+      connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
       // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
       rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },

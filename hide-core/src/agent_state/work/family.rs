@@ -17,7 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::links::ProjectLinkSummary;
 use crate::links::ledger::{SessionIdentity, SessionRecord};
@@ -32,8 +32,9 @@ pub const PULL_LIMIT: usize = 200;
 /// `lineage_capped`, with a diagnostic.
 pub(crate) const SESSION_LIMIT: usize = 2_000;
 
-/// One pull request of a session's list as every surface draws it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// One pull request of a session's list as every surface draws it; read
+/// back from the wire in a Hide Bot thread's row (`DeskThreadMade`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionPull {
     pub url: String,
     pub number: u32,

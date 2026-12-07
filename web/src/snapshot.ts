@@ -3993,6 +3993,14 @@ export type DeskGlance = {
   bot_files_more?: Record<string, number>;
 };
 /**
+ * What the sessions a Hide Bot thread started made (`DeskThreadMade`, PRD Hide Bot 2 D-43, B47; mission-135), decided once in
+ * the core: the Views they and its bot opened, no pull request among them, each file or page once, those not looked at first,
+ * then the newest, at most 12 (`more` says the rest were left out), each with the project of the session that opened it; the
+ * missions they lead, by id, open first; their pull requests with their descendants', each once, worst state first, with the
+ * pane of the session whose list holds it. `cut` says a missions or pull request list past its cap, which no screen shows.
+ */
+export type DeskThreadMade = { outputs?: (DeskOutput & { project?: string | null })[]; more?: boolean; missions?: string[]; pulls?: (SessionPull & { pane: string })[]; cut?: boolean };
+/**
  * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread
  * whose agent opened it and `bot` that thread's or that session's bot (PRD Hide Bot 2 B47, B51).
  */
@@ -4113,6 +4121,8 @@ export type DeskThreadRow = {
   /** A `turn` drawn dimmed: its ask has left Needs You (a read question Hide AI read). */
   mark_read: boolean;
   blocked: DeskThreadBlocked | null;
+  /** What the sessions it started made, which its head draws as `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`, mission-135); absent while they made nothing and from a core before it. */
+  made?: DeskThreadMade;
   rev: number;
 };
 

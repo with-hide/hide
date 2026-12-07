@@ -12,7 +12,8 @@ import { formatBytes } from "../i18n/format";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { clampOffset, countState, fileTag, splitPath, zoomBy, type LookContent } from "./lookContent";
-import { openLook, refreshLook, retryLook } from "./connection";
+import { closeLook, openLook, refreshLook, retryLook } from "./connection";
+import { PageHead } from "./layout";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookFile, type LookKind, type LookRow } from "./protocol";
 import { usePhone, type Looks } from "./store";
@@ -34,6 +35,34 @@ const PAGE_REASON = { no_window: "mobile.look.pageNoWindow", window_elsewhere: "
 export function useKindWord() {
   const { t } = useInterfaceTranslation();
   return (kind: LookKind) => t(`mobile.look.kind.${kind}`);
+}
+
+/** The head of a View on screen (Doop 11): back to 볼 것, its name, then its kind, the agent that opened it and how long ago (B13). */
+export function ViewingHead({ row, opener }: { row: { name: string; kind: LookKind; at: number }; opener: string }) {
+  const { t } = useInterfaceTranslation();
+  const word = useKindWord()(row.kind);
+  return (
+    <PageHead
+      back={{ label: t("mobile.tab.looks"), onClick: closeLook, tag: "looks" }}
+      title={<span className="break-all">{row.name}</span>}
+      line={
+        <>
+          {row.kind === "image" ? <ImageIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}
+          <span>{word}</span>
+          {opener ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="sr-only">{t("mobile.look.openedBy", { name: opener })}</span>
+              <span aria-hidden="true" className="min-w-0 break-keep" data-phone-viewing-opener="true">{opener}</span>
+            </>
+          ) : null}
+          <span aria-hidden="true">·</span>
+          <Elapsed since={row.at} className="font-mono" />
+        </>
+      }
+      data-phone-viewing={row.name}
+    />
+  );
 }
 
 /** The list: 안 본 것 and 본 것, each with its rows; nothing is drawn until hided has listed the Views (B12). */

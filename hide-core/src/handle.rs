@@ -2229,6 +2229,16 @@ impl Core {
         lock_recover(&self.runtime).phone_looks(pane_id)
     }
 
+    /// The Views of what Hide Bot thread `thread`'s sessions made that are
+    /// open now, for the phone's 볼 것 list of the thread (mission-135,
+    /// `Runtime::thread_looks`); `None` for a thread Hide Bot does not hold.
+    pub fn thread_looks(&self, thread: u64) -> Result<Option<crate::model::LookViews>, String> {
+        if !check_owner_thread(self, "thread_looks") {
+            return Err("not the owner thread".to_owned());
+        }
+        Ok(lock_recover(&self.runtime).thread_looks(thread))
+    }
+
     /// What hided's page stills worker has to do (mission-136,
     /// `Runtime::take_still_work`): the pictures wanted of node pages since
     /// its last look, and the names the node links keep when they moved
