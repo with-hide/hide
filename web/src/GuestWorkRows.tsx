@@ -9,7 +9,11 @@ import { QUIET_LINE_TONE } from "./agentRow";
 import { Elapsed } from "./components/elapsed";
 import { RowPlace, SessionRowBody } from "./components/session-row";
 import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
-import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerReasonKey, peerRows, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerRow } from "./guestWork";
+import { AutomationMark } from "./components/automation-mark";
+import { KindIcon } from "./components/kind-mark";
+import { HideBotFace } from "./components/bot-mark";
+import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
+import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { ownWindow } from "./pairing";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
@@ -173,13 +177,78 @@ export function GuestMachineGroups({ actions, projects, columns }: { actions: Ac
  * screen shows this computer's work and nobody else's.
  */
 export function usePeerRows(group: "needs_you" | "done"): PeerRow[] {
+  const entries = usePeerEntries(group);
+  return useMemo(() => entries.filter((entry): entry is PeerRow => "row" in entry), [entries]);
+}
+
+/**
+ * A connected machine's own rows and lines in `group` (`peerEntries`), on this
+ * computer's own window only: what a list draws, and so what its head counts.
+ */
+export function usePeerEntries(group: "needs_you" | "done"): PeerEntry[] {
   const own = useShellStore((s) => ownWindow(s.pairing));
   const work = useShellStore((s) => s.rest?.navigator?.peer_work);
   const peers = useShellStore((s) => s.rest?.navigator?.peers);
-  return useMemo(() => (own ? peerRows(useShellStore.getState().rest, group) : NO_PEER_ROWS), [own, work, peers, group]);
+  const notices = useShellStore((s) => s.rest?.navigator?.notices);
+  return useMemo(() => (own ? peerEntries(useShellStore.getState().rest, group) : NO_PEER_ENTRIES), [own, work, peers, notices, group]);
 }
 
-const NO_PEER_ROWS: PeerRow[] = [];
+const NO_PEER_ENTRIES: PeerEntry[] = [];
+
+/** The mark a line of `kind` wears where an agent row wears its logo: the mission's, an automation's, Hide Bot's. */
+function PeerLineMark({ kind }: { kind: string }) {
+  if (kind === "mission") return <KindIcon kind="mission" className="size-(--size-agent-badge-compact)" />;
+  if (kind === "automation") return <AutomationMark />;
+  if (kind === "bot") return <HideBotFace className="size-(--size-agent-badge-compact)" />;
+  return null;
+}
+
+/** The line as the machine's own notice opens it, when this build knows its kind. */
+function ownLine(line: PeerLine["line"]): OwnLine | null {
+  const kind = OWN_LINE_KINDS.find((one) => one === line.kind);
+  return kind ? { kind, id: line.id } : null;
+}
+
+/**
+ * Another machine's own mission, automation or Hide Bot line in 내 차례
+ * (mission-135 peer), drawn as this computer's own lines are: the turn mark
+ * and the kind's mark, the title and the time since it asked, why it asks,
+ * then that machine's chip. It opens on that machine's screen as its notice
+ * does (`openComputerLine`), or that machine's tile.
+ */
+function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions: Actions; treeIndent: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const { line, deviceId, machine } = entry;
+  const kindWord = line.kind === "mission" ? t("kind.mission") : line.kind === "bot" ? t("desk.name") : line.kind === "automation" ? t("automationScreen.title") : null;
+  const reason = line.detail ?? kindWord;
+  const open = ownLine(line);
+  return (
+    <li data-peer-machine={deviceId}>
+      <RowButton
+        aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason].filter(Boolean).join(", ")}
+        data-peer-line={`${deviceId}:${line.kind}:${line.id}`}
+        data-peer-group="needs_you"
+        data-task-focus="row"
+        className={cn("items-start py-0 text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "rounded-sm px-sm")}
+        onClick={() => (open ? actions.openComputerLine(deviceId, open) : actions.focusDevice(deviceId))}
+      >
+        {treeIndent ? <span aria-hidden="true" className="w-(--size-lineage-chevron) shrink-0" /> : null}
+        <SessionRowBody
+          mark={<>
+            <StatusMark mark="turn" />
+            <PeerLineMark kind={line.kind} />
+          </>}
+          head={<>
+            <span className={cn("min-w-0 flex-1 truncate text-foreground", treeIndent && "font-medium")}>{line.title}</span>
+            <Elapsed since={line.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
+          </>}
+          detail={reason ? <span aria-hidden="true" className="min-w-0 truncate text-warning" data-peer-reason="true">{reason}</span> : null}
+          foot={<span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>}
+        />
+      </RowButton>
+    </li>
+  );
+}
 
 /**
  * Another machine's own Needs You or Done rows (D-50, B49), after this
@@ -193,10 +262,12 @@ const NO_PEER_ROWS: PeerRow[] = [];
  */
 export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "needs_you" | "done"; actions: Actions; /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */ treeIndent?: boolean }) {
   const { t } = useInterfaceTranslation();
-  const rows = usePeerRows(group);
+  const entries = usePeerEntries(group);
   return (
     <>
-      {rows.map(({ row, deviceId, machine }) => {
+      {entries.map((entry) => {
+        if (!("row" in entry)) return <PeerLineRow key={`${entry.deviceId}:${entry.line.kind}:${entry.line.id}`} entry={entry} actions={actions} treeIndent={treeIndent} />;
+        const { row, deviceId, machine } = entry;
         const reasonKey = peerReasonKey(row);
         const reason = row.detail ?? (reasonKey ? t(reasonKey) : null);
         return (

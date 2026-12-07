@@ -51,3 +51,38 @@ it("opens another computer's row on that computer's screen with the agent's pane
     useShellStore.setState(saved, true);
   }
 });
+
+// mission-135 peer: another computer's mission line opens there as its notice does (`openComputerLine`).
+it("opens another computer's own line on that computer's screen as its notice does", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const saved = useShellStore.getState();
+  const go = vi.fn();
+  window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: () => () => {} } } as never;
+  const actions = createActions(() => true);
+  const key = "ab".repeat(32);
+  const root = createRoot(document.body.appendChild(document.createElement("ul")));
+  try {
+    await act(async () => {
+      useShellStore.setState({
+        connection: "live",
+        pairing: NOTHING_UNDER_WAY,
+        rest: {
+          navigator: {
+            devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
+            peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
+            peer_work: [{ device_id: "mini", key, needs_you: 0, done: 0, lines_needs_you: 1, lines: [{ kind: "mission", id: "mission-1", title: "Ship it" }] }],
+            notices: { items: [{ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: "mission", id: "mission-1" }, group: "needs_you", alerts: { dot: false, count: true, push: true } }], tiles: [] },
+          },
+        },
+      } as never);
+      root.render(<TooltipProvider><PeerWorkRows group="needs_you" actions={actions} /></TooltipProvider>);
+    });
+    const row = document.querySelector('[data-peer-line="mini:mission:mission-1"]') as HTMLButtonElement;
+    expect(row.textContent).toContain("Ship it");
+    await act(async () => row.click());
+    expect(go.mock.calls).toEqual([[{ device: "mini", key, work: { op: "open", line: { kind: "mission", id: "mission-1" } } }]]);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});

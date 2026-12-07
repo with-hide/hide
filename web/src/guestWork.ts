@@ -11,7 +11,8 @@
 
 import { tileMonogram } from "./tileMonogram";
 import type { MessageKey } from "./i18n/catalogs";
-import type { GuestPanes, PeerWork, PeerWorkRow, RowMark, SnapshotRest, Workspace } from "./snapshot";
+import { noticesOf } from "./notices";
+import type { GuestPanes, PeerWork, PeerWorkLine, PeerWorkRow, RowMark, SnapshotRest, Workspace } from "./snapshot";
 
 /** One pane of another machine's work on this computer, as a row and a tab draw it. */
 export type GuestPane = {
@@ -237,17 +238,43 @@ export function guestPaneRefuses(command: string): command is GuestPaneOff {
 /** One row another machine told of, with the machine it is on. */
 export type PeerRow = { row: PeerWorkRow; deviceId: string; machine: string };
 
+/** One of another machine's own lines, with the machine it is on. */
+export type PeerLine = { line: PeerWorkLine; deviceId: string; machine: string };
+
+/** What a list draws of other machines: their agent rows and their own lines. */
+export type PeerEntry = PeerRow | PeerLine;
+
 /**
- * A connected machine's own Needs You or Done rows, as it told them (D-50,
- * B49): listed after this computer's, each named for its machine. A machine
- * that is no longer connected tells nothing, so its rows are gone with it.
+ * A connected machine's own Needs You or Done, as it told them (D-50, B49,
+ * mission-135 peer): listed after this computer's, one machine's together,
+ * its agent rows and then, in Needs You, its own mission, automation and
+ * Hide Bot lines, each named for its machine. Which lines stand there is the
+ * core's notice list's (`peer_line` items); their words are the machine's
+ * told lines. A machine that is no longer connected tells nothing, so its
+ * rows are gone with it.
+ */
+export function peerEntries(rest: SnapshotRest | null | undefined, group: "needs_you" | "done"): PeerEntry[] {
+  const work = rest?.navigator?.peer_work ?? NO_WORK;
+  const items = noticesOf(rest).items;
+  return work.flatMap((peer): PeerEntry[] => {
+    const machine = peerName(rest, peer.device_id);
+    const rows = (peer.rows ?? []).filter((row) => row.group === group).map((row) => ({ row, deviceId: peer.device_id, machine }));
+    const lines = items.flatMap((item): PeerLine[] => {
+      const place = item.place;
+      if (place.kind !== "peer_line" || place.device !== peer.device_id || item.group !== group) return [];
+      const line = peer.lines?.find((one) => one.kind === place.line && one.id === place.id);
+      return line ? [{ line, deviceId: peer.device_id, machine }] : [];
+    });
+    return [...rows, ...lines];
+  });
+}
+
+/**
+ * A connected machine's own Needs You or Done agent rows alone, as it told
+ * them (D-50, B49), which ⌘K finds as agents.
  */
 export function peerRows(rest: SnapshotRest | null | undefined, group: "needs_you" | "done"): PeerRow[] {
-  const work = rest?.navigator?.peer_work ?? NO_WORK;
-  return work.flatMap((peer) => {
-    const machine = peerName(rest, peer.device_id);
-    return (peer.rows ?? []).filter((row) => row.group === group).map((row) => ({ row, deviceId: peer.device_id, machine }));
-  });
+  return peerEntries(rest, group).filter((entry): entry is PeerRow => "row" in entry);
 }
 
 /**

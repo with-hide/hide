@@ -334,7 +334,25 @@ pub mod phone {
     use serde_json::Value;
 
     pub use crate::agent_sleep::{DormantPhase, SleepId};
+    use crate::agent_state::notice_table::{self, NoticeKind};
     use crate::model::AskSubject;
+
+    /// The 내 차례 items of the core's notice list as the phone's inputs carry
+    /// it (`navigator.notices`), each by its device and kind.
+    fn phone_turns(rest: &Value) -> Vec<(&str, NoticeKind)> {
+        rest.pointer("/navigator/notices/items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.get("group").and_then(Value::as_str) == Some("needs_you"))
+            .filter_map(|item| {
+                let wire = item.get("kind").and_then(Value::as_str)?;
+                let kind = NoticeKind::ALL.iter().find(|kind| kind.wire() == wire)?;
+                let device = item.pointer("/place/device").and_then(Value::as_str)?;
+                Some((device, *kind))
+            })
+            .collect()
+    }
 
     /// Whether a project of a snapshot's `workspaces` is one the phone lists:
     /// the core keeps an automation's own folder off every list (PRD
@@ -1466,11 +1484,22 @@ pub mod phone {
                 else {
                     continue;
                 };
-                match group.group.as_str() {
-                    "needs_you" => machine.needs_you += 1,
-                    "working" => machine.working += 1,
-                    _ => {}
+                if group.group == "working" {
+                    machine.working += 1;
                 }
+            }
+        }
+        // Each machine's 내 차례 is what the core's one notice list stands
+        // there and the phone's 알림 tab counts, its missions', automations'
+        // and Hide Bot's lines with its agents' (mission-135 peer), so the
+        // machines' numbers add up to the tab's.
+        for (device, kind) in phone_turns(rest) {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.device_id == device)
+                && notice_table::row(kind).phone_tab.is_some()
+            {
+                machine.needs_you += 1;
             }
         }
         let interface_language = rest

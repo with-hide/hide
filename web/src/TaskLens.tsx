@@ -61,7 +61,7 @@ import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFol
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
 import type { TaskState } from "./agentScope";
-import { PeerWorkRows, usePeerRows } from "./GuestWorkRows";
+import { PeerWorkRows, usePeerEntries } from "./GuestWorkRows";
 import { ListMotion, motionKey } from "./components/list-motion";
 
 const NO_FOLDS: string[] = [];
@@ -351,7 +351,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const count = usePeerRows(state).length;
+  const count = usePeerEntries(state).length;
   if (count === 0) return null;
   const name = groupLabel(state, t);
   return (
@@ -418,7 +418,7 @@ function GroupHead({ group, stack }: { group: TaskGroup; stack: number }) {
   const { t } = useInterfaceTranslation();
   // A connected machine's own rows of the state are drawn under it, so the head counts them too (PRD device-connect-iroh D-50).
   const peerGroup = group.state === "needs_you" || group.state === "done" ? group.state : null;
-  const peers = usePeerRows(peerGroup ?? "needs_you");
+  const peers = usePeerEntries(peerGroup ?? "needs_you");
   if (group.state) {
     const name = groupLabel(group.state, t);
     const count = rowCount(group.bands) + (peerGroup ? peers.length : 0);

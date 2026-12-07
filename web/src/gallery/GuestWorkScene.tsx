@@ -2,7 +2,7 @@
 // machines (PRD device-connect-iroh B10, B49, B68): the sidebar rows of the
 // MacBook's panes here, under the project that holds their folder and under
 // the MacBook's name, the Windows PC's own Needs You and Done rows with its
-// filled chip, and the center showing one of the MacBook's panes with its
+// filled chip and its own mission and Hide Bot lines (mission-135 peer), and the center showing one of the MacBook's panes with its
 // tab strip. `menu=open` draws the pane's menu, its four Workspace entries
 // dimmed with the machine to do them on, and `close=ask` the confirmation.
 // It proves the rendered parts; the panes and the rows are the daemon's.
@@ -12,6 +12,7 @@ import { EntryPointMenu } from "../components/entry-menu";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { ConfirmGuestPaneClose, GuestPaneScreen, guestPaneMenu } from "../GuestPaneScreen";
 import { NO_CHECKOUT_ROWS } from "../guestWork";
+import { noticeItem, withNotices } from "../noticeStandIn";
 import { GuestMachineGroups, GuestProjectRows, PeerWorkRows } from "../GuestWorkRows";
 import { InterfaceLanguageBoundary, useInterfaceTranslation } from "../i18n/client";
 import { NOTHING_UNDER_WAY, type Peer } from "../pairing";
@@ -40,9 +41,17 @@ const PEER_WORK: PeerWork[] = [{
     { id: "w1:p1", group: "needs_you", title: "결제 실패 재현", agent_kind: "claude", place: "shop-api · main", mark: "turn", status_code: "question", detail: "어느 브랜치에서 재현할까요?" },
     { id: "w1:p2", group: "done", title: "배포 스크립트 정리", agent_kind: "codex", place: "infra", mark: "unread", status_code: "done", detail: "스크립트 세 개를 하나로 합쳤어요." },
   ],
+  lines_needs_you: 2,
+  lines: [
+    { kind: "mission", id: "mission-7", title: "결제 모듈 정리", changed_at_unix_ms: 1 },
+    { kind: "bot", id: "ask-3", title: "릴리스 노트를 지금 올릴까요?", changed_at_unix_ms: 1 },
+  ],
 }];
 const LOCAL: Device = { agent_scope: EMPTY_GALLERY_SCOPE, id: "local", label: null, kind: "local", state: "local", message: null, ssh_alias: null, agent_count: 0, test: null };
 const PROJECT = { id: "shop", label: "shop-api", path: "/work/shop-api", device_id: "local", checkouts: [{ id: "shop-main", path: "/work/shop-api", tabs: [] }] };
+// Which of the Windows PC's lines stand in 내 차례 is the core's notice list's.
+const NOTICES = withNotices({ navigator: { devices: [LOCAL] } }, ["mission-7", "ask-3"].map((id, at) =>
+  noticeItem("peer_own_line", { kind: "peer_line", device: "windows-pc", line: at === 0 ? "mission" : "bot", id }, "needs_you"))).navigator!.notices;
 
 export function GuestWorkScene({ params }: { params: URLSearchParams }) {
   const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -55,7 +64,7 @@ export function GuestWorkScene({ params }: { params: URLSearchParams }) {
       connection: "live",
       // This computer's own window: another computer's rows show only there.
       pairing: NOTHING_UNDER_WAY,
-      rest: { navigator: { devices: [LOCAL], peers: PEERS, guest_panes: GUEST_PANES, peer_work: PEER_WORK, focused_device_id: "local", workspaces: [PROJECT] }, status: { remote: [] }, ui_state: { interface_language: lang as "en" | "ko" | "ja" | "zh-CN" } },
+      rest: { navigator: { devices: [LOCAL], peers: PEERS, guest_panes: GUEST_PANES, peer_work: PEER_WORK, notices: NOTICES, focused_device_id: "local", workspaces: [PROJECT] }, status: { remote: [] }, ui_state: { interface_language: lang as "en" | "ko" | "ja" | "zh-CN" } },
     } as never);
     useUiStore.setState({ screen: { kind: "guest", paneId: PANE }, guestClose: params.get("close") === "ask" ? PANE : null });
     document.documentElement.classList.toggle("dark", theme === "dark");

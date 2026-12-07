@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byMachine, guestFoldInFront, guestHead, guestPaneRefuses, guestPanes, guestPlaces, guestsOutside, guestTabs, isGuestPaneId, NO_CHECKOUT_ROWS, peerRows } from "./guestWork";
+import { byMachine, guestFoldInFront, guestHead, guestPaneRefuses, guestPanes, guestPlaces, guestsOutside, guestTabs, isGuestPaneId, NO_CHECKOUT_ROWS, peerEntries, peerRows } from "./guestWork";
 import type { SnapshotRest, Workspace } from "./snapshot";
 
 const KEY = "cd".repeat(32);
@@ -153,5 +153,27 @@ describe("a connected machine's own Needs You and Done (PRD device-connect-iroh 
   it("lists nothing of a machine that told nothing", () => {
     expect(peerRows({ navigator: {} } as SnapshotRest, "needs_you")).toEqual([]);
     expect(peerRows(null, "done")).toEqual([]);
+  });
+
+  // mission-135 peer: which lines stand is the core's notice list; their words are the machine's told lines.
+  it("lists a machine's own lines after its agent rows, as the core's list stands them", () => {
+    const state = told([{ id: "w1:p1", group: "needs_you" }]);
+    const work = state.navigator!.peer_work![0]!;
+    work.lines_needs_you = 2;
+    work.lines = [
+      { kind: "mission", id: "mission-1", title: "Ship it" },
+      { kind: "bot", id: "ask-3", title: "Merge the fix?" },
+    ];
+    const line = (kind: string, id: string) => ({ kind: "peer_own_line", place: { kind: "peer_line" as const, device: "windows", line: kind, id }, group: "needs_you" as const, alerts: { dot: false, count: true, push: true } });
+    // The list stands the mission alone: a told line the core does not list is not drawn.
+    state.navigator!.notices = { items: [line("mission", "mission-1")], tiles: [] };
+    const entries = peerEntries(state, "needs_you");
+    expect(entries.map((entry) => ("row" in entry ? entry.row.id : `${entry.line.kind}:${entry.line.title}`))).toEqual(["w1:p1", "mission:Ship it"]);
+    expect(peerRows(state, "needs_you").map(({ row }) => row.id)).toEqual(["w1:p1"]);
+    expect(peerEntries(state, "done")).toEqual([]);
+    // A machine of a build before the lines: its agent rows alone.
+    delete work.lines;
+    delete work.lines_needs_you;
+    expect(peerEntries(state, "needs_you").map((entry) => ("row" in entry ? entry.row.id : entry.line.id))).toEqual(["w1:p1"]);
   });
 });

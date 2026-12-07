@@ -4562,13 +4562,30 @@ export type PeerWorkRow = {
   changed_at_unix_ms?: number | null;
 };
 
-/** What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its counts and the first rows. */
+/**
+ * One of another machine's own mission, automation or Hide Bot lines in its 내 차례, as that machine told it
+ * (hide-peer-protocol `told::WorkLine`, mission-135 peer): `kind` and `id` name it there, never a line of this core's.
+ */
+export type PeerWorkLine = {
+  kind: string;
+  id: string;
+  title: string;
+  detail?: string | null;
+  changed_at_unix_ms?: number | null;
+};
+
+/**
+ * What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its agent rows'
+ * counts and first rows, and its own lines' count and first lines, absent from a build before them.
+ */
 export type PeerWork = {
   device_id: string;
   key: string;
   needs_you: number;
   done: number;
   rows?: PeerWorkRow[];
+  lines_needs_you?: number;
+  lines?: PeerWorkLine[];
 };
 
 export type SnapshotRest = {

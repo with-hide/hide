@@ -87,7 +87,7 @@ import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
 import { useUiStore } from "./ui";
 import { revealSidebarFocus, sidebarFocusPane, sidebarPanes } from "./sidebarFocus";
 import { SidebarLensSwitch, TaskLens } from "./TaskLens";
-import { GuestCheckoutRows, GuestMachineGroups, GuestProjectRows, PeerWorkRows, useGuestInFront, usePeerRows } from "./GuestWorkRows";
+import { GuestCheckoutRows, GuestMachineGroups, GuestProjectRows, PeerWorkRows, useGuestInFront, usePeerEntries } from "./GuestWorkRows";
 import { guestFoldInFront, NO_CHECKOUT_ROWS, type GuestLayout } from "./guestWork";
 import { SidebarPrs } from "./SidebarPrs";
 import { noticesOf } from "./notices";
@@ -545,8 +545,8 @@ function ProjectList({ actions }: { actions: Actions }) {
   );
   // The device's Needs You and Done come first, then the projects in their sections; Working and Seen are the Agents tab's.
   // A connected machine's own Needs You and Done stand in the same sections (PRD device-connect-iroh D-50), which are drawn for them alone too.
-  const peerNeedsYou = usePeerRows("needs_you").length;
-  const peerDone = usePeerRows("done").length;
+  const peerNeedsYou = usePeerEntries("needs_you").length;
+  const peerDone = usePeerEntries("done").length;
   const raised = useMemo(() => {
     const sections = rows.filter((row) => row.kind === "raised");
     const empty = (group: "needs_you" | "done"): Extract<ProjectRow, { kind: "raised" }> => ({ kind: "raised", group, agents: [], more: [], expanded: false, asks: [] });
@@ -714,7 +714,7 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
   const Chevron = folded ? ChevronRightIcon : ChevronDownIcon;
   const name = agentGroupTitle(row.group, t);
   const peerGroup = row.group === "needs_you" || row.group === "done" ? row.group : null;
-  const peers = usePeerRows(peerGroup ?? "needs_you");
+  const peers = usePeerEntries(peerGroup ?? "needs_you");
   const count = row.asks.length + row.agents.length + row.more.length + (peerGroup ? peers.length : 0);
   // The own asks stand among the agents by the 태스크 list's one rule (PRD hide-bot-threads D-29).
   const frontId = useShellStore((s) => frontDeviceId(s.rest));

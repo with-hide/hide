@@ -85,6 +85,7 @@ fn rest(runtime: &Runtime) -> Value {
             "workspaces": &runtime.snapshot.navigator.workspaces,
             "devices": &runtime.snapshot.navigator.devices,
             "agent_scope": &runtime.snapshot.navigator.agent_scope,
+            "notices": notices(runtime),
         },
         "status": {"remote": &runtime.snapshot.status.remote},
         "missions": &runtime.snapshot.missions,
@@ -1538,4 +1539,30 @@ fn the_phones_count_is_what_it_draws_and_the_desktops_number() {
         "the phone's number is the desktop app's"
     );
     assert_eq!(phone.needs_you, 1, "only the root that asks");
+    assert_eq!(machines_turns(&runtime), phone.needs_you);
+}
+
+/// What the phone's device sheet counts in 내 차례 on every machine.
+fn machines_turns(runtime: &Runtime) -> usize {
+    projection(runtime)
+        .devices
+        .iter()
+        .map(|device| device.needs_you)
+        .sum()
+}
+
+/// mission-135 peer: the phone's device sheet counts each machine's 내 차례
+/// from the one notice list, a mission's line as an agent's, so the
+/// machines' numbers add up to the 알림 tab's.
+#[test]
+fn the_phones_machines_count_a_missions_line_as_the_tab_does() {
+    mission(
+        |_| {},
+        |runtime| {
+            let phone = phone_notices(runtime);
+            assert_eq!(phone.needs_you, 1);
+            assert_eq!(machines_turns(runtime), 1);
+            Cells::new()
+        },
+    );
 }
