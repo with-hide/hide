@@ -89,12 +89,17 @@ export function noticeWords(t: TFunction<"translation">, notice: Notice): { titl
   // The row's own word leads, as on its line (status-marks B23); the line's kind or the section name only when the core sent none.
   // A View to look at says the eye's word with the View as its sentence (status-model.md, A View to look at).
   const code = notice.status_code;
-  const kindWord = notice.kind === "mission" ? t("kind.mission") : notice.kind === "bot" ? t("desk.name") : notice.kind === "automation" ? t("automationScreen.title") : null;
+  const kindWord = lineKindWord(t, notice.kind);
   const word = askSubjectLead(t, notice.subject) ?? (code === "look" ? t("agents.mark.look") : code ? statusText(t, code) : (kindWord ?? t("firstRun.notice.needsYou")));
   const detail = notice.subject ? askSubjectNotice(t, notice.subject) : notice.detail;
   const state = notice.kind === "bot" && detail ? detail : detail ? `${word} · ${detail}` : word;
   const body = notice.place ? t("firstRun.notice.body", { state, project: notice.place }) : state;
   return { title: notice.title, body };
+}
+
+/** A mission's, a Hide Bot's or an automation's line named by its kind alone, when nothing else says why it stands; null for any other kind. */
+export function lineKindWord(t: TFunction<"translation">, kind: string | null | undefined): string | null {
+  return kind === "mission" ? t("kind.mission") : kind === "bot" ? t("desk.name") : kind === "automation" ? t("automationScreen.title") : null;
 }
 
 /** How hided tags a notice another machine handed over: `peer:<connection id>|<that machine's tag>`. */

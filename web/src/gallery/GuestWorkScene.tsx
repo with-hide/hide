@@ -76,8 +76,8 @@ export function GuestWorkScene({ params }: { params: URLSearchParams }) {
       <TooltipProvider>
         <div className="flex h-screen w-full bg-background text-foreground" data-gallery-scene="guest-work" data-scene-ready="true">
           <ul className="flex w-(--size-sidebar-ideal) shrink-0 flex-col overflow-auto bg-sidebar px-sm py-sm" data-guest-work-sidebar="true">
-            <PeerWorkRows group="needs_you" actions={actions} />
-            <PeerWorkRows group="done" actions={actions} />
+            <PeerWorkRows group="needs_you" list="sidebar" actions={actions} />
+            <PeerWorkRows group="done" list="sidebar" actions={actions} />
             <li className="px-sm py-xs text-caption text-foreground">shop-api</li>
             <GuestProjectRows projectId="shop" folder="/work/shop-api" layout={NO_CHECKOUT_ROWS} columns={{ head: "var(--spacing-sm)", rows: "var(--spacing-xl)", rail: "var(--spacing-md)" }} actions={actions} />
             <GuestMachineGroups actions={actions} projects={new Set(["shop"])} columns={{ head: "var(--spacing-sm)", rows: "var(--spacing-xl)", rail: "var(--spacing-md)" }} />

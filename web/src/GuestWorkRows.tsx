@@ -5,7 +5,8 @@ import { FoldRow } from "./components/fold-row";
 import { StatusMark } from "./components/status-mark";
 import { RowButton } from "./components/ui/row-button";
 import { AgentRowMark } from "./AgentRowMark";
-import { QUIET_LINE_TONE, detailLine, lineText, turnWorks } from "./agentRow";
+import { TOLD_LINE_TONE, detailLine, lineText, taskLineTone, turnWorks } from "./agentRow";
+import { lineKindWord } from "./agentNotices";
 import type { AgentStatusCode, PeerWorkRow, RowMark } from "./snapshot";
 import { Elapsed } from "./components/elapsed";
 import { RowPlace, SessionRowBody } from "./components/session-row";
@@ -200,9 +201,6 @@ export function usePeerEntries(group: "needs_you" | "done"): PeerEntry[] {
 
 const NO_PEER_ENTRIES: PeerEntry[] = [];
 
-/** A told line's tone, as its own machine chose it for its phones. */
-const PEER_LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
-
 /**
  * The second line another machine's row draws, by the rule this computer's rows draw theirs (`detailLine`) over the line and the
  * facts it told; null when it told them and the rule draws none, or when it is a build before them (`line` absent).
@@ -239,7 +237,7 @@ function ownLine(line: PeerLine["line"]): OwnLine | null {
 function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions: Actions; treeIndent: boolean }) {
   const { t } = useInterfaceTranslation();
   const { line, deviceId, machine } = entry;
-  const kindWord = line.kind === "mission" ? t("kind.mission") : line.kind === "bot" ? t("desk.name") : line.kind === "automation" ? t("automationScreen.title") : null;
+  const kindWord = lineKindWord(t, line.kind);
   const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks([line.mission], [line.id]) : []), [line.kind, line.mission, line.id]);
   const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (line.detail ?? kindWord);
   const open = ownLine(line);
@@ -286,7 +284,17 @@ function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions:
  * review 2026-11-23), on its third (mission-132 ②). This computer rings nothing for them; the machine that
  * owns the work picks where its notice goes.
  */
-export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "needs_you" | "done"; actions: Actions; /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */ treeIndent?: boolean }) {
+export function PeerWorkRows({ group, list, actions, treeIndent = false }: {
+  group: "needs_you" | "done";
+  /**
+   * The list it stands in, whose own rows' line colour it takes: the task list's by the group (`taskLineTone`), the
+   * sidebar's by the line its machine told (`TOLD_LINE_TONE`, the rule `lineTone` draws there).
+   */
+  list: "tasks" | "sidebar";
+  actions: Actions;
+  /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */
+  treeIndent?: boolean;
+}) {
   const { t } = useInterfaceTranslation();
   const entries = usePeerEntries(group);
   return (
@@ -297,7 +305,7 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
         const reasonKey = peerReasonKey(row);
         const said = peerLine(row);
         const reason = said ? lineText(t, { ...row, status_code: row.status_code as AgentStatusCode }, said) : row.line ? null : (row.detail ?? (reasonKey ? t(reasonKey) : null));
-        const tone = said ? PEER_LINE_TONE[said.tone ?? "subtle"] : group === "needs_you" ? "text-warning" : QUIET_LINE_TONE;
+        const tone = said && list === "sidebar" ? TOLD_LINE_TONE[said.tone ?? "subtle"] : taskLineTone(group);
         return (
           <li key={`${deviceId}:${row.id}`} data-peer-machine={deviceId}>
             <RowButton

@@ -9,7 +9,7 @@ import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
 import { agentProductName } from "./agentAdapters";
-import { QUIET_LINE_TONE, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
+import { QUIET_LINE_TONE, taskLineTone, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
 import { RevisitStar, starred } from "./components/revisit-mark";
 import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type TreePlace } from "./components/agent-tree";
@@ -60,7 +60,6 @@ import { useShellStore } from "./store";
 import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
-import type { TaskState } from "./agentScope";
 import { PeerWorkRows, usePeerEntries } from "./GuestWorkRows";
 import { ListMotion, motionKey } from "./components/list-motion";
 
@@ -73,7 +72,6 @@ const MISSION_INSET = "calc(var(--size-lineage-chevron) + var(--spacing-xs))";
 const taskMotion = (entry: TaskEntry) => motionKey("task", entry.agent.pane_id);
 const askMotion = (own: OwnAsk) => motionKey("ask", ownAskKey(own));
 /** A row's second line by the task's state: a question and a block are the operator's turn, both in the warning colour (B8; status-marks B32). */
-const LINE_TONE: Partial<Record<TaskState, string>> = { needs_you: "text-warning", blocked: "text-warning" };
 
 /** A group's name. */
 function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string {
@@ -325,7 +323,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       ))}
       {view === "project" ? <Folds group={group} resting={drawRows(resting.rows)} cleanup={rows(cleanup)} archived={archivedList(archived)} open={openFolds} onToggle={toggleFold} /> : null}
       {/* A connected machine's own rows of the same state follow this computer's (PRD device-connect-iroh D-50, B49). */}
-      {view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} actions={actions} treeIndent /></ul> : null}
+      {view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} list="tasks" actions={actions} treeIndent /></ul> : null}
     </section>
   );
   // A state this computer has no row in is still drawn for another machine's rows, in its place among the states.
@@ -362,7 +360,7 @@ function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions:
         <span className="tabular-nums">{count}</span>
       </h3>
       <ul className="flex min-w-0 flex-col">
-        <PeerWorkRows group={state} actions={actions} treeIndent />
+        <PeerWorkRows group={state} list="tasks" actions={actions} treeIndent />
       </ul>
     </section>
   );
@@ -728,7 +726,7 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
   const place = tool ? <ToolLabel tool={tool} separated={false} /> : origin ? <RowPlace data-task-origin="automation">{origin}</RowPlace> : showProject && project ? <RowPlace data-task-project={project.id}>{project.label}</RowPlace> : null;
   const detail = human && ask ? <span className="flex min-w-0 flex-1" data-task-line={card.state}><AskLine ask={ask} copy={actions.copyText} className="min-w-0 flex-1" /></span>
     : parts ? <span className="flex min-w-0 flex-1 items-baseline gap-xs" data-task-line={card.state}>
-      <RowLineText parts={parts} className={cn("min-w-0 flex-1", LINE_TONE[card.state] ?? QUIET_LINE_TONE)} title={partsTitle(parts)} />
+      <RowLineText parts={parts} className={cn("min-w-0 flex-1", taskLineTone(card.state))} title={partsTitle(parts)} />
       {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
     </span> : null;
   const foot = place || entry.device || look ? <>

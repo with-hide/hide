@@ -781,7 +781,7 @@ function RaisedSection({ row, stack, context }: { row: Extract<ProjectRow, { kin
           {row.expanded
             ? row.more.map((listed) => <RaisedAgentRow key={`${listed.device ?? ""}:${listed.agent.id}`} listed={listed} context={context} />)
             : null}
-          {peerGroup ? <PeerWorkRows group={peerGroup} actions={context.actions} /> : null}
+          {peerGroup ? <PeerWorkRows group={peerGroup} list="sidebar" actions={context.actions} /> : null}
         </ul>
       )}
     </li>

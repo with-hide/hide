@@ -19,7 +19,7 @@ import { SubagentLine, SubagentMoreLine, subagentsOf } from "../components/subag
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import { agentProductName } from "../agentAdapters";
-import { QUIET_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
+import { TOLD_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
 import { SessionRowBody } from "../components/session-row";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -195,8 +195,6 @@ function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; 
   );
 }
 
-const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
-
 /** The open missions this agent conducts (a step's worker gets none, as on the desktop) and the pull requests that name it. */
 function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2], notices: Parameters<typeof agentLinks>[3]): AgentLinks {
   const links = agentLinks({ device_id: agent.device_id, pane_id: agent.pane_id }, missions, prs, notices);
@@ -328,7 +326,7 @@ function agentDetail(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: 
   const line = detailLine({ status_code: agent.status_code, mark: agent.mark, state: { working: agentWorking(agent) } }, agent.line);
   if (!line) return null;
   return (
-    <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[line.tone])} data-phone-line={line.mode}>
+    <span className={cn("min-w-0 flex-1 truncate", TOLD_LINE_TONE[line.tone])} data-phone-line={line.mode}>
       {/* A Mac that predates wait counts sends no `wait_count`; its working descendants are the children count. */}
       {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, line)}
     </span>

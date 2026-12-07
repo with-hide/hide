@@ -274,6 +274,18 @@ export function lineTone(line: RowLine, agent: Pick<AgentRow, "state">): string 
   return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : QUIET_LINE_TONE;
 }
 
+/**
+ * A line's colour as its machine chose it for the rows it sends away (`tally.rs` `Line.tone`: a request or failed checks
+ * `warning`, news `news`, else `subtle`), drawn by the rule `lineTone` draws a row's own line: what a phone's row and a
+ * paired machine's row draw.
+ */
+export const TOLD_LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
+
+/** A task row's second line by its task state, in the task list: what asks for the operator in warning, the rest quiet. */
+export function taskLineTone(state: string | null | undefined): string {
+  return state === "needs_you" || state === "blocked" ? "text-warning" : QUIET_LINE_TONE;
+}
+
 /** The status mark's dimming: a read turn draws at the read-turn opacity (`StatusMark`'s `read`). */
 export function markTone(agent: Pick<TabAgent, "state">): string {
   return agent.state.mark_tone.read ? "opacity-(--opacity-read-turn)" : "";
