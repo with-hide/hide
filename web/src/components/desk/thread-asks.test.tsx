@@ -16,7 +16,7 @@ vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // Expected answers are the Doop page `볼 것 더 잘 보이게 (12-07)`, candidate B, frames ⑤ and ⑥ (operator 2026-12-07).
 
 const output = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/tax/2026/${id}.md`, url: null });
-const ASK: AskLine = { id: "missed-1-0", text: "PR #3711을 지금 머지할지", at_unix_ms: 1_000 };
+const ASK: AskLine = { id: "missed-1-0", text: "이 브랜치를 지금 머지할지", at_unix_ms: 1_000 };
 const WORK: RunningWork = { sessions: 1, subagents: 0, background: 0, since: 500, items: [] };
 const RUNNING: TrayRunning = { work: WORK, onGo: () => undefined, onOpen: () => undefined, canGo: () => false };
 
