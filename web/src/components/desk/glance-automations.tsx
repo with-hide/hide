@@ -78,7 +78,7 @@ export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction
       <Folded rows={automations} ended={onceEnded} more={(count) => t("desk.glance.ended", { count })} data="automations">
         {(automation) => <AutomationRow key={automation.id} automation={automation} desk={desk} onOpen={onOpen} onAction={onAction} />}
       </Folded>
-      {newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{newForm(() => setCreating(false))}</AutomationDialog> : null}
+      {newForm ? <AutomationDialog open={creating} onClose={() => setCreating(false)} returnFocusTo={() => add.current}>{creating ? newForm(() => setCreating(false)) : null}</AutomationDialog> : null}
     </section>
   );
 }
