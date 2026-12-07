@@ -112,10 +112,13 @@ test("a session's conversation lists its agent's Views not looked at as 볼 것 
     // A press opens the View as the chip's row does; seen, it leaves the line, and the head chip still counts it.
     await rows.filter({ hasText: "01-hometax-data.md" }).click();
     await expect(page.locator('[data-view-tab-bar] [role="tab"][aria-selected="true"]')).toHaveAttribute("aria-label", /01-hometax-data\.md/);
-    await expect(head).toHaveText("To look at 1·02-vat-draft.md");
+    // The last one is its own row with nothing to fold (mission-135 tray-hierarchy, one-regular.html ①): a press opens it.
+    await expect(head).toHaveText("To look at·02-vat-draft.md");
+    await expect(head).toHaveAttribute("data-tray-head", "fixed");
+    await expect(rows).toHaveCount(0);
     await expect(chip).toHaveText(/2 views/);
     await screenshot(page, "tray-views-opened-one");
-    await rows.filter({ hasText: "02-vat-draft.md" }).click();
+    await head.click();
     await expect(tray.locator("[data-tray-views]")).toHaveCount(0);
     await expect(chip).not.toHaveAttribute("data-pane-views-unseen", "true");
     await screenshot(page, "tray-views-gone");

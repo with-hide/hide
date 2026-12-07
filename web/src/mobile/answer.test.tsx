@@ -4,7 +4,8 @@
 // new phone never sends an old computer what it would refuse.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, PhoneAsk, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
 
@@ -83,7 +84,15 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   return { container, socket, serve, field, type, submit, inputs, send, unmount };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -415,7 +424,7 @@ it("says a running call in the owl's one line by its kind, with no second line a
       ],
       running: { kind: "command", since_ms: Date.now() - 42_000 },
     });
-    const foot = container.querySelector<HTMLElement>('[data-phone-row="foot"]')!;
+    const foot = container.querySelector<HTMLElement>('[data-thread-row="~foot"]')!;
     expect(foot.querySelector('[data-working-line="other"]')?.textContent).toMatch(/Running a command·42s/);
     // The owl's line is the foot's only line: no live call line repeats its words under it.
     expect(foot.textContent).toBe(foot.querySelector("[data-working-line]")?.textContent);

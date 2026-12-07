@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { attachPicked } from "./pickFiles";
 import { attachedOf } from "../deskComposer";
-import { messageFiles } from "./messageFiles";
+import { lineFiles } from "../deskComposer";
+import { phoneLines } from "./messages";
 import { MAX_FRAME_BYTES, type ConversationMessage, type PhoneMessage } from "./protocol";
 import { patch, usePhone } from "./store";
 import {
@@ -225,8 +226,12 @@ function you(id: number, text: string, images = 0, files: string[] = []): Conver
   return { id, who: "you", text, truncated: false, at_ms: 1_000 + id, ...(images > 0 ? { images } : {}), ...(files.length > 0 ? { files } : {}) };
 }
 
-/** What the conversation draws over `message`: its files and the words after them. */
-const shown = (message: ConversationMessage) => messageFiles(message, "사진");
+/** What the conversation draws over `message`: its files and the words after them, as the phone reads the message (`phoneLines`). */
+function shown(message: ConversationMessage) {
+  const line = phoneLines({ messages: [message], updates: [], parts: {}, sessions: {}, before: null }, []).lines.find((one) => one.kind === "user");
+  if (line?.kind !== "user") throw new Error("the operator's message reads as their line");
+  return lineFiles(line, "사진");
+}
 
 /** Uploads files to the end and the computer takes them with the words that named them; their stages. */
 function sendFiles(names: readonly string[], kind: "photo" | "file" = "file"): string[] {

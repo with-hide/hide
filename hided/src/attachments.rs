@@ -966,9 +966,22 @@ impl Attachments {
     /// in those folders, a link there refused as not a file; a file their
     /// bounds removed is not found. Blocks on the disk.
     pub fn open_sent(&self, name: &str) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
+        if !hide_node_link::attachments::picture_name(name) {
+            return Err(crate::boundary::Refusal::OutsideCheckout);
+        }
+        self.open_sent_file(name)
+    }
+
+    /// Any file a window or a phone sent under `name`, as [`Self::open_sent`]
+    /// opens a picture: the phone's viewer reads a sent file that is not a
+    /// picture by it (mission-135 tray-phone), from those folders alone and
+    /// by that shape of name alone. Blocks on the disk.
+    pub fn open_sent_file(
+        &self,
+        name: &str,
+    ) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
         use crate::boundary::Refusal;
-        use hide_node_link::attachments::{picture_name, sent_name};
-        if !sent_name(name) || !picture_name(name) {
+        if !hide_node_link::attachments::sent_name(name) {
             return Err(Refusal::OutsideCheckout);
         }
         for folder in [&self.input_dir, &self.desk_dir, &self.dir] {
@@ -1642,6 +1655,19 @@ mod tests {
         assert!(matches!(
             service.open_sent("44444444-4444-4444-8444-444444444444-never.png"),
             Err(crate::boundary::Refusal::NotFound)
+        ));
+        // A sent file that is not a picture reads through `open_sent_file`
+        // alone, by the same shape of name (mission-135 tray-phone).
+        let notes = "55555555-5555-4555-8555-555555555555-notes.md";
+        std::fs::write(folders[0].join(notes), b"# hi").unwrap();
+        assert!(matches!(
+            service.open_sent(notes),
+            Err(crate::boundary::Refusal::OutsideCheckout)
+        ));
+        assert_eq!(service.open_sent_file(notes).unwrap().2, 4);
+        assert!(matches!(
+            service.open_sent_file("notes.md"),
+            Err(crate::boundary::Refusal::OutsideCheckout)
         ));
     }
 

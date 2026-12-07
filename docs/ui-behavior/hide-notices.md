@@ -1,6 +1,6 @@
 # Hide's notices in a conversation
 
-- Code: `web/src/components/conversation/hide-notice.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/conversation/writers.tsx`, `web/src/components/desk/thread-view.tsx`, `web/src/mobile/messages.tsx`
+- Code: `web/src/components/conversation/hide-notice.tsx`, `web/src/components/conversation/rows.ts`, `web/src/components/conversation/writers.tsx`, `web/src/components/desk/thread-view.tsx`, `web/src/mobile/messages.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## Rule
@@ -13,7 +13,7 @@ Notices one after another, with nothing between, fold into one line in the same 
 A press unfolds each notice's line under it inside that box, and a press again folds them; one notice alone is just its line.
 The agent's answer after a notice heads its own message, under its own face and name.
 The same part draws it beside Desk, in a pane's conversation and on the phone, at the phone's reading size there (`size="phone"`), where each press reaches a finger's height.
-A letter a Hide Bot thread sent stays that bot's message under its face and name on the phone as on the desktop: the phone reads the thread's bot from the bots and thread rows it already holds (`phoneBots` in `web/src/mobile/messages.tsx`), and a thread outside those rows is no one's, as the desktop draws a thread it cannot place; the phone is sent no card, so it knows no bot that handed the session its task.
+A letter a Hide Bot thread sent stays that bot's message under its face and name on the phone as on the desktop: the phone reads the thread's bot from the bots and thread rows it already holds (`phoneBots` in `web/src/mobile/messages.ts`), and a thread outside those rows is no one's, as the desktop draws a thread it cannot place; the phone is sent no card, so it knows no bot that handed the session its task.
 
 ## Why
 

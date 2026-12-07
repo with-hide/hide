@@ -138,7 +138,7 @@ test("a bot's box takes a photo and a file as the reply bar does, and a sent pic
   await back();
   await back();
   await page.locator('[data-phone-agent="test-device|pane-one"]').tap();
-  const said = page.locator('[data-phone-message="you"]');
+  const said = page.locator('[data-desk-thread-line="user"]');
   await expect(said.locator('[data-desk-attachment-open="release-diff.png"] img')).toBeVisible();
   await screenshot(page, "phone-session-picture");
   await said.locator('[data-desk-attachment-open="release-diff.png"]').tap();

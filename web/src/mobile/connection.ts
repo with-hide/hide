@@ -41,7 +41,7 @@ import {
   type ServerFrame,
 } from "./protocol";
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
-import type { QueueAction } from "../snapshot";
+import type { DeskOutputKind, QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
 import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
@@ -627,6 +627,15 @@ export function openThreadLooks(thread: number): void {
   const shown = usePhone.getState().threadLooks;
   if (shown?.thread !== thread) patch({ threadLooks: { thread, looks: null, look: null, refused: false } });
   send({ type: "thread_looks", thread });
+}
+
+/**
+ * Opens one View of a thread's 볼 것 full screen, the list behind it (the tray's row, mission-135 tray-phone): the list is read
+ * as `뷰 N` reads it, and the View's row takes the list's facts once it comes (`applyFrame`).
+ */
+export function openThreadLook(thread: number, view: { id: string; kind: DeskOutputKind; label: string; seen: boolean }): void {
+  openThreadLooks(thread);
+  openLook({ id: view.id, kind: view.kind === "image" ? "image" : view.kind === "page" ? "page" : "doc", name: view.label, unseen: !view.seen, at: Date.now() });
 }
 
 /** Back from a thread's 볼 것 to its replies; a View's read still going is dropped. */

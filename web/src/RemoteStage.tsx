@@ -11,7 +11,7 @@
 import { LoaderCircleIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
-import { overlayRects, intersects } from "./browserViews";
+import { overlayRects, intersects, watchShellLayers } from "./browserViews";
 import { DeviceRail } from "./components/device-rail";
 import { Button } from "./components/ui/button";
 import { computerName, screenState, screenStateKey, shownComputer, type ScreenState } from "./computers";
@@ -123,13 +123,12 @@ export function RemoteStage({ actions }: { actions: Actions }) {
     place();
     const resized = new ResizeObserver(schedule);
     if (stage.current) resized.observe(stage.current);
-    const layers = new MutationObserver(schedule);
-    layers.observe(document.body, { childList: true });
+    const stopLayers = watchShellLayers(schedule, () => frame !== 0);
     window.addEventListener("resize", schedule);
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
       resized.disconnect();
-      layers.disconnect();
+      stopLayers();
       window.removeEventListener("resize", schedule);
       setShown(null);
       bridge.show(null);

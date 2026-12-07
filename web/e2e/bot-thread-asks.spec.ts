@@ -100,6 +100,8 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     await expect(line).toHaveCount(0);
     const tray = thread.locator("[data-desk-thread-asks]");
     await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
+    // One question is its own row, as a session's is, with no head over it (mission-135 tray-hierarchy).
+    await expect(tray.locator("[data-tray-head]")).toHaveCount(0);
     const [shown, box] = [(await tray.boundingBox())!, (await thread.locator("[data-desk-composer-frame]").boundingBox())!];
     expect([Math.round(shown.x), Math.round(shown.width)]).toEqual([Math.round(box.x), Math.round(box.width)]);
     expect(shown.y + shown.height).toBeGreaterThan(box.y);

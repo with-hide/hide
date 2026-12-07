@@ -207,7 +207,10 @@ mod tests {
             ),
             (
                 "letters",
-                &["`--force` puts the letter into the recipient's input now"],
+                &[
+                    "`--force` puts the letter into the recipient's input now",
+                    "clear it with `hide letter ack <id>`",
+                ],
             ),
             (
                 "agents",

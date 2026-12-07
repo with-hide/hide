@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The phone's conversation is the desktop's (mission-131 phone-rail): one conversation, the gallery's, put into the
-// desktop's session thread and into the phone's rows draws the same messages under the same heads and the same steps on
+// The phone's conversation is the desktop's (mission-131 phone-rail, mission-135 tray-phone): one conversation, the gallery's,
+// put into the desktop's session thread and into the phone's draws the same messages under the same heads and the same steps on
 // the same rail, by the same parts, the phone's at its own reading size.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,10 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines } from "../desk";
 import { ThreadView } from "../components/desk/thread-view";
 import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
-import { conversationRows, conversationTurns } from "../components/conversation/rows";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { railConversation, railDeskThread } from "../gallery/railConversationData";
-import { PhoneConversationRow, phoneLines, phoneMessages, type ShownFiles } from "./messages";
+import { phoneLines } from "./messages";
 
 // The desktop's thread imports the terminal, whose colours read a canvas a test window does not have.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -52,16 +51,10 @@ function desktop(): Promise<HTMLElement> {
   return render(<ThreadView job={null} agent="claude" lines={lines} views={null} composer={null} onMission={noop} onSession={noop} outputOf={(output) => output} onOutput={noop} onCopy={() => Promise.resolve(true)} />);
 }
 
-/** The phone's conversation of the same updates, as its detail draws them. */
+/** The phone's conversation of the same updates, as its detail draws them: the desktop's thread at the phone's size. */
 function phone(): Promise<HTMLElement> {
-  const turns = conversationTurns(phoneLines(railConversation(NOW), []).lines);
-  const files: ShownFiles = (message) => (message.text.trim() ? { message } : null);
-  const { rows, places } = phoneMessages(conversationRows(turns, { working: false, open: new Set(), handed: false, foot: false }), files);
-  return render(
-    <ol>
-      {rows.map((row, index) => <PhoneConversationRow key={row.key} row={row} place={places[index]!} agent="claude" open={new Set()} onToggle={noop} onSession={() => null} files={files} foot={null} />)}
-    </ol>,
-  );
+  const { lines } = phoneLines(railConversation(NOW), []);
+  return render(<ThreadView job={null} agent="claude" lines={lines} views={null} composer={null} size="phone" onMission={noop} onSession={noop} outputOf={(output) => output} onOutput={noop} onCopy={() => Promise.resolve(true)} />);
 }
 
 /** Each step on a rail, in order: its mark and how the rail joins it to the steps before and after. */

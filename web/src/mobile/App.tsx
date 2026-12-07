@@ -20,7 +20,6 @@ import { StartSheet } from "./StartSheet";
 import { SettingsButton, TabBar } from "./TabBar";
 import { BotRoom, BotSection, botTileItems } from "./BotsScreen";
 import { BotThread } from "./BotThread";
-import { OwnRows } from "./OwnRows";
 import { ScreenHead, SectionHead } from "./layout";
 import {
   GROUP_TITLE,
@@ -46,10 +45,12 @@ import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
 import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
-import { SentPictureReaderContext } from "../sentPictures";
+import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
+import { LinkOpenContext, type LinkOpener } from "../linkOpen";
 import { PicturePreview } from "../components/conversation/image-preview";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { phoneSentPictures, phoneStillSource } from "./stills";
+import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
+import { SentFileViewer } from "./Looks";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -79,12 +80,39 @@ function Shared({ children }: { children: ReactNode }) {
     <TooltipProvider>
       <StillReaderContext.Provider value={phoneStillSource}>
         <SentPictureReaderContext.Provider value={sends ? phoneSentPictures : null}>
-          <PicturePreview>{children}</PicturePreview>
+          {/* A sent file the conversation draws no picture of opens full screen over the screen it was pressed on (mission-135 tray-phone). */}
+          <SentFileOpenerContext.Provider value={sends ? openSentFile : null}>
+            {/* A link in the desktop's Markdown leaves for the phone's browser, as the phone's own Markdown's links do. */}
+            <LinkOpenContext.Provider value={PHONE_LINKS}>
+              <PicturePreview>{children}</PicturePreview>
+              <SentFileViewer />
+            </LinkOpenContext.Provider>
+          </SentFileOpenerContext.Provider>
         </SentPictureReaderContext.Provider>
       </StillReaderContext.Provider>
     </TooltipProvider>
   );
 }
+
+/**
+ * Where a link in the desktop's Markdown goes on the phone (`MarkdownText`, a session's conversation and a Hide Bot thread): out to
+ * the phone's browser, by the same new-tab link the phone's own Markdown draws (`web/src/mobile/markdown.tsx`), so the app's host
+ * opens it outside the page as it opens those.
+ */
+const PHONE_LINKS: LinkOpener = {
+  open: (url) => {
+    // In the page for the moment of the press: a link outside the document follows nowhere (HTML, following hyperlinks).
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  },
+  modifier: () => false,
+};
 
 function Screens() {
   const { t } = useInterfaceTranslation();
@@ -253,8 +281,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GroupHead id={id} count={count} />
-              {ownRows.filter((rows) => rows.group === id).map((rows) => <OwnRows key={rows.kind} own={rows} />)}
-              {group && group.count > 0 ? <GroupRows group={group} /> : null}
+              <GroupRows group={group ?? { group: id, count: 0, rows: [] }} own={ownRows.filter((rows) => rows.group === id)} />
               {id === "needs_you" && beyond > 0 ? <TurnBeyondLine name={macName ?? "hide"} count={beyond} /> : null}
             </section>
           );

@@ -1705,6 +1705,10 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "letter_unavailable" => {
             "No letter with that id was sent by you or to you, or it has left the ledger; ask the agent that named it to send you its body in a letter of its own"
         }
+        "recipient_required" => {
+            "Only the letter's recipient can do that; a sender can acknowledge a letter with hide letter ack only after it came back undelivered, or cancel it with hide letter cancel"
+        }
+        "sender_required" => "Only the letter's sender can cancel it",
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
@@ -7778,6 +7782,19 @@ mod tests {
         assert_eq!(
             delivery_next_action("caller_identity_conflict"),
             "Check the current agent pane and retry the same intent"
+        );
+        assert!(
+            delivery_next_action("recipient_required").contains("hide letter ack"),
+            "{}",
+            delivery_next_action("recipient_required")
+        );
+        assert_ne!(
+            delivery_next_action("recipient_required"),
+            delivery_next_action("caller_identity_conflict")
+        );
+        assert_ne!(
+            delivery_next_action("sender_required"),
+            delivery_next_action("caller_identity_conflict")
         );
     }
 
