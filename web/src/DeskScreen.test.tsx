@@ -923,10 +923,13 @@ describe("Hide Bot's room", () => {
   // mission-135 tray-views (Doop 볼 것 더 잘 보이게 ⑥): the Views the thread's sessions opened that the operator has not
   // looked at stand as 볼 것 in the tray over its box, read from the list its head's `뷰 N` chip gathers, and a row
   // opens its View as that chip's row does.
+  // Verify round 2 of mission-135, V2-1: the View is a page the core lists in the thread's made while the session's card, past
+  // its newest, no longer does; it opens by its id all the same.
   it("lists its sessions' Views not looked at as 볼 것 over its box, the head chip's rows, and opens one from its row", async () => {
     const view = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/repo", path: `/work/repo/${id}.md`, url: null });
+    const page = (id: string, seen: boolean): DeskOutput => ({ ...view(id, seen), kind: "page", label: `${id}.md`, path: null, url: `https://example.org/${id}` });
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "writer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
-      state: "open", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [view("draft", false), view("notes", true)], joined: false, reason: null, failure: null, ask: null,
+      state: "open", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [view("notes", true)], joined: false, reason: null, failure: null, ask: null,
       mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
     const jobs = { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE };
     // What its sessions made is the core's, on the thread's row (`made.rs`): the head's chip and the tray read it alike.
@@ -934,7 +937,7 @@ describe("Hide Bot's room", () => {
     const items: DeskItem[] = [{ kind: "job", id: 2, job_id: "intent-1" }];
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await act(async () => useShellStore.setState({ deskJobs: jobs }));
-    await render(desk(), undefined, thread(items, { row: { made: made([view("draft", false), view("notes", true)]) } }));
+    await render(desk(), undefined, thread(items, { row: { made: made([page("draft", false), view("notes", true)]) } }));
     await act(async () => useShellStore.setState({ deskJobs: jobs }));
     const head = () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-asks] [data-tray-views-head]`);
     expect(head()?.textContent).toBe("To look at 1·draft.md");
@@ -946,7 +949,7 @@ describe("Hide Bot's room", () => {
     await act(async () => rows[0]!.click());
     expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "output", id: "draft" });
     // Looked at: the line goes.
-    await act(async () => useShellStore.setState({ deskThreads: threadsOf(thread(items, { row: { made: made([view("draft", true), view("notes", true)]) } }), 9) }));
+    await act(async () => useShellStore.setState({ deskThreads: threadsOf(thread(items, { row: { made: made([page("draft", true), view("notes", true)]) } }), 9) }));
     expect(head()).toBeNull();
   });
 
