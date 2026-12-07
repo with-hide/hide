@@ -928,6 +928,23 @@ it("asks a bot with no agent for one under its box before a send, and says the c
   }
 });
 
+// The desktop's box holds send while its agent takes no message (`deskBoxSends`); the phone's reads the same judgment, so a
+// pick whose agent was switched off since waits with the bar saying why, never a post the core refuses.
+it("holds a room's send while its chosen agent is switched off, the bar saying so", async () => {
+  const { q, serve, click, type, unmount } = await connect();
+  try {
+    await serve({ ...PICKING, agents: DESK_AGENTS.map((one) => (one.id === "claude" ? { ...one, state: "off" as const } : one)) } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=hide] button");
+    await type('[data-phone-bot-input="bot:hide"]', "Sum up today's PRs");
+    expect(q('[data-phone-bot-box="bot:hide"] [data-phone-bot-send]')?.hasAttribute("disabled")).toBe(true);
+    expect(q('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar-state="off"]')).not.toBeNull();
+    expect(q("[data-phone-bot-pick]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 it("keeps a thread's agent in its box's bar and sends a model pick for that thread", async () => {
   const { q, serve, click, answer, unmount } = await connect();
   try {

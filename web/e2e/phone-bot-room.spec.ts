@@ -163,3 +163,32 @@ test("a computer that takes no bot's files keeps the box without + and its pictu
   await screenshot(page, "phone-bot-older-mac");
   expect(relay.received.some((message) => message.type === "still_open")).toBe(false);
 });
+
+// On a short screen, as with the keyboard up, the room scrolls: read above its newest line, it comes back to the line read
+// after a thread and after the room is left and opened again (`useConversationFoot` over the rows' `data-scroll-anchor`).
+test.describe("a short screen", () => {
+  test.use({ viewport: { width: 402, height: 420 } });
+
+  test("keeps the room's place across a thread and a reopen, and opens it at the newest first (c1)", async ({ page, relay }) => {
+    relay.state.bots = true;
+    relay.state.botRoom = true;
+    await pairRelay(page, relay);
+    await page.locator('[data-phone-bot="hide"] button').tap();
+    const room = page.locator('[data-phone-bot-room="hide"]');
+    const scroller = room.locator(":scope > div.overflow-auto");
+    await expect.poll(() => scroller.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(100);
+    await expect(room.locator('[data-desk-thread-open="48"]')).toBeInViewport();
+    // Read up to the first thread's row, then open the second from there.
+    await room.locator('[data-desk-thread-row="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
+    await room.locator('[data-desk-thread-bar="42"]').scrollIntoViewIfNeeded();
+    const read = await scroller.evaluate((box) => box.scrollTop);
+    expect(read).toBeLessThan(await scroller.evaluate((box) => box.scrollHeight - box.clientHeight) - 48);
+    await room.locator('[data-desk-thread-bar="42"]').tap();
+    await expect(page.locator('[data-phone-bot-page="ok"]')).toBeVisible();
+    await page.locator('[data-desk-thread-close="back"]').tap();
+    await expect.poll(() => scroller.evaluate((box) => box.scrollTop)).toBeCloseTo(read, 0);
+    await page.locator('[data-phone-back="bots"]').tap();
+    await page.locator('[data-phone-bot="hide"] button').tap();
+    await expect.poll(() => scroller.evaluate((box) => box.scrollTop)).toBeCloseTo(read, 0);
+  });
+});
