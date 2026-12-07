@@ -19,7 +19,8 @@ import { MissionsScreen } from "../mobile/MissionsScreen";
 import { PrDetail } from "../mobile/PrDetail";
 import { PrsScreen } from "../mobile/PrsScreen";
 import { confirmOf, prHostOf } from "../mobile/prModel";
-import type { PhoneBot, PhoneThreadPage, PhoneThreadRow } from "../mobile/protocol";
+import type { PhoneBot, PhoneBotAsk, PhoneThreadPage, PhoneThreadRow } from "../mobile/protocol";
+import { noticeItem } from "../noticeStandIn";
 import { patch, usePhone } from "../mobile/store";
 import "../mobile/mobile.css";
 import { PRESETS_MISSION, RELEASE_MISSION, phoneMissions } from "./mobilePhoneMissionsData";
@@ -56,7 +57,7 @@ const WORKING_ROW: PhoneThreadRow = { ...BOT_ROW, number: BOT_THREAD + 1, at_uni
 const BOT_PAGE: PhoneThreadPage = {
   row: BOT_ROW,
   head: { item: 1, text: "1.3.2 서명 확인해 줘", mentions: [], files: [], at_unix_ms: BOT_NOW - 600_000 },
-  items: [{ kind: "reply", id: 2, agent: "claude", text: "서명이 맞아요. 인증서는 2027년 3월까지 유효해요.", at_ms: BOT_NOW - 60_000, state: "done", sessions: [], missions: [] }],
+  items: [{ kind: "reply", id: 2, agent: "claude", text: "서명이 맞아요. 바꾼 점은 두 가지예요.\n\n1. **POINT 01:** 다섯 칸 이름을 바꿨어요.\n   - 권한 · Part 1: \"뭘 실행할지 몰라서, 에이전트를 두고 자리를 비울 수가 없어요\"\n   - 맥락 · Part 2\n   - 비용 · Part 3\n2. **POINT 02:** 제목을 \"실무를 재현한 실습 프로젝트\"로 바꾸고 3.5만 줄은 뺐어요.\n\n인증서는 2027년 3월까지 유효해요.", at_ms: BOT_NOW - 60_000, state: "done", sessions: [], missions: [] }],
   more: false,
   queued: [],
   context: { used: 45_096, size: 1_000_000 },
@@ -65,8 +66,13 @@ const BOT_PAGE: PhoneThreadPage = {
 /** This computer's bots in the 에이전트 tab's bot section: the default Hide bot and one with a reply not read. */
 const PHONE_BOTS: PhoneBot[] = [
   { id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false },
-  { id: "review", name: "리뷰봇", default: false, look: { animal: "cat", color: "coral" }, agent: "codex", model: null, effort: null, unread: true, turn: false, counts: { asking: 0, active: 0 }, more: false },
+  { id: "review", name: "리뷰봇", default: false, look: { animal: "cat", color: "coral" }, agent: "codex", model: null, effort: null, unread: true, turn: true, counts: { asking: 1, active: 0 }, more: false },
 ];
+
+/** The review bot's question, asked 8 minutes ago, which stands in 내 차례 between the rows asked 5 and 11 minutes ago (operator 2026-12-07). */
+function reviewAsk(): PhoneBotAsk {
+  return { id: "desk:31:4", thread: 31, bot: "review", title: "릴리스 노트 초안 검토", since_unix_ms: Date.now() - 8 * 60_000, ask: { kind: "bot", line: "이 순서로 올려도 될까요?" } };
+}
 
 /** The scene names this component draws: the list, the device sheet, the missions tab and a mission (its decision with nothing to look at, or with Views linked to it), the PR tab and the 볼 것 tab with its viewers. */
 export const PHONE_SCENES: readonly string[] = ["phone-connecting", "phone-add", "phone-list", "phone-agents-no-bots", "phone-gathered", "phone-add-hint", "phone-list-cut", "phone-devices", "phone-settings", "phone-settings-sheet", "phone-missions", "phone-missions-cut", "phone-mission", "phone-mission-views", "phone-mission-presets", ...PHONE_PR_SCENES, ...PHONE_LOOK_SCENES, "phone-leftover", "phone-conversation", "phone-conversation-rail", "phone-conversation-notices", "phone-bot-thread", "phone-bot-room"];
@@ -104,7 +110,9 @@ export function MobilePhoneScene({ state, language, theme, scale, offline }: { s
       detail: leftover ? phoneLeftoverDetail() : conversation ? phoneConversationDetail(language, state === "phone-conversation-notices" ? "notices" : state === "phone-conversation-rail") : look ? phoneLookDetail(look) : null,
       agentsOmitted: cut ? CUT.agents : 0,
       // The 에이전트 tab's bot section (mission-131): this computer's bots, none while Hide Bot is off.
-      bots: state === "phone-agents-no-bots" ? null : { bots: PHONE_BOTS, rows: [], omitted: 0, asks: [], unreadable: false },
+      bots: state === "phone-agents-no-bots" ? null : { bots: PHONE_BOTS, rows: [], omitted: 0, asks: [reviewAsk()], unreadable: false },
+      // The core's notice list: 내 차례's agents and the review bot's question, which the list stands among them by when each asked.
+      notices: state === "phone-agents-no-bots" ? null : { omitted: 0, needs_you: (groups.find((group) => group.group === "needs_you")?.count ?? 0) + 1, items: [noticeItem("bot_thread_asks", { kind: "bot", device: "local", bot: "review", thread: 31 }, "needs_you")] },
       tab: state.startsWith("phone-mission") ? "missions" : state.startsWith("phone-pr") ? "prs" : "agents",
       settingsOpen: state.startsWith("phone-settings"),
       missions: phoneMissions({ views: state === "phone-mission-views", withPresets: state === "phone-mission-presets" }), missionsFailed: false, missionsOmitted: cut ? CUT.missions : 0, missionOpen: missionPage ? opened : null,

@@ -29,10 +29,12 @@ test.describe("narrow heads", () => {
     expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
-    // The operator's words are a message of their own, as the desktop's are: beside the `나` face, inside the screen.
+    // The operator's words are a message of their own, as the desktop's are, in the phone's form (option B, operator 2026-12-07): the
+    // `나` face beside the name on the head row, and the words under it from the same inset, inside the screen.
     const mine = (await page.locator('[data-phone-message="you"] p').first().boundingBox())!;
-    const face = (await page.locator('[data-phone-writer="me"] [data-my-face]').first().boundingBox())!;
-    expect(mine.x).toBeGreaterThanOrEqual(face.x + face.width);
+    const face = (await page.locator('[data-phone-writer="me"] [data-message-face="head"]').first().boundingBox())!;
+    expect(mine.y).toBeGreaterThanOrEqual(face.y + face.height);
+    expect(Math.abs(mine.x - face.x)).toBeLessThanOrEqual(1);
     expect(mine.x + mine.width).toBeLessThanOrEqual(320);
 
     await page.locator('[data-phone-back="true"]').tap();
