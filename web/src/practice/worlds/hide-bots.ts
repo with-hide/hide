@@ -18,6 +18,7 @@ import type { DeskThreadCall } from "../../deskThreadCall";
 import type { BotWeek, NodeUsage } from "../../generated/hided-ws";
 import type { MessageKey } from "../../i18n/catalogs";
 import { clientI18n } from "../../i18n/translator";
+import { noticeItem } from "../../noticeItem";
 import type { DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskItem, DeskJob, DeskSection, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import type { CallAnswer } from "../../windowCall";
 import type { CoreEvent, HideBotSections, PracticeWorld, WorldSnapshot } from "../world";
@@ -195,7 +196,9 @@ function apply(model: HideBotsModel, event: CoreEvent): HideBotsModel | null {
 }
 
 function snapshot(model: HideBotsModel, nowMs: number): WorldSnapshot {
-  return { ...deskSnapshot([{ place: PLACE, model }], PLACE.project, nowMs), usage: usage(nowMs), hideBot: sections(model) };
+  // A thread of 투자's that thinks, or whose session works, stands at work on the core's notice list: its tile's working dot.
+  const working = rows(model).filter((one) => one.state === "thinking" || one.state === "working").map((one) => noticeItem("bot_thread_working", { kind: "bot", device: "local", bot: INVEST, thread: one.number }, "working"));
+  return { ...deskSnapshot([{ place: PLACE, model }], PLACE.project, nowMs), usage: usage(nowMs), hideBot: sections(model), notices: working };
 }
 
 export const HIDE_BOTS_WORLD: PracticeWorld<HideBotsModel> = {

@@ -6,6 +6,7 @@
 
 import type { AgentGroup, AgentLayout } from "../../agentLayout";
 import type { AgentScope, AgentTreeScope, ProjectTasksScope } from "../../agentScope";
+import type { Notice } from "../../notices";
 import type { PaneMoveIntent } from "../../paneMove";
 import type { AgentRequest, AgentRow, AgentState, AsyncOperation, Checkout, DetailItem, EditorDocumentSnapshot, EditorTabSnapshot, LayoutNode, SnapshotRest, StatusTone, SuggestionsSection, ViewDisplaySnapshot, Workspace } from "../../snapshot";
 import type { CoreEvent, WorldFrames, WorldSnapshot } from "../world";
@@ -548,6 +549,25 @@ export function deskSnapshot(desks: readonly PracticeDesk[], front: string, nowM
     terminal: { headers: Object.fromEntries(agents.map((row) => [row.pane_id, { working: true, notice: null, band: null }])) },
   };
   return { rest, agents, focused, usage: null };
+}
+
+/**
+ * `rest` with the core's notice list on its navigator, as the core lays it at every publish (`agent_state::notices`):
+ * `items`, what the world's missions and Hide Bot threads stand as (`WorldSnapshot.notices`; its agent rows the screens
+ * read from the scopes), and each device's tile, its scope's 내 차례 and 읽을 것, or for a paired machine what that
+ * machine told of its own work. The practice player lays it on every snapshot a world draws, so no world goes without.
+ */
+export function withNotices(rest: SnapshotRest, items: readonly Notice[] = []): SnapshotRest {
+  const navigator = rest.navigator;
+  if (!navigator) throw new Error("a practice world drew no navigator to lay the notice list on");
+  const tiles = (navigator.devices ?? []).map((device) => {
+    if (device.peer_key) {
+      const told = navigator.peer_work?.find((work) => work.key === device.peer_key);
+      return { device: device.id, needs_you: told?.needs_you ?? 0, done: told?.done ?? 0 };
+    }
+    return { device: device.id, needs_you: device.agent_scope.groups.needs_you, done: device.agent_scope.groups.done };
+  });
+  return { ...rest, navigator: { ...navigator, notices: { items: [...items], tiles } } };
 }
 
 // --- Lineage and where a row stands -----------------------------------------------
