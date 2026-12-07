@@ -74,7 +74,7 @@ struct Send {
 /// What a phone's call asks the core: the call, or a send with the files
 /// it uploaded, which goes as a window's send naming their stages.
 enum CoreCall {
-    Call(hide_core::DeskThreadCall),
+    Call(Box<hide_core::DeskThreadCall>),
     Files(Value),
 }
 
@@ -121,7 +121,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             send["stages"] = json!(stages);
             Ok(CoreCall::Files(send))
         }
-        _ => Ok(CoreCall::Call(typed)),
+        _ => Ok(CoreCall::Call(Box::new(typed))),
     }
 }
 
@@ -217,7 +217,7 @@ fn run(
     mobile.still_admitted(phone_id).map_err(str::to_owned)?;
     let core = &mobile.config.core;
     let ask = |call: CoreCall| match call {
-        CoreCall::Call(call) => core.desk_thread_call(call, ActiveSurface::Phone),
+        CoreCall::Call(call) => core.desk_thread_call(*call, ActiveSurface::Phone),
         CoreCall::Files(send) => crate::desk_thread_call::phone_send(
             core,
             &mobile.config.attachments,
@@ -382,9 +382,10 @@ mod tests {
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
         let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();
-        let CoreCall::Call(hide_core::DeskThreadCall::List(refresh)) =
-            core_call(&refresh, &bots(&["hide"])).unwrap()
-        else {
+        let CoreCall::Call(refresh) = core_call(&refresh, &bots(&["hide"])).unwrap() else {
+            panic!("a call");
+        };
+        let hide_core::DeskThreadCall::List(refresh) = *refresh else {
             panic!("a room refresh is a list page");
         };
         assert_eq!((refresh.before, refresh.since), (10, Some(5)));
@@ -420,9 +421,10 @@ mod tests {
     #[test]
     fn a_card_s_answer_is_the_thread_s_reply_with_its_card_and_way() {
         let answer = call(json!({"send": {"thread": 2, "bot": "hide", "text": "새로 만들기", "ask": 7, "way": "choice"}})).unwrap();
-        let CoreCall::Call(hide_core::DeskThreadCall::Send(send)) =
-            core_call(&answer, &bots(&["hide"])).unwrap()
-        else {
+        let CoreCall::Call(send) = core_call(&answer, &bots(&["hide"])).unwrap() else {
+            panic!("a call");
+        };
+        let hide_core::DeskThreadCall::Send(send) = *send else {
             panic!("a send");
         };
         assert_eq!((send.thread, send.ask, send.bot), (Some(2), Some(7), None));
@@ -437,7 +439,10 @@ mod tests {
     #[test]
     fn a_send_names_its_uploaded_files_by_their_stages_only() {
         let stage = |n: usize| format!("{n:08}-0123-4123-8123-0123456789ab");
-        let post = call(json!({"send": {"bot": "hide", "text": "봐 줘", "intent": "k1", "stages": [stage(1)]}})).unwrap();
+        let post = call(
+            json!({"send": {"bot": "hide", "text": "봐 줘", "intent": "k1", "stages": [stage(1)]}}),
+        )
+        .unwrap();
         let CoreCall::Files(send) = core_call(&post, &bots(&["hide"])).unwrap() else {
             panic!("a send with files goes as a window's send");
         };
@@ -446,8 +451,13 @@ mod tests {
             (&json!("hide"), &json!("k1"), &json!([stage(1)]))
         );
         assert!(send.get("files").is_none_or(Value::is_null), "never a path");
-        let reply = call(json!({"send": {"thread": 3, "text": "", "stages": [stage(1), stage(2)]}})).unwrap();
-        assert!(matches!(core_call(&reply, &bots(&["hide"])), Ok(CoreCall::Files(_))));
+        let reply =
+            call(json!({"send": {"thread": 3, "text": "", "stages": [stage(1), stage(2)]}}))
+                .unwrap();
+        assert!(matches!(
+            core_call(&reply, &bots(&["hide"])),
+            Ok(CoreCall::Files(_))
+        ));
         let nine: Vec<String> = (0..9).map(stage).collect();
         for refused in [
             json!({"send": {"bot": "hide", "text": "x", "stages": ["../a.png"]}}),
@@ -490,15 +500,25 @@ mod tests {
         assert_eq!(thread["payload"]["model"], "opus");
         assert!(thread["payload"]["agent"].is_null());
         let refused = |select: Value, on: &[&str]| select_event(&pick(select), &bots(on)).err();
-        assert_eq!(refused(json!({"bot": "hide", "agent": "claude"}), &[]), Some("desk_off"));
-        assert_eq!(refused(json!({"bot": "b9", "agent": "claude"}), &["hide"]), Some("gone"));
+        assert_eq!(
+            refused(json!({"bot": "hide", "agent": "claude"}), &[]),
+            Some("desk_off")
+        );
+        assert_eq!(
+            refused(json!({"bot": "b9", "agent": "claude"}), &["hide"]),
+            Some("gone")
+        );
         for invalid in [
             json!({"thread": 4, "agent": "codex"}),
             json!({"bot": "hide", "thread": 4}),
             json!({"model": "opus"}),
             json!({"bot": "hide", "words": "x"}),
         ] {
-            assert_eq!(refused(invalid.clone(), &["hide"]), Some("invalid_request"), "{invalid}");
+            assert_eq!(
+                refused(invalid.clone(), &["hide"]),
+                Some("invalid_request"),
+                "{invalid}"
+            );
         }
     }
 
@@ -511,12 +531,17 @@ mod tests {
         sent.bots[0].agent = Some(hide_desk::AdapterId::CLAUDE);
         sent.bots[0].model = Some("Opus 5.5".into());
         let frame = bots_frame(&sent);
-        for older in ["id", "name", "default", "agent", "model", "effort", "unread", "turn", "counts", "more"] {
+        for older in [
+            "id", "name", "default", "agent", "model", "effort", "unread", "turn", "counts", "more",
+        ] {
             assert!(frame["bots"][0].get(older).is_some(), "{older}");
         }
         assert_eq!(frame["bots"][0]["model"], "Opus 5.5");
         assert_eq!(frame["bots"][0]["selection"]["agent"], Value::Null);
-        assert!(frame.get("agents").is_none(), "no agents list is sent while the core names none");
+        assert!(
+            frame.get("agents").is_none(),
+            "no agents list is sent while the core names none"
+        );
     }
 
     #[test]
