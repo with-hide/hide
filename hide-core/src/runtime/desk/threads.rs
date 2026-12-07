@@ -1138,7 +1138,9 @@ impl Runtime {
                 .as_deref()
                 .zip(output.checkout.as_deref())
                 .and_then(|(device, checkout)| {
-                    opened_at.get(&(device, checkout, output.id.as_str())).copied()
+                    opened_at
+                        .get(&(device, checkout, output.id.as_str()))
+                        .copied()
                 })
                 .unwrap_or_default()
         };

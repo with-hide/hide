@@ -59,12 +59,12 @@ impl Gather {
         }
         self.more |= card.outputs_more;
         // A card's pull request outputs are its row's PR list, read below.
-        for output in card.outputs.iter().filter(|one| one.kind != DeskOutputKind::Pr) {
-            self.output(
-                output,
-                card.project.workspace_id.as_deref(),
-                opened(output),
-            );
+        for output in card
+            .outputs
+            .iter()
+            .filter(|one| one.kind != DeskOutputKind::Pr)
+        {
+            self.output(output, card.project.workspace_id.as_deref(), opened(output));
         }
         let (Some(row), Some(pane)) = (row, card.pane_id.as_deref()) else {
             return;
@@ -114,7 +114,8 @@ impl Gather {
     /// missions, then the newest; the pull requests worst state first, then
     /// the newest, as a session's PR list orders them.
     pub(super) fn done(mut self) -> DeskThreadMade {
-        self.outputs.sort_by_key(|(at, one)| (one.output.seen, Reverse(*at)));
+        self.outputs
+            .sort_by_key(|(at, one)| (one.output.seen, Reverse(*at)));
         let mut missions: Vec<_> = self.missions.into_iter().enumerate().collect();
         missions.sort_by_key(|(at, (open, _))| (!*open, Reverse(*at)));
         self.pulls
@@ -283,7 +284,10 @@ mod tests {
     }
 
     fn ids(made: &DeskThreadMade) -> Vec<&str> {
-        made.outputs.iter().map(|one| one.output.id.as_str()).collect()
+        made.outputs
+            .iter()
+            .map(|one| one.output.id.as_str())
+            .collect()
     }
 
     #[test]
@@ -314,7 +318,10 @@ mod tests {
             found.pane_id = Some(pane.into());
             found.project.workspace_id = Some(format!("w-{pane}"));
             found.outputs = outputs;
-            found.mission = Some(mission("mission-126", crate::missions::MissionStatus::Running));
+            found.mission = Some(mission(
+                "mission-126",
+                crate::missions::MissionStatus::Running,
+            ));
             let mut row = session_row(pane, "s", false, true);
             row.pulls = Some(SessionPulls {
                 pulls,
@@ -375,13 +382,20 @@ mod tests {
         gather.card(&conductor, Some(&row), at);
         gather.file(&file(view("b0", "/work/bot.md", false)), (0, 0));
         let whole = gather.done();
-        assert!(whole.outputs.iter().all(|one| one.output.kind != DeskOutputKind::Pr));
+        assert!(
+            whole
+                .outputs
+                .iter()
+                .all(|one| one.output.kind != DeskOutputKind::Pr)
+        );
         assert_eq!(whole.outputs.len(), 15);
         assert_eq!(whole.pulls.len(), 8);
         let row = row_cut(&whole);
         assert_eq!(
             ids(&row),
-            ["b0", "v14", "v13", "v12", "v11", "v10", "v9", "v8", "v7", "v6", "v5", "v4"]
+            [
+                "b0", "v14", "v13", "v12", "v11", "v10", "v9", "v8", "v7", "v6", "v5", "v4"
+            ]
         );
         assert!(row.more);
         assert!(!row.cut);
@@ -403,7 +417,14 @@ mod tests {
             one.mission = Some(mission(&format!("m{n}"), if open { Running } else { Done }));
             let mut row = session_row(&format!("p{n}"), "s", false, true);
             row.pulls = Some(SessionPulls {
-                pulls: vec![pull(n, if open { PrState::Pending } else { PrState::Merged })],
+                pulls: vec![pull(
+                    n,
+                    if open {
+                        PrState::Pending
+                    } else {
+                        PrState::Merged
+                    },
+                )],
                 omitted: 0,
                 lineage_capped: false,
             });

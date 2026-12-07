@@ -239,7 +239,11 @@ fn one_per_file(files: Vec<(u64, Option<u64>, DeskGlanceFile)>) -> Vec<(u64, Des
     let mut kept: Vec<(u64, DeskGlanceFile)> = Vec::with_capacity(files.len());
     let mut at: HashMap<FileKey, usize> = HashMap::new();
     for (stamp, owner, file) in files {
-        let key = (file.bot.clone(), owner, super::made::shown_key(&file.output));
+        let key = (
+            file.bot.clone(),
+            owner,
+            super::made::shown_key(&file.output),
+        );
         match at.get(&key) {
             Some(&index) => {
                 let (kept_stamp, kept_file) = &mut kept[index];
