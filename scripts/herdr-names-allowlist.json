@@ -202,6 +202,7 @@
     "hide-core/src/runtime/own_devices.rs": {"max": 6, "reason": "import"},
     "hide-core/src/runtime/pane_prediction.rs": {"max": 2, "reason": "measured"},
     "hide-core/src/runtime/tests.rs": {"max": 4, "reason": "test"},
+    "hide-core/src/runtime/tests/agent_adopt.rs": {"max": 2, "reason": "test"},
     "hide-core/src/runtime/tests/agent_areas.rs": {"max": 4, "reason": "test"},
     "hide-core/src/runtime/tests/agent_connection.rs": {"max": 1, "reason": "test"},
     "hide-core/src/runtime/tests/agent_profiles.rs": {"max": 3, "reason": "test"},

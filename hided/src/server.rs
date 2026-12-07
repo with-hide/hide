@@ -7789,6 +7789,13 @@ mod tests {
             delivery_next_action("caller_identity_conflict"),
             "Check the current agent pane and retry the same intent"
         );
+        // An agent whose parent ended is ended by whoever adopts it first
+        // (with-hide/hide#3720).
+        assert!(
+            delivery_next_action("parent_authority_required").contains("hide agent adopt"),
+            "{}",
+            delivery_next_action("parent_authority_required")
+        );
         assert!(
             delivery_next_action("recipient_required").contains("hide letter ack"),
             "{}",
