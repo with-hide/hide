@@ -1500,7 +1500,7 @@ fn a_path_kind_pane_running_another_conversation_keeps_its_process() {
 /// runs (no session reported on the row yet, or stale telemetry), `hide agent
 /// end` refuses with `pane_close_failed` instead of answering `runtime: ended`,
 /// leaves the pane running, and closes it when run again once the conversation
-/// is known; a registration with no session leaves the pane with `"left"`.
+/// is known.
 #[test]
 fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known() {
     let session_path = "/srv/home/.omp/agent/sessions/--srv-repo--/2026-12-07_omp-u.jsonl";
@@ -1557,38 +1557,6 @@ fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known(
     assert_eq!(ending.end(false), Err("pane_close_failed".to_owned()));
     assert_eq!(ending.open(), [HERE_PANE]);
     assert_eq!(ending.closes(), 0);
-
-    // A registration that recorded no session can never be proven against
-    // the agent its pane shows: the pane is left, not refused for a retry.
-    drop(ending);
-    let ending = ending_here_kind("omp", session_path, &known_row);
-    {
-        let mut state = store::load(&ending.path).unwrap();
-        for agent in &mut state.agents {
-            if agent.actor.pane_id == HERE_PANE {
-                agent.actor.session = None;
-            }
-        }
-        store::save(&ending.path, &state).unwrap();
-        ending
-            .runtime
-            .lock()
-            .unwrap()
-            .publish_delivery(Arc::new(store::load(&ending.path).unwrap()), false);
-    }
-    let (answer, records) = crate::diagnostics::capture(|| ending.end(false));
-    let answer = answer.unwrap();
-    assert_eq!(answer["pane"], "left");
-    assert_eq!(ending.open(), [HERE_PANE]);
-    assert_eq!(ending.closes(), 0);
-    assert!(
-        records
-            .iter()
-            .any(|record| record["kind"] == "agent.end_pane"
-                && record["outcome"] == "left"
-                && record["reason"] == "session_unrecorded"),
-        "{records:?}"
-    );
 
     // A missing registration session never matches a missing or present row.
     {

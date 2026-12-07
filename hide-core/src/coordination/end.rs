@@ -234,13 +234,6 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
             logged("left", Some("other_conversation"));
             return Ok((PaneEnd::OtherAgent, ConversationEnd::None));
         }
-        // A registration from before Hide recorded sessions can never prove
-        // the agent shown in its pane is its own: leave it, as for an
-        // unrecorded terminal, rather than refuse a retry that cannot pass.
-        EndPlan::Unknown if record.actor.session.is_none() => {
-            logged("left", Some("session_unrecorded"));
-            return Ok((PaneEnd::Left, ConversationEnd::None));
-        }
         // Hide cannot tell whose conversation runs in the pane now: leave it
         // open and answer `pane_close_failed` rather than `runtime: ended`, so
         // the caller knows the process did not stop and can run end again.

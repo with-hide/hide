@@ -2090,11 +2090,10 @@ pub(crate) enum EndPlan {
     /// Another conversation runs in the pane now; it is left alone.
     OtherAgent,
     /// An agent shows in the pane, but Hide cannot tell whose conversation it
-    /// runs (no session reported on the row yet, stale telemetry, or a
-    /// registration without a session): the pane stays open, and `end`
-    /// refuses with `pane_close_failed` rather than answering `runtime:
-    /// ended`, or answers `"pane": "left"` for a registration that recorded
-    /// no session, which no retry can prove.
+    /// runs (no session reported on the row yet, or stale telemetry): the
+    /// pane stays open and `end` refuses with `pane_close_failed` rather than
+    /// answering `runtime: ended`. A registration always holds its session
+    /// (`validate_records`), so a retry closes the pane once the row is known.
     Unknown,
 }
 
