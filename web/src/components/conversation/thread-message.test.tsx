@@ -39,6 +39,7 @@ it("draws the desktop's message on a face column beside the name and the words",
   // The head and the words stand in the second column; the head holds no face.
   const head = shown.querySelector("[data-desk-message-head]")!;
   expect(head.querySelector("[data-face]")).toBeNull();
+  expect(head.querySelector("b")!.className).toContain("text-body");
   expect(head.parentElement).toBe(shown.querySelector("[data-words]")!.parentElement);
   expect(head.parentElement!.parentElement).toBe(shown);
 });
@@ -52,7 +53,10 @@ it("draws the phone's message with the face beside the name on the head row, no 
   const head = shown.querySelector("[data-desk-message-head]")!;
   expect(head.parentElement).toBe(shown);
   expect(head.querySelector('[data-message-face="head"] [data-face]')).not.toBeNull();
-  expect(head.textContent).toContain("Deploy");
+  // The desktop's face at its own size (no box shrinks it) and the name a step up, centred on the row.
+  expect(head.querySelector('[data-message-face="head"]')!.className).not.toMatch(/size-|scale-/);
+  expect(head.className).toContain("items-center");
+  expect(head.querySelector("b")!.className).toContain("text-title");
   // The words stand at the message's own inset, beside nothing.
   expect(shown.querySelector("[data-words]")!.parentElement).toBe(shown);
 });

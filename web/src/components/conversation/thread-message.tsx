@@ -87,11 +87,8 @@ const MESSAGE_GRID = "grid min-w-0 grid-cols-[var(--size-control)_1fr] gap-x-[ca
  */
 const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--spacing-lg)+var(--spacing-xxs))]";
 
-/**
- * The phone's face beside the name: the message's face drawn at the row icon's size. The face parts draw at
- * `--size-control` (28 px), so it is scaled by `--size-icon-lg` over it, 20 / 28, inside a box of the small size.
- */
-const PHONE_FACE = "block size-(--size-icon-lg) shrink-0 [&>*]:origin-top-left [&>*]:scale-[calc(5/7)]";
+/** The phone's head row (operator 2026-12-07): the desktop's face at its own size (`--size-control`) beside the name a text step up, centred on one line. */
+const PHONE_FACE = "flex shrink-0";
 
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
@@ -114,7 +111,7 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   lit?: boolean;
   onHover?: (on: boolean) => void;
   tools?: ReactNode;
-  /** `phone`: the face small beside the name on the head row and no face column, the words from the screen's inset (`PHONE_MESSAGE`). */
+  /** `phone`: the face beside the name on the head row, the name a text step up, and no face column, the words from the screen's inset (`PHONE_MESSAGE`). */
   size?: "phone";
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
@@ -122,7 +119,7 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
   const head = grouped ? null : (
     <div className={cn("flex min-w-0 gap-sm", phone ? "items-center" : "items-baseline")} data-desk-message-head="true">
       {phone ? <span className={PHONE_FACE} data-message-face="head">{face}</span> : null}
-      <b className="min-w-0 truncate text-body font-semibold text-foreground">{name}</b>
+      <b className={cn("min-w-0 truncate font-semibold text-foreground", phone ? "text-title" : "text-body")}>{name}</b>
       {at !== null ? <ThreadClock at={at} /> : null}
     </div>
   );
