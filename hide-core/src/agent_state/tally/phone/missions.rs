@@ -58,6 +58,10 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
+/// One mission as the phone's missions frame carries it.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkLine.mission`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct PhoneMission {
     pub id: String,

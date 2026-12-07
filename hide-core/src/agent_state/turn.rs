@@ -124,6 +124,9 @@ pub struct RowState {
 /// D-37). `what` is absent when no label line or letter says it; the shell
 /// then words the verb's own fallback. `more` counts the other asks under
 /// the same root, which only its pane band names.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.ask`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Ask {
     pub verb: super::escalation::Verb,

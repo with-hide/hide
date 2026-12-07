@@ -78,6 +78,9 @@ pub fn update_inputs(
         });
         changed |= replace(&mut kept["navigator"]["agent_scope"], lists);
     }
+    // The one notice list, whose 내 차례 each machine's number counts
+    // (`Projection::devices`).
+    field!("navigator", "notices", rest.navigator.notices);
     field!("status", "remote", rest.status.remote);
     field!("status", "background_ai", rest.status.background_ai);
     field!("status", "last_error", rest.status.last_error);

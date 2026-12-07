@@ -1252,7 +1252,9 @@ export function openAttention<A extends Omit<MissionAttention, "choices">>(missi
  * the next of them (`next`, named after `외 N건`), and since when the first was asked. Everything the mission asks is on this one row;
  * the Conductor's own row says none of it.
  */
-export type MissionAsk = { mission: Mission; since_unix_ms: number; more: number; lead: TurnItem<MissionNode>; next: TurnItem<MissionNode> | null };
+export type MissionAsk = MissionAskOf<Mission>;
+/** `MissionAsk` of any mission the shared rules read, such as another machine's as its phones receive it. */
+export type MissionAskOf<M extends MissionBrief> = { mission: M; since_unix_ms: number; more: number; lead: TurnItem<M["nodes"][number]>; next: TurnItem<M["nodes"][number]> | null };
 
 /** The last still-open held PR and the other open PRs, from the core's
  * merge reading. Older cores omit `prs` and keep their previous PR display. */
@@ -1266,9 +1268,9 @@ export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | 
 }
 
 /** The missions `ids` names as their own Needs You rows, in its order, each as `MissionAsk` reads the core's asks of it. */
-export function missionAsks(missions: readonly Mission[], ids: readonly string[]): MissionAsk[] {
+export function missionAsks<M extends MissionBrief>(missions: readonly M[], ids: readonly string[]): MissionAskOf<M>[] {
   const byId = new Map(missions.map((mission) => [mission.id, mission]));
-  return ids.flatMap((id): MissionAsk[] => {
+  return ids.flatMap((id): MissionAskOf<M>[] => {
     const mission = byId.get(id);
     const asks = mission?.asks;
     if (!mission || !asks) return [];

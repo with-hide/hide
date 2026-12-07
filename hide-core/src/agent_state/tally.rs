@@ -334,7 +334,25 @@ pub mod phone {
     use serde_json::Value;
 
     pub use crate::agent_sleep::{DormantPhase, SleepId};
+    use crate::agent_state::notice_table::{self, NoticeKind};
     use crate::model::AskSubject;
+
+    /// The 내 차례 items of the core's notice list as the phone's inputs carry
+    /// it (`navigator.notices`), each by its device and kind.
+    fn phone_turns(rest: &Value) -> Vec<(&str, NoticeKind)> {
+        rest.pointer("/navigator/notices/items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.get("group").and_then(Value::as_str) == Some("needs_you"))
+            .filter_map(|item| {
+                let wire = item.get("kind").and_then(Value::as_str)?;
+                let kind = NoticeKind::ALL.iter().find(|kind| kind.wire() == wire)?;
+                let device = item.pointer("/place/device").and_then(Value::as_str)?;
+                Some((device, *kind))
+            })
+            .collect()
+    }
 
     /// Whether a project of a snapshot's `workspaces` is one the phone lists:
     /// the core keeps an automation's own folder off every list (PRD
@@ -372,6 +390,10 @@ pub mod phone {
         count.0
     }
 
+    /// A phone row's second line.
+    /// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.line`, so a change to its
+    /// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+    /// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
     #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
     pub struct Line {
         pub text: String,
@@ -537,6 +559,11 @@ pub mod phone {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turn: Option<crate::model::AgentTurnSnapshot>,
         pub line: Option<Line>,
+        /// The row's ask as the desktop's raised rows draw it on their second
+        /// line (`state.ask`, `AskLine`), which a machine tells the machines
+        /// that may open it (`peer_work::told`). Not sent to the phone.
+        #[serde(skip)]
+        pub ask: Option<Value>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
         #[serde(skip)]
@@ -1273,6 +1300,10 @@ pub mod phone {
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
                 line: line(agent),
+                ask: agent
+                    .pointer("/state/ask")
+                    .filter(|ask| ask.is_object())
+                    .cloned(),
                 detail: agent
                     .get("detail")
                     .and_then(Value::as_str)
@@ -1466,11 +1497,22 @@ pub mod phone {
                 else {
                     continue;
                 };
-                match group.group.as_str() {
-                    "needs_you" => machine.needs_you += 1,
-                    "working" => machine.working += 1,
-                    _ => {}
+                if group.group == "working" {
+                    machine.working += 1;
                 }
+            }
+        }
+        // Each machine's 내 차례 is what the core's one notice list stands
+        // there and the phone's 알림 tab counts, its missions', automations'
+        // and Hide Bot's lines with its agents' (mission-135 peer), so the
+        // machines' numbers add up to the tab's.
+        for (device, kind) in phone_turns(rest) {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.device_id == device)
+                && notice_table::row(kind).phone_tab.is_some()
+            {
+                machine.needs_you += 1;
             }
         }
         let interface_language = rest

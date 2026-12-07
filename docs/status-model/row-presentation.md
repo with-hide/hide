@@ -10,7 +10,7 @@ The core lays every item it shows the operator in one notice list on the snapsho
 The desktop's screens read where an item stands from it (`web/src/notices.ts`) and their words from the section that holds them; they never work out again from the raw sections whether an item asks, rests or works, and the phone reads the same list in its `notices` frame (mission-135).
 The list is built from what the core already counted at each publish and sent only when it changed.
 `runtime::tests::notice_table` holds the core's lists to the table and `web/src/noticeSurfaces.test.ts` the screens' drawing of them, so a new kind of item, or a new place one shows, is a new row or column there in the same change.
-The cells a surface does not keep yet are its known gaps, each with its number on the notice map of 2026-12-05 and the reason; they close as the screens move onto one core list, and none is added but where the operator moves a row ahead of a surface that does not read its list yet; what stands is gap 4, a paired machine's own lines, which mission-135's peer node closes.
+The cells a surface does not keep yet are its known gaps, each with its number on the notice map of 2026-12-05 and the reason; they close as the screens move onto one core list, and none is added but where the operator moves a row ahead of a surface that does not read its list yet; none stands now, the last, gap 4, closed when a paired machine began telling its own lines (mission-135 peer).
 
 ## Row presentation and phone notifications
 

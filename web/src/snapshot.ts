@@ -4570,15 +4570,51 @@ export type PeerWorkRow = {
   detail?: string | null;
   read?: boolean;
   changed_at_unix_ms?: number | null;
+  /**
+   * Its second line as that machine's phones receive it, and what else the shared row rules read to word it (`detailLine`,
+   * `lineText`); absent from a build before them, which is worded by `detail` and its status as before (mission-135 peer).
+   */
+  line?: { text: string; mode: LineMode; tone?: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject } | null;
+  turn?: Pick<RowTurn, "phase" | "left"> | null;
+  /** What it asks the operator, as that machine's raised rows draw it on their second line (`AskLine`). */
+  ask?: AgentRow["state"]["ask"];
+  wait?: AgentWait | null;
+  wait_count?: number;
+  wait_subagents?: number;
+  background_left?: number;
+  children_left?: number;
+  subagents_left?: number;
+  asks_behind?: number;
 };
 
-/** What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its counts and the first rows. */
+/**
+ * One of another machine's own mission, automation or Hide Bot lines in its 내 차례, as that machine told it
+ * (hide-peer-protocol `told::WorkLine`, mission-135 peer): `kind` and `id` name it there, never a line of this core's.
+ */
+export type PeerWorkLine = {
+  kind: string;
+  id: string;
+  title: string;
+  detail?: string | null;
+  changed_at_unix_ms?: number | null;
+  /** The project it works in, as its row there names it; absent when none, and from a build before it. */
+  place?: string | null;
+  /** A mission line's mission as that machine's phones receive it, which the shared mission rules word here; absent past its bytes and from a build before it. */
+  mission?: MissionBrief | null;
+};
+
+/**
+ * What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its agent rows'
+ * counts and first rows, and its own lines' count and first lines, absent from a build before them.
+ */
 export type PeerWork = {
   device_id: string;
   key: string;
   needs_you: number;
   done: number;
   rows?: PeerWorkRow[];
+  lines_needs_you?: number;
+  lines?: PeerWorkLine[];
 };
 
 export type SnapshotRest = {

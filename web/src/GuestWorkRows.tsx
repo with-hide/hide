@@ -5,12 +5,23 @@ import { FoldRow } from "./components/fold-row";
 import { StatusMark } from "./components/status-mark";
 import { RowButton } from "./components/ui/row-button";
 import { AgentRowMark } from "./AgentRowMark";
-import { QUIET_LINE_TONE } from "./agentRow";
+import { TOLD_LINE_TONE, detailLine, lineText, taskLineTone, turnWorks } from "./agentRow";
+import { lineKindWord } from "./agentNotices";
+import type { AgentStatusCode, PeerWorkRow, RowMark } from "./snapshot";
 import { Elapsed } from "./components/elapsed";
 import { RowPlace, SessionRowBody } from "./components/session-row";
 import { GuestMark, useGuestPanes } from "./GuestPaneScreen";
-import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerReasonKey, peerRows, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerRow } from "./guestWork";
+import { AutomationMark } from "./components/automation-mark";
+import { KindIcon } from "./components/kind-mark";
+import { HideBotFace } from "./components/bot-mark";
+import { MissionAskLine } from "./components/sidebar-mission-row";
+import { AskLine } from "./components/agent-tree";
+import { missionAskMore, missionAskText } from "./missionList";
+import { missionAsks } from "./missions";
+import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, withoutToldShapes, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
+import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { ownWindow } from "./pairing";
+import { RenderBoundary } from "./RenderBoundary";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { useShellStore } from "./store";
@@ -173,13 +184,106 @@ export function GuestMachineGroups({ actions, projects, columns }: { actions: Ac
  * screen shows this computer's work and nobody else's.
  */
 export function usePeerRows(group: "needs_you" | "done"): PeerRow[] {
+  const entries = usePeerEntries(group);
+  return useMemo(() => entries.filter((entry): entry is PeerRow => "row" in entry), [entries]);
+}
+
+/**
+ * A connected machine's own rows and lines in `group` (`peerEntries`), on this
+ * computer's own window only: what a list draws, and so what its head counts.
+ */
+export function usePeerEntries(group: "needs_you" | "done"): PeerEntry[] {
   const own = useShellStore((s) => ownWindow(s.pairing));
   const work = useShellStore((s) => s.rest?.navigator?.peer_work);
   const peers = useShellStore((s) => s.rest?.navigator?.peers);
-  return useMemo(() => (own ? peerRows(useShellStore.getState().rest, group) : NO_PEER_ROWS), [own, work, peers, group]);
+  const notices = useShellStore((s) => s.rest?.navigator?.notices);
+  return useMemo(() => (own ? peerEntries(useShellStore.getState().rest, group) : NO_PEER_ENTRIES), [own, work, peers, notices, group]);
 }
 
-const NO_PEER_ROWS: PeerRow[] = [];
+const NO_PEER_ENTRIES: PeerEntry[] = [];
+
+/**
+ * The line another machine told, when it has the words and the mode a line has here; a line of a shape this build does not
+ * know is read as none, so the row says what a build before lines says.
+ */
+function toldLine(row: PeerWorkRow) {
+  const line = row.line;
+  return line && typeof line.text === "string" && typeof line.mode === "string" ? line : null;
+}
+
+/**
+ * The second line another machine's row draws, by the rule this computer's rows draw theirs (`detailLine`) over the line and the
+ * facts it told; null when it told them and the rule draws none, or when it told none this build can read (`toldLine`).
+ */
+function peerLine(row: PeerWorkRow) {
+  const line = toldLine(row);
+  if (!line) return null;
+  const status_code = row.status_code as AgentStatusCode;
+  return detailLine({ status_code, mark: row.mark as RowMark, state: { working: turnWorks({ turn: row.turn, status_code }) } }, line);
+}
+
+/** The mark a line of `kind` wears where an agent row wears its logo: the mission's, an automation's, Hide Bot's. */
+function PeerLineMark({ kind }: { kind: string }) {
+  if (kind === "mission") return <KindIcon kind="mission" className="size-(--size-agent-badge-compact)" />;
+  if (kind === "automation") return <AutomationMark />;
+  if (kind === "bot") return <HideBotFace className="size-(--size-agent-badge-compact)" />;
+  return null;
+}
+
+/** The line as the machine's own notice opens it, when this build knows its kind. */
+function ownLine(line: PeerLine["line"]): OwnLine | null {
+  const kind = OWN_LINE_KINDS.find((one) => one === line.kind);
+  return kind ? { kind, id: line.id } : null;
+}
+
+/**
+ * Another machine's own mission, automation or Hide Bot line in 내 차례
+ * (mission-135 peer), drawn as this computer's own lines are: the turn mark
+ * and the kind's mark, the title and the time since it asked, why it asks
+ * (a mission's in the words this computer's own mission rows use, read from
+ * the mission it carried, `MissionAskLine`), then the project and that
+ * machine's chip. It opens on that machine's screen as its notice does
+ * (`openComputerLine`), or that machine's tile.
+ */
+function PeerLineRow({ entry, actions, treeIndent }: { entry: PeerLine; actions: Actions; treeIndent: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const { line, deviceId, machine } = entry;
+  const kindWord = lineKindWord(t, line.kind);
+  const [ask] = useMemo(() => (line.kind === "mission" && line.mission ? missionAsks([line.mission], [line.id]) : []), [line.kind, line.mission, line.id]);
+  const reason = ask ? [missionAskText(ask, t), missionAskMore(ask, t)].filter(Boolean).join(" · ") : (line.detail ?? kindWord);
+  const open = ownLine(line);
+  return (
+    <li data-peer-machine={deviceId}>
+      <RowButton
+        aria-label={[t("pairing.work.peerRowAria", { title: line.title, name: machine }), reason, line.place].filter(Boolean).join(", ")}
+        data-peer-line={`${deviceId}:${line.kind}:${line.id}`}
+        data-peer-group="needs_you"
+        data-task-focus="row"
+        className={cn("items-start py-0 text-caption text-subtle-foreground hover:text-foreground", treeIndent ? "rounded-xs pr-xs pl-none" : "rounded-sm px-sm")}
+        onClick={() => (open ? actions.openComputerLine(deviceId, open) : actions.focusDevice(deviceId))}
+      >
+        {treeIndent ? <span aria-hidden="true" className="w-(--size-lineage-chevron) shrink-0" /> : null}
+        <SessionRowBody
+          mark={<>
+            <StatusMark mark="turn" />
+            <PeerLineMark kind={line.kind} />
+          </>}
+          head={<>
+            <span className={cn("min-w-0 flex-1 truncate text-foreground", treeIndent && "font-medium")}>{line.title}</span>
+            <Elapsed since={line.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
+          </>}
+          detail={ask
+            ? <span aria-hidden="true" className="flex min-w-0 flex-1" data-peer-reason="true"><MissionAskLine ask={ask} className="min-w-0 flex-1" /></span>
+            : reason ? <span aria-hidden="true" className="min-w-0 truncate text-warning" data-peer-reason="true">{reason}</span> : null}
+          foot={<>
+            {line.place ? <RowPlace data-peer-place={line.place}>{line.place}</RowPlace> : null}
+            <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
+          </>}
+        />
+      </RowButton>
+    </li>
+  );
+}
 
 /**
  * Another machine's own Needs You or Done rows (D-50, B49), after this
@@ -191,16 +295,43 @@ const NO_PEER_ROWS: PeerRow[] = [];
  * review 2026-11-23), on its third (mission-132 ②). This computer rings nothing for them; the machine that
  * owns the work picks where its notice goes.
  */
-export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "needs_you" | "done"; actions: Actions; /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */ treeIndent?: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const rows = usePeerRows(group);
+export function PeerWorkRows({ group, list, actions, treeIndent = false }: {
+  group: "needs_you" | "done";
+  /**
+   * The list it stands in, whose own rows' line colour it takes: the task list's by the group (`taskLineTone`), the
+   * sidebar's by the line its machine told (`TOLD_LINE_TONE`, the rule `lineTone` draws there).
+   */
+  list: "tasks" | "sidebar";
+  actions: Actions;
+  /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */
+  treeIndent?: boolean;
+}) {
+  const entries = usePeerEntries(group);
   return (
     <>
-      {rows.map(({ row, deviceId, machine }) => {
-        const reasonKey = peerReasonKey(row);
-        const reason = row.detail ?? (reasonKey ? t(reasonKey) : null);
-        return (
-          <li key={`${deviceId}:${row.id}`} data-peer-machine={deviceId}>
+      {entries.map((entry) => {
+        const key = "row" in entry ? `${entry.deviceId}:${entry.row.id}` : `${entry.deviceId}:${entry.line.kind}:${entry.line.id}`;
+        const draw = (one: PeerEntry) => ("row" in one
+          ? <PeerAgentRow entry={one} group={group} list={list} actions={actions} treeIndent={treeIndent} />
+          : <PeerLineRow entry={one} actions={actions} treeIndent={treeIndent} />);
+        // What it told past its words is shaped by that machine's phone frames, which a later build may change: a shape this
+        // build cannot draw is recorded once and the entry is drawn as from a build that told none (`withoutToldShapes`).
+        return <RenderBoundary key={key} region="peer_row" fallback={draw(withoutToldShapes(entry))}>{draw(entry)}</RenderBoundary>;
+      })}
+    </>
+  );
+}
+
+/** One of another machine's agent rows, as `PeerWorkRows` draws it. */
+function PeerAgentRow({ entry, group, list, actions, treeIndent }: { entry: PeerRow; group: "needs_you" | "done"; list: "tasks" | "sidebar"; actions: Actions; treeIndent: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const { row, deviceId, machine } = entry;
+  const reasonKey = peerReasonKey(row);
+  const said = peerLine(row);
+  const reason = said ? lineText(t, { ...row, status_code: row.status_code as AgentStatusCode }, said) : toldLine(row) ? null : (row.detail ?? (reasonKey ? t(reasonKey) : null));
+  const tone = said && list === "sidebar" ? TOLD_LINE_TONE[said.tone ?? "subtle"] : taskLineTone(group);
+  return (
+          <li data-peer-machine={deviceId}>
             <RowButton
               aria-label={[t("pairing.work.peerRowAria", { title: row.title, name: machine }), row.place, reason].filter(Boolean).join(", ")}
               data-peer-row={`${deviceId}:${row.id}`}
@@ -221,7 +352,10 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
                   <Elapsed since={row.changed_at_unix_ms} aria-hidden="true" className="shrink-0 font-mono text-caption text-muted-foreground" data-peer-elapsed="true" />
                 </>}
                 // Why it waits is its question or its result; where it runs and the machine's chip stand on line three.
-                detail={reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", group === "needs_you" ? "text-warning" : QUIET_LINE_TONE)} data-peer-reason="true">{reason}</span> : null}
+                // What it asks leads its line in 내 차례, as this computer's raised rows draw it (`AskLine`).
+                detail={group === "needs_you" && row.ask
+                  ? <span aria-hidden="true" className="flex min-w-0 flex-1" data-peer-reason="true"><AskLine ask={row.ask} textHidden className="flex-1" /></span>
+                  : reason ? <span aria-hidden="true" className={cn("min-w-0 truncate", tone)} data-peer-reason="true" data-peer-line-mode={said?.mode}>{reason}</span> : null}
                 foot={<>
                   {row.place ? <RowPlace>{row.place}</RowPlace> : null}
                   <span aria-hidden="true" className="flex min-w-0 max-w-2/5 shrink-0"><DeviceChip label={machine} className="max-w-full" /></span>
@@ -229,8 +363,5 @@ export function PeerWorkRows({ group, actions, treeIndent = false }: { group: "n
               />
             </RowButton>
           </li>
-        );
-      })}
-    </>
   );
 }
