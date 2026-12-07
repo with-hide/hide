@@ -5,7 +5,7 @@
 // registers its close here, and nested layers close innermost-first.
 
 import { useDismissableLayerSurface } from "@radix-ui/react-dismissable-layer";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ESCAPE_PLACE } from "../../escapeStops";
 import { restoreFocus } from "../../terminals";
 import { useUiStore } from "../../ui";
@@ -79,6 +79,22 @@ export function useLayerOpen(open: boolean | undefined, defaultOpen: boolean | u
 }
 
 /**
+ * A modal root's open state, handed to its content. The content part is drawn
+ * inside its root while the root is closed too (each automation row keeps its
+ * closed remove confirmation), so the content is a layer only while this
+ * holds, never merely by being mounted: a row mounting while another dialog
+ * closes would otherwise count as a newer layer and keep that dialog's
+ * keyboard from coming back.
+ */
+const RootOpen = createContext<boolean | null>(null);
+export const LayerRoot = RootOpen.Provider;
+export function useLayerRootOpen(): boolean {
+  const open = useContext(RootOpen);
+  if (open === null) throw new Error("a modal's content is drawn outside its root");
+  return open;
+}
+
+/**
  * Layers opened so far. Radix hands focus back from a timer after a layer
  * closes, and under load that timer runs after the next layer opened and closed;
  * comparing this count at close and at hand-back tells a late hand-back that a
@@ -106,8 +122,9 @@ export function useReturnFocus(open: boolean, named?: { target: () => HTMLElemen
   }
   wasOpen.current = open;
   // Layout cleanups of what a commit removes run before the layout effects of what it adds, so a layer
-  // replacing another in one commit counts as opened after the other closed. A content part is mounted
-  // only while its layer is open, so it closes by unmounting; a menu closes by `open` turning false.
+  // replacing another in one commit counts as opened after the other closed. A modal's content part
+  // passes its root's open state (`useLayerRootOpen`) and a menu its own, so either closes by `open`
+  // turning false or by unmounting while open.
   useLayoutEffect(() => {
     if (!open) return;
     layersOpened += 1;
