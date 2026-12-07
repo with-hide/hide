@@ -29,10 +29,14 @@ test.describe("narrow heads", () => {
     expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
-    // The operator's words are a message of their own, as the desktop's are: beside the `나` face, inside the screen.
+    // The operator's words are a message of their own, as the desktop's are, in the phone's form (option B, operator 2026-12-07): the
+    // `나` face beside the name on the head row, and the words under it from the same inset, inside the screen.
     const mine = (await page.locator('[data-desk-thread-line="user"] p').first().boundingBox())!;
-    const face = (await page.locator('[data-desk-message="me"] [data-my-face]').first().boundingBox())!;
-    expect(mine.x).toBeGreaterThanOrEqual(face.x + face.width);
+    const face = (await page.locator('[data-desk-message="me"] [data-message-face="head"]').first().boundingBox())!;
+    expect(mine.y).toBeGreaterThanOrEqual(face.y + face.height);
+    expect(Math.abs(mine.x - face.x)).toBeLessThanOrEqual(1);
+    // At the message's own 16 px inset, with no second padding round the list.
+    expect(Math.abs(mine.x - 16)).toBeLessThanOrEqual(1);
     expect(mine.x + mine.width).toBeLessThanOrEqual(320);
 
     await page.locator('[data-phone-back="true"]').tap();
@@ -929,7 +933,10 @@ test("a read bot question rests in 쉬는 중, and a thread's unread reply is on
   await expect(page.locator('[data-phone-bot-read]')).toHaveCount(1);
   // 내 차례 counts the agent alone: the reply is to read, not the operator's turn.
   await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
+  // 쉬는 중 folds whole, the read question too, as the desktop's does; 더 보기 counts it and opens it.
   const rest = page.locator('[data-phone-group="seen"] [data-phone-bot-ask="desk:5:9"]');
+  await expect(rest).toHaveCount(0);
+  await page.locator('[data-phone-group="seen"] [data-phone-fold]').click();
   await expect(rest).toHaveAttribute("data-phone-bot-ask-rest", "true");
   await expect(rest).toContainText("Make a new key?");
   // Read on the computer, the core takes the reply off its list and the line leaves.

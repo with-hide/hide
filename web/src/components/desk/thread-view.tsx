@@ -842,6 +842,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
       {ask}
     </div>
   );
+  // The phone's message form (`ThreadMessage` and `MessageAside`, option B, operator 2026-12-07): its face on the head row.
+  const phoneForm = size === "phone" ? ("phone" as const) : undefined;
   // The one tray over the box (Doop B4, N 2): the questions, the Views to look at and what the session still runs.
   const tray = <ThreadAsks tucked={size === "desktop"} asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
   return (
@@ -863,7 +865,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
               const copy = copiedWords(row);
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>
-                  {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside>{body}</MessageAside> : (
+                  {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
                       name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
@@ -876,6 +878,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                       onHover={(on) => hover.hover(head, on)}
                       // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
                       tools={copy && size === "desktop" ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
+                      size={phoneForm}
                       data-desk-message={writer.sender.kind}
                     >
                       {body}
