@@ -836,7 +836,7 @@ describe("Hide Bot's room", () => {
     await settle();
     const tray = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks]")!;
     expect(tray.querySelector("[data-desk-thread-ask-lead]")?.textContent).toBe("To check 1");
-    expect(tray.querySelector("[data-desk-thread-asks-fold]"), "one question has nothing to fold").toBeNull();
+    expect(tray.querySelector("[data-desk-thread-asks-head]")?.getAttribute("data-tray-head"), "one question has nothing to fold").toBe("fixed");
     const row = tray.querySelector<HTMLElement>("[data-desk-thread-ask-row='desk:1:2']")!;
     expect(row.querySelector("[data-desk-thread-ask-dot]")?.className).toContain("bg-open-ask");
     expect(row.querySelector("[data-desk-thread-ask-words]")?.textContent).toContain("Move the flaky issue?");

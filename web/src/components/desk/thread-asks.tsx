@@ -46,10 +46,10 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-sm)*2)*3+var(--size-hairline
  * 가): their words read dim and whole, end in a dim `대화에 없음`, their dot is
  * a hollow ring, and pressing them does nothing. `×` is 무시하기, which
  * takes the question out of 내 차례 and leaves it struck through with 되돌리기
- * while this session stays open (`useAwayAsks`). Several fold to `확인할 것 N ·
- * first question ⌄` and unfold under a head of `확인할 것 N` and `접기 ⌃`, one row
+ * while this session stays open (`useAwayAsks`). Several stand under one head row (`TrayHead`), `확인할 것 N ·
+ * first question ⌄`, the same row folded and unfolded, a press on it unfolding them under it, one row
  * each in a list three rows tall that scrolls inside, so the input box below
- * never moves for it; Esc folds it again. A Hide Bot thread's (`headed`) always stands
+ * never moves for it, and folding them again, as Esc does. A Hide Bot thread's (`headed`) always stands
  * under that head, its question below with its dot (final.html ④, operator 2026-12-06),
  * the head with no fold while it holds one question. `running` is what the session still runs (`RunningTray`), which
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
@@ -100,22 +100,22 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, head
       >
         {!first ? null : !several && !headed ? (
           row(first, false)
-        ) : listOpen || !several ? (
-          <>
-            <div className="flex min-h-(--size-control-compact) min-w-0 items-center gap-xs pl-md pr-xs">
-              <span className={cn("min-w-0 flex-1 font-semibold", open.length > 0 ? "text-open-ask" : "text-muted-foreground")} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>
-              {several ? <FoldButton open onClick={() => setListOpen(false)} label={t("paneTurn.fold")} data-desk-thread-asks-fold="true" /> : null}
-            </div>
-            <ol className={cn("min-w-0 overflow-y-auto", LIST_HEIGHT)} data-desk-thread-asks-list={lines.length}>
-              {lines.map((ask) => <li key={ask.id} className="min-w-0 border-t border-hairline first:border-t-0">{row(ask, true)}</li>)}
-            </ol>
-          </>
         ) : (
-          <RowButton className="gap-xs rounded-none px-md py-sm" aria-expanded={false} onClick={() => setListOpen(true)} data-desk-thread-asks-more={lines.length - 1}>
-            <span className="shrink-0 font-semibold text-open-ask" data-desk-thread-ask-lead="true">{t("desk.asks.count", { count: open.length })} ·</span>
-            <span className={cn("min-w-0 flex-1 truncate", (isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>
-            <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-          </RowButton>
+          <>
+            <TrayHead
+              open={several ? listOpen : null}
+              onToggle={() => setListOpen(!listOpen)}
+              mark={<StatusMark mark="turn" read={open.length === 0} />}
+              lead={<span className={cn("font-semibold", open.length > 0 ? "text-open-ask" : "text-muted-foreground")} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>}
+              words={several ? <span className={cn((isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span> : null}
+              data-desk-thread-asks-head={lines.length}
+            />
+            {listOpen || !several ? (
+              <ol className={cn("min-w-0 overflow-y-auto", LIST_HEIGHT)} data-desk-thread-asks-list={lines.length}>
+                {lines.map((ask) => <li key={ask.id} className="min-w-0"><TrayRule />{row(ask, true)}</li>)}
+              </ol>
+            ) : null}
+          </>
         )}
         {first && running ? <TrayRule /> : null}
         {running ? <RunningTray {...running} /> : null}
@@ -162,9 +162,12 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
       {away || gone ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-xs">
         {inList ? (
-          <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center"><span className={cn("size-(--size-tab-status-dot) rounded-full", away ? "bg-muted-foreground" : gone ? "border border-open-ask" : "bg-open-ask")} data-desk-thread-ask-dot={gone && !away ? "ring" : "true"} /></span>
+          <span aria-hidden="true" className="flex h-[1lh] w-(--size-agent-mark) shrink-0 items-center justify-center"><span className={cn("size-(--size-tab-status-dot) rounded-full", away ? "bg-muted-foreground" : gone ? "border border-open-ask" : "bg-open-ask")} data-desk-thread-ask-dot={gone && !away ? "ring" : "true"} /></span>
         ) : (
-          <span className={cn("shrink-0 font-semibold", away ? "text-muted-foreground" : "text-open-ask")} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>
+          <>
+            <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center"><StatusMark mark="turn" read={away} /></span>
+            <span className={cn("shrink-0 font-semibold", away ? "text-muted-foreground" : "text-open-ask")} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>
+          </>
         )}
         <span className={cn("min-w-0 flex-1", away ? "truncate line-through" : gone ? "whitespace-pre-wrap break-words" : "line-clamp-2", dim ? "text-muted-foreground" : "text-foreground")} title={asked(ask)} data-desk-thread-ask-words={ask.id}>{said}</span>
       </span>
@@ -197,13 +200,42 @@ function AskedAgo({ at }: { at: number }) {
   return elapsed === null ? null : <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-ago="true">{t("desk.asks.ago", { time: elapsed })}</span>;
 }
 
-/** A word that folds the list, with its chevron. */
-export function FoldButton({ open, label, onClick, ...rest }: { open: boolean; label: string; onClick: () => void } & Record<`data-${string}`, string | number | undefined>) {
+/**
+ * One line of the tray, the same row folded and unfolded (Doop page `볼 것 더 잘 보이게 (12-07)`, candidate B, frame ⑤):
+ * its mark in the mark column, its lead (`확인할 것 N`, `볼 것 n`, `도는 중`), `·` and the words after it, what stands at
+ * its right (`meta`) and the chevron, which alone turns, ⌄ folded and ⌃ unfolded; a press anywhere on it folds and
+ * unfolds. `open` null is a line with nothing to fold (a Hide Bot thread's one question under its head), drawn the same
+ * with no chevron and no press.
+ */
+export function TrayHead({ open, onToggle, mark, lead, words = null, meta = null, ...rest }: {
+  open: boolean | null;
+  onToggle: () => void;
+  mark: ReactNode;
+  lead: ReactNode;
+  words?: ReactNode;
+  meta?: ReactNode;
+} & Record<`data-${string}`, string | number | undefined>) {
+  const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
+  const line = (
+    <>
+      <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center">{mark}</span>
+      <span className="shrink-0">{lead}</span>
+      {words === null ? <span className="flex-1" /> : (
+        <>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
+          <span className="min-w-0 flex-1 truncate" data-tray-head-words="true">{words}</span>
+        </>
+      )}
+      {meta}
+    </>
+  );
+  const marks = { "data-tray-head": open === null ? "fixed" : open ? "open" : "folded", ...rest };
+  if (open === null) return <div className="flex min-w-0 items-center gap-xs px-md py-sm" {...marks}>{line}</div>;
   return (
-    <Button variant="text" size="inline" className="shrink-0 gap-xxs px-xxs text-caption text-subtle-foreground" aria-expanded={open} onClick={onClick} {...rest}>
-      {label}
-      {open ? <ChevronUpIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
-    </Button>
+    <RowButton className="gap-xs rounded-none px-md py-sm" aria-expanded={open} onClick={onToggle} {...marks}>
+      {line}
+      <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+    </RowButton>
   );
 }
 
@@ -245,22 +277,19 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
   const named = (kind: RunningItem["kind"]) => work.items.filter((item) => item.kind === kind).length;
   const unnamed = { session: Math.max(0, work.sessions - named("session")), subagent: Math.max(0, work.subagents - named("subagent")), background: Math.max(0, work.background - named("background")) };
   const marks = { "data-running-tray": open ? "open" : "folded", "data-running-sessions": work.sessions, "data-running-subagents": work.subagents, "data-running-background": work.background };
-  const line = (
-    <>
-      <StatusMark mark="going" />
-      <span className="shrink-0 font-medium text-foreground">{t("desk.running.lead")}</span>
-      <span className="min-w-0 flex-1 truncate text-muted-foreground" data-running-counts="true">{counts}</span>
-    </>
+  const head = (folded: boolean) => (
+    <TrayHead
+      open={open}
+      onToggle={() => setOpen(!open)}
+      mark={<StatusMark mark="going" />}
+      lead={<span className="text-muted-foreground">{t("desk.running.lead")}</span>}
+      words={<span className="text-muted-foreground" data-running-counts="true">{counts}</span>}
+      meta={<RunFor since={work.since} />}
+      data-running-head="true"
+      {...(folded ? marks : {})}
+    />
   );
-  if (!open) {
-    return (
-      <RowButton className="gap-xs rounded-none px-md py-sm" aria-expanded={false} onClick={() => setOpen(true)} {...marks}>
-        {line}
-        <RunFor since={work.since} />
-        <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
-      </RowButton>
-    );
-  }
+  if (!open) return head(true);
   const row = (item: RunningItem) => <RunningRow item={item} lit={lit === item.id} onPress={item.kind === "session" ? () => onOpen(item) : canGo(item) ? () => onGo(item) : null} />;
   // Each kind's rows, then the line for the ones it counts but does not name, so `외 N개` stays with its own kind.
   const kindRows = (kind: RunningItem["kind"]) => work.items.filter((item) => item.kind === kind).map((item) => ({ key: item.id, more: null, node: row(item) }));
@@ -277,10 +306,7 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
   ];
   return (
     <div className="flex min-w-0 flex-col" {...marks}>
-      <div className="flex min-h-(--size-control-compact) min-w-0 items-center gap-xs pl-md pr-xs text-caption">
-        {line}
-        <FoldButton open onClick={() => setOpen(false)} label={t("paneTurn.fold")} data-running-tray-fold="true" />
-      </div>
+      {head(false)}
       <ol className={cn("min-w-0 overflow-y-auto", RUNNING_HEIGHT)} data-running-list={work.items.length}>
         {sessions.map((one) => <li key={one.key} className="min-w-0" data-running-more={one.more ?? undefined}><TrayRule />{one.node}</li>)}
         {lines.length > 0 ? (
