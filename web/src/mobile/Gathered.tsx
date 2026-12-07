@@ -132,6 +132,7 @@ export function useDeviceLine(hosted: boolean, gathered?: GatheredStage) {
   const room = usePhone((s) => s.room);
   const scope = usePhone((s) => s.listScope);
   const deviceConnect = usePhone((s) => s.deviceConnect);
+  // A computer in the fold counts what choosing it shows: its whole 내 차례, its connected machines' included.
   const local = usePhone((s) => s.notices?.needs_you);
   const activeRoom = gathered?.room ?? room;
   const open = hosts?.find((host) => host.room === activeRoom);
