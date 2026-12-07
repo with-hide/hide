@@ -113,11 +113,11 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
  * A post's reply bar (Doop ReplyBar): the thread's one status mark at its front, the core's, as a sidebar row draws it
  * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
  * session at work still, a finished reply not read green, the faint ring at rest; operator 2026-12-05 and 2026-12-06,
- * final.html 3), then the bot's face, and while its turn runs the conversation's working line beside it (`불러오는 중`,
+ * final.html 3), then the bot's face with the thread's agent's logo at its lower-right corner, at rest and while a turn
+ * runs alike (operator 2026-12-07, mission-135), and while its turn runs the conversation's working line beside it (`불러오는 중`,
  * `대기 n번째`, `생각 중`, `명령 실행 중` and the time from the send, `WorkingLine`) in place of what follows (operator
  * 2026-12-05, mission-132); at rest, `답글 n` in bold, a seat's
- * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
- * at the face's lower-right corner, Hide AI's
+ * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
  * Enter or Space on it, opens the thread, a post with no reply yet too; hovered it lights with a thin edge and `›`.
  */
@@ -148,7 +148,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, onOpen
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails || turn ? row.agent : null} badge={null} />
         {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
           // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
           <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>

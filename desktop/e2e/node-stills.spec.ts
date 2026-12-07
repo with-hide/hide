@@ -160,7 +160,7 @@ test("a node's page is pictured each time it draws and its newest picture reads 
       await focusTab(control, stack.fixture, tab);
     });
     await launched.page.locator(`[data-pane-views="${worker}"]`).click();
-    await launched.page.locator(`[data-pane-views-list="${worker}"] [data-pane-view="${view}"]`).click();
+    await launched.page.locator(`[data-pane-views-list="${worker}"] [data-desk-view-row="${view}"]`).click();
     const first = await pictured(view, 1, []).catch(dump);
     expect(stills(stack.daemon.stateDir)).toEqual([first]);
 

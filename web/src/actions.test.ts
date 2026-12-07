@@ -1057,3 +1057,47 @@ describe("this computer's work that runs on a paired machine", () => {
     expect(opens(sent)).not.toEqual([]);
   });
 });
+
+// mission-135 bot-side-automation (operator 2026-12-07): a press on an automation inside a bot's room keeps the operator
+// in the bot, its detail at the room's right and its 편집 a dialog over the bot; the same press anywhere else, or on an
+// automation of another bot, opens the automation screen as before. `openAutomation` alone decides.
+describe("an automation pressed inside a bot's room", () => {
+  const automation = (id: string, bot: string | null) => ({ id, name: id, bot: bot ? { id: bot } : undefined }) as never;
+  const start = (screen: { kind: string }) => {
+    useShellStore.setState({ automations: { items: [automation("a1", "b1"), automation("a2", "b2"), automation("a3", null)], unseen: 0 } as never });
+    useUiStore.setState({ screen: screen as never, overviewOpen: false });
+    useUiStore.getState().setDeskRoom((room) => ({ ...room, bot: "b1", thread: 4, automation: null, editing: null }));
+    useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
+    return createActions(vi.fn() as unknown as DispatchFn);
+  };
+  afterEach(() => useUiStore.getState().setDeskRoom((room) => ({ ...room, automation: null, editing: null, thread: null })));
+
+  it("stands the detail at the room's right and 편집 over the bot, the room's bot's automation pressed in the room", () => {
+    const actions = start({ kind: "desk" });
+    actions.openAutomation("a1", null, "bot");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: null, automation: "a1" });
+    actions.editAutomation("a1", "bot");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ automation: "a1", editing: "a1" });
+    expect(useUiStore.getState().automations.form).toBeNull();
+    actions.closeAutomationEdit();
+    expect(useUiStore.getState().deskRoom.editing).toBeNull();
+  });
+
+  it.each([
+    ["from anywhere else in the app", { kind: "desk" }, "a1", "app"],
+    ["on another bot's automation", { kind: "desk" }, "a2", "bot"],
+    ["on an agent automation", { kind: "desk" }, "a3", "bot"],
+    ["with the room behind another screen", { kind: "workspace" }, "a1", "bot"],
+  ] as const)("opens the automation screen %s", (_, screen, id, from) => {
+    const actions = start(screen);
+    actions.openAutomation(id, null, from);
+    expect(useUiStore.getState().screen?.kind).toBe("automations");
+    expect(useUiStore.getState().automations.selected).toBe(id);
+    expect(useUiStore.getState().deskRoom.automation).toBeNull();
+    start(screen).editAutomation(id, from);
+    expect(useUiStore.getState().screen?.kind).toBe("automations");
+    expect(useUiStore.getState().automations.form).toBe("edit");
+    expect(useUiStore.getState().deskRoom.editing).toBeNull();
+  });
+});
