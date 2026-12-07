@@ -826,6 +826,113 @@ fn a_pane_its_node_ends_for_a_host_is_told_ended_once_and_one_its_engine_ends_is
     let _ = linked.terminate(&kept);
 }
 
+/// A pane whose program exits on its own leaves the engine even when no screen
+/// is attached to it (with-hide/hide#3716), and an attached pane whose program
+/// exits still leaves the engine cleanly while unrelated panes keep running.
+#[test]
+#[ignore = "needs the built pane holder: HIDE_TEST_HOLDER_BIN"]
+fn an_unattached_pane_whose_program_exits_leaves_the_engine_and_an_attached_one_leaves_once() {
+    use std::sync::Arc;
+
+    use hide_node_link::terminal::{TerminalControl, TerminalNode};
+
+    let (_root, [home, state_dir, folder]) = holder_root();
+    let _processes = RecordedProcesses(state_dir.clone());
+    let folder = hide_platform::path::to_wire(&folder).unwrap();
+    let engine_dir = hide_kit::layout::engine_dir(&state_dir);
+    let (node, service, holders) = built_node_and_holders(&home, &state_dir, contract_shell());
+    let place = super::own::Place {
+        engine_dir,
+        home: hide_platform::path::to_wire(&home).unwrap(),
+        node: Arc::clone(&node) as Arc<dyn hide_node_link::NodeLink>,
+        windows: cfg!(windows),
+        definitions: Arc::new(hide_agent_adapter::definition::Catalog::read(Vec::new())),
+        launches: Arc::default(),
+        switched: false,
+    };
+    let linked = super::own::link_panes(node);
+    let engine = super::own::OwnEngine::open(Arc::clone(&linked), place).expect("the engine opens");
+
+    // Wait for initial restore before creating workspaces.
+    let created = std::cell::RefCell::new(None);
+    until("the opened engine finishes restoring", || {
+        match engine.create_workspace(WAIT, &folder, "exits", true, BTreeMap::new()) {
+            Ok(made) => {
+                *created.borrow_mut() = Some(made);
+                true
+            }
+            Err(EngineError::Refused { code, .. }) if code == "engine_restoring" => false,
+            Err(error) => panic!("workspace creation failed: {error}"),
+        }
+    });
+    let (workspace, _attached_tab, attached) = created.into_inner().unwrap();
+    let (unattached_tab, unattached) = engine
+        .create_tab(
+            WAIT,
+            &workspace,
+            &folder,
+            "unattached",
+            false,
+            BTreeMap::new(),
+        )
+        .unwrap();
+    let (_kept_tab, kept) = engine
+        .create_tab(WAIT, &workspace, &folder, "kept", false, BTreeMap::new())
+        .unwrap();
+    for pane in [&attached, &unattached, &kept] {
+        prompted(&engine, pane);
+    }
+    until("all three panes attach", || service.attached() == 3);
+
+    // Release the unattached pane's screen; only its facts watch stays connected.
+    service.control(TerminalControl::Release {
+        pane: unattached.clone(),
+        message: "released for unattached exit test".to_owned(),
+    });
+    until("the unattached pane releases its screen", || {
+        service.attached() == 2
+    });
+
+    // End the unattached pane's shell directly without re-attaching a screen.
+    let unattached_shell = holders
+        .record(&unattached)
+        .unwrap()
+        .expect("unattached pane has a record")
+        .program
+        .expect("unattached pane has a running shell");
+    hide_platform::process::kill_tree(unattached_shell.pid).unwrap();
+
+    until("the unattached pane leaves the engine", || {
+        !panes(&engine).iter().any(|(pane, _)| pane == &unattached)
+    });
+    let session = engine.session_payload(WAIT).unwrap();
+    assert!(
+        !session
+            .layouts
+            .iter()
+            .any(|layout| layout.tab_id == unattached_tab),
+        "the unattached pane's tab should close with its only pane"
+    );
+
+    // End the attached pane's shell: it still leaves the engine cleanly.
+    let attached_shell = holders
+        .record(&attached)
+        .unwrap()
+        .expect("attached pane has a record")
+        .program
+        .expect("attached pane has a running shell");
+    hide_platform::process::kill_tree(attached_shell.pid).unwrap();
+
+    until("the attached pane leaves the engine", || {
+        !panes(&engine).iter().any(|(pane, _)| pane == &attached)
+    });
+    prompted(&engine, &kept);
+    let left: Vec<String> = panes(&engine).into_iter().map(|(pane, _)| pane).collect();
+    assert_eq!(left, vec![kept.clone()]);
+    engine.stop();
+    let _ = linked.terminate(&kept);
+}
+
 /// What a daemon on the core's own engine finds after the machine went
 /// down: no holder runs, the layout save on disk is older than the last
 /// pane made, and the pane records are as a power loss may leave them.
