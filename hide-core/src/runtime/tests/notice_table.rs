@@ -1269,3 +1269,80 @@ fn a_thread_waiting_for_its_seat_is_not_at_work_and_one_that_thinks_is() {
     runtime.test_turn_start();
     assert!(working(&mut runtime), "a turn under way is");
 }
+
+/// What the phone's 알림 tab counts is what it draws: its agents frame's
+/// 내 차례, its own lines there and what its frames left out (mission-135
+/// phone), and the desktop app's number too; a root put away while it asks
+/// and a delegated child that asks are counted by neither.
+#[test]
+fn the_phones_count_is_what_it_draws_and_the_desktops_number() {
+    let mut runtime = runtime();
+    let local_id = local(&runtime);
+    let mut rows = project_agents(
+        serde_json::from_value(json!({"agents": [
+            {"pane_id": "asks", "agent": "claude", "agent_status": "idle", "state_change_seq": 1},
+            {"pane_id": "away", "agent": "claude", "agent_status": "idle", "state_change_seq": 1},
+            {"pane_id": "child", "agent": "claude", "agent_status": "idle", "state_change_seq": 1},
+        ]}))
+        .unwrap(),
+    )
+    .agents;
+    for row in &mut rows {
+        row.last_activity = "1".into();
+        stand(row, "needs_you", "question", "stopped");
+        row.state.request_since = Some(30);
+    }
+    rows[1].resolved = Some(crate::agent_state::sessions::Resolution {
+        at_unix_ms: 1,
+        source: crate::agent_state::sessions::ResolveSource::Operator,
+        session: None,
+        activity: "stopped".into(),
+    });
+    rows[2].delegated = true;
+    rows[2].lineage_parent_pane_id = Some("asks".into());
+    for row in &mut rows {
+        row.mark = RowMark::of(row);
+    }
+    runtime.snapshot.navigator.agents = rows;
+    let mut project = workspace(
+        "ide",
+        "ide",
+        "/ide",
+        ["asks", "away", "child"]
+            .into_iter()
+            .map(|id| {
+                checkout(
+                    id,
+                    id,
+                    &format!("/ide/{id}"),
+                    Some(pane(id, &format!("/ide/{id}"))),
+                )
+            })
+            .collect(),
+    );
+    project.device_id.clone_from(&local_id);
+    runtime.snapshot.navigator.workspaces = vec![project];
+    assert!(runtime.refresh_agent_scopes());
+
+    let phone = phone_notices(&runtime);
+    let rows_drawn = projection(&runtime)
+        .groups
+        .iter()
+        .find(|group| group.group == "needs_you")
+        .map_or(0, |group| group.count);
+    let own = phone
+        .items
+        .iter()
+        .filter(|item| item.group == AgentGroup::NeedsYou)
+        .count();
+    assert_eq!(
+        phone.needs_you,
+        rows_drawn + own + phone.omitted,
+        "the tab counts the rows it draws, its own lines and what its frames left out"
+    );
+    assert_eq!(
+        phone.needs_you, runtime.snapshot.navigator.agent_scope.needs_you_lines,
+        "the phone's number is the desktop app's"
+    );
+    assert_eq!(phone.needs_you, 1, "only the root that asks");
+}
