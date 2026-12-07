@@ -151,7 +151,8 @@ test("a computer that takes no bot's files keeps the box without + and its pictu
   relay.state.bots = true;
   relay.state.botRoom = true;
   relay.state.attachments = true;
-  relay.state.botFiles = [{ name: "release-diff.png" }, { name: "notes.md" }];
+  // A computer at this protocol before stored names sends each file's name alone.
+  relay.state.botFiles = ["release-diff.png", "notes.md"];
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
   await expect(page.locator('[data-phone-bot-box="bot:hide"] [data-phone-bot-input]')).toBeVisible();

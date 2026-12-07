@@ -6,13 +6,17 @@
 
 import type { DeskItem, DeskJob, DeskTurnLine } from "../desk";
 import type { DeskAttachment, DeskThreadOpener, DeskThreadRow } from "../snapshot";
-import type { PhoneFile, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
+import type { PhoneFileWire, PhoneItem, PhoneThreadPage, PhoneThreadRow } from "./protocol";
 
 /** A file the phone knows by its name alone: the computer keeps its bytes and path, so its tile shows no size. */
 export const UNSENT_BYTES = -1;
 
-/** A sent file as the desktop's parts take it: its stored name stands as its path, which the parts read a picture back by (`sentAttachment`). */
-function fileOf(file: PhoneFile): DeskAttachment {
+/**
+ * A sent file as the desktop's parts take it: its stored name stands as its path, which the parts read a picture back by
+ * (`sentAttachment`); a name alone, from a computer before stored names, is a file with no picture to read.
+ */
+function fileOf(file: PhoneFileWire): DeskAttachment {
+  if (typeof file === "string") return { name: file, bytes: UNSENT_BYTES, path: "" };
   return { name: file.name, bytes: UNSENT_BYTES, path: file.stored ?? "" };
 }
 

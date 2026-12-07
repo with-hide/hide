@@ -4,7 +4,7 @@
 // switched on, as the core's `desk_box_selection` does, and with `off` none is on and its post is refused `no_agent`. The words are the gallery's Hide Bot room
 // (`src/gallery/HideBotScene.tsx`), so the phone's thread is read beside the desktop's.
 
-import type { BotSelect, PhoneFile, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, PhoneFile, PhoneFileWire, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
 import type { DeskAgent, DeskAgentId } from "../src/snapshot";
 
 const MINUTE = 60_000;
@@ -20,11 +20,12 @@ const AGENTS: DeskAgent[] = [
 type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile: string | null };
 
 /**
- * `files` are the files of thread 41's message as the core names them, each with the name Hide kept it under; a post that names
+ * `files` are the files of thread 41's message as the core names them, each with the name Hide kept it under (a computer before
+ * stored names sends a name alone); a post that names
  * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
  * `PhoneFile`s, so the phone reads its thread back as hided's would.
  */
-export function botRoom(off: () => boolean, files: () => readonly PhoneFile[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined) {
+export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };

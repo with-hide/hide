@@ -725,6 +725,8 @@ export type BotThreadCall =
  * desktop's `SentAttachment.stored`), by which a picture is read back (`still_open` with `sent`); the folder stays on the computer.
  */
 export type PhoneFile = { name: string; stored?: string };
+/** A message's file as the computer sends it: a `PhoneFile`, or from a computer at this protocol before stored names, its name alone. */
+export type PhoneFileWire = PhoneFile | string;
 
 /** A chip in the operator's words, drawn as `@<name>`. */
 export type PhoneMention = { kind: DeskMention["kind"]; name: string };
@@ -734,7 +736,7 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
-  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFile[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string }
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
@@ -750,7 +752,7 @@ export type PhoneItem =
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
 export type PhoneThreadPage = {
   row: PhoneThreadRow;
-  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: PhoneFile[]; at_unix_ms: number };
+  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: PhoneFileWire[]; at_unix_ms: number };
   items: PhoneItem[];
   /** Older items of the thread exist before `items`. */
   more: boolean;

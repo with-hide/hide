@@ -11,7 +11,7 @@ import { fixtureExecutable } from "./platform-fixture.ts";
 import { ownUntilWorkerExit } from "./worker-owned.ts";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFile, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFileWire, ServerFrame } from "../src/mobile/protocol";
 import { botRoom } from "./phone-bot-room-fixture.ts";
 
 /** The fixture's own chunk and its chunks ahead of the last ack: what the phone is shown to handle is many chunks, confirmed one
@@ -122,7 +122,7 @@ export async function startPhoneRelay(port = 0) {
      * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
      * phone uploads among them, `botFiles` are thread 41's message's files, and `said` is a line the operator said in the session.
      */
-    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFile[], said: null as string | null };
+    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFileWire[], said: null as string | null };
   // What the phone uploaded, by stage: its name and bytes once it ended.
   const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
   const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {

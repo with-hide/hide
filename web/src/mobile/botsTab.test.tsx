@@ -623,8 +623,9 @@ it("keeps a bot's box without + for a computer that takes no bot's files", async
 it("reads a thread's sent picture by its stored name and opens it large, and leaves any other file its name", async () => {
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:picture", revokeObjectURL: () => undefined }));
   const stored = "01234567-0123-4123-8123-0123456789ab-0-shot.png";
-  const withFiles = (): PhoneThreadPage => ({ ...page(), items: [
-    { kind: "user", id: 39, text: "See this", at_ms: NOW - 40_000, mentions: [], files: [{ name: "shot.png", stored }, { name: "notes.md" }] },
+  // A computer before stored names (no `sent_files`) sends each file's name alone.
+  const withFiles = (sends: boolean): PhoneThreadPage => ({ ...page(), items: [
+    { kind: "user", id: 39, text: "See this", at_ms: NOW - 40_000, mentions: [], files: sends ? [{ name: "shot.png", stored }, { name: "notes.md" }] : ["shot.png", "notes.md"] },
     ...page().items,
   ] });
   for (const sends of [false, true]) {
@@ -633,7 +634,7 @@ it("reads a thread's sent picture by its stored name and opens it large, and lea
     try {
       await serve(BOTS);
       await click("[data-phone-bot-ask] button");
-      await answer({ ok: true, value: withFiles() });
+      await answer({ ok: true, value: withFiles(sends) });
       const opens = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "still_open");
       expect(q('[aria-label="notes.md"]'), "any other file is its name").not.toBeNull();
       if (!sends) {
