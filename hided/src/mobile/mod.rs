@@ -3380,7 +3380,7 @@ mod tests {
     /// in the scope moves no phone input.
     #[test]
     fn the_cores_notice_list_reaches_the_phones_notices_frame() {
-        use hide_core::agent_state::turn::AgentGroup;
+        use hide_core::agent_state::AgentGroup;
         use hide_core::agent_state::notice_table::NoticeKind;
         use hide_core::agent_state::notices::{Alerts, Notice, NoticePlace};
         let options: hide_core::CoreOptions = serde_json::from_value(json!({

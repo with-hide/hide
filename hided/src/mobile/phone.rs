@@ -4776,7 +4776,7 @@ mod tests {
                     device: "mac".into(),
                     id: "m1".into(),
                 },
-                group: hide_core::agent_state::turn::AgentGroup::NeedsYou,
+                group: hide_core::agent_state::AgentGroup::NeedsYou,
                 alerts: Alerts::of(NoticeKind::FinishedMissionAsk),
             }],
             omitted: 0,
