@@ -43,8 +43,8 @@ export function layGalleryNotices(): () => void {
     laying = true;
     try {
       // A scene of one part seeds no navigator; its list rides one with nothing else. A scene that seeds a device without
-      // its scope draws no count of it, so that device's tile counts none.
-      const tile: typeof deviceTile = (navigator, device) => (device.agent_scope || device.peer_key ? deviceTile(navigator, device) : { device: device.id, needs_you: 0, done: 0 });
+      // its scope's groups draws no count of it, so that device's tile counts none.
+      const tile: typeof deviceTile = (navigator, device) => (device.peer_key || device.agent_scope?.groups ? deviceTile(navigator, device) : { device: device.id, needs_you: 0, done: 0 });
       useShellStore.setState({ rest: withNotices({ ...state.rest, navigator: state.rest.navigator ?? {} }, galleryNotices(state), tile) });
     } finally {
       laying = false;
