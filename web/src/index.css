@@ -95,7 +95,7 @@
 
 /*
  * A reply's quote pressed (PRD Hide Bot 2 B14): the quoted post's row lights with the selected fill and fades back
- * over --motion-quote-found seconds, once, at the moment it is found; at rest it is drawn as any other row.
+ * over --motion-quote-found seconds, once, at the moment it is found (`FoundWash`); at rest it is drawn as any other row.
  */
 @theme inline {
   --animate-quote-found: quote-found calc(var(--motion-quote-found) * 1s) ease-out 1;
