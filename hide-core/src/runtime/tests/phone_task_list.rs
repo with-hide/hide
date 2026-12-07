@@ -372,6 +372,61 @@ fn a_task_put_away_rests_on_the_phone_and_asks_nothing() {
 }
 
 #[test]
+fn the_notice_list_s_turn_is_the_desktop_task_list_s_and_holds_no_task_put_away_or_delegated_child()
+{
+    // A task the operator put away (해결) asks again, and a delegated child
+    // asks its parent: the notice list leaves both out, as the 태스크 list's
+    // 내 차례 and the app's number do, so the tile and the phone's numbers
+    // counted from the list say what the desktop says.
+    let mut runtime = every_state();
+    let kid = runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .position(|row| row.pane_id == "kid")
+        .unwrap();
+    stand(
+        &mut runtime.snapshot.navigator.agents[kid],
+        "needs_you",
+        "question",
+        "stopped",
+        "8",
+    );
+    assert!(runtime.refresh_agent_scopes());
+    let here = runtime.snapshot.navigator.devices[0].id.clone();
+    let list = crate::agent_state::notices::Memo::default().compose(&runtime.snapshot);
+    let needs_you = || {
+        list.items
+            .iter()
+            .filter(|item| item.group == crate::agent_state::AgentGroup::NeedsYou)
+    };
+    let turn: Vec<&str> = needs_you()
+        .filter_map(|item| match &item.place {
+            crate::agent_state::notices::NoticePlace::Pane { device, pane_id }
+                if *device == here =>
+            {
+                Some(pane_id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let tasks = &runtime.snapshot.navigator.devices[0].agent_scope.tasks;
+    assert!(
+        !turn.contains(&"resolved") && !turn.contains(&"kid"),
+        "{turn:?}"
+    );
+    assert_eq!(turn.len(), tasks.needs_you, "{turn:?}");
+    let tile = list.tiles.iter().find(|tile| tile.device == here).unwrap();
+    assert_eq!(tile.needs_you, tasks.needs_you);
+    assert_eq!(
+        needs_you().count(),
+        runtime.snapshot.navigator.agent_scope.needs_you_lines,
+        "the list's 내 차례 is the app's number"
+    );
+}
+
+#[test]
 fn a_starred_task_put_away_waits_in_revisit_wearing_its_star() {
     // Its row still stands in 내 차례, but the task waits in 다시 볼 것, so the
     // phone draws the ★ in the mark's place as the desktop does.

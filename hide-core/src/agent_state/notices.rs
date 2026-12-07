@@ -200,9 +200,12 @@ impl Memo {
                 device: id.clone(),
                 pane_id: pane_id.to_owned(),
             };
-            // Every row the device's numbers count, as `groups` counts them.
-            for rows in &scope.group_rows {
-                let (kind, group) = match rows.group.as_str() {
+            // Every row in 내 차례 and 읽을 것 as the sidebar lists it and the
+            // app's number counts it (`raised`): a task the operator put away
+            // (해결) asks nothing whatever its row still says, so it is not
+            // there, as it is not in the 태스크 list's 내 차례.
+            for raised in &scope.raised {
+                let (kind, group) = match raised.group.as_str() {
                     "needs_you" if Some(id) == here.as_ref() => {
                         (NoticeKind::AgentTurn, AgentGroup::NeedsYou)
                     }
@@ -211,8 +214,10 @@ impl Memo {
                     _ => continue,
                 };
                 items.extend(
-                    rows.rows
+                    raised
+                        .shown
                         .iter()
+                        .chain(&raised.more)
                         .map(|row| item(kind, pane(&row.pane_id), group)),
                 );
             }
