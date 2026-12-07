@@ -21,6 +21,7 @@ Expired and already-used codes retain the device's existing `code_expired` wordi
 An unsupported device uses the shared version guidance below, with the device name, labelled phone app and device protocol versions, and 다른 기기 고르기.
 
 In the hosted app, the header's device chip opens the shared bottom sheet, titled 기기, where each saved device is one row of two lines: its name on one line, cut short when long, and under it the state's dot and word with, at the right, its 내 차례 and 작업 중 counts as two small numbers in the desktop's style (내 차례 in the hold colour, 작업 중 grey), or its last successful contact when offline.
+A device's 내 차례 counts what the computer's one notice list holds of that device in 내 차례 and the phone's tabs draw, its mission, automation and Hide Bot lines with its agents, a paired computer's told lines included, and its 작업 중 counts its working agents (`tally::phone`, mission-135 peer).
 Each row leads with the device's icon in a small rounded tile, a laptop for a paired computer; the device being viewed is outlined and its word is 지금 보는 중, with no extra line.
 A device whose protocol differs from the open bundle shows a warning dot and both versions in its state's place, with no counts; selecting it asks the root loader for its matching bundle or update guidance.
 Neither the root list nor a bundle's picker authenticates to an incompatible device to read its status.

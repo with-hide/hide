@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-20
-- Code: `hide-core/src/whose_work.rs`, `hide-core/src/peer_work.rs`, `hided/src/work_names.rs`, `hided/src/desktop_notices.rs`
+- Code: `hide-core/src/whose_work.rs`, `hide-core/src/peer_work.rs`, `hide-peer-protocol/src/told.rs`, `hided/src/work_names.rs`, `hided/src/desktop_notices.rs`
 
 ## Decision
 
@@ -20,7 +20,9 @@ Two paired machines see some of each other's work, and one place decides what ea
 
 Nothing received is sent on, so a row never travels to a third machine, and no row rings in two cores.
 The phone projection (`agent_state::phone::project`) tags every row it builds with that answer, and the daemon, the phone bridge and the sender to other machines read the tag rather than decide for themselves.
-What a machine tells the machines that may open it is `peer_work::told`: its own top rows in Needs You and Done that run on it, an external tool's work left out, as two counts and at most 64 rows with bounded text.
+What a machine tells the machines that may open it is `peer_work::told`: its own top rows in Needs You and Done that run on it, an external tool's work left out, as two counts and at most 64 rows with bounded text, and its own mission, automation and Hide Bot lines that ring on it (`push::TurnList`), a connection request left on the machine, as one more count and at most 64 lines (mission-135 peer).
+Its shape is `hide_peer_protocol::told`, whose fields `contracts/peer-link.json` lists; the lines are fields an older build skips, and a list without them is the bytes an older build sent, so a machine on either side of the change is shown and counted by its agent rows alone.
+The receiving core puts each line in its one notice list under that machine (`NoticeKind::PeerOwnLine`, place `peer_line`), where the sidebar, the 태스크 list, that machine's tile and the phone's device sheet read it; it rings nothing here.
 The receiving daemon keeps it only from a machine it opened a stream to, and hands its core the latest as the daemon-only `peer_work` event, one per machine and replaced whole, and an event with no list when that machine's last such stream ends; a list and its stream's end are kept under the streams' own lock and handed one at a time, so the core hears them in the order they happened.
 A list lives in the core as long as that stream (at most 16 machines' lists, one more refused and recorded), and the paired machines' list only decides whether it shows: `navigator.peer_work` holds the lists of the connected machines this core opens, so a list that arrives before that list names the machine, confirms it or says it is connected shows when it does.
 `notice_place::places` orders the places one notification is tried (D-60): this machine while someone uses it and a window shows notices, else the connected computers in use that may open it, the most recently used first, else the phone; the latest phone action any of the machines knows of takes every computer until the next computer input, and every input is a length of time, never a clock reading.
