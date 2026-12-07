@@ -2026,6 +2026,31 @@ describe("Hide Bot's room", () => {
     expect(shown.at(-1)?.getAttribute("data-scroll-anchor"), "its card is brought into view").toBe("3");
   });
 
+  // PR 3739 review: the tray's row stays lit while the card it went to is lit, and goes out however that light ends,
+  // here taken over by a quote pressed before the card's fill faded (a test window plays no animation to its end).
+  it("lights the tray's question until the card it went to is no longer lit, a quote pressed meanwhile ending it", async () => {
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const card: DeskItem = { kind: "ask", id: 3, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
+    const asking: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "Light is done.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 3 }] };
+    const later: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "Dark is next.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const quoting: DeskItem = { kind: "user", id: 6, text: "> [Hide · 09:00](#item-5)\n> Dark is next.\n\nok", at_ms: 0, mentions: [] };
+    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind: "bot" as const, line: "Dark mode too?" } };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("read" in (call as DeskThreadCall) ? { ok: true, value: { ...pageOf(thread([card, asking, later, quoting]), rev), question, gone_threads: [] } } : answer(call));
+    await render(desk(), undefined, thread([card, asking, later, quoting]));
+    const tray = () => document.body.querySelector(`${OPEN} [data-desk-thread-ask-row='desk:1:3']`)?.getAttribute("data-lit") ?? null;
+    const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
+    await press(`${OPEN} [data-desk-thread-ask='desk:1:3']`);
+    await settle();
+    // The card stands inside the reply it was asked in, in the reply's own first row.
+    expect(lit()).toEqual(["4"]);
+    expect(tray()).toBe("true");
+    await press(`${OPEN} [data-desk-quote='5']`);
+    await settle();
+    expect(lit()).toEqual(["5"]);
+    expect(tray(), "the tray's row goes out with the go the quote took over").toBeNull();
+  });
+
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
     let gone = new Set<number>();
     fakeThreads(() => earlierPage([naming]), () => gone);

@@ -1058,7 +1058,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
   // and is lit and brought to the middle once held; the conversation stops following its foot.
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const hit = useMemo(() => (threadFind && threadFind.item !== undefined && threadFind.term !== "" && findsIn(threadFind, { thread }) ? { item: threadFind.item, term: threadFind.term, at: `${threadFind.index}/${threadFind.total}:${threadFind.item}` } : null), [threadFind, thread]);
-  const hitHeld = hit !== null && page !== null && (hit.item === page.head.item || items.some((item) => item.id === hit.item));
+  const hitHeld = hit !== null && holds(hit.item);
   const reach = read.reach;
   const reached = useRef<string | null>(null);
   useEffect(() => {

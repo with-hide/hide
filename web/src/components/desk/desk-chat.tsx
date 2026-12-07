@@ -16,7 +16,7 @@ import { AutomationMentionChip } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import { MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
+import { LIT_CLASS, MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
 import { WebLink, wordsLinks, type WordsLink } from "../../mobile/markdown";
 import type { CopyText } from "../human-turn-copy";
 import { KindIcon } from "../kind-mark";
@@ -137,7 +137,7 @@ export function LitStretch({ text, mark }: { text: string; mark: MarkdownMark | 
   return (
     <>
       {text.slice(0, start)}
-      <mark className="rounded-xs bg-open-ask/25 text-inherit" data-markdown-lit="true">{text.slice(start, end)}</mark>
+      <mark className={cn(LIT_CLASS, "text-inherit")} data-markdown-lit="true">{text.slice(start, end)}</mark>
       {text.slice(end)}
     </>
   );
@@ -965,7 +965,20 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     light(key);
   };
   const goPress = goTo?.press ?? null;
+  // The row a go from outside lit, until its fill ends: the go ends with it however it ends, faded, taken over by a
+  // quote or another go lighting another row, or gone when the row is no longer drawn (a live answer's card keyed
+  // anew once the answer is kept), so the caller's tray row never stays lit.
   const going = useRef<string | null>(null);
+  const drawn = (key: string) => key === (first ? String(first.item) : null) || built.rows.some((row) => row.key === key);
+  useEffect(() => {
+    if (found !== null && !drawn(found.key)) {
+      setFound(null);
+      return;
+    }
+    if (going.current === null || found?.key === going.current) return;
+    going.current = null;
+    onGoEnd?.();
+  }, [found, built.rows]);
   useEffect(() => {
     if (!goTo) return undefined;
     const key = rowOf(goTo.item);
@@ -979,12 +992,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     light(key);
     return bringToMiddle(() => anchored(key));
   }, [goPress]);
-  const foundEnd = (key: string) => {
-    setFound(null);
-    if (going.current !== key) return;
-    going.current = null;
-    onGoEnd?.();
-  };
+  const foundEnd = (key: string) => setFound((now) => (now?.key === key ? null : now));
   const replyPosts = useMemo(() => {
     const byKey = new Map<string, { post: QuotedPost; actions: DeskPostMenu }>();
     if (!posts) return byKey;

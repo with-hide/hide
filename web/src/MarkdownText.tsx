@@ -232,7 +232,13 @@ const NO_CHIPS: readonly MarkdownChip[] = [];
 /** A stretch of the text lit for a moment: the sentence a question line pressed (Doop N3 가). */
 export type MarkdownMark = { from: number; to: number };
 
-const LIT = Decoration.mark({ class: "rounded-xs bg-open-ask/25", attributes: { "data-markdown-lit": "true" } });
+/**
+ * How a lit stretch is drawn wherever words are lit, a question's sentence or a find's hit, in Markdown and in plain
+ * words (`LitStretch`): the question colour at a quarter (operator 2026-12-07, 30% strained the eyes).
+ */
+export const LIT_CLASS = "rounded-xs bg-open-ask/25";
+
+const LIT = Decoration.mark({ class: LIT_CLASS, attributes: { "data-markdown-lit": "true" } });
 
 /** The lit stretch, moved with the words an edit adds before it. */
 function markDecorations(mark: MarkdownMark | null, length: number): Extension {
