@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 hide-relay-protocol = { path = "../hide-relay-protocol" }
-tokio = { version = "=1.53.2", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 futures-util = "=0.3.34"
 hyper = { version = "=1.12.0", features = ["http1", "http2", "client", "server"] }
