@@ -1047,7 +1047,10 @@ mod tests {
             let PhoneItem::User { files, .. } = &page.items[0] else {
                 panic!("the operator's message");
             };
-            assert_eq!(&page.head.files, files, "the first post's files as a message's");
+            assert_eq!(
+                &page.head.files, files,
+                "the first post's files as a message's"
+            );
             serde_json::to_value(files).unwrap()
         };
         for folder in ["/secret/state/desk/", "C:\\secret\\state\\desk\\"] {
