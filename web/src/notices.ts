@@ -47,9 +47,9 @@ export function threadListed(notices: Notices, thread: number): boolean {
   return notices.items.some((item) => item.place.kind === "bot" && item.place.thread === thread && item.group === "needs_you");
 }
 
-/** Whether a thread of bot `bot` stands in `group`: 내 차례 for its tile's turn, working for its tile's work. */
-export function botInGroup(notices: Notices, bot: string, group: OwnGroup): boolean {
-  return notices.items.some((item) => item.place.kind === "bot" && item.place.bot === bot && item.group === group);
+/** Whether a thread of bot `bot` is at work, the working dot on its tile. */
+export function botWorking(notices: Notices, bot: string): boolean {
+  return notices.items.some((item) => item.place.kind === "bot" && item.place.bot === bot && item.group === "working");
 }
 
 /** The items resting in the 태스크 list's 쉬는 중 on `device`, in the core's order. */

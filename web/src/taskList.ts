@@ -102,10 +102,10 @@ function bandRows(entries: readonly TaskEntry[], asks: readonly OwnAsk[], device
  * tasks, and its once automations' results, drawn in 읽을 것 (`ownAskGroup`),
  * under their project in 프로젝트별 (an automation under none). `elsewhere` are other devices' 내 차례 tasks,
  * after the device's own in 내 차례 and under their own projects in 프로젝트별
- * (operator decision 2026-11-08); the total leaves them out. `rests` are the
- * automation runs the operator looked at after they came to Needs You or
- * 읽을 것 (`automationRests`) and the Hide Bot lines the operator read
- * (`deskRests`), in 쉬는 중 with no project; an automation that stands in
+ * (operator decision 2026-11-08); the total leaves them out. `rests` are what
+ * the core's notice list rests on the device (`listedRests`): the automation
+ * runs the operator looked at after they came to Needs You or 읽을 것 and the
+ * Hide Bot lines the operator read, in 쉬는 중 with no project; an automation that stands in
  * either, by a run's row or its own line, rests nowhere else, so the list
  * draws it once.
  */

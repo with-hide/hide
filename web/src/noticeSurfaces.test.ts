@@ -7,6 +7,7 @@ import { tileCounts } from "./devices";
 import { peerRows } from "./guestWork";
 import { missionEntry } from "./missionList";
 import { missionTurn } from "./missions";
+import { noticeItem } from "./noticeStandIn";
 import { missionListed, type Notice, type NoticePlace } from "./notices";
 import { missionEntries } from "./mobile/missionModel";
 import { ownRowsOf, type OwnFrames } from "./mobile/gather";
@@ -48,10 +49,7 @@ type World = {
 };
 
 /** One item of the core's list, alerting as its kind's row says. */
-function listed(kind: string, place: NoticePlace, group: Notice["group"]): Notice {
-  const shows = contract.kinds.find((row) => row.kind === kind)!.shows;
-  return { kind, place, group, alerts: { dot: shows.row_mark !== null || shows.bot_tile !== null, count: shows.device_tile !== null, push: shows.push !== null } };
-}
+const listed = noticeItem;
 
 /** What the screens of one kind's item are derived from: the item's family, which says the surfaces a screen derives for it. */
 type Fixture = { family: "agent" | "mission" | "automation" | "thread" | "connection" | "peer"; world: World };

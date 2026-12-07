@@ -249,15 +249,18 @@ export function automationLooks(section: AutomationsSection | null, ids: readonl
  * What rests in the 태스크 list's 쉬는 중 on `deviceId`, in the core's order, as the notice list says (`restingOn`): each
  * automation's last run the operator looked at after it came to Needs You or 읽을 것, and each Hide Bot line the
  * operator read, as a read session row rests (operator 2026-12-04), in no group; the words are the sections'. An item
- * whose automation, run or line this window's section no longer holds is left out.
+ * whose automation, ended run or line this window's section no longer holds is left out.
  */
+type EndedRun = Extract<AutomationRecord, { kind: "run" }> & { ended_at_unix_ms: number };
+
 export function listedRests(notices: Notices, section: AutomationsSection | null, threads: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
   return restingOn(notices, deviceId).flatMap((item): OwnAsk[] => {
     const place = item.place;
     if (place.kind === "automation") {
       const automation = section?.items.find((one) => one.id === place.id);
-      const run = automation?.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && record.number === place.run);
-      return automation && run ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms ?? run.started_at_unix_ms, device_id: deviceId } }] : [];
+      // The core rests only a run that ended, so it rests since its end.
+      const run = automation?.records.find((record): record is EndedRun => record.kind === "run" && record.number === place.run && record.ended_at_unix_ms !== undefined);
+      return automation && run ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms, device_id: deviceId } }] : [];
     }
     if (place.kind === "bot") {
       const ask = threads?.resting?.find((one) => one.thread === place.thread);
