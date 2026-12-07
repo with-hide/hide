@@ -77,6 +77,24 @@
             "zh-CN": "设置等面板中的日文和中文文字会在框内换行，不再超出边框。",
             "ja": "設定などの画面で、日本語と中国語の文字が枠からはみ出さず、枠の中で折り返します。"
           }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A web page open in a View no longer covers the Start panel.",
+            "ko": "보기에 연 웹 페이지가 시작 패널을 가리지 않아요.",
+            "zh-CN": "在视图中打开的网页不再遮住启动面板。",
+            "ja": "ビューで開いたウェブページが、開始パネルを隠さなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent can mark a letter that came back undelivered as read, instead of only cancelling it.",
+            "ko": "전달되지 못하고 돌아온 편지를 보낸 에이전트가 취소하지 않고 확인 처리할 수 있어요.",
+            "zh-CN": "未能送达而退回的信件，发信的智能体现在可以标记为已读，而不必只能取消。",
+            "ja": "届かずに戻ってきた手紙を、送ったエージェントが取り消さずに既読にできるようになりました。"
+          }
         }
       ]
     },
