@@ -1475,17 +1475,28 @@ impl Core {
     }
 
     /// `hide agent catalog`: the agents, models and efforts of `machine`, or
-    /// of the caller's own `device` (PRD software-factory-conductor D-35).
+    /// of the caller's own `device` (PRD software-factory-conductor D-35);
+    /// a paired machine's is its own core's, which the caller asks off this
+    /// thread ([`crate::core_calls::CatalogAsk::run`], with-hide/hide#3747).
     pub fn agent_catalog(
         &self,
         device: &str,
         machine: Option<&str>,
         timed_out: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<crate::core_calls::Catalog, String> {
         if !check_owner_thread(self, "agent.catalog") {
             return Err("catalog_unavailable".into());
         }
-        lock_recover(&self.runtime).agent_catalog(device, machine, timed_out)
+        lock_recover(&self.runtime).agent_catalog_plan(device, machine, timed_out)
+    }
+
+    /// This machine's own agent catalog, for the paired machine `key` that
+    /// opens it and asked for it (with-hide/hide#3747).
+    pub fn core_catalog(&self, key: &str, timed_out: bool) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.core_catalog") {
+            return Err("catalog_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_catalog(key, timed_out)
     }
 
     /// `hide agent profile` for a caller on `device`: the change planned

@@ -123,6 +123,14 @@ pub trait CoreLink: Send + Sync {
     /// named `usage_days`. Called off the core's lock.
     fn usage(&self, key: &str, ask: Value, within: Duration) -> Result<Value, String>;
 
+    /// Asks the core of machine `key` for its own agent catalog, which it
+    /// keeps as a Hide of its own (with-hide/hide#3747), and waits for its
+    /// answer at most `within`: the catalog, or the refusal's code.
+    /// `timed_out` says the asking caller's wait for a model read is over.
+    /// Asked only of a machine this one opens whose hello named
+    /// `agent_catalog`. Called off the core's lock.
+    fn catalog(&self, key: &str, timed_out: bool, within: Duration) -> Result<Value, String>;
+
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
     fn outbox_moved(&self);
@@ -314,6 +322,40 @@ impl Call {
             Self::Delivery(prepared) => prepared.run(within),
             Self::Pane(prepared) => prepared.run(),
         }
+    }
+}
+
+/// `hide agent catalog` as the core answers it: here, from what this core
+/// keeps, or asked of the core of the paired machine the command names,
+/// which keeps its own agents' switches (with-hide/hide#3747).
+pub enum Catalog {
+    Answer(Value),
+    Asked(CatalogAsk),
+}
+
+/// The catalog of a paired machine, asked of its own core: [`Self::run`]
+/// asks it off the core's lock.
+pub struct CatalogAsk {
+    pub(crate) link: std::sync::Arc<dyn CoreLink>,
+    /// The machine's connection id.
+    pub(crate) key: String,
+    /// The id this core knows the machine's device by, which the answer
+    /// names: a device switched from a helper keeps an id its machine need
+    /// not name itself by.
+    pub(crate) device: String,
+    pub(crate) timed_out: bool,
+}
+
+impl CatalogAsk {
+    /// The paired machine's own catalog, named by the device id this core
+    /// knows it by, or the refusal's code.
+    pub fn run(self, within: Duration) -> Result<Value, String> {
+        let mut answer = self.link.catalog(&self.key, self.timed_out, within)?;
+        let Some(fields) = answer.as_object_mut() else {
+            return Err("invalid_response".to_owned());
+        };
+        fields.insert("machine".to_owned(), Value::String(self.device));
+        Ok(answer)
     }
 }
 

@@ -1646,6 +1646,19 @@ impl Runtime {
         }
     }
 
+    /// The device was switched to its machine's own connection (D-49): its
+    /// helper's last kit report and the kit work queued for that helper are
+    /// dropped, so nothing here answers from them; the new link's own pass
+    /// reads the device again, and its agents' switches are its own Hide's
+    /// from now on (with-hide/hide#3747).
+    pub(super) fn forget_helper_kit(&mut self, device_id: &str) {
+        self.device_kit_pending.remove(device_id);
+        if self.kit_states.remove(device_id).is_some() {
+            self.refresh_start_profiles();
+            self.refresh_ai_items();
+        }
+    }
+
     /// The device's consent was withdrawn or the device is going away:
     /// nothing queued for it runs.
     pub(super) fn forget_device_kit_work(&mut self, device_id: &str) {

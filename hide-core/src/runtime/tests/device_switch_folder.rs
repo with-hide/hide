@@ -128,3 +128,44 @@ fn a_switch_that_keeps_the_helpers_folder_carries_its_terminals_on() {
     connecting(&shared, &key, false);
     assert!(!is_helper(&shared));
 }
+
+/// A switched device's agents are its own Hide's to switch from then on
+/// (with-hide/hide#3747): the helper's last kit report does not outlive the
+/// switch, so nothing here answers from it.
+#[test]
+fn a_switch_drops_what_the_helper_last_reported_of_the_kit() {
+    let key = "ab".repeat(32);
+    let shared = with_consent(None);
+    named(&shared);
+    lists(&shared, false);
+    let helper = crate::model::KitSnapshot::from_report(&hide_kit::KitReport {
+        agents: vec![hide_kit::AgentReport {
+            id: "omp".to_owned(),
+            label: "omp".to_owned(),
+            availability: hide_kit::Availability::Available,
+            enabled: false,
+            chosen: true,
+            skill: hide_kit::PieceReport {
+                state: hide_kit::ComponentState::Installed,
+                reason: None,
+                why: None,
+                location: None,
+            },
+            hook: None,
+            update: None,
+            doc_url: String::new(),
+        }],
+        ..Default::default()
+    });
+    shared.lock().unwrap().set_kit_state(DEVICE, helper.clone());
+    paired(&shared, &key);
+    connecting(&shared, &key, false);
+    wait_for("the switch to land", || {
+        shared.lock().unwrap().device_switch_landed(DEVICE, &key) == Some(true)
+    });
+    assert_ne!(
+        shared.lock().unwrap().kit_states.get(DEVICE),
+        Some(&helper),
+        "the helper's last report outlived the switch"
+    );
+}

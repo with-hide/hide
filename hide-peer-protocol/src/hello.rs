@@ -38,6 +38,7 @@ pub const CAPABILITIES: &[&str] = &[
     USAGE_DAYS,
     NOTICE_LINES,
     NOTICE_STATE,
+    AGENT_CATALOG,
 ];
 
 /// A connection may run over SSH: this build names each
@@ -71,6 +72,14 @@ pub const USAGE_DAYS: &str = "usage_days";
 pub const NOTICE_LINES: &str = "notice_lines";
 /// Reads the sender's full set of standing notification tags.
 pub const NOTICE_STATE: &str = "notice_state";
+
+/// A machine's agent catalog may be asked by a machine that opens it: this
+/// build answers `hide agent catalog --device` for itself to a machine that
+/// holds an active grant to open it ([`crate::core::Ask::Catalog`]), and
+/// asks a machine it opens for its own (with-hide/hide#3747). A machine
+/// never asks one that does not name it: it refuses the command at once as
+/// that machine's Hide being too old.
+pub const AGENT_CATALOG: &str = "agent_catalog";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRange {

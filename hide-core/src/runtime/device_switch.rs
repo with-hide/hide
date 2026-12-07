@@ -448,6 +448,7 @@ impl Runtime {
             runtime.set_front_device(focused_device);
             runtime.snapshot.ui_state.focused_device_id = persisted_focus;
         });
+        self.forget_helper_kit(device_id);
         self.push_diagnostic(
             "device.switched",
             format!("Device {device_id} now uses its machine's own connection"),

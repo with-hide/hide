@@ -25,10 +25,17 @@
 //! own account, variables and wrapper list, or its agent's default list
 //! when that could not be read (`models_from_default`); its weekly figure
 //! is its own account's last reading.
+//!
+//! A paired machine runs a Hide of its own and keeps its own Settings, its
+//! agents' switches among them, which only its own screen changes; this
+//! core reads nothing of them as they change. So its catalog is its own
+//! core's, asked over the connection ([`Catalog::Asked`]), and never what
+//! this core last heard from that machine (with-hide/hide#3747).
 
 use serde_json::{Value, json};
 
 use super::Runtime;
+use crate::core_calls::{Catalog, CatalogAsk};
 use crate::model::{BackgroundAiProviderSnapshot, ProfileSnapshot};
 
 /// One agent item of a catalog: an agent, and its profile or none for the
@@ -38,7 +45,64 @@ struct Item<'a> {
     profile: Option<&'a ProfileSnapshot>,
 }
 
+/// A catalog asked of a paired machine that cannot take the ask: its Hide is
+/// a build before `agent_catalog` (`hide_peer_protocol::hello`).
+pub(crate) const CATALOG_UPDATE_NEEDED: &str = "update_needed";
+
 impl Runtime {
+    /// `hide agent catalog`: answered here, or, for a paired machine, which
+    /// keeps its own agents, asked of its own core off the lock. A paired
+    /// machine that is not connected is `machine_unavailable`, one this
+    /// machine does not open `machine_not_permitted`, and one whose build
+    /// cannot take the ask `update_needed`, each at once.
+    pub(crate) fn agent_catalog_plan(
+        &mut self,
+        device: &str,
+        machine: Option<&str>,
+        timed_out: bool,
+    ) -> Result<Catalog, String> {
+        let named = machine.map(|name| self.machine_named(name)).transpose()?;
+        let key = named
+            .as_deref()
+            .and_then(|id| self.device_registration(id))
+            .and_then(|registration| registration.origin.peer_key())
+            .map(str::to_owned);
+        let (Some(device_id), Some(key)) = (named, key) else {
+            return self
+                .agent_catalog(device, machine, timed_out)
+                .map(Catalog::Answer);
+        };
+        let peer = self.peer_keyed(&key)?;
+        if crate::access::core_standing_there(peer) != Some(crate::access::CoreStanding::Opens) {
+            return Err(crate::access::MACHINE_NOT_PERMITTED.into());
+        }
+        if !peer.connected {
+            return Err("machine_unavailable".into());
+        }
+        if !peer.agent_catalog {
+            return Err(CATALOG_UPDATE_NEEDED.into());
+        }
+        let link = self
+            .core_letters
+            .link
+            .clone()
+            .ok_or("machine_unavailable")?;
+        Ok(Catalog::Asked(CatalogAsk {
+            link,
+            key,
+            device: device_id,
+            timed_out,
+        }))
+    }
+
+    /// This machine's own catalog, for the paired machine `key` that opens
+    /// it and asked for it (`hide agent catalog --device` there).
+    pub(crate) fn core_catalog(&mut self, key: &str, timed_out: bool) -> Result<Value, String> {
+        crate::access::catalog_admit(self.peer_keyed(key)?)?;
+        let node = self.node.to_string();
+        self.agent_catalog(&node, None, timed_out)
+    }
+
     /// The catalog of `machine`, or of the caller's own machine `device`
     /// when it names none. A model list that was not read says why instead
     /// of answering an empty one; `timed_out` says the caller's wait for a

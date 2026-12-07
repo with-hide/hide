@@ -722,6 +722,10 @@ impl CoreLink for OtherCore {
         let answer = peer_days::answer(&self.rows, &[], "mini", ask.since.as_deref()).unwrap();
         Ok(serde_json::to_value(answer).unwrap())
     }
+    fn catalog(&self, _: &str, _: bool, _: Duration) -> Result<serde_json::Value, String> {
+        Err("unused".into())
+    }
+
     fn outbox_moved(&self) {}
 }
 

@@ -71,6 +71,11 @@ impl CoreLink for Wire {
         read.run(ask)
     }
 
+    fn catalog(&self, _: &str, timed_out: bool, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        there.lock().unwrap().core_catalog(&self.here, timed_out)
+    }
+
     /// The other core's store, read by its kit worker, which the test
     /// stands in for with the export it set (`Wire::exports`).
     fn store(&self, _: &str, within: Duration) -> Result<Vec<u8>, String> {

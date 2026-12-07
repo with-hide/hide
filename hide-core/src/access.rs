@@ -1324,6 +1324,14 @@ pub fn settings_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(),
     }
 }
 
+/// Whether this machine answers `machine`'s ask for its own agent catalog
+/// (with-hide/hide#3747): only while `machine` holds an active grant to open
+/// this one, which already shows it this machine's Settings › Agents, so the
+/// catalog tells it nothing new.
+pub fn catalog_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
+}
+
 /// Whether this machine hands its usage days to `machine`: only while
 /// `machine` holds an active grant to open this one, which already shows it
 /// everything here, so the days tell it nothing new.
@@ -2085,6 +2093,7 @@ mod tests {
             connected: true,
             settings_copy: false,
             usage_days: false,
+            agent_catalog: false,
             path: None,
             reason: None,
             update: None,

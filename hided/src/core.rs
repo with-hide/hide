@@ -10,6 +10,9 @@ use std::thread::{self, JoinHandle};
 const CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often the catalog asks the core again while a read is on its way.
 const CATALOG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long one ask of a paired machine's own catalog waits for its answer,
+/// as a read of another core does (`peer_core::READ_WITHIN`).
+const CATALOG_ASK_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long `hide <path>` waits for its registration: a device's helper
 /// judges the folder within 15 s (`REGISTRABLE_TIMEOUT`), and this machine's
 /// opens a workspace in the engine, which answers in seconds.
@@ -170,7 +173,7 @@ enum Command {
         machine: Option<String>,
         /// The caller's wait for a model-list read is over.
         timed_out: bool,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::core_calls::Catalog, String>>,
     },
     Ps {
         device_id: String,
@@ -977,9 +980,25 @@ impl CoreHandle {
                 reply,
             })
             .map_err(|_| "catalog_unavailable".to_owned())?;
-        result
+        // A paired machine's catalog is its own core's, asked here, off the
+        // owner thread and the runtime lock (with-hide/hide#3747).
+        match result
             .recv()
-            .map_err(|_| "catalog_unavailable".to_owned())?
+            .map_err(|_| "catalog_unavailable".to_owned())??
+        {
+            hide_core::core_calls::Catalog::Answer(answer) => Ok(answer),
+            hide_core::core_calls::Catalog::Asked(ask) => ask.run(CATALOG_ASK_WITHIN),
+        }
+    }
+
+    /// This machine's own agent catalog, for the paired machine `key` that
+    /// opens it (`hide agent catalog --device` there, with-hide/hide#3747).
+    /// `timed_out` is that caller's: its daemon asks again while a model
+    /// read is on its way, as it does for its own machine.
+    pub fn core_catalog(&self, key: &str, timed_out: bool) -> Result<serde_json::Value, String> {
+        self.read_agent_definitions();
+        let key = key.to_owned();
+        self.on_owner(move |core| core.core_catalog(&key, timed_out))?
     }
 
     /// `hide agent profile`, planned on the owner thread; the caller runs

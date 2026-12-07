@@ -1656,6 +1656,11 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "machine_unavailable" => {
             "Check that the device is connected in Settings > Devices and its helper is allowed, then run the same command again"
         }
+        // A paired machine's Hide from before the command it was asked, such
+        // as its own agent catalog (with-hide/hide#3747).
+        "update_needed" => {
+            "That device runs an older Hide that cannot take this command; update Hide on that device, then run the same command again"
+        }
         "repository_unavailable" => {
             "Pass --repo as the path of a Git repository on that device, with --branch, then run the command again; a plain folder, not a Git repository, takes no --branch once it is added as a project on that device"
         }
