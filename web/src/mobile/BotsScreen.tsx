@@ -11,8 +11,6 @@ import type { TFunction } from "i18next";
 import { goBack, openAddress } from "./connection";
 import { mentionWords } from "../desk";
 import { useEffect, useMemo, useRef } from "react";
-import { AgentMark } from "../AgentMark";
-import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
@@ -26,7 +24,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskAskLine } from "../ownAsks";
 import { BotFace } from "./BotFace";
-import { BotBoxComposer } from "./BotBox";
+import { BotBoxComposer, useBotBar } from "./BotBox";
 import { deskRowOf } from "./botDesk";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag } from "./parts";
@@ -125,6 +123,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
   const unreachable = usePhone((s) => s.unreachable);
   const room = usePhone((s) => s.room);
   const dim = unreachable && !connected;
+  const box = useBotBar({ bot });
   const rows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []).map(deskRowOf), [bot.id, frameRows, older?.rows]);
   const more = older ? older.more : bot.more;
   // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
@@ -191,25 +190,12 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
           />
         )}
       </div>
-      <BotBoxComposer box={{ kind: "post", bot: bot.id }} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} chip={<ModelChip bot={bot} />} />
+      <BotBoxComposer box={{ kind: "post", bot: bot.id }} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} bar={box.bar} pickFirst={box.pickFirst} />
     </main>
   );
 }
 
 const NO_JOBS: Readonly<Record<string, never>> = {};
-
-/** The agent and model the bot's next post goes on (Doop P4), read only: they are changed on the desktop. */
-function ModelChip({ bot }: { bot: PhoneBot }) {
-  const { t } = useInterfaceTranslation();
-  if (!bot.agent && !bot.model) return null;
-  const words = [bot.model ?? (bot.agent ? agentProductName(bot.agent) : null), bot.effort].filter(Boolean).join(" · ");
-  return (
-    <span className="inline-flex min-h-(--size-touch-target) max-w-full items-center gap-sm self-start rounded-full bg-secondary px-md text-body text-foreground" title={t("mobile.bots.modelHint")} data-phone-bot-model={words}>
-      {bot.agent ? <AgentMark kind={bot.agent} className="size-(--size-icon-lg)" /> : null}
-      <span className="min-w-0 truncate">{words}</span>
-    </span>
-  );
-}
 
 /** A thread's last reply as its row's one line: Hide AI's line about it or its words, or the letter it handed; none for a reply that only started a session. */
 function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | null {

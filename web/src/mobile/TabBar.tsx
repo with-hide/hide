@@ -10,7 +10,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { attentionBadge, openSettings, setTab, usePhone, type PhoneTab } from "./store";
+import { attentionBadge, openSettings, pressTab, usePhone, type PhoneTab } from "./store";
 
 export const PHONE_TABS: readonly { id: PhoneTab; icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>; label: MessageKey }[] = [
   { id: "attention", icon: BellIcon, label: "mobile.tab.attention" },
@@ -40,7 +40,7 @@ export function SettingsButton() {
 }
 
 export function TabBar({ active }: { active: PhoneTab }) {
-  return <TabBarView active={active} attention={useAttentionCount()} onTab={setTab} />;
+  return <TabBarView active={active} attention={useAttentionCount()} onTab={pressTab} />;
 }
 
 /** The bar drawn from its values: the tab shown, the 알림 number and what a press does, for a scene that shows the phone (What's new). */

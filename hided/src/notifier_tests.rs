@@ -38,6 +38,7 @@ fn bots(asks: &[&str]) -> PhoneBots {
             agent: None,
             model: None,
             effort: None,
+            selection: Default::default(),
             unread: true,
             turn: true,
             counts: Default::default(),

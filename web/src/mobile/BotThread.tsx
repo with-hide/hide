@@ -16,7 +16,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { useConversationFoot } from "../useConversationFoot";
 import { goBack } from "./connection";
-import { BotBoxComposer, botRefusalText } from "./BotBox";
+import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { usePhoneReplyChips } from "./botChips";
 import { deskPageOf } from "./botDesk";
@@ -60,6 +60,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left.
   useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, page?.page ?? null);
   const title = row?.title ?? page?.page?.row.title ?? "";
+  const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null });
   const face = <BotFace bot={bot} size="line" />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
@@ -91,7 +92,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         )}
       </div>
       <AskRefusal thread={thread} />
-      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} context={page?.page?.context ?? null} />
+      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} bar={box.bar} context={page?.page?.context ?? null} />
     </main>
   );
 }

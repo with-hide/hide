@@ -7,7 +7,7 @@
 // under the same request id, and a new post under the same intent, so the
 // core takes it once.
 
-import type { BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES } from "./protocol";
 import { patch, usePhone, type BotPage, type BotRoomOlder } from "./store";
 
@@ -196,6 +196,14 @@ export function answerBot(thread: number, ask: number, text: string, way: "choic
 /** The thread whose page this phone shows, or none: the computer reads it while it is open. */
 export function viewThread(thread: number | null): void {
   sendMessage({ type: "bot_viewing", thread });
+}
+
+/**
+ * A pick in a box's agent bar, the desktop's own `desk_select`: the bot's next post, or a thread's model, effort or
+ * profile. The bar shows the pick once the computer's frame or the thread's page carries it back (mission-135).
+ */
+export function selectBot(select: BotSelect): void {
+  sendMessage({ type: "bot_select", select });
 }
 
 /** To a computer that reads no open thread: a thread's replies shown up to item `through`, read here and on the desktop. */

@@ -1499,37 +1499,28 @@ describe("Hide Bot's room", () => {
   const key = async (name: string) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
   const listed = () => Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-mention-session]")).map((row) => row.dataset.deskMentionSession);
 
-  // Mission-109's walk on main efd23d6fff: Desk turned on with no default agent dropped ↵ with nothing said. The line
-  // stands only from a ↵ that found no agent (operator's call on pull request 3099), until one is picked or the box empties.
-  it("keeps the words on ↵ with no agent chosen and says under the box to pick one, then sends once one is", async () => {
+  // Mission-109's walk on main efd23d6fff: Desk turned on with no default agent dropped ↵ with nothing said. Since the
+  // operator's call of 2026-12-07 (mission-135) a box with no agent says so before anything is sent, as the phone's box
+  // does, its agent menu standing out; ↵ keeps the words, and a pick takes the line away and sends.
+  it("says under a box with no agent chosen to pick one before a send, keeps the words on ↵, then sends once one is", async () => {
     const unpicked = (section: DeskSection): DeskSection => ({ ...section, selection: { agent: null, model: null, effort: null } });
     const notice = () => document.body.querySelector("[data-desk-composer-notice]")?.textContent ?? null;
+    const picks = () => document.body.querySelector("[data-desk-bar='agent']")?.getAttribute("data-desk-bar-pick") ?? null;
     const write = async (text: string) => act(async () => useUiStore.setState({ deskDrafts: { hide: { text, mentions: [] } } }));
     await render(unpicked(desk()));
-    expect(notice()).toBeNull();
-    // Typing alone says nothing; the ↵ that finds no agent does, and the words stay.
+    expect(notice()).toBe("Pick an agent first");
+    expect(picks()).toBe("true");
     await write("빌드 고쳐 줘");
-    expect(notice()).toBeNull();
     await key("Enter");
     expect(posts()).toEqual([]);
     expect(useUiStore.getState().deskDrafts.hide?.text).toBe("빌드 고쳐 줘");
     expect(notice()).toBe("Pick an agent first");
-    // Emptied, the line goes, and words written again say nothing until the next ↵.
-    await write("");
-    expect(notice()).toBeNull();
-    await write("빌드 고쳐 줘");
-    expect(notice()).toBeNull();
-    await key("Enter");
-    expect(notice()).toBe("Pick an agent first");
     // Picked, the line goes and the same press sends.
     await show(desk());
     expect(notice()).toBeNull();
+    expect(picks()).toBeNull();
     await key("Enter");
     expect(posts()).toEqual([{ text: "빌드 고쳐 줘", mentions: [] }]);
-    // No agent again: the line waits for a ↵ again.
-    await write("다음 것");
-    await show(unpicked(desk()));
-    expect(notice()).toBeNull();
   });
 
   const claudeList: NonNullable<DeskCommands["lists"]["claude"]> = [

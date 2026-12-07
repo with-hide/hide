@@ -10,17 +10,14 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
+import type { DeskAgent } from "../snapshot";
 import { openPairing, pairingPage } from "./pairingPage";
 import { notice } from "../../test/notices";
 
-/** What the page scrolled into sight, which jsdom does not do itself. */
-const scrolled = vi.hoisted(() => {
+// jsdom draws no canvas and scrolls nothing into sight.
+vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
-  const seen: Element[] = [];
-  Element.prototype.scrollIntoView = function (this: Element) {
-    seen.push(this);
-  };
-  return seen;
+  Element.prototype.scrollIntoView = () => undefined;
 });
 
 class FakeSocket {
@@ -314,7 +311,11 @@ function scrollPlaces(): number[] {
   return places;
 }
 
+// The page's address carries the open bot and thread (`followBotAddress`): each test starts on the address it found.
+const ADDRESS = location.href;
+
 afterEach(() => {
+  history.replaceState(null, "", ADDRESS);
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -490,7 +491,7 @@ it("draws the thread's context share before send, named by its amounts, once the
 });
 
 it("answers a card in the operator's own words, and says why the core refused a card no longer waiting", async () => {
-  const { q, serve, click, calls, answer, type, submit, unmount } = await connect();
+  const { q, serve, click, calls, answer, type, unmount } = await connect();
   try {
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
@@ -778,5 +779,140 @@ it("names an outside connection's post by the connection in the room and in the 
     expect(all('[data-desk-chat] [data-post-author="connection"]').map((one) => one.firstElementChild?.textContent)).toEqual(["Hermes", "Hermes"]);
   } finally {
     await unmount();
+  }
+});
+
+// Operator 2026-12-07 (mission-135): a bot's box carries the desktop's agent bar at the phone's size, a pick goes to the
+// computer as the desktop's select, a thread keeps its agent, and a bot with no agent asks for one before a send, the
+// same judgment and words as the desktop's box. A computer that takes no pick shows the names alone.
+const DESK_AGENTS: DeskAgent[] = [
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], efforts: [{ id: "high", label: "High" }], profiles: [] },
+  { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [] },
+];
+const PICKED = { agent: "claude" as const, model: "opus", effort: "high" };
+const PICKING: ServerFrame = { ...BOTS, agents: DESK_AGENTS, bots: [bot("hide", { selection: PICKED }), bot("deploy", { selection: PICKED }), bot("notes", { agent: null, model: null, effort: null, selection: { agent: null, model: null, effort: null } })] } as ServerFrame;
+
+const press = (element: HTMLElement) => act(async () => { element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+const menuItem = (text: string) => [...document.body.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((item) => item.textContent?.includes(text))!;
+const selects = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "bot_select").map((message) => message.select);
+
+it("draws the desktop's agent bar in a room's box and sends a pick as the desktop's select for that bot", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    await serve(PICKING);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=deploy] button");
+    const bar = '[data-phone-bot-box="bot:deploy"] [data-desk-agent-bar="true"]';
+    expect(q(`${bar} [data-desk-bar='agent']`)?.textContent).toContain("Claude Code");
+    expect(q(`${bar} [data-desk-bar='model']`)?.textContent).toBe("Opus 5.5");
+    expect(q(`${bar} [data-desk-bar='effort']`)?.textContent).toBe("High");
+    expect(q("[data-phone-bot-pick]")).toBeNull();
+    await press(q(`${bar} [data-desk-bar='agent']`)!);
+    await act(async () => document.body.querySelector<HTMLElement>("[data-desk-agent-line='codex/default']")!.click());
+    expect(selects()).toEqual([{ bot: "deploy", agent: "codex", profile: "default" }]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("asks a bot with no agent for one under its box before a send, and says the core's no_agent refusal in the desktop's words", async () => {
+  const { q, serve, click, type, store, unmount } = await connect();
+  try {
+    await serve(PICKING);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    expect(q("[data-phone-bot-pick]")?.textContent).toBe("Pick an agent first");
+    expect(q('[data-phone-bot-box="bot:notes"] [data-desk-bar="agent"]')?.getAttribute("data-desk-bar-pick")).toBe("true");
+    await type('[data-phone-bot-input="bot:notes"]', "Summarize the week");
+    expect(q('[data-phone-bot-box="bot:notes"] [data-phone-bot-send]')?.hasAttribute("disabled")).toBe(true);
+    // A pick made on the desktop meanwhile is refused by the core all the same: the box says why, never nothing.
+    await act(async () => store.patch({ botRefusal: { box: "bot:notes", code: "no_agent" } }));
+    expect(q('[data-phone-bot-refusal="no_agent"]')?.textContent).toBe("Pick an agent first");
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps a thread's agent in its box's bar and sends a model pick for that thread", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(PICKING);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), selection: { agent: "claude", model: "opus", effort: null, profile: null } } satisfies PhoneThreadPage });
+    const bar = '[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"]';
+    // Claude Code has no profile on this computer: the thread's agent is a fixed value.
+    expect(q(`${bar} [data-desk-bar='agent']`)?.getAttribute("data-desk-bar-fixed")).toBe("true");
+    await press(q(`${bar} [data-desk-bar='model']`)!);
+    await act(async () => menuItem("Sonnet 5.5").click());
+    expect(selects()).toEqual([{ thread: 12, model: "sonnet" }]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows a computer that takes no pick the names alone, each saying it changes on the desktop", async () => {
+  const { q, serve, click, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=deploy] button");
+    const bar = q('[data-phone-bot-box="bot:deploy"] [data-desk-agent-bar="still"]')!;
+    expect([...bar.querySelectorAll("[data-desk-bar]")].map((slot) => [slot.getAttribute("data-desk-bar"), slot.textContent, slot.getAttribute("aria-label")])).toEqual([
+      ["agent", "Claude Code", "Agent · Change the model on the desktop"],
+      ["model", "Opus 5.5", "Model · Change the model on the desktop"],
+      ["effort", "High", "Effort · Change the model on the desktop"],
+    ]);
+    expect(q("[data-desk-agent-bar] button")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps the open bot and thread in the address for a reload, and opens them again on the 에이전트 tab after another tab", async () => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    await serve(PICKING);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=deploy] button");
+    await click('[data-desk-thread-open="12"]');
+    await answer({ ok: true, value: page() });
+    expect(new URLSearchParams(location.search).get("bot")).toBe("deploy");
+    expect(new URLSearchParams(location.search).get("thread")).toBe("12");
+    // Another tab's page opens over it (a mission a reply names, a tapped notice), then its tab bar's 에이전트 opens the thread again.
+    await act(async () => store.setTab("missions"));
+    expect(q("[data-phone-bot-thread]")).toBeNull();
+    expect(new URLSearchParams(location.search).has("bot")).toBe(false);
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-thread]")?.getAttribute("data-phone-bot-thread")).toBe("12");
+    // Back closes it: the 에이전트 tab keeps nothing, and the address lets the room go.
+    await click('[data-desk-thread-close="back"]');
+    await click("[data-phone-back='bots']");
+    expect(new URLSearchParams(location.search).has("bot")).toBe(false);
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-tab="agents"]');
+    expect(q("[data-phone-bot-thread]")).toBeNull();
+    expect(q("[data-phone-bot-room]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("opens the thread an address names on a reload, and the room for an address with no thread", async () => {
+  history.replaceState(null, "", `${location.pathname}?bot=deploy&thread=12`);
+  const first = await connect();
+  try {
+    await first.serve(PICKING);
+    expect(first.q("[data-phone-bot-thread]")?.getAttribute("data-phone-bot-thread")).toBe("12");
+  } finally {
+    await first.unmount();
+  }
+  history.replaceState(null, "", `${location.pathname}?bot=deploy`);
+  const second = await connect();
+  try {
+    await second.serve(PICKING);
+    expect(second.q("[data-phone-bot-room]")?.getAttribute("data-phone-bot-room")).toBe("deploy");
+    expect(second.q("[data-phone-bot-thread]")).toBeNull();
+  } finally {
+    await second.unmount();
   }
 });

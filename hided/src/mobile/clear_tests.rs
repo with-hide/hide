@@ -461,6 +461,7 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
             agent: None,
             model: None,
             effort: None,
+            selection: Default::default(),
             unread: true,
             turn: true,
             counts: Default::default(),

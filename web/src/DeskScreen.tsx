@@ -64,6 +64,7 @@ import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
+import { deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
 import { threadRunningWork, threadWorkItem } from "./components/desk/running-work";
@@ -173,35 +174,6 @@ function useAnswerEndsWithItsPane() {
   }, [gone, answer]);
 }
 
-const PROFILE_REFUSED_HINT = {
-  profile_gone: "desk.profileRefusedHint.gone",
-  profile_removing: "desk.profileRefusedHint.removing",
-  profile_signed_out: "desk.profileRefusedHint.signed_out",
-  profile_program: "desk.profileRefusedHint.program",
-} as const;
-
-/** What the box says when the core refused a post or a reply (PRD hide-bot-threads B22, B23, B32): words and files stay. */
-function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
-  switch (code) {
-    case "desk_posts_full":
-    case "desk_queued_full":
-    case "desk_thread_blocked":
-    case "desk_threads_unreadable":
-    case "desk_ask_not_waiting":
-      return t(`desk.send.${code}`);
-    case "desk_command_left_out":
-      return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
-    // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
-    case "profile_gone":
-    case "profile_removing":
-    case "profile_signed_out":
-    case "profile_program":
-      return t(PROFILE_REFUSED_HINT[code]);
-    default:
-      return refusalText(code, t) ?? t("desk.send.failed");
-  }
-}
-
 /**
  * Stages a box's files and sends its words with them as one `desk_thread_call` `send` (PRD hide-bot-threads D-02,
  * B6, B22, B23): a new post with no `thread`, a reply with one. The words and the files leave the box only once the
@@ -263,7 +235,7 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
           files.forEach((file) => tray.remove(file.id));
           setKept([...keptNow().filter((one) => !back.some((file) => file.path === one.path)), ...back]);
         }
-        return setNotice(sendRefusal(answer.code, agent, t));
+        return setNotice(deskSendRefusal(answer.code, agent, t));
       }
       postKey.taken();
       // Words typed while the post was on its way stay in the box.
@@ -285,7 +257,7 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
     const mentions = message.mentions.map(({ kind, id, name }) => ({ kind, id, name }));
     void callDeskThreads({ send: { thread, text: message.text, mentions, again: message.id } }).then((answer) => {
       setSending(false);
-      if (!answer.ok) setNotice(sendRefusal(answer.code, agent, t));
+      if (!answer.ok) setNotice(deskSendRefusal(answer.code, agent, t));
     });
   };
   /**
@@ -300,7 +272,7 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
     // before many bots reads it from the words.
     const named = useShellStore.getState().desk?.bots !== undefined;
     return callDeskThreads({ send: { thread, text, mentions: [], ask: card, ...(named ? { way } : {}) } }).then((answered) => {
-      if (!answered.ok) setNotice(sendRefusal(answered.code, agent, t));
+      if (!answered.ok) setNotice(deskSendRefusal(answered.code, agent, t));
       return answered.ok;
     });
   };
@@ -374,7 +346,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const rowOf = (number: number) => threadRow(number, threads, older?.rows ?? NO_ROWS);
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
-  const agent = selection.agent ? desk?.agents.find((one) => one.id === selection.agent) : undefined;
+  const agent = deskChosenAgent(selection, desk?.agents ?? NO_AGENTS);
   const canSend = deskTakesMessage(agent?.state) && !(threads?.unreadable ?? false);
   const post = useThreadSend({
     thread: null,
@@ -491,7 +463,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       >
         <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
         <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-        <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
+        <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} pickFirst={agent === undefined} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
       </DraftComposer>
     </div>
   );
@@ -541,7 +513,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   );
 }
 
-type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onHeld" | "onRecall"> & {
+type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onRecall"> & {
   /** The thread a reply box writes in, or null for a bot room's new-post box. */
   thread: number | null;
   /** The bot whose room the new-post box is (`deskDrafts`); a reply box's words are its thread's. */
@@ -556,7 +528,10 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
   /** The bot whose threads the `@` menu lists. */
   face: Parameters<typeof useComposerMenus>[0]["threads"];
   inputRef?: RefObject<MentionInputHandle | null>;
-  /** A ↵ with words or files and no agent to send to says to pick one under the box, until one is picked or the box is emptied. */
+  /**
+   * The box has no agent to send to (`deskChosenAgent`): the line under it says to pick one before anything is
+   * sent, as the phone's box does, and its agent menu stands out (operator 2026-12-07, mission-135).
+   */
   pickFirst?: boolean;
   onSend: (words: DeskDraft) => void;
 };
@@ -578,11 +553,6 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
   const commandSection = useShellStore((s) => s.deskCommands);
   // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
   const typed = useDeskTyping(typing, draft.text, actions.deskTyping);
-  // A ↵ that found no agent to send to (no default, or one Hide Bot no longer lists): the words stay, and the line
-  // under the box says to pick one until one is picked or the box is emptied; typing alone says nothing.
-  const [unpicked, setUnpicked] = useState(false);
-  const holds = draft.text.trim() !== "" || (tray?.files.length ?? 0) > 0;
-  if (unpicked && (!pickFirst || !holds)) setUnpicked(false);
   // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
@@ -608,7 +578,7 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
       draft={draft}
       inputRef={box}
       tray={tray}
-      notice={unpicked ? t("desk.composer.pickAgent") : notice}
+      notice={notice ?? (pickFirst ? t("desk.composer.pickAgent") : null)}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}
@@ -625,7 +595,6 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
       // A message called back comes with its chips, the caret after its words.
       onRecall={(words) => writeDraft({ draft: { text: words.text, mentions: [...words.mentions] }, caret: words.text.length })}
       onSend={() => onSend(draft)}
-      onHeld={() => setUnpicked(pickFirst)}
     >
       {children}
     </DeskComposer>

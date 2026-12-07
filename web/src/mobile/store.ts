@@ -343,6 +343,8 @@ type PhoneState = {
   /** The bot whose room is open on the 에이전트 tab, and the thread whose page is open in it. */
   botOpen: string | null;
   threadOpen: number | null;
+  /** The room or thread the 에이전트 tab showed when another tab's page opened, which pressing the 에이전트 tab opens again (mission-135); kept in memory only. */
+  botKept: { bot: string; thread: number | null } | null;
   /** Settings, opened from the top button of a list over the tab it was opened on (PRD Hide Bot 2 B35). */
   settingsOpen: boolean;
   /** The open thread's page as hided last answered it, and the items before it read since (`botThreads.ts`). */
@@ -445,6 +447,7 @@ const initial: PhoneState = {
   bots: null,
   botOpen: null,
   threadOpen: null,
+  botKept: null,
   settingsOpen: false,
   botPage: null,
   botRoomOlder: null,
@@ -565,7 +568,7 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "bots": {
-      const bots: PhoneBotsState = { bots: frame.bots, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
+      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
       const open = state.botOpen !== null && bots.bots.some((bot) => bot.id === state.botOpen) ? state.botOpen : null;
       const thread = open === null ? null : state.threadOpen;
@@ -703,6 +706,34 @@ export function setTab(tab: PhoneTab): void {
   usePhone.setState({ ...placeFields(usePhone.getState(), { kind: "list", tab }), backTrail: [] });
 }
 
+/**
+ * A tab pressed in the bottom bar. The 에이전트 tab pressed from another opens the bot room or thread it showed when it
+ * was left, the bot still listed (`botKept`, operator 2026-12-07, mission-135); otherwise a tab opens on its list.
+ */
+export function pressTab(tab: PhoneTab): void {
+  const state = usePhone.getState();
+  const kept = state.botKept;
+  if (tab === "agents" && state.tab !== "agents" && kept && state.bots?.bots.some((bot) => bot.id === kept.bot)) {
+    const to: PhonePlace = kept.thread === null ? { kind: "bot", id: kept.bot } : { kind: "thread", bot: kept.bot, thread: kept.thread };
+    usePhone.setState({ ...placeFields(state, to), backTrail: [] });
+    return;
+  }
+  setTab(tab);
+}
+
+/**
+ * The open bot and thread kept in the address (`?bot=<id>&thread=<n>`), so a reload opens them again (`openAsked`), as
+ * `one` keeps the list's scope; nothing is stored besides the address.
+ */
+export function followBotAddress(state: PhoneState, previous: PhoneState): void {
+  if (state.botOpen === previous.botOpen && state.threadOpen === previous.threadOpen) return;
+  const query = new URLSearchParams(location.search);
+  if (state.botOpen !== null) query.set("bot", state.botOpen); else query.delete("bot");
+  if (state.botOpen !== null && state.threadOpen !== null) query.set("thread", String(state.threadOpen)); else query.delete("thread");
+  const search = query.toString();
+  window.history.replaceState(window.history.state, "", `${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
+}
+
 /** The screen on view now, as the back record keeps it; Settings is no place of its own, since it opens only over a list. */
 export function placeOf(state: PhoneState): PhonePlace {
   const under = pageOf(state);
@@ -742,7 +773,11 @@ function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
 /** What puts `place` on view, every other page on its tab closed; an agent's detail is opened by its caller (`goBack`). */
 function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
   const page = place.kind === "agent" ? place.under : place;
+  // A room or thread left for another tab is kept for the 에이전트 tab's press (`pressTab`); any page of that tab replaces it.
+  const left = pageOf(state);
+  const botKept = placeTab(page) === "agents" ? null : left.kind === "bot" ? { bot: left.id, thread: null } : left.kind === "thread" ? { bot: left.bot, thread: left.thread } : state.botKept;
   const closed: Partial<PhoneState> = {
+    botKept,
     tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
     automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null,
   };
@@ -764,7 +799,9 @@ export function popBack(): PhonePlace | null {
   const state = usePhone.getState();
   const place = state.backTrail.at(-1);
   if (!place) return null;
-  usePhone.setState({ ...placeFields(state, place), backTrail: state.backTrail.slice(0, -1) });
+  // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
+  const left = pageOf(state).kind;
+  usePhone.setState({ ...placeFields(state, place), ...(left === "bot" || left === "thread" ? { botKept: null } : {}), backTrail: state.backTrail.slice(0, -1) });
   return place;
 }
 

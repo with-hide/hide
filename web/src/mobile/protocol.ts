@@ -11,8 +11,8 @@ import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
-import type { AcpSessionUpdate, SessionEndKind } from "../desk";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { Notice as ListNotice } from "../notices";
@@ -505,7 +505,7 @@ export type ServerFrame =
    * it is off), the threads its section lists, oldest first, the threads that ask the operator and the questions the operator read
    * (`resting`): the words of the lines the notice list stands where it says.
    */
-  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean }
   /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
   | { type: "notice_state"; tags: string[]; complete: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
@@ -619,6 +619,8 @@ export type PhoneMessage =
   | { type: "bot_thread"; request_id: string; call: BotThreadCall }
   /** A thread's replies shown up to item `through`: read here and on the desktop. */
   | { type: "bot_seen"; thread: number; through: number }
+  /** The box's agent bar picked for a bot's next post or a thread: the desktop's own `desk_select` (mission-135). */
+  | { type: "bot_select"; select: BotSelect }
   /** The Hide Bot thread whose page the phone shows, or none: the computer reads it as it reads an open agent. */
   | { type: "bot_viewing"; thread: number | null }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
@@ -686,6 +688,8 @@ export type PhoneBot = {
   /** The agent's own names for the model and effort a post takes. */
   model: string | null;
   effort: string | null;
+  /** What its room's box picked for the next post, by id, the desktop's `bots[].selection`; absent from a computer that takes no pick from the phone. */
+  selection?: DeskSelection;
   unread: boolean;
   /** A thread of it is in 내 차례: its dot is the warning one. */
   turn: boolean;
@@ -747,7 +751,14 @@ export type PhoneThreadPage = {
   queued_cut?: number;
   /** How full the thread's session context is, which the reply box draws as the desktop's does; absent while unknown or from an older computer. */
   context?: DeskContextUsage;
+  /** The thread's agent, model, effort and profile, which its box's agent bar draws, its agent fixed; absent from a computer that takes no pick from the phone. */
+  selection?: DeskSelection;
 };
+
+/** A pick in a bot box's agent bar: for bot `bot`'s next post, or for thread `thread`, whose agent stays (D-10). */
+export type BotSelect =
+  | { bot: string; agent?: DeskAgentId; model?: string; effort?: string; profile?: string }
+  | { thread: number; model?: string; effort?: string; profile?: string };
 
 /** The target a pane's wake is answered under (`AgentKey::tag` in hided): one id per pane, as a SleepId is per conversation. */
 export function sleepTarget(key: AgentKey): string {

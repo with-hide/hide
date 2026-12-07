@@ -6,25 +6,21 @@
 import type { ReactNode } from "react";
 import { agentProductName } from "../agentAdapters";
 import { PhoneContextMeter } from "../components/desk/context-meter";
+import { DeskAgentBar } from "../components/desk/desk-composer";
+import type { DeskSelection } from "../desk";
+import { deskChosenAgent, deskSendRefusal } from "../deskBox";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { boxKey, botSendFits, sendBot, type BotBox } from "./botThreads";
+import { boxKey, botSendFits, selectBot, sendBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
-import type { DeskContextUsage } from "../snapshot";
+import type { DeskAgent, DeskAgentId, DeskContextUsage } from "../snapshot";
+import type { PhoneBot } from "./protocol";
 import { setBotDraft, usePhone } from "./store";
 
 type T = ReturnType<typeof useInterfaceTranslation>["t"];
 
-/** A send's refusal in words: the desktop's for what the core refused, the phone's for the way there. */
+/** A send's refusal in words: the phone's for the way there, the desktop's own (`deskSendRefusal`) for what the core refused. */
 export function botRefusalText(code: string, agent: string | null, t: T): string {
   switch (code) {
-    case "desk_posts_full":
-    case "desk_queued_full":
-    case "desk_thread_blocked":
-    case "desk_threads_unreadable":
-    case "desk_ask_not_waiting":
-      return t(`desk.send.${code}`);
-    case "desk_command_left_out":
-      return t("desk.send.desk_command_left_out", { agent: agent ? agentProductName(agent) : "" });
     case "offline":
       return t("mobile.bots.refusal.offline");
     case "in_flight":
@@ -41,12 +37,58 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
     case "desk_off":
       return t("mobile.bots.refusal.off");
     default:
-      return t("desk.send.failed");
+      return deskSendRefusal(code, agent ? agentProductName(agent) : null, t);
   }
 }
 
+/**
+ * An agent the phone knows by its id and the names of its model and effort alone, from a computer that takes no
+ * pick from the phone: the bar shows them, each saying it changes on the desktop.
+ */
+function namedAgent(id: DeskAgentId, model: string | null, effort: string | null): DeskAgent {
+  const named = (label: string | null) => (label === null ? [] : [{ id: label, label }]);
+  return { id, label: agentProductName(id), state: "ready", detail: null, signed_in: null, login_command: "", models: named(model), efforts: named(effort) };
+}
+
+/**
+ * The agent bar a bot's box carries, the desktop's own (`DeskAgentBar`) at the phone's size (operator 2026-12-07,
+ * mission-135): a room's picks the agent, its profile, model and effort the bot's next post takes; a thread's keeps
+ * its agent. `pickFirst` is the desktop's judgment (`deskChosenAgent`): with no agent chosen the box asks for one
+ * before a send. A computer that takes no pick from the phone sends no agents: its bar shows the names alone.
+ */
+export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null }): { bar: ReactNode; pickFirst: boolean } {
+  const { t } = useInterfaceTranslation();
+  const agents = usePhone((s) => s.bots?.agents);
+  if ("bot" in target) {
+    const { bot } = target;
+    if (agents && bot.selection) {
+      const pickFirst = deskChosenAgent(bot.selection, agents) === undefined;
+      const selection = pickFirst ? { ...bot.selection, agent: null } : bot.selection;
+      return {
+        pickFirst,
+        bar: <DeskAgentBar size="phone" agents={agents} selection={selection} pickFirst={pickFirst} onAgent={(agent, profile) => selectBot({ bot: bot.id, agent, profile })} onModel={(model) => selectBot({ bot: bot.id, model })} onEffort={(effort) => selectBot({ bot: bot.id, effort })} />,
+      };
+    }
+    if (!bot.agent) return { bar: null, pickFirst: false };
+    return { pickFirst: false, bar: <DeskAgentBar size="phone" agents={[namedAgent(bot.agent, bot.model, bot.effort)]} selection={{ agent: bot.agent, model: bot.model, effort: bot.effort }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
+  }
+  const { thread, selection } = target;
+  if (agents && selection) {
+    // A thread whose agent the computer no longer offers draws no bar, as the desktop's does not.
+    if (deskChosenAgent(selection, agents) === undefined) return { bar: null, pickFirst: false };
+    return {
+      pickFirst: false,
+      bar: <DeskAgentBar size="phone" fixed agents={agents} selection={selection} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />,
+    };
+  }
+  if (!target.agent) return { bar: null, pickFirst: false };
+  return { pickFirst: false, bar: <DeskAgentBar size="phone" agents={[namedAgent(target.agent, null, null)]} selection={{ agent: target.agent, model: null, effort: null }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
+}
+
+const nothing = () => undefined;
+
 /** A bot's box; a thread's draws its session's context share before send, as the desktop's reply box does, with the amounts as its name since a phone has no hover (`PhoneContextMeter`). */
-export function BotBoxComposer({ box, placeholder, label, agent = null, chip, context = null }: { box: BotBox; placeholder: string; label: string; agent?: string | null; chip?: ReactNode; context?: DeskContextUsage | null }) {
+export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, context = null }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; context?: DeskContextUsage | null }) {
   const { t } = useInterfaceTranslation();
   const key = boxKey(box);
   const text = usePhone((s) => s.botDrafts[key] ?? "");
@@ -58,7 +100,6 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, chip, co
   const notice = tooLong ? t("mobile.bots.refusal.tooLong") : refusal ? botRefusalText(refusal, agent, t) : null;
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-sm" data-phone-bot-box={key}>
-      {chip ? <div className="flex min-w-0 pb-sm">{chip}</div> : null}
       <div className="pb-md">
         <Composer
           value={text}
@@ -68,15 +109,18 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, chip, co
           placeholder={placeholder}
           disabled={!connected}
           trail={context ? <PhoneContextMeter usage={context} /> : null}
-          sendDisabled={!connected || busy || text.trim().length === 0 || tooLong}
+          sendDisabled={!connected || busy || pickFirst || text.trim().length === 0 || tooLong}
           input={{ "aria-label": label, "aria-invalid": tooLong || undefined, "data-phone-bot-input": key }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true" }}
         />
+        {bar ? <div className="flex min-w-0 justify-end pt-xs">{bar}</div> : null}
       </div>
       {notice ? (
         <p role="alert" className="-mt-sm pb-md text-body text-destructive" data-phone-bot-refusal={tooLong ? "too_long" : (refusal ?? undefined)}>
           {notice}
         </p>
+      ) : pickFirst ? (
+        <p role="status" className="-mt-sm pb-md text-body text-warning" data-phone-bot-pick="true">{t("desk.composer.pickAgent")}</p>
       ) : null}
     </footer>
   );
