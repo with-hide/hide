@@ -84,7 +84,7 @@ export function Toast({ level, actions, onDismiss, dismissLabel, timeout, classN
     >
       {level === "important" ? <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0 text-warning" /> : null}
       <div className="flex min-w-0 flex-1 flex-col gap-xs py-xxs">
-        <div className="break-keep wrap-anywhere">{children}</div>
+        <div className="break-keep">{children}</div>
         {actions ? <div className="flex flex-wrap items-center gap-md">{actions}</div> : null}
       </div>
       {onDismiss ? (

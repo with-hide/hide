@@ -89,18 +89,18 @@ export function GatePlanList({ nodes, onSelect, className }: { nodes: readonly {
         <EyeIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 self-center text-muted-foreground" />
         <span className="shrink-0 font-semibold">{title}</span>
         <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
-        <span className="min-w-0 break-keep text-muted-foreground wrap-anywhere" data-mission-gate-when="true">{t("mission.gate.planWhen")}</span>
+        <span className="min-w-0 break-keep text-muted-foreground" data-mission-gate-when="true">{t("mission.gate.planWhen")}</span>
       </h3>
       <ul className="flex min-w-0 flex-col divide-y divide-border pl-[calc(var(--size-icon-sm)+var(--spacing-xs))]">
         {nodes.map((node) => (
           <li key={node.key} className="flex min-w-0 flex-col items-start gap-xxs pt-xs pb-xxs text-body first:pt-none last:pb-none" data-mission-gate-row={node.key}>
-            <span className="min-w-0 break-keep font-semibold wrap-anywhere" data-mission-gate-look="true">{node.gate?.look}</span>
+            <span className="min-w-0 break-keep font-semibold" data-mission-gate-look="true">{node.gate?.look}</span>
             {onSelect ? (
-              <Button variant="text-link" size="inline" onClick={() => onSelect(node.key)} className="min-w-0 justify-start whitespace-normal text-left text-caption break-keep wrap-anywhere" data-mission-gate-node={node.key}>
+              <Button variant="text-link" size="inline" onClick={() => onSelect(node.key)} className="min-w-0 justify-start whitespace-normal text-left text-caption break-keep" data-mission-gate-node={node.key}>
                 {node.title}
               </Button>
             ) : (
-              <span className="min-w-0 break-keep text-caption text-muted-foreground wrap-anywhere" data-mission-gate-node={node.key}>{node.title}</span>
+              <span className="min-w-0 break-keep text-caption text-muted-foreground" data-mission-gate-node={node.key}>{node.title}</span>
             )}
           </li>
         ))}

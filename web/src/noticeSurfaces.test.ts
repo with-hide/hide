@@ -4,7 +4,7 @@ import type { ConnectionRequestLine } from "./agentScope";
 import { botGroupTurn } from "./threadTabs";
 import { botTileDot, botTiles } from "./deskBots";
 import { tileCounts } from "./devices";
-import { peerRows } from "./guestWork";
+import { peerEntries } from "./guestWork";
 import { missionEntry } from "./missionList";
 import { missionTurn } from "./missions";
 import { noticeItem } from "./noticeStandIn";
@@ -41,7 +41,7 @@ type World = {
   desk?: Partial<DeskThreadsSection>;
   /** Hide Bot's group of thread tabs in the checkout, by thread. */
   threadTabs?: number[];
-  peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[] };
+  peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[]; lines_needs_you?: number; lines?: { kind: string; id: string; title: string }[] };
   /** The phone's frames that carry the words of its own lines: its missions, whether its automations frame holds the automation, and Hide Bot's lines. */
   phone?: { missions?: Mission[]; automations?: boolean; bots?: { asks: PhoneBotAsk[]; resting: PhoneBotAsk[] } };
   /** The core's one notice list: each item as `listed` makes it; the tiles are counted from it as the core counts them. */
@@ -159,8 +159,14 @@ const FIXTURES: Record<string, () => Fixture> = {
   // One request waiting: the core names it on its own scope alone, and no phone frame carries it.
   connection_request: () => ({ family: "connection", world: { scope: { groups: { needs_you: 1, done: 0 }, connection_requests: [{ id: "r1", line: "r1", name: "claude-code", since_unix_ms: 1 }] }, notices: [listed("connection_request", { kind: "request", device: LOCAL, id: "r1" }, "needs_you")] } }),
   peer_agent_turn: () => ({ family: "peer", world: { peer: { needs_you: 1, done: 0, rows: [{ id: "w1:p1", group: "needs_you", mark: "turn" }] } } }),
-  // The paired machine tells of its agent rows only (`peer_work::told`), so its mission's line reaches nothing here.
-  peer_own_line: () => ({ family: "peer", world: { peer: { needs_you: 0, done: 0, rows: [] } } }),
+  // The paired machine tells its mission's line beside its agent rows (`peer_work::told`), which the core lists under it.
+  peer_own_line: () => ({
+    family: "peer",
+    world: {
+      peer: { needs_you: 0, done: 0, rows: [], lines_needs_you: 1, lines: [{ kind: "mission", id: "m1", title: "Ship it" }] },
+      notices: [listed("peer_own_line", { kind: "peer_line", device: PEER, line: "mission", id: "m1" }, "needs_you")],
+    },
+  }),
 };
 
 function restOf(world: World): SnapshotRest {
@@ -170,8 +176,8 @@ function restOf(world: World): SnapshotRest {
   const peer_work = world.peer ? [{ key: "k1", device_id: PEER, ...world.peer, rows: world.peer.rows.map((row) => ({ title: row.id, agent_kind: "claude", status_code: "question", ...row })) }] : [];
   // The tiles as the core counts them: this Mac's its counted items, a paired machine's what it told.
   const items = world.notices ?? [];
-  const count = (group: string) => items.filter((item) => item.alerts.count && item.group === group).length;
-  const tiles = [{ device: LOCAL, needs_you: count("needs_you"), done: count("done") }, ...(world.peer ? [{ device: PEER, needs_you: world.peer.needs_you, done: world.peer.done }] : [])];
+  const count = (group: string) => items.filter((item) => item.alerts.count && item.place.device === LOCAL && item.group === group).length;
+  const tiles = [{ device: LOCAL, needs_you: count("needs_you"), done: count("done") }, ...(world.peer ? [{ device: PEER, needs_you: world.peer.needs_you + (world.peer.lines_needs_you ?? 0), done: world.peer.done }] : [])];
   return { navigator: { focused_device_id: LOCAL, devices, peer_work, notices: { items, tiles } }, missions: { items: world.missions ?? [] } } as unknown as SnapshotRest;
 }
 
@@ -217,7 +223,7 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   const asks = frontOwnAsks({ rest, automations, deskThreads }, LOCAL);
   const notices = rest.navigator!.notices!;
   const rests = listedRests(notices, automations, deskThreads, LOCAL);
-  const peers = [...peerRows(rest, "needs_you"), ...peerRows(rest, "done")].map(({ row }) => row.group);
+  const peers = [...peerEntries(rest, "needs_you").map(() => "needs_you"), ...peerEntries(rest, "done").map(() => "done")];
   if (family !== "agent") {
     const listed = taskList(null, LOCAL, new Map(), [], "status", [], asks, [], rests);
     cells.sidebar = groupOf([...asks.map(ownAskGroup), ...peers]);

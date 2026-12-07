@@ -96,7 +96,7 @@ export function PlanPopoverBody({ paneId, plan, onLarge, openPane }: { paneId: s
   const { t } = useInterfaceTranslation();
   const proposed = planProposed(plan);
   return (
-    <div className="flex min-w-0 flex-col [word-break:keep-all]" data-plan-popover={planState(plan)}>
+    <div className="flex min-w-0 flex-col break-keep" data-plan-popover={planState(plan)}>
       <div className="flex min-w-0 items-center gap-sm px-sm pt-sm">
         <PlanPill plan={plan} />
         <ProgressCells tones={planCells(plan)} size="head" />

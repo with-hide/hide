@@ -519,30 +519,5 @@
       }
     }
   ],
-  "known_gaps": [
-    {
-      "number": 4,
-      "kind": "peer_own_line",
-      "surface": "sidebar",
-      "today": null,
-      "decider": "core",
-      "reason": "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told)."
-    },
-    {
-      "number": 4,
-      "kind": "peer_own_line",
-      "surface": "tasks",
-      "today": null,
-      "decider": "core",
-      "reason": "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told)."
-    },
-    {
-      "number": 4,
-      "kind": "peer_own_line",
-      "surface": "device_tile",
-      "today": null,
-      "decider": "core",
-      "reason": "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told)."
-    }
-  ]
+  "known_gaps": []
 }

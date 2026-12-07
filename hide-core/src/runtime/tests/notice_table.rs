@@ -85,6 +85,7 @@ fn rest(runtime: &Runtime) -> Value {
             "workspaces": &runtime.snapshot.navigator.workspaces,
             "devices": &runtime.snapshot.navigator.devices,
             "agent_scope": &runtime.snapshot.navigator.agent_scope,
+            "notices": notices(runtime),
         },
         "status": {"remote": &runtime.snapshot.status.remote},
         "missions": &runtime.snapshot.missions,
@@ -869,12 +870,21 @@ fn bot_thread_read_while_off() -> Cells {
 
 // --- A paired machine -------------------------------------------------------
 
+/// What `sender` tells the machines that may open it, read from its lists
+/// as hided reads them (`peer_work::told`).
+fn told(sender: &Runtime) -> crate::peer_work::Told {
+    let own = OwnAsks::read(&rest(sender), sender.snapshot.automations.as_deref());
+    let agents = projection(sender);
+    let missions = PhoneMissions::project(&rest(sender), &local(sender), &agents);
+    crate::peer_work::told(&agents, &bots(sender), &own, &missions)
+}
+
 /// What a machine that may open `sender` shows of it: `sender` tells its
 /// own list (`peer_work::told`), this machine takes it as hided hands it on
 /// (`peer_machines`, then `peer_work`), and `sender` rings for its own
 /// lines, which go to the computer in use.
 fn peer(sender: &Runtime, id: &str) -> Cells {
-    let told = crate::peer_work::told(&projection(sender));
+    let told = told(sender);
     // A connection id as a peer's key spells one.
     let key = "ab".repeat(32);
     let mut runtime = runtime();
@@ -894,6 +904,13 @@ fn peer(sender: &Runtime, id: &str) -> Cells {
         .expect("event");
         runtime.dispatch_json(&event);
     }
+    // What was told rings on the machine that told it and nothing here: the
+    // receiving machine's one list every notice reads holds none of it.
+    assert_eq!(
+        turn_list(&runtime).len(),
+        0,
+        "a told row or line rings nothing on the machine that receives it"
+    );
     let work = runtime
         .snapshot
         .navigator
@@ -902,7 +919,18 @@ fn peer(sender: &Runtime, id: &str) -> Cells {
         .find(|work| work.key == key)
         .expect("the machine's work is listed");
     let row = work.told.rows.first();
-    let line = row.and_then(|row| group(&row.group));
+    // An agent row stands in the machine's told rows, its own line in the
+    // notice list under that machine.
+    let list = notices(&runtime);
+    let line = row.and_then(|row| group(&row.group)).or_else(|| {
+        list.items
+            .iter()
+            .find(|item| {
+                item.kind == NoticeKind::PeerOwnLine
+                    && matches!(&item.place, NoticePlace::PeerLine { device, id: line, .. } if device == "other" && line == id)
+            })
+            .map(|item| Place::Group(item.group))
+    });
     let mut cells = counts(&runtime);
     cells.insert(Surface::Sidebar, line);
     cells.insert(Surface::Tasks, line);
@@ -916,11 +944,16 @@ fn peer(sender: &Runtime, id: &str) -> Cells {
             }
         }),
     );
+    let tile = list
+        .tiles
+        .iter()
+        .find(|tile| tile.device == "other")
+        .expect("the paired machine's tile");
     cells.insert(
         Surface::DeviceTile,
-        if work.told.needs_you > 0 {
+        if tile.needs_you > 0 {
             Some(Place::NEEDS_YOU)
-        } else if work.told.done > 0 {
+        } else if tile.done > 0 {
             Some(Place::DONE)
         } else {
             None
@@ -1126,7 +1159,7 @@ fn each_tile_counts_its_device_as_the_rail_says() {
         told: crate::peer_work::Told {
             needs_you: 4,
             done: 2,
-            rows: Vec::new(),
+            ..Default::default()
         },
     }];
     let tile = |runtime: &Runtime, device: &str| {
@@ -1154,6 +1187,191 @@ fn each_tile_counts_its_device_as_the_rail_says() {
     }];
     assert_eq!(tile(&runtime, &here), (1, 0));
     assert_eq!(tile(&runtime, "mini"), (4, 2));
+}
+
+/// mission-135 peer: what a machine tells of its own lines is what rings
+/// there, a mission's ask, an automation stopped for a person and a Hide Bot
+/// question, so a line shows on a machine that opens it exactly while it
+/// rings.
+#[test]
+fn a_machine_tells_the_own_lines_that_ring_there() {
+    use crate::agent_state::push::LineKind;
+    let rung = |sender: &Runtime| -> Vec<(String, String)> {
+        turn_list(sender)
+            .rows()
+            .filter(|row| {
+                matches!(
+                    row.notice.kind,
+                    LineKind::Mission | LineKind::Automation | LineKind::Bot
+                )
+            })
+            .map(|row| {
+                (
+                    row.notice.kind.as_str().to_owned(),
+                    row.notice.key.pane_id.clone(),
+                )
+            })
+            .collect()
+    };
+    let tells = |sender: &Runtime| -> Vec<(String, String)> {
+        let told = told(sender);
+        assert_eq!(told.lines_needs_you as usize, told.lines.len());
+        told.lines
+            .iter()
+            .map(|line| (line.kind.clone(), line.id.clone()))
+            .collect()
+    };
+    mission(
+        |_| {},
+        |sender| {
+            assert_eq!(
+                tells(sender),
+                [("mission".to_owned(), "mission-1".to_owned())]
+            );
+            assert_eq!(tells(sender), rung(sender));
+            // The line carries the mission as this machine's phones get it,
+            // so the reader words what it asks as its own rows do.
+            let line = told(sender).lines.remove(0);
+            let missions =
+                PhoneMissions::project(&rest(sender), &local(sender), &projection(sender));
+            assert_eq!(
+                line.mission,
+                Some(serde_json::to_value(&missions.items[0]).unwrap())
+            );
+            assert!(
+                line.mission.unwrap()["asks"]
+                    .as_array()
+                    .is_some_and(|asks| !asks.is_empty())
+            );
+            Cells::new()
+        },
+    );
+    let sender = automations(vec![automation("item", false, paused("login_expired"))]);
+    assert_eq!(
+        tells(&sender),
+        [("automation".to_owned(), "item".to_owned())]
+    );
+    assert_eq!(tells(&sender), rung(&sender));
+    let mut sender = runtime();
+    sender.open_test_desk();
+    let _ = sender.test_thread();
+    ask(&mut sender);
+    sender.compose_desk_sections();
+    sender.snapshot_delta_payload(0);
+    let lines = tells(&sender);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].0, "bot");
+    assert_eq!(lines, rung(&sender));
+}
+
+/// mission-135 peer: a paired machine's own lines stand in the one notice
+/// list under that machine, as lines none of this core's missions,
+/// automations or threads is, and its tile counts them by its count beside
+/// its agent rows; this computer's tile never counts them. A list from a
+/// build before the lines has none, and its tile counts its agent rows
+/// alone, as before.
+#[test]
+fn a_paired_machines_own_lines_stand_under_it_and_its_tile_counts_them() {
+    let key = "ab".repeat(32);
+    let mut runtime = runtime();
+    let here = local(&runtime);
+    let mut mini = crate::workspace::local_device(&crate::node::test_node(), None, None);
+    mini.id = "mini".into();
+    mini.kind = "remote".into();
+    mini.peer_key = Some(key.clone());
+    runtime.snapshot.navigator.devices.push(mini);
+    runtime.snapshot.status.remote = vec![RemoteStatusSnapshot {
+        target_id: "mini".into(),
+        state: "connected".into(),
+        unreachable_since_unix_ms: None,
+        message: None,
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: None,
+    }];
+    let line = |kind: &str, id: &str| crate::peer_work::WorkLine {
+        kind: kind.into(),
+        id: id.into(),
+        title: format!("{kind} {id}"),
+        detail: None,
+        changed_at_unix_ms: Some(5),
+        place: None,
+        mission: None,
+    };
+    let told = |lines: Vec<crate::peer_work::WorkLine>, more: u32| crate::peer_work::Told {
+        needs_you: 1,
+        done: 2,
+        lines_needs_you: lines.len() as u32 + more,
+        lines,
+        ..Default::default()
+    };
+    let tell = |runtime: &mut Runtime, told: crate::peer_work::Told| {
+        runtime.snapshot.navigator.peer_work = vec![crate::peer_work::PeerWork {
+            device_id: "mini".into(),
+            key: key.clone(),
+            told,
+        }];
+    };
+    let tile = |list: &Notices, device: &str| {
+        list.tiles
+            .iter()
+            .find(|tile| tile.device == device)
+            .map(|tile| (tile.needs_you, tile.done))
+            .expect("one tile per device")
+    };
+    tell(
+        &mut runtime,
+        told(vec![line("mission", "mission-1"), line("bot", "ask-3")], 3),
+    );
+    let list = notices(&runtime);
+    let lines: Vec<_> = list
+        .items
+        .iter()
+        .filter(|item| item.kind == NoticeKind::PeerOwnLine)
+        .map(|item| (item.place.clone(), item.group, item.alerts.count))
+        .collect();
+    let place = |line: &str, id: &str| NoticePlace::PeerLine {
+        device: "mini".into(),
+        line: line.into(),
+        id: id.into(),
+    };
+    assert_eq!(
+        lines,
+        [
+            (place("mission", "mission-1"), AgentGroup::NeedsYou, true),
+            (place("bot", "ask-3"), AgentGroup::NeedsYou, true),
+        ]
+    );
+    assert!(
+        !list
+            .items
+            .iter()
+            .any(|item| matches!(item.place, NoticePlace::Mission { .. })),
+        "another machine's mission is no mission of this core's"
+    );
+    assert_eq!(
+        tile(&list, "mini"),
+        (1 + 2 + 3, 2),
+        "its count goes past its lines"
+    );
+    assert_eq!(
+        tile(&list, &here),
+        (0, 0),
+        "never this computer's work there"
+    );
+
+    // A build before the lines.
+    let older: crate::peer_work::Told =
+        serde_json::from_value(json!({"needs_you": 1, "done": 2})).expect("an older list reads");
+    tell(&mut runtime, older);
+    let list = notices(&runtime);
+    assert!(
+        !list
+            .items
+            .iter()
+            .any(|item| item.kind == NoticeKind::PeerOwnLine)
+    );
+    assert_eq!(tile(&list, "mini"), (1, 2));
 }
 
 /// Ended runs in the order the book keeps them, oldest first: each its
@@ -1346,4 +1564,30 @@ fn the_phones_count_is_what_it_draws_and_the_desktops_number() {
         "the phone's number is the desktop app's"
     );
     assert_eq!(phone.needs_you, 1, "only the root that asks");
+    assert_eq!(machines_turns(&runtime), phone.needs_you);
+}
+
+/// What the phone's device sheet counts in 내 차례 on every machine.
+fn machines_turns(runtime: &Runtime) -> usize {
+    projection(runtime)
+        .devices
+        .iter()
+        .map(|device| device.needs_you)
+        .sum()
+}
+
+/// mission-135 peer: the phone's device sheet counts each machine's 내 차례
+/// from the one notice list, a mission's line as an agent's, so the
+/// machines' numbers add up to the 알림 tab's.
+#[test]
+fn the_phones_machines_count_a_missions_line_as_the_tab_does() {
+    mission(
+        |_| {},
+        |runtime| {
+            let phone = phone_notices(runtime);
+            assert_eq!(phone.needs_you, 1);
+            assert_eq!(machines_turns(runtime), 1);
+            Cells::new()
+        },
+    );
 }

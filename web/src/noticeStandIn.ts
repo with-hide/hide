@@ -26,7 +26,7 @@ type Device = NonNullable<Navigator["devices"]>[number];
 export function deviceTile(navigator: Navigator, device: Device): NoticeTile {
   if (device.peer_key) {
     const told = navigator.peer_work?.find((work) => work.key === device.peer_key);
-    return { device: device.id, needs_you: told?.needs_you ?? 0, done: told?.done ?? 0 };
+    return { device: device.id, needs_you: (told?.needs_you ?? 0) + (told?.lines_needs_you ?? 0), done: told?.done ?? 0 };
   }
   return { device: device.id, needs_you: device.agent_scope.groups.needs_you, done: device.agent_scope.groups.done };
 }

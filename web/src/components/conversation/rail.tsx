@@ -244,7 +244,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
           </span>
           <Chevron aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0 self-center", !open && "opacity-0 group-hover/letter:opacity-100")} />
         </p>
-        <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-body leading-relaxed text-subtle-foreground [overflow-wrap:anywhere]", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined} data-letter-body="true">{words(open ? letter.text : letter.first)}</p>
+        <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-body leading-relaxed text-subtle-foreground", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined} data-letter-body="true">{words(open ? letter.text : letter.first)}</p>
       </div>
     </RailItem>
   );

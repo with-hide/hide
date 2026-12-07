@@ -36,7 +36,7 @@ export type { LineMode };
 export type RowLine = { text: string; mode: LineMode; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject; look?: number };
 
 /** Whether the agent works: its turn's phase, the core's one answer; a Mac that predates the turn says it by the row's status. */
-export function turnWorks(agent: Pick<AgentRow, "turn" | "status_code">): boolean {
+export function turnWorks(agent: { turn?: Pick<RowTurn, "phase"> | null; status_code: AgentStatusCode }): boolean {
   return agent.turn ? agent.turn.phase === "working" : agent.status_code === "working";
 }
 
@@ -272,6 +272,18 @@ export function lineTone(line: RowLine, agent: Pick<AgentRow, "state">): string 
   if (line.mode === "request") return toneClass(agent.state.chip_tone);
   if (line.mode === "checks_failed") return "text-warning";
   return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : QUIET_LINE_TONE;
+}
+
+/**
+ * A line's colour as its machine chose it for the rows it sends away (`tally.rs` `Line.tone`: a request or failed checks
+ * `warning`, news `news`, else `subtle`), drawn by the rule `lineTone` draws a row's own line: what a phone's row and a
+ * paired machine's row draw.
+ */
+export const TOLD_LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
+
+/** A task row's second line by its task state, in the task list: what asks for the operator in warning, the rest quiet. */
+export function taskLineTone(state: string | null | undefined): string {
+  return state === "needs_you" || state === "blocked" ? "text-warning" : QUIET_LINE_TONE;
 }
 
 /** The status mark's dimming: a read turn draws at the read-turn opacity (`StatusMark`'s `read`). */

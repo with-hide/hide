@@ -24,7 +24,7 @@ blake3 = "=1.8.7"
 ed25519-dalek = "=3.0.0"
 getrandom = "=0.3.4"
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 tokio = { version = "=1.53.2", features = ["io-util", "macros", "rt", "sync", "time"] }
 zeroize = "=1.9.2"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }

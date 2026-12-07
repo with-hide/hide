@@ -181,7 +181,7 @@ function PreviewRow({ row, from, server, checked, onToggle }: { row: SettingsCop
         {itemLabel(row.item, t)}
       </label>
       <span className="flex min-w-0 flex-col gap-xxs">
-        <span className="break-words break-keep text-body text-subtle-foreground">
+        <span className="break-keep text-body text-subtle-foreground">
           {rowWords(row.item, from, t)}
           {row.same ? <span className="text-muted-foreground">{` · ${t("settingsCopy.same")}`}</span> : null}
         </span>

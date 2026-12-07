@@ -31,9 +31,8 @@ export function Group({ title, caption, note, action, columns, empty, children, 
       ) : null}
       {columns}
       {empty ?? <div className="divide-y divide-border rounded-md border border-border bg-card">{children}</div>}
-      {/* Korean wraps between words, so a sentence's last syllables never stand alone on a line (`요.`);
-          a run with no spaces (Japanese, Chinese) still breaks anywhere rather than widening the page. */}
-      {note ? <div className="mt-sm break-words break-keep text-body text-muted-foreground" data-settings-group-note="true">{note}</div> : null}
+      {/* Korean wraps between words, so a sentence's last syllables never stand alone on a line (`요.`). */}
+      {note ? <div className="mt-sm break-keep text-body text-muted-foreground" data-settings-group-note="true">{note}</div> : null}
     </section>
   );
 }
@@ -161,7 +160,7 @@ export function Status({ tone, children, ...data }: { tone: Tone; children: Reac
 /** One line a row carries about itself: a failure, a warning, or what happens next. */
 export function Note({ tone = "muted", children, ...data }: { tone?: Tone; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
-    <p role={tone === "error" ? "alert" : undefined} className={`break-words break-keep text-body ${TONE_TEXT[tone]}`} {...data}>
+    <p role={tone === "error" ? "alert" : undefined} className={`break-keep text-body ${TONE_TEXT[tone]}`} {...data}>
       {children}
     </p>
   );

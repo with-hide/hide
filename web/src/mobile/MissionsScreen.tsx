@@ -152,7 +152,7 @@ function OpenRow({ entry, computer, onOpen }: { entry: MissionEntry<PhoneMission
           {elapsed ? <span className="shrink-0 font-mono text-body text-muted-foreground">{elapsed}</span> : null}
         </>}
         // A question wraps in full; the other lines keep to two.
-        detail={text ? <span className={cn("min-w-0 break-keep wrap-anywhere", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
+        detail={text ? <span className={cn("min-w-0 break-keep", group === "turn" ? "text-mission-hold" : "text-subtle-foreground", line?.kind !== "decision" && "line-clamp-2")} data-phone-mission-line={line?.kind}>{text}</span> : null}
         foot={mission.nodes.length > 0 || mission.device_label || computer ? <MissionFoot mission={mission} computer={computer} gates /> : null}
       />
     </RowButton>

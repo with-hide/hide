@@ -569,6 +569,21 @@ it("lists a connected machine's own Needs You on a computer that has no project,
   expect(asks.container.querySelector("[data-tasks-no-project]")).toBeNull();
   expect(asks.container.querySelector("[data-peer-section='needs_you'] [data-peer-row='macbook:w1:p1']")?.textContent).toContain("Fix login");
   await cleanup?.();
+  // A machine that tells only its own line, a mission's ask and no agent row, is drawn as its tile counts it (mission-135 peer),
+  // on a computer with no project and on one whose projects have no task.
+  const lineOnly = {
+    peer_work: [{ device_id: "macbook", key: KEY, needs_you: 0, done: 0, lines_needs_you: 1, lines: [{ kind: "mission", id: "mission-1", title: "Ship it" }] }],
+    notices: { items: [{ kind: "peer_own_line", place: { kind: "peer_line", device: "macbook", line: "mission", id: "mission-1" }, group: "needs_you", alerts: { dot: false, count: true, push: true } }], tiles: [] },
+  };
+  const lineNoProject = await render(hosting(lineOnly), []);
+  expect(lineNoProject.container.querySelector("[data-tasks-no-project]")).toBeNull();
+  expect(lineNoProject.container.querySelector("[data-peer-section='needs_you'] [data-peer-line='macbook:mission:mission-1']")?.textContent).toContain("Ship it");
+  await cleanup?.();
+  const bare = snapshot([], []);
+  const lineNoTask = await render({ ...bare, navigator: { ...bare.navigator, peers: [{ key: KEY, device_id: "macbook", name: "MacBook Air", connected: true }], ...lineOnly } } as unknown as SnapshotRest, []);
+  expect(lineNoTask.container.querySelector("[data-tasks-empty]")).toBeNull();
+  expect(lineNoTask.container.querySelector("[data-peer-line='macbook:mission:mission-1']")?.textContent).toContain("Ship it");
+  await cleanup?.();
   // Nothing of another machine's: the first step, as before.
   const none = await render(hosting({}), []);
   expect(none.container.querySelector("[data-tasks-no-project]")).not.toBeNull();

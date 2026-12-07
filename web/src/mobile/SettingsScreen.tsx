@@ -57,7 +57,7 @@ function NotificationSwitch({ row, hint, checked, disabled, change, children }: 
         <span id="phone-notifications-label" className="min-w-0 flex-1 text-title text-foreground">{t("mobile.settings.receiveNotifications")}</span>
         <Switch aria-labelledby="phone-notifications-label" checked={checked} disabled={disabled} onCheckedChange={change} />
       </div>
-      <p className="break-keep pl-xl text-body leading-relaxed text-muted-foreground wrap-anywhere" role={row === "failed" ? "alert" : "status"}>{hint}</p>
+      <p className="break-keep pl-xl text-body leading-relaxed text-muted-foreground" role={row === "failed" ? "alert" : "status"}>{hint}</p>
       {children}
     </div>
   );

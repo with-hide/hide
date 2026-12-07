@@ -136,10 +136,11 @@ pub enum CoreMessage {
         refused: Option<String>,
     },
     /// The sending machine's own work that waits on a person or is done,
-    /// whole each time, for a machine that may open it (D-50): two counts
-    /// and its top rows as its core made them. The receiving core checks
-    /// every bound, keeps it only for a machine it opens, and forgets it
-    /// with the connection.
+    /// whole each time, for a machine that may open it (D-50): a
+    /// [`crate::told::Told`], its agent rows' two counts and top rows and
+    /// its own lines' count and top lines as its core made them. The
+    /// receiving core checks every bound, keeps it only for a machine it
+    /// opens, and forgets it with the connection.
     Work { work: Value },
     /// The sending computer's seat, for a machine it may open (D-60,
     /// D-78), sent when it changes and never per input. Every value is a

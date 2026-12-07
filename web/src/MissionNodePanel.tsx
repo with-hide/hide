@@ -406,7 +406,7 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
     const behind = conclusion === node.line && lineOutrun(node, events);
     rows.push([
       t("mission.panel.conclusion"),
-      <span key="conclusion" className={cn("min-w-0 break-keep text-body text-foreground [overflow-wrap:anywhere]", behind && "text-muted-foreground opacity-(--opacity-dimmed)")} title={behind ? t("mission.line.behind") : undefined} data-panel-line-behind={behind || undefined} data-panel-conclusion={node.line ? "line" : "report"}>{conclusion}</span>,
+      <span key="conclusion" className={cn("min-w-0 break-keep text-body text-foreground", behind && "text-muted-foreground opacity-(--opacity-dimmed)")} title={behind ? t("mission.line.behind") : undefined} data-panel-line-behind={behind || undefined} data-panel-conclusion={node.line ? "line" : "report"}>{conclusion}</span>,
     ]);
   }
   const views = done ? (node.views ?? []) : [];
@@ -545,14 +545,14 @@ function CriterionLine({ mission, line, actions }: { mission: Mission; line: Mis
       </div>
       {line.state === "skipped" && line.skip ? (
         <Verdict tone="skipped" word={t("mission.verdict.skipped")}>
-          {summary ? <p className="min-w-0 break-keep text-foreground [overflow-wrap:anywhere]" data-line-summary="true">{summary}</p> : null}
+          {summary ? <p className="min-w-0 break-keep text-foreground" data-line-summary="true">{summary}</p> : null}
           <p className="min-w-0 break-words text-foreground" data-verdict-summary="true">{criterionNote(line, mission, t)}</p>
         </Verdict>
       ) : null}
       {summary && !verdict ? (
         <p className="col-start-2 flex min-w-0 gap-xs text-caption text-muted-foreground" data-line-summary="true">
           <span aria-hidden="true" className="shrink-0 text-subtle-foreground">└</span>
-          <span className="min-w-0 break-keep [overflow-wrap:anywhere]">{summary}</span>
+          <span className="min-w-0 break-keep">{summary}</span>
         </p>
       ) : null}
       {line.state === "fail" && !checks ? (
