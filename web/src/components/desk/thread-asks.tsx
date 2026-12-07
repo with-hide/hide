@@ -177,6 +177,7 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
           <>
             <span aria-hidden="true" className="flex h-[1lh] shrink-0 items-center"><StatusMark mark="turn" read={away} /></span>
             <span className={cn("shrink-0 font-semibold", away ? "text-muted-foreground" : "text-open-ask")} data-desk-thread-ask-lead="true">{t("desk.ask.question")}</span>
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground">·</span>
           </>
         )}
         <span className={cn("min-w-0 flex-1", away ? "truncate line-through" : gone ? "whitespace-pre-wrap break-words" : "line-clamp-2", dim ? "text-muted-foreground" : "text-foreground")} title={asked(ask)} data-desk-thread-ask-words={ask.id}>{said}</span>
