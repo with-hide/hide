@@ -38,7 +38,9 @@ import { useUiStore } from "./ui";
 // with its manual run's terminal when it was asked to run now (B8).
 // A bot's 개요 opens the same form in a dialog over the bot, its 실행할 것
 // that bot, fixed; a make closes the dialog and the bot stays in front
-// (mission-132 three-asks 3).
+// (mission-132 three-asks 3). `편집` pressed inside the bot's room opens an
+// automation of that bot in the same dialog, and a save closes it
+// (mission-135 bot-side-automation).
 
 const OWN_FOLDER = "__own";
 const DEFAULT_EFFORT = "__default";
@@ -80,10 +82,10 @@ function useFolders(): Workspace[] {
   return useMemo(() => listedWorkspaces(workspaces ?? []).filter((workspace) => workspace.device_id === local && !workspace.temporary), [workspaces, local]);
 }
 
-/** The form opened in a dialog over a bot's 개요: a new automation that writes to `bot`, which `close` puts away. */
+/** The form opened in a dialog over a bot's screen: a new automation that writes to `bot`, or one of its own edited, which `close` puts away. */
 export type BotAutomationDialog = { bot: string; close: () => void };
 
-export function AutomationForm({ section, automation, example = null, dialog = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation opened from a bot's 개요, drawn inside its `DialogContent`. */ dialog?: BotAutomationDialog | null; actions: Actions }) {
+export function AutomationForm({ section, automation, example = null, dialog = null, actions }: { section: AutomationsSection; automation: Automation | null; example?: AutomationExample | null; /** A new automation, or an edit, opened inside a bot's room, drawn inside its `DialogContent`. */ dialog?: BotAutomationDialog | null; actions: Actions }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const [draft, setDraft] = useState<FormDraft>(() => (example && !automation
@@ -162,6 +164,7 @@ export function AutomationForm({ section, automation, example = null, dialog = n
       if (!open.current) return;
       setSending(false);
       if (answer && !answer.ok) return setRefusal({ field: refusalField(answer.code), code: answer.code });
+      if (dialog) return dialog.close();
       useUiStore.getState().setAutomations({ form: null });
       return;
     }
@@ -270,9 +273,9 @@ export function AutomationForm({ section, automation, example = null, dialog = n
   );
   if (dialog) {
     return (
-      <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit} data-automation-form="new" data-automation-dialog={dialog.bot}>
+      <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit} data-automation-form={automation ? "edit" : "new"} data-automation-dialog={dialog.bot}>
         <DialogHeader>
-          <DialogTitle className="truncate">{fixedBot ? t("automationScreen.form.newBotTitle", { name: fixedBot.name }) : t("automationScreen.form.newTitle")}</DialogTitle>
+          <DialogTitle className="truncate">{automation ? t("automationScreen.form.editTitle", { name: automation.name }) : fixedBot ? t("automationScreen.form.newBotTitle", { name: fixedBot.name }) : t("automationScreen.form.newTitle")}</DialogTitle>
         </DialogHeader>
         <DialogBody>{fields}</DialogBody>
         <DialogFooter>{buttons}</DialogFooter>
