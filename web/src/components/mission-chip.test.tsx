@@ -6,6 +6,7 @@ import type { DeskMission } from "../desk";
 import { initializeInterfaceI18n } from "../i18n/instance";
 import type { Mission, MissionNode, SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
+import { missionsAsking } from "../../test/notices";
 import { DeskMissionChip, MissionChipOf } from "./mission-chip";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -98,7 +99,8 @@ it("keeps orange and `!` for the operator's work only: a node raised to the Cond
   ] satisfies { name: string; extra: Partial<Mission>; cells: string; turn: string | undefined }[];
   try {
     for (const { name, extra, cells, turn } of cases) {
-      useShellStore.setState({ rest: { missions: { items: [mission("mission-1", { title: "Desk", ...extra })] } } as unknown as SnapshotRest });
+      // The core lists the mission in 내 차례 exactly when it asks the operator.
+      useShellStore.setState({ rest: { navigator: { notices: missionsAsking(turn ? ["mission-1"] : []) }, missions: { items: [mission("mission-1", { title: "Desk", ...extra })] } } as unknown as SnapshotRest });
       const drawn = await chip(<MissionChipOf id="mission-1" onOpen={() => {}} />);
       expect(drawn?.querySelector("[data-progress-cells]")?.getAttribute("data-progress-cells"), name).toBe(cells);
       expect(drawn?.dataset.missionChipTurn, name).toBe(turn);

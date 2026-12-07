@@ -1,6 +1,7 @@
 import { useInterfaceTranslation } from "../i18n/client";
 import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missionCounts, missionNumber, missionTone, missionToneOf, missionTurn, orderedNodes, turnItems, TURN_WORDS, type CellTone, type ConductorOwner } from "../missions";
 import { heldBy, useDelayWords, type MissionDelay } from "./mission-hold";
+import { useMissionListed } from "../notices";
 import type { DeskMission } from "../desk";
 import type { Mission, MissionTurn } from "../snapshot";
 import { cn } from "../lib/utils";
@@ -123,7 +124,8 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
 /** Desk's chip of a mission as the store holds it now: its cells are the nodes', its colour the one every chip wears; `anchor` and `ref` make it the anchor of a hover card (the Conductor pane's). */
 export function StoredMissionChip({ mission, lines, onOpen, anchor, ref }: ChipAnchor & { mission: Mission; lines?: ChipLines; onOpen: (missionId: string) => void }) {
   const { done, total } = missionCounts(mission);
-  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission)} turn={missionTurn(mission)} delay={heldBy(mission)} lines={lines} onOpen={onOpen} anchor={anchor} ref={ref} />;
+  const listed = useMissionListed(mission.id);
+  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission, listed)} turn={missionTurn(mission, listed)} delay={heldBy(mission)} lines={lines} onOpen={onOpen} anchor={anchor} ref={ref} />;
 }
 
 /** Desk's job card carries a mission's counts, not its nodes' states, so a mission the store does not hold draws its cells from the counts and a running one in the working colour. */
@@ -162,8 +164,9 @@ export function MissionRowFace({ mission, end = null }: { mission: DeskMission; 
   const held = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === mission.id) ?? null);
   const counts = held ? missionCounts(held) : { done: mission.done, total: mission.total };
   const status = held?.status ?? mission.status;
-  const turn = held ? missionTurn(held) : mission.turn;
-  const tone = held ? missionTone(held) : missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED);
+  const listed = useMissionListed(mission.id);
+  const turn = held ? missionTurn(held, listed) : mission.turn;
+  const tone = held ? missionTone(held, listed) : missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED);
   const cells = held ? missionCells(held) : cellsFromCounts(counts);
   const line = chipLine(status, counts, turn !== null);
   const now = held ? missionNow(held) : null;
@@ -197,8 +200,9 @@ export function MissionChipOf({ id, lines, onOpen }: { id: string; lines?: ChipL
 function HeldMissionChip({ mission, onOpen }: { mission: Mission; onOpen: (missionId: string) => void }) {
   const { t } = useInterfaceTranslation();
   const { key, counts } = chipWords(mission);
-  const tone = missionTone(mission);
-  return <MissionChipView id={mission.id} title={mission.title} words={t(key)} counts={counts} tone={tone} turn={missionTurn(mission)} delay={heldBy(mission)} status={mission.status} onOpen={onOpen} />;
+  const listed = useMissionListed(mission.id);
+  const tone = missionTone(mission, listed);
+  return <MissionChipView id={mission.id} title={mission.title} words={t(key)} counts={counts} tone={tone} turn={missionTurn(mission, listed)} delay={heldBy(mission)} status={mission.status} onOpen={onOpen} />;
 }
 
 /** The sidebar's one-line chip itself, from its values alone. */

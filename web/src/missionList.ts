@@ -1,9 +1,10 @@
 // The mission screen (PRD mission-screen D-06, B1, B3-B5, B10; PRD
 // mission-tool B5-B7): which missions a device lists, the group each stands
 // in, the project chips and the sidebar row's number. Every state is the
-// core's mission record; this module only sorts it, and what waits on the
-// operator is `turnItems`, the same rule the map's `내 차례` draws, so the
-// table, the number and the map never disagree.
+// core's mission record and whether a mission stands in 내 차례 is the core's
+// notice list (`missionListed`), the list the sidebar's 내 차례 draws; what it
+// asks is `turnItems`, the rule the map's `내 차례` draws, so the table, the
+// number and the map never disagree.
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
@@ -11,6 +12,7 @@ import { humanTurnText } from "./humanTurn";
 import { attentionReasonText, awaitsOperator, type EscalationCause, heldLettersText, liveNodes, mergePull, missionCounts, missionOpen, pullsByNumber, safetyNetLine, type TurnItem, turnItems, type WorkerEscalation, type WorkerHuman } from "./missions";
 import type { Mission, MissionHeldLetters, MissionBrief, MissionNodeBrief, MissionSafetyNet, MissionStatus, RowMark, Workspace } from "./snapshot";
 import { pullLabel } from "./codeHost";
+import { missionListed, type Notices } from "./notices";
 
 /** The list's groups, top down (B5); a group with no mission is not drawn. */
 export const MISSION_GROUPS = ["turn", "running", "merge_wait", "closed"] as const;
@@ -64,14 +66,30 @@ export function listedMissions<M extends MissionBrief>(groups: readonly { group:
 export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group: MissionGroup; turn: TurnItem<M["nodes"][number]>[]; lead: TurnItem<M["nodes"][number]> | null };
 
 /**
- * A mission's group (B5): an open mission with anything in its `내 차례`
- * stands there, so the group's count is the sidebar row's number (B1); else a
- * plan or a running mission is 진행 중, a merge wait with nothing for the
- * operator is 머지 기다림, and a finished or cancelled one is 끝남. A decision
- * the operator answered is no longer theirs, so it puts no mission there.
+ * A mission's group (B5): a mission the core's notice list puts in 내 차례 (`notices`) stands there, a finished one
+ * that still asks too, so the group's count is the sidebar row's number (B1); one the operator put away does not, and
+ * its row leads with no ask; else a plan or a running mission is 진행 중, a merge wait with nothing for the operator is
+ * 머지 기다림, and a finished or cancelled one is 끝남. A decision the operator answered is no longer theirs, so it puts
+ * no mission there and its row says it is on its way.
+ *
+ * The phone's Missions list, which does not read the notice list yet (notice table gap 2 and 3 on `phone_missions`,
+ * mission-135 phone), passes none and keeps its own older rule: an open mission with anything that awaits the operator.
  */
-export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null): MissionEntry<M> {
+export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null, notices?: Notices): MissionEntry<M> {
+  // Transition path: the phone's node (mission-135 phone) moves the phone onto the notice list and deletes this branch.
+  if (!notices) return phoneMissionEntry(mission, escalationOf);
   const items = turnItems(mission, escalationOf);
+  if (missionListed(notices, mission.id)) {
+    const turn = items.filter(awaitsOperator);
+    return { mission, group: "turn", turn, lead: turn[0] ?? items[0] ?? null };
+  }
+  const lead = items.find((item) => !awaitsOperator(item)) ?? null;
+  if (!missionOpen(mission)) return { mission, group: "closed", turn: [], lead };
+  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn: [], lead };
+}
+
+function phoneMissionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null): MissionEntry<M> {
+  const items = missionOpen(mission) ? turnItems(mission, escalationOf) : [];
   const turn = items.filter(awaitsOperator);
   const lead = turn[0] ?? items[0] ?? null;
   if (!missionOpen(mission)) return { mission, group: "closed", turn, lead };
@@ -91,11 +109,6 @@ export function groupMissions<M extends MissionBrief>(entries: readonly MissionE
     const sorted = [...rows].sort((a, b) => (group === "closed" ? closedAt(b.mission) - closedAt(a.mission) : b.mission.created_at_unix_ms - a.mission.created_at_unix_ms));
     return [{ group, entries: sorted }];
   });
-}
-
-/** The phone's Missions tab badge: open missions with anything in their `내 차례`. The desktop's sidebar draws no such number. */
-export function turnCount(entries: readonly Pick<MissionEntry<MissionBrief>, "group">[]): number {
-  return entries.filter((entry) => entry.group === "turn").length;
 }
 
 /**

@@ -6,7 +6,7 @@
 // that is not connected has no count, since what it last reported is not current.
 
 import type { TFunction } from "i18next";
-import { deviceScope } from "./agentScope";
+import { noticesOf, tileOf } from "./notices";
 import { machineName, windowDeviceId, windowFirst, wslPlace } from "./screenMachine";
 import { isRemoteView } from "./remoteView";
 import { localDeviceId, type AgentRow, type Device, type SnapshotRest, type Workspace } from "./snapshot";
@@ -115,19 +115,13 @@ export type BadgeState = (typeof BADGE_STATES)[number]["state"];
  */
 export type TileCounts = { needs_you: number; done: number };
 
+/**
+ * What the core says the tile counts (`navigator.notices.tiles`): a paired machine's what that machine told of its own
+ * work (PRD device-connect-iroh D-50), this computer's its own and its work on each connected paired machine (D-55),
+ * any other device's its own.
+ */
 export function tileCounts(rest: SnapshotRest | null, _localAgents: AgentRow[], deviceId: string): TileCounts {
-  // A paired machine's tile is that machine's own screen, so it counts what
-  // that machine told of its own work and nothing else (PRD
-  // device-connect-iroh D-50).
-  const peerKey = rest?.navigator?.devices?.find((device) => device.id === deviceId)?.peer_key;
-  if (peerKey != null) return peerCounts(rest, peerKey);
-  const counts: TileCounts = { needs_you: 0, done: 0 };
-  for (const device of tileDevices(rest, deviceId)) {
-    const groups = deviceScope(rest, device.id)?.groups;
-    counts.needs_you += groups?.needs_you ?? 0;
-    counts.done += groups?.done ?? 0;
-  }
-  return counts;
+  return tileOf(noticesOf(rest), deviceId);
 }
 
 /**
@@ -147,10 +141,10 @@ export function tileDevices(rest: SnapshotRest | null, deviceId: string): Device
   return [...front, ...devices.filter((device) => device.id !== deviceId && device.peer_key != null && deviceConnected(rest, device.id))];
 }
 
-/** What the paired machine on connection `key` told of its own Needs You and Done (D-50); nothing while it told none. */
+/** The tile of the paired machine on connection `key` (D-50), as the core counts it; nothing while no device is on it. */
 export function peerCounts(rest: SnapshotRest | null | undefined, key: string): TileCounts {
-  const told = rest?.navigator?.peer_work?.find((peer) => peer.key === key);
-  return { needs_you: told?.needs_you ?? 0, done: told?.done ?? 0 };
+  const device = rest?.navigator?.devices?.find((one) => one.peer_key === key);
+  return device ? tileOf(noticesOf(rest), device.id) : { needs_you: 0, done: 0 };
 }
 
 /** The number the Needs You pill draws: the count, or `9+` from ten. */

@@ -93,8 +93,9 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   } : undefined;
   const plans = useShellStore((s) => s.rest?.plans);
   const missions = useShellStore((s) => s.rest?.missions);
+  const notices = useShellStore((s) => s.rest?.navigator?.notices);
   const rows = useShellStore((s) => allAgents(s.agents, s.rest?.status?.remote));
-  const screen = useMemo(() => threadScreen(thread, history, { plans, missions }, rows), [thread, history, plans, missions, rows]);
+  const screen = useMemo(() => threadScreen(thread, history, { plans, missions, notices }, rows), [thread, history, plans, missions, notices, rows]);
   // The message a find over the record shows now, once the page it is on is held (`session_thread_find`).
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const found = useMemo(() => threadFound(thread, history, screen.lines, threadFind), [thread, history, screen.lines, threadFind]);

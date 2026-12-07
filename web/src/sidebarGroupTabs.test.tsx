@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterAll, expect, it, vi } from "vitest";
 import tokensText from "../../design/tokens.json?raw";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
+import { notice, noticesOf } from "../test/notices";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { Sidebar } from "./sidebar";
@@ -81,7 +82,7 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
   try {
     useGroupFolds.setState({ closed: new Set() });
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
-    useShellStore.setState({ connection: "live", agents: [], desk: { bots: [bot], settings: { enabled: false } } as never, deskThreads: { rows: [thread], live_rows: [] } as unknown as DeskThreadsSection, rest: legacyRest({ navigator: { siblings_shown: 5, devices: [local], workspaces: [workspace], focused_device_id: "local", focused_checkout_id: checkout.id } }, []) });
+    useShellStore.setState({ connection: "live", agents: [], desk: { bots: [bot], settings: { enabled: true }, lane: { bots_folded: true } } as never, deskThreads: { rows: [thread], live_rows: [] } as unknown as DeskThreadsSection, rest: legacyRest({ navigator: { siblings_shown: 5, notices: noticesOf([notice("bot_thread_asks", { kind: "bot", device: "local", bot: "b1", thread: 12 }, "needs_you")]), devices: [local], workspaces: [workspace], focused_device_id: "local", focused_checkout_id: checkout.id } }, []) });
     await act(async () => root.render(<TooltipProvider><Sidebar actions={actions} /></TooltipProvider>));
     // The operator's own tab stays under the checkout: no ungrouped header, since a bot's group is not a named group.
     expect(container.querySelector('[data-sidebar-group-select="ungrouped"]')).toBeNull();
