@@ -1561,7 +1561,21 @@ fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known(
     // A registration that recorded no session can never be proven against
     // the agent its pane shows: the pane is left, not refused for a retry.
     drop(ending);
-    let ending = ending_here_kind("omp", "", &known_row);
+    let ending = ending_here_kind("omp", session_path, &known_row);
+    {
+        let mut state = store::load(&ending.path).unwrap();
+        for agent in &mut state.agents {
+            if agent.actor.pane_id == HERE_PANE {
+                agent.actor.session = None;
+            }
+        }
+        store::save(&ending.path, &state).unwrap();
+        ending
+            .runtime
+            .lock()
+            .unwrap()
+            .publish_delivery(Arc::new(store::load(&ending.path).unwrap()), false);
+    }
     let (answer, records) = crate::diagnostics::capture(|| ending.end(false));
     let answer = answer.unwrap();
     assert_eq!(answer["pane"], "left");
