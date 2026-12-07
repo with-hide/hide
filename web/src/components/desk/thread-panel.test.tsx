@@ -2661,31 +2661,34 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
   it("lists a session it started on top, and opens that session from its row as its chip does", async () => {
     const onSession = vi.fn();
     const { container } = await mount(job, null, { onSession });
-    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2",
-      state: { ...claudeRow.state, working: true, line: { text: "명령 실행 중", mode: "quiet" }, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+    // Shaped as the core publishes it: the row's line is its `detail`, trimmed (`hide-core/src/agent_state/turn.rs`).
+    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2", detail: "명령 실행 중",
+      state: { ...claudeRow.state, working: true, line: { text: "명령 실행 중", mode: "quiet", tone: { kind: "subtle", read: false } }, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
     const parent = { ...runningRow([explore], 1), lineage_child_pane_ids: ["w1:p7"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 } } as AgentRow;
     await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, child] }));
     expect(container.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Sessions 1 · Subagents 1 · Background 1");
     await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
     const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-running-row]"));
     expect(rows.map((one) => one.dataset.runningKind)).toEqual(["session", "subagent", "background"]);
-    // The session is its sidebar row: its title on the row's body, and the quiet sentence the sidebar leaves to its hover left out.
+    // The session is its sidebar row: its title on the row's body, and under it the quiet sentence of what it does now.
     expect(rows[0]!.querySelector("[data-session-row-body] [data-agent-title]")?.textContent).toBe("결제 테스트 정리");
-    expect(rows[0]!.textContent).not.toContain("명령 실행 중");
+    expect(rows[0]!.querySelector("[data-session-row-detail] [data-running-now]")?.textContent).toBe("명령 실행 중");
     await act(async () => container.querySelector<HTMLElement>('button[data-running-row="session:w1:p7"]')!.click());
     expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
   });
 
   // mission-135 tray-session-line (operator 2026-12-07): a working session's row says under its title, in grey, what it
   // does now, the words its Desk card shows (`now`, the row's `detail`); a row with none stays the title alone, and a
-  // line the sidebar gives it, such as its question, keeps the place.
+  // line the sidebar gives it, such as its question, keeps the place. Rows are shaped as the core publishes them, the
+  // line's text the trimmed `detail`, so the question is told apart by its line's mode, not by other words.
   it("draws under a working session's title what it does now in grey, nothing for one with no words, and keeps a question's line", async () => {
     const { container } = await mount(job, null);
-    const child = (pane: string, title: string, extra: Partial<AgentRow>) => ({ ...claudeRow, pane_id: pane, identity_label: title, agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2",
-      state: { ...claudeRow.state, working: true, asking: false, line: null, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } }, ...extra }) as AgentRow;
-    const doing = child("w1:p7", "결제 테스트 정리", { detail: "  thread-asks.tsx 머리 줄 합치는 중 " });
-    const silent = child("w1:p8", "로그인 화면 문구", { detail: null });
-    const asking = child("w1:p9", "배포 확인", { mark: "turn", status_code: "question", detail: "배포 로그 읽는 중", state: { ...claudeRow.state, working: false, asking: true, line: { text: "지금 배포할까요?", mode: "request", tone: { kind: "warning", read: false } }, mark_tone: { kind: "warning", read: false }, chip_tone: { kind: "warning", read: false } }, turn: { phase: "waiting", started_at_unix_ms: 450, left: { background: 0, children: 0, subagents: 0 } } });
+    const working = (detail: string | null) => ({ ...claudeRow.state, working: true, asking: false, line: detail ? { text: detail.trim(), mode: "quiet", tone: { kind: "subtle", read: false } } : null, mark_tone: { kind: "working", read: false } });
+    const child = (pane: string, title: string, detail: string | null, extra: Partial<AgentRow> = {}) => ({ ...claudeRow, pane_id: pane, identity_label: title, agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2",
+      detail, state: working(detail), turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } }, ...extra }) as AgentRow;
+    const doing = child("w1:p7", "결제 테스트 정리", "  thread-asks.tsx 머리 줄 합치는 중 ");
+    const silent = child("w1:p8", "로그인 화면 문구", null);
+    const asking = child("w1:p9", "배포 확인", "지금 배포할까요?", { mark: "turn", status_code: "question", state: { ...claudeRow.state, working: false, asking: true, line: { text: "지금 배포할까요?", mode: "request", tone: { kind: "warning", read: false } }, mark_tone: { kind: "warning", read: false }, chip_tone: { kind: "warning", read: false } }, turn: { phase: "waiting", started_at_unix_ms: 450, left: { background: 0, children: 0, subagents: 0 } } });
     const parent = { ...runningRow(undefined, 0), lineage_child_pane_ids: ["w1:p7", "w1:p8", "w1:p9"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 3, done: 0 } } as AgentRow;
     await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, doing, silent, asking] }));
     await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
