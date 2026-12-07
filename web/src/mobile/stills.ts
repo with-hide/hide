@@ -20,7 +20,7 @@ import type { StillSource } from "../pageStills";
 import type { SentPictureReader } from "../sentPictures";
 import { addChunk, assemblyPicture, beginAssembly, type Assembly } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
-import { usePhone } from "./store";
+import { lookOn, usePhone } from "./store";
 
 type Send = (message: PhoneMessage) => boolean;
 
@@ -93,7 +93,7 @@ function unsent(settle: Settle, reason: Unsent): void {
 
 /** A View's own read is in flight: a picture's request now would replace it on the computer. */
 function viewReading(): boolean {
-  const look = usePhone.getState().detail?.look;
+  const look = lookOn()?.look;
   return look !== null && look !== undefined && (look.content.state === "loading" || look.refreshing);
 }
 

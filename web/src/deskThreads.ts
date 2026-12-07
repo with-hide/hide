@@ -8,8 +8,7 @@
 import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
 import { markdownPlainText } from "./markdownPlain";
 import type { MessageKey } from "./i18n/catalogs";
-import { rowPulls } from "./prMark";
-import type { AgentRow, DeskGlanceFile, DeskMission, DeskThreadRow, DeskThreadsSection, DeskThreadState, SessionPull } from "./snapshot";
+import type { DeskThreadMade, DeskThreadRow, DeskThreadsSection, DeskThreadState } from "./snapshot";
 
 /** How a thread's state reads in words (D-11): its colour and its word; its mark is the core's (`DeskThreadRow.mark`). */
 export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: MessageKey }> = {
@@ -100,17 +99,6 @@ export function groupsWith(before: number, at: number): boolean {
   return Math.abs(at - before) < GROUP_MS && sameDay(before, at);
 }
 
-/** What a thread's replies tab gathers under its head (PRD Hide Bot 2 D-43, B47), and whose each one is. */
-export type ThreadShelf = {
-  missions: DeskMission[];
-  outputs: DeskOutput[];
-  pulls: SessionPull[];
-  /** The pane whose pull request each is, by its address: a press opens it as that session's tab would. */
-  pullPane: ReadonlyMap<string, string>;
-  /** The project each View's session works in, by `outputKey`; a View the bot opened has none. */
-  outputProject: ReadonlyMap<string, string>;
-};
-
 /** One View wherever it is listed: its id on its machine and checkout. */
 export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.checkout}:${output.id}`;
 
@@ -134,51 +122,17 @@ export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {
 }
 
 /**
- * The replies tab's chips (D-43, B47): every mission the thread's sessions lead, each once; the Views each session
- * opened and the ones the bot opened in this thread (`glance.files` naming it), each once; and each session's pull
- * requests with its descendants', a mission's workers' among them (`rowPulls`), each once.
+ * The Views of what thread's sessions made (`DeskThreadRow.made`, the core's one decision) that the operator has not
+ * looked at, as a session's 볼 것 chip names its own (mission-132 bot-reads): the first of them, the newest a session's
+ * card or 개요 lists, the project it opens in, and how many there are; none while every View was looked at.
  */
-export function threadShelf(thread: number, cards: readonly DeskJob[], rows: ReadonlyMap<string, AgentRow>, files: readonly DeskGlanceFile[]): ThreadShelf {
-  const missions: DeskMission[] = [];
-  const outputs: DeskOutput[] = [];
-  const pulls: SessionPull[] = [];
-  const pullPane = new Map<string, string>();
-  const outputProject = new Map<string, string>();
-  const add = (output: DeskOutput, project: string | null) => {
-    const shown = shownKey(output);
-    const at = outputs.findIndex((one) => shownKey(one) === shown);
-    // Listed already by another opener: one row, not looked at while either View is not.
-    if (at >= 0) {
-      if (outputs[at]!.seen && !output.seen) outputs[at] = { ...outputs[at]!, seen: false };
-      return;
-    }
-    outputs.push(output);
-    if (project) outputProject.set(outputKey(output), project);
-  };
-  for (const card of cards) {
-    if (card.mission && !missions.some((one) => one.id === card.mission?.id)) missions.push(card.mission);
-    for (const output of card.outputs) add(output, card.project.workspace_id);
-    const row = card.pane_id ? rows.get(card.pane_id) : undefined;
-    for (const pull of row ? rowPulls(row) : []) {
-      if (pullPane.has(pull.url)) continue;
-      pullPane.set(pull.url, card.pane_id!);
-      pulls.push(pull);
-    }
-  }
-  for (const file of files) if (file.thread === thread) add(file, null);
-  return { missions, outputs, pulls, pullPane, outputProject };
-}
-
-/**
- * The Views thread `thread`'s chip line gathers (`threadShelf`) that the operator has not looked at, as a session's
- * 볼 것 chip names its own (mission-132 bot-reads): the first of them, the newest a session's card or 개요 lists, the
- * project it opens in, and how many there are; none while every View was looked at.
- */
-export function threadToLook(thread: number, cards: readonly DeskJob[], files: readonly DeskGlanceFile[]): { output: DeskOutput; project: string | null; count: number } | null {
-  const shelf = threadShelf(thread, cards.filter((card) => card.thread === thread), new Map(), files);
-  const toLook = shelf.outputs.filter((output) => output.kind !== "pr" && !output.seen);
-  const output = toLook[0];
-  return output ? { output, project: shelf.outputProject.get(outputKey(output)) ?? null, count: toLook.length } : null;
+export function threadToLook(made: DeskThreadMade | undefined): { output: DeskOutput; project: string | null; count: number } | null {
+  const toLook = (made?.outputs ?? []).filter((output) => output.kind !== "pr" && !output.seen);
+  const first = toLook[0];
+  if (!first) return null;
+  const output = { ...first };
+  delete output.project;
+  return { output, project: first.project ?? null, count: toLook.length };
 }
 
 /**

@@ -3,7 +3,7 @@ import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missio
 import { heldBy, useDelayWords, type MissionDelay } from "./mission-hold";
 import { useMissionListed } from "../notices";
 import type { DeskMission } from "../desk";
-import type { Mission, MissionTurn } from "../snapshot";
+import type { Mission, MissionBrief, MissionTurn } from "../snapshot";
 import { cn } from "../lib/utils";
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
 import type { ComponentProps, ReactNode, Ref } from "react";
@@ -121,11 +121,22 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
   return anchor ? button : <Hint label={label}>{button}</Hint>;
 }
 
-/** Desk's chip of a mission as the store holds it now: its cells are the nodes', its colour the one every chip wears; `anchor` and `ref` make it the anchor of a hover card (the Conductor pane's). */
-export function StoredMissionChip({ mission, lines, onOpen, anchor, ref }: ChipAnchor & { mission: Mission; lines?: ChipLines; onOpen: (missionId: string) => void }) {
+/** A mission as its chip draws it: the shared rules' brief, its name and the delay holding it, as the window's store or the phone's holds it. */
+export type ChipMission = MissionBrief & Pick<Mission, "title"> & Partial<Pick<Mission, "delay" | "delay_until_unix_ms">>;
+
+/**
+ * Desk's chip of a mission from its values (`listed`: whether it stands in 내 차례), wherever they are held: its cells are the
+ * nodes', its colour the one every chip wears; `anchor` and `ref` make it the anchor of a hover card (the Conductor pane's).
+ */
+export function MissionChipOf({ mission, listed, lines, onOpen, anchor, ref }: ChipAnchor & { mission: ChipMission; listed: boolean; lines?: ChipLines; onOpen: (missionId: string) => void }) {
   const { done, total } = missionCounts(mission);
-  const listed = useMissionListed(mission.id);
   return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission, listed)} turn={missionTurn(mission, listed)} delay={heldBy(mission)} lines={lines} onOpen={onOpen} anchor={anchor} ref={ref} />;
+}
+
+/** Desk's chip of a mission as the window's store holds it now. */
+export function StoredMissionChip({ mission, ...chip }: ChipAnchor & { mission: Mission; lines?: ChipLines; onOpen: (missionId: string) => void }) {
+  const listed = useMissionListed(mission.id);
+  return <MissionChipOf mission={mission} listed={listed} {...chip} />;
 }
 
 /** Desk's job card carries a mission's counts, not its nodes' states, so a mission the store does not hold draws its cells from the counts and a running one in the working colour. */
@@ -189,12 +200,6 @@ export function MissionRowFace({ mission, end = null }: { mission: DeskMission; 
       </span>
     </span>
   );
-}
-
-/** The chip of the mission `id` as the store holds it now (a Desk answer's `@mission`, on one line in the name's place; the session beside Desk's head), nothing for a mission it does not hold. */
-export function MissionChipOf({ id, lines, onOpen }: { id: string; lines?: ChipLines; onOpen: (missionId: string) => void }) {
-  const mission = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === id) ?? null);
-  return mission ? <StoredMissionChip mission={mission} lines={lines} onOpen={onOpen} /> : null;
 }
 
 function HeldMissionChip({ mission, onOpen }: { mission: Mission; onOpen: (missionId: string) => void }) {

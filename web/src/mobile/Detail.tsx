@@ -9,25 +9,24 @@ import { OfflineText } from "./OfflineText";
 // pane without one shows its terminal alone. The quick keys and one-line
 // reply are on every detail, whatever its group.
 
-import { pullLabel } from "../codeHost";
 import { AnsiUp } from "ansi_up";
-import { CircleAlertIcon, ImageIcon, MoonIcon } from "lucide-react";
+import { CircleAlertIcon, MoonIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from "react";
-import { Elapsed, useElapsed } from "../components/elapsed";
+import { useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { wakeFailureReason, wakingLine } from "../sleep";
 import type { AgentSleep } from "../snapshot";
-import { AgentLead, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
+import { AgentLead, PhoneHumanTurn, PlaceParts } from "./parts";
 import { DetailChildrenChip } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, closeLook, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
-import { LookViewer, LooksList, useKindWord } from "./Looks";
+import { LookViewer, LooksList, ViewingHead } from "./Looks";
 import { AskCardView, AskStrip } from "./AskCard";
 import { PhoneConversationRow, phoneBots, phoneLines, phoneMessages, type ShownFiles } from "./messages";
 import { carryKeys, conversationPhase, conversationRows, conversationTurns } from "../components/conversation/rows";
@@ -62,10 +61,8 @@ import {
   agentSince,
 } from "./protocol";
 import { agentOf, openMission, usePhone } from "./store";
-import { agentLinks, progress } from "./missionModel";
-import { MissionChipFace, TONE_TEXT } from "../components/mission-tone";
-import { chipWords, missionStalled, missionToneOf } from "../missions";
-import { PR_LOOK } from "../prMark";
+import { agentLinks } from "./missionModel";
+import { MissionLinkChip, PrLinkChip } from "./LinkChips";
 import { cn } from "../lib/utils";
 
 const PULL_EDGE = 48;
@@ -217,68 +214,18 @@ export function Detail({ onBack }: { onBack: () => void }) {
  * and the page's back opens this detail again (`goBack`). Nothing at all, not even its room, when the agent belongs to nothing.
  */
 function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
-  const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);
   const prs = usePhone((s) => s.prs?.items ?? null);
   const notices = usePhone((s) => s.notices);
   const links = useMemo(() => agentLinks(agentKey, missions, prs, notices), [agentKey, missions, prs, notices]);
   if (links.missions.length === 0 && links.prs.length === 0) return null;
-  // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
-  const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
   return (
     <div className="flex min-w-0 flex-wrap gap-x-sm" data-phone-detail-links="true">
-      {links.missions.map(({ mission, node, turn }) => {
-        const { done, total } = progress(mission);
-        return (
-          <Button key={mission.id} variant="ghost" className={chip} data-phone-detail-mission={mission.id}
-            aria-label={[t("mobile.tab.missions"), mission.title, node?.title, `${done}/${total}`].filter(Boolean).join(" · ")} onClick={() => { openMission(mission.id); closeDetail(); }}>
-            <PhoneChip className={cn("font-mono", TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))])} data-phone-detail-mission-progress={`${done}/${total}`}>
-              <MissionChipFace turn={turn} delay={false} status={mission.status} counts={chipWords(mission).counts} icon="size-(--size-icon)" />
-            </PhoneChip>
-          </Button>
-        );
-      })}
-      {links.prs.map((pr) => {
-        const { icon: Icon, tone } = PR_LOOK[pr.state];
-        return (
-          <Button key={pr.key} variant="ghost" className={chip} data-phone-detail-pr={pr.key}
-            aria-label={`${pullLabel(pr)} ${pr.title}`} onClick={() => { openPrPage(pr.key); closeDetail(); }}>
-            <PhoneChip className="font-mono text-subtle-foreground">
-              <Icon aria-hidden="true" className={cn("size-(--size-pr-icon) shrink-0", tone)} />
-              {pullLabel(pr)}
-            </PhoneChip>
-          </Button>
-        );
-      })}
+      {links.missions.map(({ mission, node, turn }) => (
+        <MissionLinkChip key={mission.id} mission={mission} turn={turn} step={node?.title} place="detail" onOpen={() => { openMission(mission.id); closeDetail(); }} />
+      ))}
+      {links.prs.map((pr) => <PrLinkChip key={pr.key} pr={pr} place="detail" onOpen={() => { openPrPage(pr.key); closeDetail(); }} />)}
     </div>
-  );
-}
-
-/** The head of a View on screen (Doop 11): back to 볼 것, its name, then its kind, the agent that opened it and how long ago (B13). */
-function ViewingHead({ row, opener }: { row: { name: string; kind: LookKind; at: number }; opener: string }) {
-  const { t } = useInterfaceTranslation();
-  const word = useKindWord()(row.kind);
-  return (
-    <PageHead
-      back={{ label: t("mobile.tab.looks"), onClick: closeLook, tag: "looks" }}
-      title={<span className="break-all">{row.name}</span>}
-      line={
-        <>
-          {row.kind === "image" ? <ImageIcon aria-hidden="true" className="size-(--size-icon) shrink-0" /> : null}
-          <span>{word}</span>
-          {opener ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="sr-only">{t("mobile.look.openedBy", { name: opener })}</span>
-              <span aria-hidden="true" className="min-w-0 break-keep wrap-anywhere" data-phone-viewing-opener="true">{opener}</span>
-            </>
-          ) : null}
-          <span aria-hidden="true">·</span>
-          <Elapsed since={row.at} className="font-mono" />
-        </>
-      }
-      data-phone-viewing={row.name}
-    />
   );
 }
 

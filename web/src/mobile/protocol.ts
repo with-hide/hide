@@ -17,7 +17,7 @@ import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
-import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -540,6 +540,8 @@ export type ServerFrame =
   | { type: "ask"; device_id: string; pane_id: string; ask: PhoneAsk | null }
   /** The agent's open Views, newest first; sent again only when they change. `omitted` counts the ones past hided's cap. */
   | { type: "looks"; device_id: string; pane_id: string; views: LookRow[]; omitted: number }
+  /** A Hide Bot thread's 볼 것, answering `thread_looks` (mission-135); `refused` when hided reads none for it (Hide Bot off, a thread it does not hold). */
+  | { type: "looks"; thread: number; views: LookRow[]; omitted: number; refused?: boolean }
   | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason }
   | { type: "look_changes"; request_id: string; view_id: string; files: LookFile[]; count: number; added: number; removed: number }
   | LookHead
@@ -581,10 +583,14 @@ export type PhoneMessage =
   | { type: "close" }
   /** Content of one View by its id, only while it is open; hided refuses anything else and logs it (D-16). */
   | { type: "look_open"; request_id: string; device_id: string; pane_id: string; view_id: string }
+  | { type: "look_open"; request_id: string; thread: number; view_id: string }
+  /** The 볼 것 of a Hide Bot thread, once; asked again when its row says its Views moved (mission-135). */
+  | { type: "thread_looks"; thread: number }
   /** The chunks up to `seq` arrived; hided sends a window of four ahead of the last one confirmed. */
   | { type: "look_ack"; request_id: string; seq: number }
   /** The View's content was shown: it is seen, here and on the desktop (D-15). */
   | { type: "look_seen"; device_id: string; pane_id: string; view_id: string }
+  | { type: "look_seen"; thread: number; view_id: string }
   /** A done step's kept picture by the name its mission frame lists (`stills.ts`), answered as a View's image read under that name. */
   | { type: "still_open"; request_id: string; still: string }
   /** A picture the operator sent, by the name Hide kept it under, from `device_id`'s folder of sent files (the computer's own when absent), to a computer whose hello says `sent_files`. */
@@ -709,6 +715,19 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   connection?: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
+  /** What the sessions it started made (`DeskThreadMade`, mission-135), absent while they made nothing and from a computer before it. */
+  made?: PhoneThreadMade;
+};
+
+/**
+ * What a thread's sessions made, as the phone is sent it (`hide-core` phone `PhoneThreadMade`): no View's file, checkout or device,
+ * which its 볼 것 reads by the thread and the View's id (`thread_looks`); a pull request's address, which the PR list finds it by.
+ */
+export type PhoneThreadMade = {
+  outputs?: { id: string; kind: DeskOutputKind; label: string; seen: boolean; pr_state?: PrState; url?: string }[];
+  more?: boolean;
+  missions?: string[];
+  pulls?: { url: string; number: number; title: string; state: PrState }[];
 };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */

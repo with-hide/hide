@@ -139,6 +139,8 @@ export class DemoSocket implements PhoneSocket {
         this.openLook(message.request_id, message.view_id);
         return;
       case "look_seen":
+        // The demo's bot threads made no Views.
+        if ("thread" in message) return;
         if (!this.state.seenLooks.includes(message.view_id)) {
           this.state = { ...this.state, seenLooks: [...this.state.seenLooks, message.view_id] };
           this.later(0, () => {

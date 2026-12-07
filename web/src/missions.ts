@@ -218,7 +218,7 @@ export type PaneChipState = "planning" | "running" | "turn" | "merge_wait" | "do
  * still asks too, a put-away one not), what it asks first, in the same reasons as the map and both lists; a decision
  * the operator answered asks nothing more (`awaitsOperator`).
  */
-export function missionTurn(mission: Mission, listed: boolean): MissionTurn | null {
+export function missionTurn(mission: MissionBrief, listed: boolean): MissionTurn | null {
   if (!listed) return null;
   const [first] = turnItems(mission, () => null).filter(awaitsOperator);
   return first ? (first.kind === "decision" ? "decision" : "attention") : null;
@@ -228,7 +228,7 @@ export function missionTurn(mission: Mission, listed: boolean): MissionTurn | nu
 export const TURN_WORDS: Record<MissionTurn, MessageKey> = { decision: "mission.askDecision", attention: "mission.attention" };
 
 /** The delay an open mission is held by, which its chips and its list row mark with a grey pause; none while it runs or once it ended. */
-export function missionDelay(mission: Mission): string | null {
+export function missionDelay(mission: Pick<Mission, "status"> & Partial<Pick<Mission, "delay">>): string | null {
   return missionOpen(mission) ? (mission.delay ?? null) : null;
 }
 
@@ -373,7 +373,7 @@ export function missionHeadCells(mission: Mission): HeadCell[] {
 }
 
 /** The colour a mission's own chip wears on the sidebar row, the Overview and its Conductor's pane (B35): the operator's turn while it is `listed` in 내 차례, else its state. */
-export function missionTone(mission: Mission, listed: boolean): CellTone {
+export function missionTone(mission: MissionBrief, listed: boolean): CellTone {
   return missionToneOf(mission.status, missionTurn(mission, listed) !== null, missionStalled(mission));
 }
 

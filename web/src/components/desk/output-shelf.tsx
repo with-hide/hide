@@ -163,9 +163,7 @@ function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[];
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink-0")} aria-label={toLook.length > 0 ? `${t("desk.views.chip", { count })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count })} data-desk-views={count} data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}>
-          <FilesIcon aria-hidden="true" className={ICON} />
-          <span>{t("desk.views.chip", { count })}</span>
-          {toLook.length > 0 ? <UnseenMark /> : null}
+          <ViewsChipFace count={count} unseen={toLook.length > 0} />
           <Chevron aria-hidden="true" className={ICON} />
         </Button>
       </DropdownMenuTrigger>
@@ -182,6 +180,18 @@ function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[];
         {more ? <p className="px-sm py-xs text-caption text-muted-foreground" data-desk-views-older="true">{t("desk.views.older")}</p> : null}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** `뷰 N`'s face, with the 볼 것 mark while any View is not looked at: the window's chip, and the phone's thread head's (mission-135). */
+export function ViewsChipFace({ count, unseen, icon = ICON }: { count: number; unseen: boolean; icon?: string }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <>
+      <FilesIcon aria-hidden="true" className={icon} />
+      <span>{t("desk.views.chip", { count })}</span>
+      {unseen ? <UnseenMark /> : null}
+    </>
   );
 }
 

@@ -136,6 +136,15 @@ export type Looks = { rows: LookRow[]; omitted: number };
 export type Viewing = { row: LookRow; requestId: string; content: LookContent; shown: boolean; refreshing: boolean };
 
 /**
+ * A Hide Bot thread's 볼 것 (mission-135): the Views of what its sessions and its bot made (`thread_looks`), null until hided
+ * listed them, and the one opened full screen, as an agent's detail holds its own; `refused` when hided reads none for it.
+ */
+export type ThreadLooks = { thread: number; looks: Looks | null; look: Viewing | null; refused: boolean };
+
+/** Whose Views a 볼 것 read names: an agent's pane, or a Hide Bot thread's. */
+export type LookScope = { device_id: string; pane_id: string } | { thread: number };
+
+/**
  * `moreAskedAt` is the line count when older rows were last asked for, and
  * `olderAskedAt` the cursor older messages were last asked before, so one
  * pull asks once. `conversation` is null until hided says whether the pane
@@ -332,6 +341,8 @@ type PhoneState = {
   notices: PhoneNotices | null;
   /** This computer's notices to this app that still stand, as its last `notice_state` frame said; null from a computer that says none. */
   noticeStanding: NoticeStanding | null;
+  /** The 볼 것 of the thread on screen, while its `뷰 N` list is up (mission-135); null otherwise. */
+  threadLooks: ThreadLooks | null;
   /** The automation whose page is open on the 에이전트 tab. */
   automationOpen: string | null;
   /**
@@ -445,6 +456,7 @@ const initial: PhoneState = {
   automationsZone: undefined,
   notices: null,
   noticeStanding: null,
+  threadLooks: null,
   automationOpen: null,
   bots: null,
   botOpen: null,
@@ -650,9 +662,15 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "looks": {
+      const looks = { rows: frame.views, omitted: frame.omitted };
+      if ("thread" in frame) {
+        const shown = state.threadLooks;
+        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true } });
+        return;
+      }
       const detail = state.detail;
       if (!detail || !sameKey(detail.key, frame)) return;
-      patch({ detail: { ...detail, looks: { rows: frame.views, omitted: frame.omitted } } });
+      patch({ detail: { ...detail, looks } });
       return;
     }
     case "look_result":
@@ -672,11 +690,28 @@ export function applyFrame(frame: ServerFrame): void {
   }
 }
 
+/**
+ * The 볼 것 on screen and its View opened full screen: a Hide Bot thread's while its list is up, else the open detail's; null
+ * with neither. Every read of a View goes through it, so the two share one viewer.
+ */
+export function lookOn(state: PhoneState = usePhone.getState()): { scope: LookScope; look: Viewing | null } | null {
+  if (state.threadLooks) return { scope: { thread: state.threadLooks.thread }, look: state.threadLooks.look };
+  if (state.detail) return { scope: { device_id: state.detail.key.device_id, pane_id: state.detail.key.pane_id }, look: state.detail.look };
+  return null;
+}
+
+/** Puts `look` on the 볼 것 on screen (`lookOn`). */
+export function putLook(look: Viewing | null): void {
+  const { threadLooks, detail } = usePhone.getState();
+  if (threadLooks) patch({ threadLooks: { ...threadLooks, look } });
+  else if (detail) patch({ detail: { ...detail, look } });
+}
+
 /** Puts `content` on the View the phone is looking at, when it is the answer to the read in flight. */
 export function showLook(requestId: string, content: LookContent): void {
-  const detail = usePhone.getState().detail;
-  if (!detail?.look || detail.look.requestId !== requestId) return;
-  patch({ detail: { ...detail, look: { ...detail.look, content, refreshing: false } } });
+  const look = lookOn()?.look;
+  if (!look || look.requestId !== requestId) return;
+  putLook({ ...look, content, refreshing: false });
 }
 
 /** The choices this phone made that still name a row or group of the new list, so a long session keeps no stale ones. */
@@ -782,7 +817,7 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
   const closed: Partial<PhoneState> = {
     botKept,
     tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
-    automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null,
+    automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null, threadLooks: null,
   };
   switch (page.kind) {
     case "list": return closed;
@@ -854,11 +889,11 @@ export function ownListed(state: Pick<PhoneState, "notices" | "bots">): OwnListe
 }
 
 export function closeThread(): void {
-  usePhone.setState({ threadOpen: null, botPage: null, botRefusal: null });
+  usePhone.setState({ threadOpen: null, botPage: null, botRefusal: null, threadLooks: null });
 }
 
 export function closeBot(): void {
-  usePhone.setState({ botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null });
+  usePhone.setState({ botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null, threadLooks: null });
 }
 
 export function setBotDraft(box: string, text: string): void {

@@ -12,7 +12,7 @@ import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type F
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
 import type { DeskAttachment, DeskAutomationMention, DeskSessionChip } from "../../snapshot";
-import { AutomationMentionChip } from "./glance-automations";
+import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
@@ -21,7 +21,8 @@ import { WebLink, wordsLinks, type WordsLink } from "../../mobile/markdown";
 import type { CopyText } from "../human-turn-copy";
 import { KindIcon } from "../kind-mark";
 import { MentionChip } from "../mention-chip";
-import { MissionChipOf } from "../mission-chip";
+import { MissionChipOf, type ChipMission } from "../mission-chip";
+import { useMissionListed } from "../../notices";
 import { useShellStore } from "../../store";
 import { localDeviceId } from "../../snapshot";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
@@ -327,18 +328,45 @@ function DeskMissionMention({ mention }: { mention: DeskMissionMention }) {
 }
 
 /**
- * Where a reply's chips read what they name, for a screen whose store is not the window's (the phone, mission-135): which
- * missions it holds and the chip it draws for one, the chip of an automation, and whether a `@` chip it names opens
- * anything there. Absent, the window's store answers, as on the desktop.
+ * Where a reply's chips read the values they draw, each a hook over one store (mission-135): the window's (`WINDOW_CHIPS`),
+ * or the phone's, whose screen provides its own; the chips themselves are the desktop's (`MissionChipOf`,
+ * `AutomationMentionChip`) on every screen. `useHeld` gives the ids of the missions it holds as one string, so a mission
+ * changing, or one an answer does not name, never redraws the answer; `useOpens` says whether a `@` chip opens anything there.
  */
 export type ReplyChipSource = {
-  heldMissions: (ids: readonly string[]) => readonly string[];
-  mission: (mention: DeskMissionMention, onOpen: (id: string) => void) => ReactNode;
-  automation: (mention: DeskAutomationMention, onOpen?: (id: string) => void) => ReactNode;
-  opens: (mention: DeskMention) => boolean;
+  useHeld: (ids: readonly string[]) => string;
+  useMission: (id: string) => ChipMission | null;
+  useMissionListed: (id: string) => boolean;
+  useAutomation: (id: string) => MentionedAutomation | null;
+  useZone: () => string | undefined;
+  useOpens: () => (mention: DeskMention) => boolean;
 };
 
-export const ReplyChips = createContext<ReplyChipSource | null>(null);
+const OPENS_ALL = () => true;
+
+/** The window's store, which every desktop screen's reply reads. */
+const WINDOW_CHIPS: ReplyChipSource = {
+  useHeld: (ids) => useShellStore((s) => ids.filter((id) => s.rest?.missions?.items.some((one) => one.id === id)).join(" ")),
+  useMission: (id) => useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === id) ?? null),
+  useMissionListed,
+  useAutomation: (id) => useShellStore((s) => s.automations?.items.find((one) => one.id === id) ?? null),
+  useZone: () => useShellStore((s) => s.automations?.zone),
+  useOpens: () => OPENS_ALL,
+};
+
+export const ReplyChips = createContext<ReplyChipSource>(WINDOW_CHIPS);
+
+/** A mission a reply names, as its screen's store holds it now, on one line in its name's place. */
+function ReplyMissionChip({ id, source, onOpen }: { id: string; source: ReplyChipSource; onOpen: (id: string) => void }) {
+  const mission = source.useMission(id);
+  const listed = source.useMissionListed(id);
+  return mission ? <MissionChipOf mission={mission} listed={listed} lines={1} onOpen={onOpen} /> : null;
+}
+
+/** An automation a reply names, as its screen's store holds it now. */
+function ReplyAutomationChip({ mention, source, onOpen }: { mention: DeskAutomationMention; source: ReplyChipSource; onOpen?: (id: string) => void }) {
+  return <AutomationMentionChip mention={mention} automation={source.useAutomation(mention.id)} zone={source.useZone()} onOpen={onOpen} />;
+}
 
 /** A reply's defaults, one array each, so a live answer that names nothing keeps the same chips while its words stream. */
 const NO_REPLY_MENTIONS: readonly DeskMention[] = [];
@@ -395,19 +423,19 @@ const DeskReplyWords = memo(function DeskReplyWords({ text, live = false, mentio
   // A mission the app does not hold keeps the answer's title with no chip. The selector returns the ids of this answer's held
   // missions as one string, so a mission changing, or one this answer does not name, never redraws the answer (its text selection stays).
   const source = useContext(ReplyChips);
-  const windowHeld = useShellStore((s) => missions.filter((mission) => s.rest?.missions?.items.some((one) => one.id === mission.id)).map((mission) => mission.id).join(" "));
-  const heldIds = source ? source.heldMissions(missions.map((mission) => mission.id)).join(" ") : windowHeld;
-  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => (source && !source.opens(mention) ? undefined : () => onMention(mention)) : undefined), [onMention, source]);
+  const heldIds = source.useHeld(missions.map((mission) => mission.id));
+  const opens = source.useOpens();
+  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => (opens(mention) ? () => onMention(mention) : undefined) : undefined), [onMention, opens]);
   const named = useMentionChips(text, mentions, pressOf);
   const chips = useMemo<MarkdownChip[]>(() => [
     ...named.chips,
     ...missions.map((mission) => ({
       token: markedMission(mission),
-      node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? (source ? source.mission(mission, onMission) : <MissionChipOf id={mission.id} lines={1} onOpen={onMission} />) : <DeskMissionMention mention={mission} />),
+      node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? <ReplyMissionChip id={mission.id} source={source} onOpen={onMission} /> : <DeskMissionMention mention={mission} />),
     })),
     ...automations.map((automation) => ({
       token: `@automation(${automation.id} ${automation.name})`,
-      node: bridge(source ? source.automation(automation, onAutomation) : <AutomationMentionChip mention={automation} onOpen={onAutomation} />),
+      node: bridge(<ReplyAutomationChip mention={automation} source={source} onOpen={onAutomation} />),
     })),
     ...files,
   ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files, source]);

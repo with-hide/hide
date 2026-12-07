@@ -1,12 +1,11 @@
 import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { deskAgentText } from "../../AutomationBotFields";
-import { ToneMark, useWords } from "../../automationMarks";
+import { ToneMark, useWords, useWordsIn } from "../../automationMarks";
 import { onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
-import { useShellStore } from "../../store";
 import { AutomationRemoveDialog } from "../automation-remove-dialog";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Badge } from "../ui/badge";
@@ -90,14 +89,17 @@ export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction
   );
 }
 
+/** An automation as a reply's chip draws it, as the window's store or the phone's holds it. */
+export type MentionedAutomation = Pick<Automation, "id" | "name" | "paused" | "next_run_at_unix_ms" | "reads_as">;
+
 /**
  * An automation a bot's reply names (`@automation(<id> <name>)`, PRD bot-automation B7): one chip of its name, schedule and
- * next time, pressed to open it on the automation screen. One the app no longer holds is its name as the reply wrote it.
+ * next time read in `zone`, pressed to open it on the automation screen. One the screen does not hold (`automation` null) is
+ * its name as the reply wrote it.
  */
-export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutomationMention; onOpen?: (id: string) => void }) {
-  const words = useWords();
+export function AutomationMentionChip({ mention, automation, zone, onOpen }: { mention: DeskAutomationMention; automation: MentionedAutomation | null; zone: string | undefined; onOpen?: (id: string) => void }) {
+  const words = useWordsIn(zone);
   const { t } = words;
-  const automation = useShellStore((s) => s.automations?.items.find((one) => one.id === mention.id) ?? null);
   if (!automation || !onOpen) return <span className="font-semibold text-foreground" data-desk-automation-mention={mention.id}>{mention.name}</span>;
   const next = automation.paused ? null : automation.next_run_at_unix_ms;
   const parts = [automation.name, scheduleText(automation.reads_as, words.language, t), next != null ? whenText(next, words.now, words.zone, words.language, t) : null].filter(Boolean);

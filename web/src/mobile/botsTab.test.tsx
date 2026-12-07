@@ -9,6 +9,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
+import { pr, project } from "./prFixture";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import type { DeskAgent } from "../snapshot";
 import { openPairing, pairingPage } from "./pairingPage";
@@ -668,10 +669,77 @@ it("opens the phone's mission page from a mission a reply names", async () => {
     await click("[data-phone-bot-ask] button");
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Started @mission(m7 Ship 1.3.1) for the signing.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [{ id: "m7", title: "Ship 1.3.1" }] };
     await answer({ ok: true, value: { ...page(), items: [...page().items, reply] } });
-    // The phone's mission chip, with the mission's title.
-    expect(q("[data-phone-bot-mission=m7] [data-mission-turn], [data-phone-bot-mission=m7]")!.textContent).toContain("Ship 1.3.1");
-    await click("[data-phone-bot-mission=m7]");
+    // The desktop's mission chip on one line, with the mission's title, read from the phone's missions frame (mission-135).
+    expect(q('[data-mission-chip="m7"]')!.textContent).toContain("Ship 1.3.1");
+    expect(q('[data-mission-chip="m7"]')!.getAttribute("data-mission-chip-lines")).toBe("1");
+    await click('[data-mission-chip="m7"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `뷰 N` opens the
+// thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds open their pages; a
+// computer before it sends no `made`, and the head keeps its replies alone.
+it("draws what a thread's sessions made in its head and opens its 볼 것 by the thread", async () => {
+  const { q, all, serve, click, answer, store, unmount, connection } = await connect();
+  const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
+  try {
+    const mission: PhoneMission = {
+      id: "m7", title: "Ship 1.3.1", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
+      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+    };
+    await serve({ type: "missions", items: [mission], failed: false });
+    await serve({ type: "prs", projects: [project()], items: [pr(3733)], feedback: null });
+    const made = {
+      outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }, { id: "v2", kind: "page" as const, label: "Preview", seen: true }],
+      missions: ["m7", "m-gone"],
+      pulls: [{ url: pr(3733).url, number: 3733, title: "Fix login", state: "pending" as const }, { url: "https://github.com/o/r/pull/9", number: 9, title: "Not listed", state: "pending" as const }],
+    };
+    await serve({ ...BOTS, rows: [row(12, { made })] } as ServerFrame);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: page() });
+    const head = q('[data-desk-thread-head-row="2"]')!;
+    // `뷰 2` with the 볼 것 mark, then the mission and the pull request the phone holds, then the replies; nothing it does not hold.
+    expect(head.querySelector("[data-phone-thread-views]")!.textContent).toContain("2");
+    expect(head.querySelector("[data-phone-thread-views]")!.hasAttribute("data-phone-thread-views-unseen")).toBe(true);
+    expect(all("[data-phone-thread-mission]").map((one) => one.getAttribute("data-phone-thread-mission"))).toEqual(["m7"]);
+    expect(all("[data-phone-thread-pr]").map((one) => one.getAttribute("data-phone-thread-pr"))).toEqual([pr(3733).key]);
+    expect(head.querySelector("[data-workspace-chip], [data-desk-thread-files]")).toBeNull();
+    // `뷰 2` asks hided for the thread's 볼 것 by the thread alone, and lists what it answers as an agent's 볼 것 lists it.
+    await click("[data-phone-thread-views]");
+    expect(sent().filter((message) => message.type === "thread_looks")).toEqual([{ type: "thread_looks", thread: 12 }]);
+    expect(q("[data-phone-thread-looks]")).not.toBeNull();
+    await serve({ type: "looks", thread: 12, views: [{ id: "v1", kind: "doc", name: "plan.md", unseen: true, at: NOW - 5_000 }, { id: "v2", kind: "page", name: "Preview", unseen: false, at: NOW - 9_000 }], omitted: 0 });
+    expect(q("[data-phone-looks]")!.getAttribute("data-phone-looks")).toBe("2");
+    // The row says a View was looked at: the list is read again; the same row again reads nothing.
+    const looked = { ...made, outputs: made.outputs.map((one) => ({ ...one, seen: true })) };
+    await serve({ ...BOTS, rows: [row(12, { made: looked })] } as ServerFrame);
+    await serve({ ...BOTS, rows: [row(12, { made: looked })] } as ServerFrame);
+    expect(sent().filter((message) => message.type === "thread_looks")).toHaveLength(2);
+    // A row opens its View full screen, asked by the thread and the View's id, and back returns to the list, then to the thread.
+    await click('[data-phone-look="v1"]');
+    const open = sent().filter((message) => message.type === "look_open").at(-1)!;
+    expect(open).toMatchObject({ thread: 12, view_id: "v1" });
+    expect(open).not.toHaveProperty("pane_id");
+    expect(q("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("plan.md");
+    await act(async () => connection.closeLook());
+    expect(q("[data-phone-looks]")).not.toBeNull();
+    await click('[data-phone-back="thread"]');
+    expect(q("[data-phone-thread-looks]")).toBeNull();
+    expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("12");
+    // The mission and the pull request open their phone pages.
+    await click('[data-phone-thread-mission="m7"]');
+    expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
+    await act(async () => connection.goBack(() => undefined));
+    await click(`[data-phone-thread-pr="${pr(3733).key}"]`);
+    expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
+    await act(async () => connection.goBack(() => undefined));
+    // A computer that sends no `made` leaves the head with its replies alone.
+    await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
+    expect(q('[data-desk-thread-head-row="2"] [data-desk-shelf-made]')!.childElementCount).toBe(0);
   } finally {
     await unmount();
   }
@@ -847,7 +915,9 @@ it("names an automation's post by the automation in the room and the thread, and
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
     expect(q('[data-desk-thread-first] [data-post-author="automation"]')!.textContent).toBe("Morning triageAutomation");
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
-    await click("[data-phone-bot-automation=a1]");
+    // The desktop's automation chip, its schedule read from the phone's automations frame in the computer's zone (mission-135).
+    expect(q('[data-desk-automation-chip="a1"]')!.textContent).toContain("Morning triage");
+    await click('[data-desk-automation-chip="a1"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: "a1" });
   } finally {
     await unmount();

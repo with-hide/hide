@@ -25,7 +25,7 @@ import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, 
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { roomSent, threadSent } from "./components/desk/recall";
-import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
+import { freshRows, leftLive, listRows, nextThread, threadRow } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
@@ -89,7 +89,7 @@ import { FileDropZone } from "./components/desk/file-drop";
 import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type DeskAgent, type DeskAttachment, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DetailPlace, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
@@ -807,7 +807,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     <GoneThreads.Provider value={goneThreads}>
     <SessionChipProvider source={chips}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <ThreadMade thread={thread} projects={projects} sessions={sessions} actions={actions} deskActions={deskActions}>
+      <ThreadMade made={row.made} projects={projects} actions={actions} deskActions={deskActions}>
         {(made, files) => (
           <ThreadHead
             thread={thread}
@@ -852,20 +852,23 @@ function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessio
 }
 
 /**
- * What the thread's sessions made, for its head (PRD Hide Bot 2 D-43, B47; final.html ⑦): `뷰 N` over their Views and
- * the ones the bot opened in this thread, each mission they lead as its Conductor's pane head draws it, with its card,
- * then their pull requests; and `파일` for the projects the catalog lists of those its sessions went to. Each opens as
- * it would from its session's pane, and with nothing gathered there is nothing drawn.
+ * What the thread's sessions made, for its head (PRD Hide Bot 2 D-43, B47; final.html ⑦), as the core decided it on its row
+ * (`DeskThreadRow.made`): `뷰 N` over their Views and the ones the bot opened in this thread, each mission they lead as its
+ * Conductor's pane head draws it, with its card, then their pull requests; and `파일` for the projects the catalog lists of
+ * those its sessions went to. Each opens as it would from its session's pane, and with nothing made there is nothing drawn.
  */
-function ThreadMade({ thread, projects, sessions, actions, deskActions, children }: { thread: number; projects: readonly ThreadProject[]; sessions: readonly ThreadSession[]; actions: Actions; deskActions: Actions; children: (made: ReactNode, files: ReactNode) => ReactNode }) {
-  const agents = useShellStore((s) => s.agents);
-  const remote = useShellStore((s) => s.rest?.status?.remote);
-  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+function ThreadMade({ made, projects, actions, deskActions, children }: { made: DeskThreadMade | undefined; projects: readonly ThreadProject[]; actions: Actions; deskActions: Actions; children: (made: ReactNode, files: ReactNode) => ReactNode }) {
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
-  const rows = useMemo(() => agentsByPane(allAgents(agents, remote)), [agents, remote]);
-  const shelf = useMemo(() => threadShelf(thread, sessions.flatMap((one) => (one.card ? [one.card] : [])), rows, files), [thread, sessions, rows, files]);
   // A mission is drawn from the core's record of it, as its Conductor's pane head draws it, so no count is invented while the record cannot be read.
-  const missions = shelf.missions.flatMap((mission) => kept?.find((one) => one.id === mission.id) ?? []);
+  const missions = (made?.missions ?? NO_MADE_MISSIONS).flatMap((id) => kept?.find((one) => one.id === id) ?? []);
+  const listed = made?.outputs ?? NO_MADE_OUTPUTS;
+  // The Views as the chips take them; each one's project is the one its session works in, which a press opens it in.
+  const outputs = useMemo(() => listed.map((one) => {
+    const output = { ...one };
+    delete output.project;
+    return output;
+  }), [listed]);
+  const pulls = made?.pulls ?? NO_MADE_PULLS;
   const snapshot = useShellStore((s) => s.rest);
   // A project the catalog no longer lists (removed, its machine away) has no folder to show, so it is left out.
   const folders = useMemo<ThreadFolder[]>(() => projects.flatMap((project) => {
@@ -877,18 +880,23 @@ function ThreadMade({ thread, projects, sessions, actions, deskActions, children
   const chord = useShellStore((s) => commandLabel("toggle_lane_explorer", s.rest?.ui_state)) || null;
   const toggle = useCallback((project: string) => actions.deskToggleProjectFiles(project), [actions]);
   const { picking, onPicking } = useThreadFilesRequest(request, folders, toggle);
-  const made = missions.length === 0 && shelfCount(shelf.outputs, shelf.pulls) === 0 ? null : (
+  const shelf = missions.length === 0 && shelfCount(outputs, pulls) === 0 ? null : (
     <ShelfChips
-      outputs={shelf.outputs}
-      pulls={shelf.pulls}
+      outputs={outputs}
+      more={made?.more ?? false}
+      pulls={pulls}
       size="head"
       work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
-      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
-      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
+      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: listed[outputs.indexOf(output)]?.project ?? null })}
+      onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(pulls.find((one) => one.url === pull.url)?.pane)))}
     />
   );
-  return children(made, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);
+  return children(shelf, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);
 }
+
+const NO_MADE_MISSIONS: readonly string[] = [];
+const NO_MADE_OUTPUTS: NonNullable<DeskThreadMade["outputs"]> = [];
+const NO_MADE_PULLS: NonNullable<DeskThreadMade["pulls"]> = [];
 
 /** What a thread knows of the sessions it started: their panes and cards, and the records of the ones whose pane is gone. */
 type ThreadOpen = { sessions: readonly ThreadSession[]; records: readonly DeskRecord[] };
