@@ -73,6 +73,10 @@ pub struct WorkRow {
     /// and what its last turn left. Each is absent, or zero, when the row
     /// has none and from a build before them; `line` and `turn` are at most
     /// [`MAX_ROW_LINE_BYTES`] each, and a row past it carries neither.
+    /// Their shapes are hide-core's (`tally::phone::Line`,
+    /// `AgentTurnSnapshot`), carried whole: a change there is a change to
+    /// this wire, which a reader of another build must survive by drawing
+    /// the row as from a build that told none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,7 +84,9 @@ pub struct WorkRow {
     /// What it asks the operator, as its machine's raised rows draw it on
     /// their second line (`state.ask`: the verb, its words, how many more and
     /// its subject); absent when it asks nothing and from a build before it,
-    /// at most [`MAX_ROW_LINE_BYTES`].
+    /// at most [`MAX_ROW_LINE_BYTES`]. Its shape is hide-core's
+    /// (`agent_state::turn::Ask`), carried whole: a change there is a change
+    /// to this wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +138,8 @@ pub struct WorkLine {
     /// phone's missions frame item), which the shared mission rules read to
     /// word what it asks in the reader's own language; at most
     /// [`MAX_LINE_MISSION_BYTES`], absent past it and from a build before it.
+    /// Its shape is hide-core's (`tally::phone::PhoneMission`), carried
+    /// whole: a change there is a change to this wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission: Option<serde_json::Value>,
 }

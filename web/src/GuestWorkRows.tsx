@@ -18,9 +18,10 @@ import { MissionAskLine } from "./components/sidebar-mission-row";
 import { AskLine } from "./components/agent-tree";
 import { missionAskMore, missionAskText } from "./missionList";
 import { missionAsks } from "./missions";
-import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
+import { byMachine, guestHead, guestPlaces, guestsOutside, markOf, peerEntries, peerReasonKey, withoutToldShapes, type GuestHeadFolds, type GuestLayout, type GuestPane, type PeerEntry, type PeerLine, type PeerRow } from "./guestWork";
 import { OWN_LINE_KINDS, type OwnLine } from "./remoteView";
 import { ownWindow } from "./pairing";
+import { RenderBoundary } from "./RenderBoundary";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import { useShellStore } from "./store";
@@ -202,13 +203,23 @@ export function usePeerEntries(group: "needs_you" | "done"): PeerEntry[] {
 const NO_PEER_ENTRIES: PeerEntry[] = [];
 
 /**
+ * The line another machine told, when it has the words and the mode a line has here; a line of a shape this build does not
+ * know is read as none, so the row says what a build before lines says.
+ */
+function toldLine(row: PeerWorkRow) {
+  const line = row.line;
+  return line && typeof line.text === "string" && typeof line.mode === "string" ? line : null;
+}
+
+/**
  * The second line another machine's row draws, by the rule this computer's rows draw theirs (`detailLine`) over the line and the
- * facts it told; null when it told them and the rule draws none, or when it is a build before them (`line` absent).
+ * facts it told; null when it told them and the rule draws none, or when it told none this build can read (`toldLine`).
  */
 function peerLine(row: PeerWorkRow) {
-  if (!row.line) return null;
+  const line = toldLine(row);
+  if (!line) return null;
   const status_code = row.status_code as AgentStatusCode;
-  return detailLine({ status_code, mark: row.mark as RowMark, state: { working: turnWorks({ turn: row.turn, status_code }) } }, row.line);
+  return detailLine({ status_code, mark: row.mark as RowMark, state: { working: turnWorks({ turn: row.turn, status_code }) } }, line);
 }
 
 /** The mark a line of `kind` wears where an agent row wears its logo: the mission's, an automation's, Hide Bot's. */
@@ -295,19 +306,32 @@ export function PeerWorkRows({ group, list, actions, treeIndent = false }: {
   /** Leave the tree chevron's room, so the rows line up under a list whose rows have one. */
   treeIndent?: boolean;
 }) {
-  const { t } = useInterfaceTranslation();
   const entries = usePeerEntries(group);
   return (
     <>
       {entries.map((entry) => {
-        if (!("row" in entry)) return <PeerLineRow key={`${entry.deviceId}:${entry.line.kind}:${entry.line.id}`} entry={entry} actions={actions} treeIndent={treeIndent} />;
-        const { row, deviceId, machine } = entry;
-        const reasonKey = peerReasonKey(row);
-        const said = peerLine(row);
-        const reason = said ? lineText(t, { ...row, status_code: row.status_code as AgentStatusCode }, said) : row.line ? null : (row.detail ?? (reasonKey ? t(reasonKey) : null));
-        const tone = said && list === "sidebar" ? TOLD_LINE_TONE[said.tone ?? "subtle"] : taskLineTone(group);
-        return (
-          <li key={`${deviceId}:${row.id}`} data-peer-machine={deviceId}>
+        const key = "row" in entry ? `${entry.deviceId}:${entry.row.id}` : `${entry.deviceId}:${entry.line.kind}:${entry.line.id}`;
+        const draw = (one: PeerEntry) => ("row" in one
+          ? <PeerAgentRow entry={one} group={group} list={list} actions={actions} treeIndent={treeIndent} />
+          : <PeerLineRow entry={one} actions={actions} treeIndent={treeIndent} />);
+        // What it told past its words is shaped by that machine's phone frames, which a later build may change: a shape this
+        // build cannot draw is recorded once and the entry is drawn as from a build that told none (`withoutToldShapes`).
+        return <RenderBoundary key={key} region="peer_row" fallback={draw(withoutToldShapes(entry))}>{draw(entry)}</RenderBoundary>;
+      })}
+    </>
+  );
+}
+
+/** One of another machine's agent rows, as `PeerWorkRows` draws it. */
+function PeerAgentRow({ entry, group, list, actions, treeIndent }: { entry: PeerRow; group: "needs_you" | "done"; list: "tasks" | "sidebar"; actions: Actions; treeIndent: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const { row, deviceId, machine } = entry;
+  const reasonKey = peerReasonKey(row);
+  const said = peerLine(row);
+  const reason = said ? lineText(t, { ...row, status_code: row.status_code as AgentStatusCode }, said) : toldLine(row) ? null : (row.detail ?? (reasonKey ? t(reasonKey) : null));
+  const tone = said && list === "sidebar" ? TOLD_LINE_TONE[said.tone ?? "subtle"] : taskLineTone(group);
+  return (
+          <li data-peer-machine={deviceId}>
             <RowButton
               aria-label={[t("pairing.work.peerRowAria", { title: row.title, name: machine }), row.place, reason].filter(Boolean).join(", ")}
               data-peer-row={`${deviceId}:${row.id}`}
@@ -339,8 +363,5 @@ export function PeerWorkRows({ group, list, actions, treeIndent = false }: {
               />
             </RowButton>
           </li>
-        );
-      })}
-    </>
   );
 }

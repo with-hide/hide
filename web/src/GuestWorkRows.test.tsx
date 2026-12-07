@@ -154,3 +154,45 @@ it("colours another computer's line by the rule of the list it stands in", async
     useShellStore.setState(saved, true);
   }
 });
+
+// What a row and a line carry past their words is shaped by the phone frames of the machine that told them (`told.rs`), so a
+// later build may tell a shape this one does not know: the row is still drawn, worded as a build that told none (mission-135 peer).
+it("draws another computer's row and line whose told shapes this build does not know", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const saved = useShellStore.getState();
+  const key = "ab".repeat(32);
+  const root = createRoot(document.body.appendChild(document.createElement("ul")));
+  try {
+    await act(async () => {
+      useShellStore.setState({
+        connection: "live",
+        pairing: NOTHING_UNDER_WAY,
+        diagnostics: [],
+        rest: { navigator: {
+          devices: [{ id: "mini", kind: "remote", label: "Mac mini", state: "ready", peer_key: key, agent_scope: { raised: [] } }],
+          peers: [{ key, device_id: "mini", name: "Mac mini", connected: true, opens: "active" }],
+          peer_work: [{ device_id: "mini", key, needs_you: 2, done: 0, lines_needs_you: 1, rows: [
+            { id: "w1:p7", group: "needs_you", title: "Odd line", agent_kind: "claude", mark: "turn", status_code: "question", detail: "Which branch?",
+              line: { words: ["a"], mode: 7 }, turn: { stage: "later" } },
+            { id: "w1:p8", group: "needs_you", title: "Odd ask", agent_kind: "claude", mark: "turn", status_code: "question", ask: { kind: "poll", options: 3 } },
+          ], lines: [
+            { kind: "mission", id: "mission-3", title: "Odd mission", mission: { id: "mission-3", asks: "later", nodes: { one: 1 } } },
+          ] }],
+          notices: { items: [{ kind: "peer_own_line", place: { kind: "peer_line", device: "mini", line: "mission", id: "mission-3" }, group: "needs_you", alerts: { dot: false, count: true, push: true } }], tiles: [] },
+        } },
+      } as never);
+      root.render(<TooltipProvider><PeerWorkRows group="needs_you" list="sidebar" actions={createActions(() => true)} /></TooltipProvider>);
+    });
+    const reason = (selector: string) => document.querySelector(`${selector} [data-peer-reason]`)?.textContent ?? null;
+    expect(reason('[data-peer-row="mini:w1:p7"]')).toBe("Which branch?");
+    expect(reason('[data-peer-row="mini:w1:p8"]')).toBe("Waiting for an answer");
+    expect(reason('[data-peer-line="mini:mission:mission-3"]')).toBe("Mission");
+    // What could not be drawn goes to the diagnostic log, not the screen.
+    expect(useShellStore.getState().diagnostics.some((line) => line.startsWith("render_failed region=peer_row"))).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+    vi.restoreAllMocks();
+  }
+});

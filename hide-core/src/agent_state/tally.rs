@@ -390,6 +390,10 @@ pub mod phone {
         count.0
     }
 
+    /// A phone row's second line.
+    /// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.line`, so a change to its
+    /// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+    /// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
     #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
     pub struct Line {
         pub text: String,
