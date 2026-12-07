@@ -76,8 +76,8 @@ function userMessage(line: UserLine): ConversationMessage {
 }
 
 /**
- * The files an operator's message attached as this phone shows them (`messageFiles`), with the words after them and the machine its
- * pictures are read back from (the computer's own when null); null for a message that shows nothing.
+ * The files an operator's message attached as this phone shows them (`messageFiles`), with the words after them, each picture read
+ * back from the computer; null for a message that shows nothing.
  */
 export type ShownFiles = (message: ConversationMessage) => { message: ConversationMessage; files?: readonly SentAttachment[] } | null;
 

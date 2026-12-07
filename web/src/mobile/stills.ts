@@ -1,8 +1,8 @@
 // The pictures the phone reads from the computer by name, over the phone link along a View's own transfer (`still_open`, answered
 // by a `look_head` of mode `image`, its chunks under the phone's `look_ack` and a `look_end`, or a `look_result`;
 // hided/src/mobile/looks.rs): a done mission step's kept picture by the name its mission frame lists (`PhonePicture.still`,
-// mission-136), and a picture the operator sent by the name Hide kept it under (`sent`, the desktop's `SentAttachment.stored`),
-// on the machine its conversation runs on. The parts that draw a picture read it through the desktop's readers (`StillReader` in
+// mission-136), and a picture the operator sent by the name the computer's Hide kept it under (`sent`, the desktop's
+// `SentAttachment.stored`). The parts that draw a picture read it through the desktop's readers (`StillReader` in
 // `pageStills.ts`, `SentPictureReader` in `sentPictures.ts`); this is the phone's reader for both.
 //
 // The computer sends one transfer at a time, and a `look_open`, an `open` or a `close` ends the one it is sending, so pictures are
@@ -36,7 +36,7 @@ export function bindStills(send: Send, newRequestId: () => string): void {
 /** A picture read whole: its bytes and the image type their signature says. */
 type Picture = { bytes: Uint8Array; mime: string };
 type Settle = { resolve: (picture: Picture) => void; reject: (error: Error) => void };
-/** What a `still_open` names: a kept picture, or a sent one and the machine it was sent to (absent for the computer itself). */
+/** What a `still_open` names: a kept picture or a sent one, by its name alone. */
 type Named = { still: string } | { sent: string };
 /** A picture asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
