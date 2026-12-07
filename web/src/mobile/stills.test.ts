@@ -147,22 +147,25 @@ it("puts a picture back in line when a message ends the computer's transfer, and
   expect(transferEnded({ type: "still_open", request_id: "r", still: "a".repeat(32) })).toBeNull();
 });
 
-// mission-135 phone-files: a picture the operator sent is asked by the name Hide kept it under and the machine its session runs on,
-// in the same line as the kept pictures, and reaches the desktop's parts as its bytes; one the computer has none of is not found,
-// and one no connection carried is asked again later.
-it("reads a sent picture by its stored name on its machine, in the same line, as the desktop's reader answers", async () => {
+// mission-135 phone-files: a picture the operator sent is asked by the name the computer's Hide kept it under, in the same line as
+// the kept pictures, and reaches the desktop's parts as its bytes; one the computer has none of is not found, another machine's is
+// never asked, and one no connection carried is asked again later.
+it("reads a sent picture by its stored name in the same line, as the desktop's reader answers", async () => {
   const stored = "01234567-0123-4123-8123-0123456789ab-0-screen.jpg";
+  const gone = "11111111-1111-4111-8111-111111111111-0-gone.jpg";
   const still = settled(readPhoneStill("a".repeat(32)));
-  const picture = settled(phoneSentPictures(stored, "studio", 1024));
-  const local = settled(phoneSentPictures(stored, null, 1024));
+  const picture = settled(phoneSentPictures(stored, null, 1024));
+  const missing = settled(phoneSentPictures(gone, null, 1024));
+  expect(await settled(phoneSentPictures(stored, "studio", 1024))).toEqual({ error: new Error("not_found") });
   expect(sentOpens(), "one transfer at a time").toEqual([]);
   serveImage(opens()[0]!.request_id, "a".repeat(32), JPEG);
   await still;
   // The newest asked is read first.
-  expect(sentOpens().map(({ sent, device_id }) => [sent, device_id])).toEqual([[stored, undefined]]);
-  onStillFrame({ type: "look_result", request_id: sentOpens()[0]!.request_id, view_id: stored, state: "refused" }, confirm);
-  expect(await local).toEqual({ error: new Error("not_found") });
-  expect(sentOpens().map(({ sent, device_id }) => [sent, device_id])).toEqual([[stored, undefined], [stored, "studio"]]);
+  expect(sentOpens().map(({ sent }) => sent)).toEqual([gone]);
+  expect(Object.keys(sentOpens()[0]!).sort(), "a name and nothing else").toEqual(["request_id", "sent", "type"]);
+  onStillFrame({ type: "look_result", request_id: sentOpens()[0]!.request_id, view_id: gone, state: "not_found" }, confirm);
+  expect(await missing).toEqual({ error: new Error("not_found") });
+  expect(sentOpens().map(({ sent }) => sent)).toEqual([gone, stored]);
   serveImage(sentOpens()[1]!.request_id, stored, JPEG);
   expect(await picture).toEqual({ value: { bytes: JPEG, total: JPEG.length } });
   online = false;

@@ -414,11 +414,11 @@ function ConversationLog({ conversation, agent, ask, running, disabled }: { conv
   const first = conversation.updates[0]?.id ?? conversation.messages[0]?.id ?? 0;
   const { scroller, onScroll } = usePinnedScroll(content, first, loadOlder);
   // The operator's messages that attached files: the files under the words, as the desktop's conversation draws them, each
-  // picture read back from the machine the session runs on (Doop 09, mission-135 phone-files).
+  // picture read back from the computer (Doop 09, mission-135 phone-files); a device's pane shows no conversation here.
   const photo = t("mobile.attach.photo");
   const files = useCallback<ShownFiles>((message: ConversationMessage) => {
     const attached = key && message.who === "you" ? messageFiles(message, photo) : null;
-    if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files, device: key?.device_id ?? null };
+    if (attached && attached.files.length > 0) return { message: { ...message, text: attached.words }, files: attached.files };
     return message.who === "you" && message.text.trim().length === 0 ? null : { message };
   }, [key, photo]);
   // Every row's message and rail in one pass over the rows the phone draws, by the desktop's rule.

@@ -76,10 +76,10 @@ function userMessage(line: UserLine): ConversationMessage {
 }
 
 /**
- * The files an operator's message attached as this phone shows them (`messageFiles`), with the words after them and the machine its
- * pictures are read back from (the computer's own when null); null for a message that shows nothing.
+ * The files an operator's message attached as this phone shows them (`messageFiles`), with the words after them, each picture read
+ * back from the computer; null for a message that shows nothing.
  */
-export type ShownFiles = (message: ConversationMessage) => { message: ConversationMessage; files?: readonly SentAttachment[]; device?: string | null } | null;
+export type ShownFiles = (message: ConversationMessage) => { message: ConversationMessage; files?: readonly SentAttachment[] } | null;
 
 /**
  * A row the phone draws nothing for, which then takes no message and no rail: the Views a turn opened (볼 것 shows them),
@@ -148,7 +148,7 @@ function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Om
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-phone-message="you">
           {shown.message.text.trim() ? <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground wrap-anywhere"><MarkedWords words={shown.message.text} /></p> : null}
-          {shown.files ? <SentFileList files={shown.files} device={shown.device ?? null} size="phone" /> : null}
+          {shown.files ? <SentFileList files={shown.files} device={null} size="phone" /> : null}
         </div>
       );
     }

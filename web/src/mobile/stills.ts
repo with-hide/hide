@@ -1,8 +1,8 @@
 // The pictures the phone reads from the computer by name, over the phone link along a View's own transfer (`still_open`, answered
 // by a `look_head` of mode `image`, its chunks under the phone's `look_ack` and a `look_end`, or a `look_result`;
 // hided/src/mobile/looks.rs): a done mission step's kept picture by the name its mission frame lists (`PhonePicture.still`,
-// mission-136), and a picture the operator sent by the name Hide kept it under (`sent`, the desktop's `SentAttachment.stored`),
-// on the machine its conversation runs on. The parts that draw a picture read it through the desktop's readers (`StillReader` in
+// mission-136), and a picture the operator sent by the name the computer's Hide kept it under (`sent`, the desktop's
+// `SentAttachment.stored`). The parts that draw a picture read it through the desktop's readers (`StillReader` in
 // `pageStills.ts`, `SentPictureReader` in `sentPictures.ts`); this is the phone's reader for both.
 //
 // The computer sends one transfer at a time, and a `look_open`, an `open` or a `close` ends the one it is sending, so pictures are
@@ -36,8 +36,8 @@ export function bindStills(send: Send, newRequestId: () => string): void {
 /** A picture read whole: its bytes and the image type their signature says. */
 type Picture = { bytes: Uint8Array; mime: string };
 type Settle = { resolve: (picture: Picture) => void; reject: (error: Error) => void };
-/** What a `still_open` names: a kept picture, or a sent one and the machine it was sent to (absent for the computer itself). */
-type Named = { still: string } | { sent: string; device_id?: string };
+/** What a `still_open` names: a kept picture or a sent one, by its name alone. */
+type Named = { still: string } | { sent: string };
 /** A picture asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
 type Reading = Asked & { requestId: string; assembly: Assembly | null };
@@ -58,12 +58,9 @@ export function readPhoneStill(still: string): Promise<Blob> {
   return readNamed(`still\n${still}`, { still }).then(({ bytes, mime }) => new Blob([bytes as BlobPart], { type: mime }));
 }
 
-/**
- * Reads the picture the operator sent that Hide kept as `name`, from `device`'s folder of sent files (the computer's own when null);
- * rejects as `readPhoneStill` does.
- */
-export function readPhoneSent(name: string, device: string | null): Promise<Picture> {
-  return readNamed(`sent\n${device ?? ""}\n${name}`, device ? { sent: name, device_id: device } : { sent: name });
+/** Reads the picture the operator sent that the computer's Hide kept as `name`; rejects as `readPhoneStill` does. */
+export function readPhoneSent(name: string): Promise<Picture> {
+  return readNamed(`sent\n${name}`, { sent: name });
 }
 
 function readNamed(name: string, named: Named): Promise<Picture> {
@@ -205,10 +202,11 @@ export const phoneStillSource: StillSource = { read: readPhoneStill, useLive: us
 /**
  * The phone's reader of the pictures the operator sent, for the desktop's parts (`SentPictureReaderContext`): over the phone link,
  * the computer holding to its own cap. A read no connection carried is `BytesUnsent`, asked again later; any other failure is the
- * computer having no such picture, which stays its name.
+ * computer having no such picture, which stays its name. The phone shows no device pane's conversation, and Hide Bot's files are
+ * the computer's, so a picture is never another machine's.
  */
 export const phoneSentPictures: SentPictureReader = (name, device) =>
-  readPhoneSent(name, device).then(
+  (device === null ? readPhoneSent(name) : Promise.reject(new Error("not_found"))).then(
     ({ bytes }) => ({ bytes, total: bytes.byteLength }),
     (error: unknown) => {
       throw error instanceof BytesUnsent ? error : new Error("not_found");

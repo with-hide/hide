@@ -2042,7 +2042,7 @@ async fn look_open(
 /// `still_open`: starts sending a done step's kept picture, named as the
 /// mission frame this connection sent lists it (mission-136), or with `sent`
 /// a picture Hide kept as a sent file, by the name it kept it under, from its
-/// own folders or a device's staging (`looks::open_sent`, mission-135), along
+/// own folders of sent files (`looks::open_sent`, mission-135), along
 /// a View's transfer (`looks::open_still`); the next `open`, `close`, `look_open` or
 /// `still_open` replaces it, and the phone asks again what it cut off. A
 /// request of another shape, from a phone no longer let in or for a name the
@@ -2065,7 +2065,7 @@ fn still_open(
     if sent {
         // A picture the operator sent, read by the name Hide kept it under
         // from its folders of sent files alone (mission-135 phone-files).
-        let request = match looks::sent_request(message, mobile.node().as_str()) {
+        let request = match looks::sent_request(message) {
             Ok(request) => request,
             Err(looks::Malformed::Beyond(field)) => {
                 refusal_logged(
@@ -5492,6 +5492,10 @@ mod tests {
                 json!({"sent": stored.clone(), "path": "/etc/passwd"}),
             ),
             ("s-5", json!({"sent": "화면.png"})),
+            (
+                "s-8",
+                json!({"sent": stored.clone(), "device_id": mobile.node().as_str()}),
+            ),
         ] {
             let message = ask(request, fields.clone());
             let answer = handle(
@@ -5512,11 +5516,7 @@ mod tests {
         }
         assert!(sent.try_recv().is_err(), "no byte of a refused name");
 
-        // This computer named as the device is this computer.
-        let message = ask(
-            "s-6",
-            json!({"sent": stored.clone(), "device_id": mobile.node().as_str()}),
-        );
+        let message = ask("s-6", json!({"sent": stored.clone()}));
         assert_eq!(
             handle(
                 &mobile,

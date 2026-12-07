@@ -11,7 +11,7 @@ import { fixtureExecutable } from "./platform-fixture.ts";
 import { ownUntilWorkerExit } from "./worker-owned.ts";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFile, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFileWire, ServerFrame } from "../src/mobile/protocol";
 import { MADE, MADE_PR, botRoom } from "./phone-bot-room-fixture.ts";
 import { pr, project as prProject } from "../src/mobile/prFixture";
 
@@ -123,7 +123,7 @@ export async function startPhoneRelay(port = 0) {
      * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
      * phone uploads among them, `botFiles` are thread 41's message's files, and `said` is a line the operator said in the session.
      */
-    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFile[], said: null as string | null,
+    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFileWire[], said: null as string | null,
     /**
      * What a bot thread's sessions made (phone-thread-head): thread 42's row carries it, the PR list holds its pull request, and
      * `thread_looks` lists its two Views, `look` opening one.
@@ -224,7 +224,7 @@ export async function startPhoneRelay(port = 0) {
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
       else if (state.look) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: state.look.id, kind: state.look.kind, name: state.look.name, unseen: true, at: Date.now() }], omitted: 0 });
     } else if (data.type === "thread_looks" && state.threadMade) {
-      const views = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
+      const views: LookRow[] = (MADE.outputs ?? []).flatMap((one, at) => (one.kind === "pr" ? [] : [{ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }]));
       await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
     } else if (data.type === "look_open" && state.look) {
       const look = state.look;
