@@ -424,15 +424,25 @@ mod tests {
         assert_eq!(thread["payload"]["model"], "opus");
         assert!(thread["payload"]["agent"].is_null());
         let refused = |select: Value, on: &[&str]| select_event(&pick(select), &bots(on)).err();
-        assert_eq!(refused(json!({"bot": "hide", "agent": "claude"}), &[]), Some("desk_off"));
-        assert_eq!(refused(json!({"bot": "b9", "agent": "claude"}), &["hide"]), Some("gone"));
+        assert_eq!(
+            refused(json!({"bot": "hide", "agent": "claude"}), &[]),
+            Some("desk_off")
+        );
+        assert_eq!(
+            refused(json!({"bot": "b9", "agent": "claude"}), &["hide"]),
+            Some("gone")
+        );
         for invalid in [
             json!({"thread": 4, "agent": "codex"}),
             json!({"bot": "hide", "thread": 4}),
             json!({"model": "opus"}),
             json!({"bot": "hide", "words": "x"}),
         ] {
-            assert_eq!(refused(invalid.clone(), &["hide"]), Some("invalid_request"), "{invalid}");
+            assert_eq!(
+                refused(invalid.clone(), &["hide"]),
+                Some("invalid_request"),
+                "{invalid}"
+            );
         }
     }
 
@@ -445,12 +455,15 @@ mod tests {
         sent.bots[0].agent = Some(hide_desk::AdapterId::CLAUDE);
         sent.bots[0].model = Some("Opus 5.5".into());
         let frame = bots_frame(&sent);
-        for older in ["id", "name", "default", "agent", "model", "effort", "unread", "turn", "counts", "more"] {
+        for older in [
+            "id", "name", "default", "agent", "model", "effort", "unread", "turn", "counts", "more",
+        ] {
             assert!(frame["bots"][0].get(older).is_some(), "{older}");
         }
         assert_eq!(frame["bots"][0]["model"], "Opus 5.5");
         assert_eq!(frame["bots"][0]["selection"]["agent"], Value::Null);
-        assert!(frame.get("agents").is_none(), "no agents list is sent while the core names none");
+        // Sent empty while no agent is on: only a Mac before it sends none.
+        assert_eq!(frame["agents"], json!([]));
     }
 
     #[test]
