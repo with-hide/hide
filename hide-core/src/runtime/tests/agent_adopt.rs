@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 const PROJECT_A: &str = "/checkouts/fixture";
 const PROJECT_B: &str = "/checkouts/other";
 
-const PANES_A: [&str; 7] = [
+const PANES_A: [&str; 8] = [
     "old-lead",
+    "away-parent",
     "new-lead",
     "child",
     "grandchild",
@@ -26,7 +27,7 @@ const PANES_MISSION: [&str; 3] = ["conductor", "m-worker", "m-checker"];
 const PANES_B: [&str; 2] = ["other-parent", "other-child"];
 /// Agents the engine lists in no pane the catalog shows: away from their
 /// pane, as an asleep or a closed agent is.
-const PANES_AWAY: [&str; 5] = ["away-parent", "away-a", "away-b", "away-c", "away-d"];
+const PANES_AWAY: [&str; 4] = ["away-a", "away-b", "away-c", "away-d"];
 
 struct AdoptFixture {
     runtime: Arc<Mutex<Runtime>>,
