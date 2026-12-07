@@ -34,6 +34,9 @@ type ChipAnchor = { anchor?: ComponentProps<"button">; ref?: Ref<HTMLButtonEleme
 /** How many lines Desk's mission chip takes: two on a card or a session's head, one where an answer names the mission (Doop Q 가). */
 export type ChipLines = 1 | 2;
 
+/** The phone's chip (operator 2026-12-07, mission-135): the same chip at the phone's size, its cells left out and its count kept. */
+export type ChipSize = "phone";
+
 /**
  * Desk's mission chip, in two lines (Doop N2 가): the mission's mark, number
  * and name, then its cells, `k/n` or its state's word, and `! 내 차례` while
@@ -46,7 +49,7 @@ export type ChipLines = 1 | 2;
  * its cells on a fixed track so a table's rows line them up, and the
  * operator's turn as the warning edge and `!` alone, its words in the hint.
  */
-function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, onOpen, anchor, ref }: ChipAnchor & { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; onOpen: (missionId: string) => void }) {
+function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, size, onOpen, anchor, ref }: ChipAnchor & { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
   const { t } = useInterfaceTranslation();
   const held = useDelayWords(delay);
   const left = useRemaining(delay?.until);
@@ -84,7 +87,7 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
         {mark}
         {numbered}
         {name}
-        {line.cells ? <ProgressCells tones={cells} size="track" /> : null}
+        {line.cells && size !== "phone" ? <ProgressCells tones={cells} size="track" /> : null}
         {counts}
         {turn ? <span aria-hidden="true" className="shrink-0 font-semibold text-warning" data-mission-chip-word="true">!</span> : word ? <span className={cn("shrink-0 text-micro", wordTone)} data-mission-chip-word="true">{word}</span> : null}
         {paused()}
@@ -110,7 +113,7 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
           {name}
         </span>
         <span className="flex min-w-0 items-center gap-xs text-micro" data-mission-chip-line="true">
-          {line.cells ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
+          {line.cells && size !== "phone" ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
           {counts}
           {word ? <span className={cn("min-w-0 truncate", turn ? "font-semibold text-warning" : wordTone)} data-mission-chip-word="true">{turn ? `! ${word}` : word}</span> : null}
           {paused("ml-auto")}
@@ -128,9 +131,9 @@ export type ChipMission = MissionBrief & Pick<Mission, "title"> & Partial<Pick<M
  * Desk's chip of a mission from its values (`listed`: whether it stands in 내 차례), wherever they are held: its cells are the
  * nodes', its colour the one every chip wears; `anchor` and `ref` make it the anchor of a hover card (the Conductor pane's).
  */
-export function MissionChipOf({ mission, listed, lines, onOpen, anchor, ref }: ChipAnchor & { mission: ChipMission; listed: boolean; lines?: ChipLines; onOpen: (missionId: string) => void }) {
+export function MissionChipOf({ mission, listed, lines, size, onOpen, anchor, ref }: ChipAnchor & { mission: ChipMission; listed: boolean; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
   const { done, total } = missionCounts(mission);
-  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission, listed)} turn={missionTurn(mission, listed)} delay={heldBy(mission)} lines={lines} onOpen={onOpen} anchor={anchor} ref={ref} />;
+  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission, listed)} turn={missionTurn(mission, listed)} delay={heldBy(mission)} lines={lines} size={size} onOpen={onOpen} anchor={anchor} ref={ref} />;
 }
 
 /** Desk's chip of a mission as the window's store holds it now. */

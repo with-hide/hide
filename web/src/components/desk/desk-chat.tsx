@@ -21,7 +21,7 @@ import { WebLink, wordsLinks, type WordsLink } from "../../mobile/markdown";
 import type { CopyText } from "../human-turn-copy";
 import { KindIcon } from "../kind-mark";
 import { MentionChip } from "../mention-chip";
-import { MissionChipOf, type ChipMission } from "../mission-chip";
+import { MissionChipOf, type ChipMission, type ChipSize } from "../mission-chip";
 import { useMissionListed } from "../../notices";
 import { useShellStore } from "../../store";
 import { localDeviceId } from "../../snapshot";
@@ -334,6 +334,8 @@ function DeskMissionMention({ mention }: { mention: DeskMissionMention }) {
  * changing, or one an answer does not name, never redraws the answer; `useOpens` says whether a `@` chip opens anything there.
  */
 export type ReplyChipSource = {
+  /** The size its screen draws the chips at (`ChipSize`), the desktop's own with none. */
+  size?: ChipSize;
   useHeld: (ids: readonly string[]) => string;
   useMission: (id: string) => ChipMission | null;
   useMissionListed: (id: string) => boolean;
@@ -360,12 +362,12 @@ export const ReplyChips = createContext<ReplyChipSource>(WINDOW_CHIPS);
 function ReplyMissionChip({ id, source, onOpen }: { id: string; source: ReplyChipSource; onOpen: (id: string) => void }) {
   const mission = source.useMission(id);
   const listed = source.useMissionListed(id);
-  return mission ? <MissionChipOf mission={mission} listed={listed} lines={1} onOpen={onOpen} /> : null;
+  return mission ? <MissionChipOf mission={mission} listed={listed} lines={1} size={source.size} onOpen={onOpen} /> : null;
 }
 
 /** An automation a reply names, as its screen's store holds it now. */
 function ReplyAutomationChip({ mention, source, onOpen }: { mention: DeskAutomationMention; source: ReplyChipSource; onOpen?: (id: string) => void }) {
-  return <AutomationMentionChip mention={mention} automation={source.useAutomation(mention.id)} zone={source.useZone()} onOpen={onOpen} />;
+  return <AutomationMentionChip mention={mention} automation={source.useAutomation(mention.id)} zone={source.useZone()} size={source.size} onOpen={onOpen} />;
 }
 
 /** A reply's defaults, one array each, so a live answer that names nothing keeps the same chips while its words stream. */

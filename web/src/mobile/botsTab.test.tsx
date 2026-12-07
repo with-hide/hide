@@ -672,6 +672,8 @@ it("opens the phone's mission page from a mission a reply names", async () => {
     // The desktop's mission chip on one line, with the mission's title, read from the phone's missions frame (mission-135).
     expect(q('[data-mission-chip="m7"]')!.textContent).toContain("Ship 1.3.1");
     expect(q('[data-mission-chip="m7"]')!.getAttribute("data-mission-chip-lines")).toBe("1");
+    // At the phone's size: no cells (operator 2026-12-07).
+    expect(q('[data-mission-chip="m7"] [data-progress-cells]')).toBeNull();
     await click('[data-mission-chip="m7"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
   } finally {
@@ -916,7 +918,9 @@ it("names an automation's post by the automation in the room and the thread, and
     expect(q('[data-desk-thread-first] [data-post-author="automation"]')!.textContent).toBe("Morning triageAutomation");
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
     // The desktop's automation chip, its schedule read from the phone's automations frame in the computer's zone (mission-135).
-    expect(q('[data-desk-automation-chip="a1"]')!.textContent).toContain("Morning triage");
+    // At the phone's size, its name alone: the schedule and the next time stay in its label (operator 2026-12-07).
+    expect(q('[data-desk-automation-chip="a1"]')!.textContent).toBe("Morning triage");
+    expect(q('[data-desk-automation-chip="a1"]')!.getAttribute("aria-label")).toContain("09:00");
     await click('[data-desk-automation-chip="a1"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: "a1" });
   } finally {

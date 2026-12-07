@@ -215,10 +215,11 @@ const NO_NOTICES = { items: [] };
 
 /**
  * Where a reply's chips read their values on the phone (mission-135): the missions, the notice list, the automations and the rows
- * this phone holds, drawn in the desktop's chips; a `@` chip opens only another thread whose row the phone holds, and a session
+ * this phone holds, drawn in the desktop's chips at the phone's size (their cells and schedule left out, operator 2026-12-07); a `@` chip opens only another thread whose row the phone holds, and a session
  * opens nothing on the phone (B40).
  */
 const PHONE_REPLY_CHIPS: ReplyChipSource = {
+  size: "phone",
   useHeld: (ids) => usePhone((s) => ids.filter((id) => s.missions?.some((one) => one.id === id)).join(" ")),
   useMission: (id) => usePhone((s) => s.missions?.find((one) => one.id === id) ?? null),
   useMissionListed: (id) => usePhone((s) => missionListed(s.notices ?? NO_NOTICES, id)),
