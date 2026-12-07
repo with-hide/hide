@@ -36,7 +36,7 @@ test("a tap on a web link in the phone's conversation opens it in a new tab, its
     context = paired.context;
     const phone = paired.phone;
     await (await phoneRow(phone, pane)).tap();
-    const links = phone.locator("[data-phone-conversation]").locator('[data-phone-message="agent"] a[target="_blank"]');
+    const links = phone.locator("[data-phone-conversation]").locator('[data-desk-thread-line="agent"] a[target="_blank"]');
     await expect(links).toHaveText([`${PAGE}?bare`, `${PAGE}?angle`, `${PAGE}?words`]);
     const here = phone.url();
     await context.route(`${PAGE}**`, (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));

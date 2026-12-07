@@ -128,7 +128,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     // The pages are answered here, never from the network.
     await context.route(/^https:\/\/(www\.)?(youtube\.com|youtu\.be|reddit\.com)\//, (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
     await (await phoneRow(phone, pane)).tap();
-    const said = phone.locator('[data-phone-message="you"]').filter({ hasText: SHORT });
+    const said = phone.locator('[data-desk-thread-line="user"]').filter({ hasText: SHORT });
     await expect(said.locator('a[target="_blank"]')).toHaveText(ADDRESSES);
     await themed(phone, "my-links-phone-conversation");
     const [tab] = await Promise.all([context.waitForEvent("page"), said.getByText(READ).tap()]);

@@ -3,7 +3,8 @@
 // content put back from chunks, the states that are not content, and the reply that names what is on screen.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { LookRow, PhoneAgent, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
 
@@ -490,4 +491,65 @@ it("says an HTML file too large to fold in is a page to see on the Mac", async (
   } finally {
     await unmount();
   }
+});
+
+// mission-135 tray-phone: the conversation is the desktop's, tray included. Over the reply bar stand the questions its session
+// put to the operator (no ×, the phone puts none away), the Views not looked at yet, a press opening one full screen on 볼 것,
+// and what it still runs, a running child opening that child's detail; a computer that sends none of it draws no tray.
+describe("the tray over the conversation's reply bar", () => {
+  beforeEach(() => {
+    watchResizes();
+    layOutConversation();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const turn = { phase: "working" as const, started_at_unix_ms: Date.now() - 90_000, left: { background: 0, children: 0, subagents: 0 } };
+  const child: PhoneAgent = { ...AGENT, pane_id: "w1:p2", root_pane_id: "w1:p1", group: "working", mark: "going", title: "테스트 돌리기", status_code: "working", turn };
+  const asking: PhoneAgent = { ...AGENT, open_asks: [{ id: "q1", text: "배포 전에 테스트를 다시 돌릴까요?", at_unix_ms: Date.now() - 30_000 }], children_working: 1, children: [child] };
+  const conversation = { type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, messages: [{ id: 1, who: "agent", text: "배포 전에 테스트를 다시 돌릴까요?", truncated: false, at_ms: Date.now() - 30_000 }] } satisfies ServerFrame;
+
+  it("lists the questions, the Views to look at and what still runs, and opens each where the desktop's row goes", async () => {
+    const { container, serve, last, press, unmount } = await openLooks();
+    try {
+      await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
+      await serve(conversation);
+      // A tab is a Radix tab, chosen on the press's mousedown.
+      await act(async () => container.querySelector('[data-phone-view="conversation"]')!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
+      const tray = () => container.querySelector<HTMLElement>("footer [data-desk-thread-asks]")!;
+      expect(tray().querySelector("[data-desk-thread-ask-words]")!.textContent).toBe("배포 전에 테스트를 다시 돌릴까요?");
+      expect(tray().querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
+      expect(tray().querySelector("[data-tray-views]")!.getAttribute("data-tray-views")).toBe("2");
+      expect(tray().querySelector('[data-running-kind="session"]')!.textContent).toContain("테스트 돌리기");
+      // A View pressed in the tray opens full screen on 볼 것, asked by its id alone.
+      await press("footer [data-tray-views-head]");
+      await press('footer [data-desk-view-row="v1"]');
+      expect(last("look_open")).toMatchObject({ pane_id: "w1:p1", view_id: "v1" });
+      expect(container.querySelector("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("NOTES.md");
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens a running child's detail from the tray", async () => {
+    const { container, serve, last, press, unmount } = await openLooks([]);
+    try {
+      await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
+      await serve(conversation);
+      await press('footer [data-running-kind="session"]');
+      expect(last("open")).toMatchObject({ device_id: "local", pane_id: "w1:p2" });
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("draws no tray for a computer that sends no question, no View and nothing running", async () => {
+    const { container, serve, press, unmount } = await openLooks([]);
+    try {
+      await serve(conversation);
+      expect(container.querySelector("[data-phone-conversation]")).not.toBeNull();
+      expect(container.querySelector("[data-desk-thread-asks]")).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
 });

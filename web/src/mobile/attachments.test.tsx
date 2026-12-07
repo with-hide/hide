@@ -254,3 +254,36 @@ it("reads a picture another screen sent by its stored name, and opens it large",
     }
   }
 });
+
+// mission-135 tray-phone: a file the operator sent that is not a picture opens in the full-screen viewer a View opens in, read by
+// the name Hide kept it under and nothing else; back returns to the conversation. A computer before it is asked for nothing.
+it("opens a sent file that is not a picture full screen by its stored name, and goes back to the conversation", async () => {
+  const stored = "01234567-0123-4123-8123-0123456789ab-0-notes.md";
+  const message = { id: 1, who: "you" as const, text: `"/Users/me/.hide/state/attachments/${stored}" 이거 읽어 줘.`, truncated: false, at_ms: Date.now() };
+  for (const sends of [false, true]) {
+    const { container, serve, of, unmount } = await openDetail({ attachments: true, ...(sends ? { sent_files: true } : {}) });
+    try {
+      await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, messages: [message] });
+      const chip = () => container.querySelector<HTMLElement>('[data-desk-thread-line="user"] [data-desk-attachment-open="notes.md"]');
+      if (!sends) {
+        expect(chip(), "its name alone").toBeNull();
+        continue;
+      }
+      await act(async () => chip()!.click());
+      expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), sent: stored }]);
+      expect(container.querySelector("[data-phone-sent-file]")!.getAttribute("data-phone-sent-file")).toBe(stored);
+      const request = (of("still_open")[0] as { request_id: string }).request_id;
+      const text = "# 메모\n\n다시 봐 줘";
+      const bytes = new TextEncoder().encode(text);
+      await serve({ type: "look_head", request_id: request, view_id: stored, mode: "markdown", size: bytes.length, total: bytes.length, truncated: false, chunks: 1 });
+      await serve({ type: "look_chunk", request_id: request, seq: 0, data: btoa(String.fromCharCode(...bytes)) });
+      await serve({ type: "look_end", request_id: request, view_id: stored });
+      expect(container.querySelector("[data-phone-sent-file]")!.textContent).toContain("다시 봐 줘");
+      expect(container.querySelector("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("notes.md");
+      await act(async () => container.querySelector<HTMLElement>('[data-phone-sent-file] [data-phone-back="sent"]')!.click());
+      expect(container.querySelector("[data-phone-sent-file]")).toBeNull();
+    } finally {
+      await unmount();
+    }
+  }
+});

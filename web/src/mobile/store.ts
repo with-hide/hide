@@ -671,7 +671,9 @@ export function applyFrame(frame: ServerFrame): void {
       const looks = { rows: frame.views, omitted: frame.omitted };
       if ("thread" in frame) {
         const shown = state.threadLooks;
-        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true } });
+        // A View opened from the tray before its list came takes the list's own facts of it (its kind, when it was opened).
+        const listed = shown?.look ? frame.views.find((one) => one.id === shown.look!.row.id) : undefined;
+        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true, look: listed && shown.look ? { ...shown.look, row: listed } : shown.look } });
         return;
       }
       const detail = state.detail;

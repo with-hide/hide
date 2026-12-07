@@ -127,7 +127,7 @@ function SpawnLine({ session, actions, link, size }: { session: DeskSessionRef; 
   const facts = useSessionFacts(session);
   const target = sessionTarget(session, facts);
   const open = target ? () => actions.onSession({ ...session, pane_id: target }) : undefined;
-  return <NewSessionLine name={<SessionChip session={session} look="marked" card={size === "desktop"} onPress={open} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} size={size} data-phone-spawn={size === "phone" ? session.name : undefined} />;
+  return <NewSessionLine name={<SessionChip session={session} look="marked" card={size === "desktop"} onPress={open} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} size={size} />;
 }
 
 /** A line of an opened run (B25): a thought, a call, the agent's todo list, or the session's own plan. */
@@ -216,6 +216,8 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
   // A run, a stopped turn's steps and a background end open on the desktop alone: the phone is sent no call's words.
   const opens = size === "desktop";
   const card = size === "desktop";
+  // On the phone a name's press reaches a finger's height above and below without moving the line.
+  const reach = size === "phone" ? PHONE_REACH : undefined;
   switch (row.kind) {
     case "user":
       return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} size={size} />;
@@ -226,7 +228,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       // and first line alone. Every other letter is a node of the agent's message naming the other session, ← its
       // sender or → its addressee (option A, operator 2026-12-04).
       const name = writer?.sender.kind === "bot" ? false
-        : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" card={card} onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
+        : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" card={card} className={reach} onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
       return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} size={size} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
     }
     case "notices":
@@ -234,7 +236,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return <HideNotices notices={row.notices} open={row.open} onToggle={(key) => onToggle(key)} onToggleRun={() => onToggle(row.key, row.aliases)} size={size} />;
     case "end":
       // The end stands in the agent's message as a letter from that session does, naming the session that ended.
-      return <RailEnd end={row.end} link={link} size={size} name={<SessionChip session={row.end.session} look="plain" card={card} onPress={() => actions.onSession(row.end.session)} />} />;
+      return <RailEnd end={row.end} link={link} size={size} name={<SessionChip session={row.end.session} look="plain" card={card} className={reach} onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
       return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={row.live} />;
     case "progress":
@@ -275,6 +277,9 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return foot(row.live);
   }
 }
+
+/** A session's name pressed on the phone: a touch target tall (`--size-touch-target`), its line where it stood. */
+const PHONE_REACH = "-my-[calc((var(--size-touch-target)_-_1lh)_/_2)] py-[calc((var(--size-touch-target)_-_1lh)_/_2)]";
 
 /**
  * The operator's line that draws nothing: no words, no file it sent and no picture this window can show, as a picture

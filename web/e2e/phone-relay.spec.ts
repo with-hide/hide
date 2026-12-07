@@ -30,8 +30,8 @@ test.describe("narrow heads", () => {
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
     // The operator's words are a message of their own, as the desktop's are: beside the `나` face, inside the screen.
-    const mine = (await page.locator('[data-phone-message="you"] p').first().boundingBox())!;
-    const face = (await page.locator('[data-phone-writer="me"] [data-my-face]').first().boundingBox())!;
+    const mine = (await page.locator('[data-desk-thread-line="user"] p').first().boundingBox())!;
+    const face = (await page.locator('[data-desk-message="me"] [data-my-face]').first().boundingBox())!;
     expect(mine.x).toBeGreaterThanOrEqual(face.x + face.width);
     expect(mine.x + mine.width).toBeLessThanOrEqual(320);
 

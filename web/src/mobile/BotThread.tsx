@@ -26,12 +26,16 @@ import { cn } from "../lib/utils";
 import { missionListed } from "../notices";
 import { threadTabName } from "../threadTabs";
 import { useConversationFoot } from "../useConversationFoot";
-import { closeThreadLooks, goBack, openPrPage, openThreadLooks } from "./connection";
+import { closeThreadLooks, goBack, openPrPage, openThreadLook, openThreadLooks } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { deskPageOf } from "./botDesk";
 import { answerBot, openThreadPage, pageItems, readThread, seeThread, viewThread } from "./botThreads";
-import { LookViewer, LooksList, ViewingHead } from "./Looks";
+import { LookViewer, LooksList, ViewingHead, lookOutputs } from "./Looks";
+import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
+import { outputTrayViews } from "../components/desk/output-shelf";
+import { threadRunningWork } from "../components/desk/running-work";
+import { useThreadTray } from "../components/desk/thread-tray";
 import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone, PhoneChip } from "./parts";
@@ -92,6 +96,24 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     askedKey.current = viewsKey;
     if (!first && connected) openThreadLooks(thread);
   }, [connected, looksUp, thread, viewsKey]);
+  // The tray over the box, the desktop room's own (`useThreadTray`): the thread's question, the Views its sessions made not
+  // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here (B40).
+  const desk = useMemo(() => (page?.page ? deskPageOf(page.page, items) : null), [page?.page, items]);
+  const trayHead = useMemo(() => (desk ? { item: desk.first.item, at_ms: desk.first.at_ms } : null), [desk]);
+  const olderMore = page?.olderMore ?? page?.page?.more ?? false;
+  const firstItem = items[0]?.id ?? null;
+  const earlier = useCallback(() => { if (firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
+  const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
+  const trayLines = useThreadTray({ question: page?.page?.question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onOpen: nothing, face: ROW_FACE });
+  const views = useMemo(() => {
+    const outputs = made?.outputs ?? [];
+    return outputTrayViews(lookOutputs(outputs), (output) => {
+      const view = outputs.find((one) => one.id === output.id);
+      if (!view) throw new Error(`View ${output.id} is not one the thread lists`);
+      openThreadLook(thread, view);
+    });
+  }, [made?.outputs, thread]);
+  const tray = <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />;
   if (looksUp) return <ThreadLooksPage thread={thread} title={title} opener={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>
@@ -118,12 +140,12 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
         ) : (
           <div data-phone-bot-page="ok">
             {page.stale ? <ReadFailed text={t("mobile.bots.stale")} tag="stale" thread={thread} /> : null}
-            <ThreadChat bot={bot} thread={thread} page={page.page} items={items} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} olderFailed={page.olderFailed} />
+            <ThreadChat bot={bot} thread={thread} page={page.page} items={items} desk={desk!} olderMore={page.olderMore ?? page.page.more} olderReading={page.olderReading} olderFailed={page.olderFailed} goTo={trayLines.goTo} onGoEnd={trayLines.onGoEnd} />
           </div>
         )}
       </div>
       <AskRefusal thread={thread} />
-      <BotBoxComposer box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} bar={box.bar} sends={box.sends} context={page?.page?.context ?? null} />
+      <BotBoxComposer tray={tray} box={{ kind: "reply", thread }} placeholder={t("desk.panel.reply")} label={t("desk.panel.replyLabel", { number: thread })} agent={row?.agent ?? null} bar={box.bar} sends={box.sends} context={page?.page?.context ?? null} />
     </main>
   );
 }
@@ -218,6 +240,8 @@ function AskRefusal({ thread }: { thread: number }) {
 }
 
 const NO_AGENTS: never[] = [];
+const NO_SESSIONS: never[] = [];
+const NO_DESK_ITEMS: never[] = [];
 const nothing = () => undefined;
 const NO_NOTICES = { items: [] };
 
@@ -244,7 +268,7 @@ const PHONE_REPLY_CHIPS: ReplyChipSource = {
 };
 
 /** The thread's conversation, the desktop's `DeskChat` over the page the phone holds, its waiting replies under it. */
-function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFailed }: { bot: PhoneBot; thread: number; page: NonNullable<NonNullable<ReturnType<typeof usePhone.getState>["botPage"]>["page"]>; items: ReturnType<typeof pageItems>; olderMore: boolean; olderReading: boolean; olderFailed: boolean }) {
+function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, olderFailed, goTo, onGoEnd }: { bot: PhoneBot; thread: number; page: NonNullable<NonNullable<ReturnType<typeof usePhone.getState>["botPage"]>["page"]>; items: ReturnType<typeof pageItems>; desk: ReturnType<typeof deskPageOf>; olderMore: boolean; olderReading: boolean; olderFailed: boolean; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
   const connected = usePhone((s) => s.connected);
   const rows = usePhone((s) => s.bots?.rows);
@@ -252,7 +276,6 @@ function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFa
   const bots = usePhone((s) => s.bots?.bots);
   const missions = usePhone((s) => s.missions);
   const automations = usePhone((s) => s.automations);
-  const desk = useMemo(() => deskPageOf(page, items), [page, items]);
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: page.row.agent }), [bot, page.row.agent]);
   // What the phone can open of what the words name: another thread of a bot it lists, a mission or an automation it holds.
   const onMention = (mention: DeskMention) => {
@@ -285,7 +308,7 @@ function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFa
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={desk.items} first={desk.first} jobs={desk.jobs} agents={NO_AGENTS} bot={writer} earlier={earlier} {...actions} />
+        <DeskChat size="phone" items={desk.items} first={desk.first} jobs={desk.jobs} agents={NO_AGENTS} bot={writer} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} {...actions} />
       </ReplyChips.Provider>
       {page.queued.length > 0 ? (
         <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={page.queued.length}>

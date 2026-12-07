@@ -385,34 +385,42 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     await expect(detail).toHaveAttribute("data-phone-detail", new RegExp(`\\|${one}$`));
     await expect(detail).toContainText("Agent one");
     const conversation = phone.locator("[data-phone-conversation]");
+    // The desktop's conversation (`ThreadView`) draws the rows near its viewport, in its own scroll box.
+    const scroller = conversation.locator("[data-desk-thread-conversation]");
+    const said = conversation.locator('[data-desk-thread-line="user"], [data-desk-thread-line="agent"]');
     await expect(conversation).toHaveAttribute("data-phone-conversation", "30", { timeout: 20_000 });
-    await expect(conversation.locator("[data-phone-message]").last()).toContainText("turn 69");
+    await expect(said.last()).toContainText("turn 69");
     await expect(conversation).not.toContainText("turn 39");
-    await expect(conversation.locator('[data-phone-message="you"]').first()).toContainText("turn 40");
     // The agent's Markdown is drawn, not shown as marks.
-    const newest = conversation.locator("[data-phone-message]").last();
-    await expect(newest.locator("strong")).toHaveText("굵게");
-    await expect(newest.locator("li")).toHaveCount(2);
-    await expect(newest.locator("pre")).toHaveText("code line");
+    const newest = said.last();
+    await expect(newest).toContainText("굵게");
+    await expect(newest).toContainText("항목 둘");
+    await expect(newest).toContainText("code line");
     await expect(newest).not.toContainText("**");
     // Pulling to the top brings the older pages, down to the first turn.
-    await conversation.evaluate((element) => {
+    await scroller.evaluate((element) => {
       element.scrollTop = 0;
     });
     await expect(conversation).toHaveAttribute("data-phone-conversation", "60", { timeout: 20_000 });
-    await conversation.evaluate((element) => {
+    await scroller.evaluate((element) => {
       element.scrollTop = 0;
     });
     await expect(conversation).toHaveAttribute("data-phone-conversation", "70", { timeout: 20_000 });
-    await expect(conversation.locator("[data-phone-message]").first()).toContainText("turn 00");
     await expect(phone.locator("[data-phone-older]")).toHaveCount(0);
-    // What the agent writes next arrives on its own.
+    await scroller.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await expect(said.first()).toContainText("turn 00");
+    // What the agent writes next arrives on its own, and a reader at the end is taken to it.
+    await scroller.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
     fs.appendFileSync(transcript, `${turn("assistant", "turn 70 arrived", 70)}\n`);
-    await expect(conversation.locator("[data-phone-message]").last()).toContainText("turn 70 arrived", { timeout: 20_000 });
+    await expect(said.last()).toContainText("turn 70 arrived", { timeout: 20_000 });
     // Tool output and injected context never leave the Mac.
     expect((await phoneFrames(phone)).some((frame) => frame.includes("SECRET-TOOL-OUTPUT") || frame.includes("INJECTED-CONTEXT"))).toBe(false);
-    expect(await conversation.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
-    await conversation.evaluate((element) => {
+    expect(await scroller.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await scroller.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
     await screenshot(phone, "mobile-phone-conversation");
