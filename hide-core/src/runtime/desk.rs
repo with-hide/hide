@@ -155,7 +155,10 @@ pub(super) struct Desk {
     /// agent rested, may still bring where its background work ended
     /// (`record.rs`); never stored.
     ended: std::collections::VecDeque<Ended>,
-    next_tag: u64,
+    /// The last turn tag taken, by the runtime for a message's turn and by
+    /// a seat's runner for a turn its agent starts on its own (`seat.rs`),
+    /// so no two turns share one; never stored.
+    tags: Arc<std::sync::atomic::AtomicU64>,
     /// Watch asks for Desk's sessions that have no watch yet, by intent;
     /// only sessions the ledger still holds are kept.
     watch_asks: HashMap<String, jobs::WatchAsk>,
@@ -319,6 +322,11 @@ struct Turn {
     /// ■ gave its message back to the box (`desk_stop`), so a second ■
     /// before the turn ends gives nothing more.
     given_back: bool,
+    /// The agent started it on its own, with no prompt of Desk's: it woke
+    /// itself, as when background work it did not wait on ended
+    /// (`SeatReport::OwnTurn`). It tells the agent nothing, so it tells no
+    /// guide and proves no sign-in.
+    own: bool,
 }
 
 /// A card waiting for the operator, and how to answer the agent.
@@ -753,7 +761,7 @@ impl Runtime {
         };
         self.desk_bots_start(handle.clone());
         self.desk.handle = Some(handle);
-        match worker::start(platform, runtime, notifier) {
+        match worker::start(platform, runtime, notifier, Arc::clone(&self.desk.tags)) {
             Ok(handle) => {
                 // Desk switched off looks at no agent (D-76). On, as it is
                 // by default, its start asks Hide AI to read nothing: the
@@ -1727,6 +1735,14 @@ impl Runtime {
         Ok(id)
     }
 
+    /// A tag no turn has taken.
+    fn desk_next_tag(&self) -> u64 {
+        self.desk
+            .tags
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    }
+
     fn desk_turn_tag(&self, seat: usize) -> Option<u64> {
         self.desk
             .seats
@@ -1739,7 +1755,14 @@ impl Runtime {
     /// agent made in it end with it.
     fn desk_close_turn(&mut self, seat: usize, outcome: TurnOutcome) {
         self.close_approvals(seat);
-        if matches!(outcome, TurnOutcome::Done) {
+        // A turn the agent started on its own told it nothing of Hide's.
+        let own = self
+            .desk
+            .seats
+            .get(seat)
+            .and_then(|seat| seat.turn.as_ref())
+            .is_some_and(|turn| turn.own);
+        if matches!(outcome, TurnOutcome::Done) && !own {
             self.desk_session_told(seat);
         }
         match outcome {
@@ -1749,7 +1772,7 @@ impl Runtime {
                 let answered = self.desk.seats.get(seat).and_then(|seat| {
                     seat.turn
                         .as_ref()
-                        .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
+                        .filter(|turn| turn.kind == hide_desk::commands::Kind::Message && !turn.own)
                         .map(|turn| (turn.agent, seat.profile.clone()))
                 });
                 self.finish_turn(seat, DeskReplyState::Done, None);
@@ -2110,8 +2133,7 @@ impl Runtime {
         }
         let (resume, retell) = (opening.resume, opening.retell);
         let (model, effort) = (line.model.clone(), line.effort.clone());
-        self.desk.next_tag += 1;
-        let tag = self.desk.next_tag;
+        let tag = self.desk_next_tag();
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
@@ -2137,6 +2159,7 @@ impl Runtime {
             read,
             files: Vec::new(),
             given_back: false,
+            own: false,
         });
         held.host.state = Some(if open {
             DeskHostState::Thinking
@@ -2172,6 +2195,77 @@ impl Runtime {
         ));
         self.desk.threads.changed(thread);
         self.compose_desk_live();
+    }
+
+    /// The agent in `seat` started turn `tag` on its own (`SeatReport::OwnTurn`):
+    /// it is the seat's turn, answered in its thread as a message's is, so
+    /// the thread reads thinking, its reply comes as the bot's, a message
+    /// sent meanwhile waits behind it and ■ stops it. Refused while the seat
+    /// runs another turn, whose prompt took the agent's work over, or holds
+    /// no thread (a box's process for a post not made yet).
+    fn desk_own_turn(&mut self, seat: usize, tag: u64, agent: AdapterId) -> bool {
+        let Some(held) = self.desk.seats.get(seat) else {
+            return false;
+        };
+        let thread = match (held.thread, &held.turn) {
+            (Some(thread), None) => thread,
+            (thread, turn) => {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.own_turn_refused",
+                    "seat": seat,
+                    "thread": thread,
+                    "running": turn.as_ref().map(|turn| turn.tag),
+                }));
+                return false;
+            }
+        };
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return false;
+        };
+        // As a message's turn: the reply's summary stays while it runs and
+        // only its question ends (D-11, D-30).
+        if let Some(verdict) = &mut line.verdict {
+            verdict.question = false;
+        }
+        line.line_since_ms = None;
+        if line.stopped == Some(ThreadStopped::Failed) {
+            line.stopped = None;
+        }
+        let now = crate::links::now_ms();
+        let Some(held) = self.desk.seats.get_mut(seat) else {
+            return false;
+        };
+        held.turn = Some(Turn {
+            tag,
+            thread,
+            agent,
+            message: None,
+            to_agent: None,
+            answer: hide_desk::Answer::default(),
+            cut: false,
+            started_at_ms: now,
+            sent_at_ms: now,
+            first_text_at_ms: None,
+            lines: Default::default(),
+            now: None,
+            kind: hide_desk::commands::Kind::Message,
+            read: parent::Read::default(),
+            files: Vec::new(),
+            given_back: false,
+            own: true,
+        });
+        held.host.state = Some(DeskHostState::Thinking);
+        held.host.detail = None;
+        crate::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.own_turn",
+            "seat": seat,
+            "thread": thread,
+            "agent": agent.as_str(),
+        }));
+        self.desk.threads.changed(thread);
+        true
     }
 
     /// ■ on thread `thread`: its turn stops, its cards close as cancelled,
@@ -3549,6 +3643,11 @@ impl Runtime {
                     self.push_notice(thread, notice, Some(adapter), detail);
                 }
             }
+            SeatReport::OwnTurn { tag, adapter, .. } => {
+                if !self.desk_own_turn(seat, tag, adapter) {
+                    return false;
+                }
+            }
             SeatReport::Text { tag, text } => {
                 let Some(turn) = self.desk_turn_mut(seat, tag) else {
                     return false;
@@ -4344,6 +4443,7 @@ impl Runtime {
             read: parent::Read::default(),
             files: Vec::new(),
             given_back: false,
+            own: false,
         });
     }
 

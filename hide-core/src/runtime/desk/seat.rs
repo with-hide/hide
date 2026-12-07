@@ -170,6 +170,15 @@ pub(super) enum SeatReport {
         tag: u64,
         outcome: TurnOutcome,
     },
+    /// The agent of the process `grant` started turn `tag` on its own, with
+    /// no prompt of Desk's open: it woke itself, as when background work it
+    /// did not wait on ended. The turn's words and calls follow under `tag`
+    /// and its end as [`SeatReport::TurnEnded`], as a prompt's do.
+    OwnTurn {
+        grant: u64,
+        tag: u64,
+        adapter: AdapterId,
+    },
     /// A file the message names is gone (Desk's folder dropped it past its
     /// cap), so the agent was not asked; the turn ends next.
     AttachmentsGone {
@@ -255,6 +264,7 @@ impl Runner {
         reporter: Reporter,
         open: OpenSessions,
         grants: Arc<AtomicU64>,
+        tags: Arc<AtomicU64>,
     ) -> std::io::Result<Self> {
         let (orders, received) = mpsc::channel();
         let worker = SeatWorker {
@@ -268,6 +278,7 @@ impl Runner {
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open,
             grants,
+            tags,
             ends: Arc::new(AtomicU64::new(0)),
             measuring: Arc::new(AtomicBool::new(false)),
             running: None,
@@ -349,6 +360,10 @@ struct SeatWorker {
     /// written here.
     open: OpenSessions,
     grants: Arc<AtomicU64>,
+    /// Desk's turn tags, which the runtime takes for a message's turn and
+    /// this runner for a turn the agent starts on its own, so no two turns
+    /// share one.
+    tags: Arc<AtomicU64>,
     /// Counts the ends asked of the runner, bumped as each is handed to it:
     /// a `Send` handed over before an end ([`Send::ends`] behind this count)
     /// is a turn the runtime gave up, so it opens nothing, and a process it
@@ -531,6 +546,7 @@ impl SeatReport {
             | SeatReport::Measured { grant, .. }
             | SeatReport::Usage { grant, .. }
             | SeatReport::Running { grant, .. }
+            | SeatReport::OwnTurn { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -685,6 +701,9 @@ struct Running {
     /// arrived after its prompt went out, so a `session/load`'s replay still
     /// waiting in the channel is no turn's.
     turn: session::TurnReader,
+    /// Work the agent did with no turn running, which its adapter tells no
+    /// end of, was logged: once per process.
+    unprompted_logged: bool,
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
@@ -738,6 +757,12 @@ impl SeatWorker {
                     && running.turn.running().is_some()
                 {
                     let _ = session::cancel(running.host.connection(), &running.session_id);
+                }
+                // No prompt is answered for a turn the agent started on its
+                // own, so its stop ends it here; what the agent still sends
+                // of the stopped work belongs to no turn.
+                if let Some(tag) = self.running.as_ref().and_then(|running| running.turn.own()) {
+                    self.own_turn_ended(tag, TurnOutcome::Cancelled);
                 }
             }
             SeatOrder::Answer { rpc_id, outcome } => {
@@ -1067,7 +1092,11 @@ impl SeatWorker {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then_some(opened.windows),
-                turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark()),
+                // What arrived before the session opened, a load's replay,
+                // begins no turn of the agent's own.
+                turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark())
+                    .own_turns(adapter.own_turn_end(), self.arrivals.next()),
+                unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
                 record,
                 node: None,
@@ -1145,12 +1174,16 @@ impl SeatWorker {
     }
 
     fn incoming(&mut self, number: u64, incoming: Incoming) {
-        let Some(running) = &mut self.running else {
+        if self.running.is_none() {
             return;
-        };
+        }
         match incoming {
             Incoming::Notification { method, params } if method == "session/update" => {
                 let update = session::read_update(&params);
+                self.own_turn_begins(number, &update);
+                let Some(running) = &mut self.running else {
+                    return;
+                };
                 let text = running.turn.read(number, &update);
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
@@ -1216,14 +1249,22 @@ impl SeatWorker {
                     }
                     self.tell(SeatReport::Text { tag, text });
                 }
+                self.own_turn_ends(&method, &params);
             }
             Incoming::Notification { method, params } if method == context::MODELS_UPDATE => {
-                if let Some(windows) = &mut running.windows {
+                if let Some(windows) = self
+                    .running
+                    .as_mut()
+                    .and_then(|running| running.windows.as_mut())
+                {
                     *windows = context::Windows::read(&params);
                 }
             }
-            Incoming::Notification { .. } => {}
+            Incoming::Notification { method, params } => self.own_turn_ends(&method, &params),
             Incoming::Request { id, method, params } => {
+                let Some(running) = &self.running else {
+                    return;
+                };
                 if method == "session/request_permission" {
                     self.permission(id, &params);
                 } else {
@@ -1235,6 +1276,9 @@ impl SeatWorker {
                 }
             }
             Incoming::Reply { tag, result } => {
+                let Some(running) = &mut self.running else {
+                    return;
+                };
                 let adapter = running.adapter;
                 let usage = running
                     .windows
@@ -1320,11 +1364,82 @@ impl SeatWorker {
                 self.turn_ended(tag, outcome, past_cap);
             }
             Incoming::Closed { why } => {
+                let Some(running) = &self.running else {
+                    return;
+                };
                 let tail = running.host.stderr_tail();
                 let detail = if tail.is_empty() { why } else { tail };
                 self.end_process_with(EndCause::Crashed, Some(detail), None);
             }
         }
+    }
+
+    /// Begins a turn of the agent's own when `update`, numbered `number`, is
+    /// work it does while no turn runs, for an adapter that tells such a
+    /// turn's end ([`session::TurnReader::begins_own`]); work of an adapter
+    /// that tells none stays out of every turn and is logged once. A
+    /// message the runtime handed over just before still goes: its prompt
+    /// takes the turn over, as the agent takes it into the work under way.
+    fn own_turn_begins(&mut self, number: u64, update: &Update) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        if !running.turn.begins_own(number, update) {
+            if running.turn.unprompted(number, update) && !running.unprompted_logged {
+                running.unprompted_logged = true;
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.unprompted_work",
+                    "adapter": running.adapter.as_str(),
+                    "seat": self.seat,
+                    "grant": running.grant,
+                }));
+            }
+            return;
+        }
+        let tag = self.tags.fetch_add(1, Ordering::SeqCst) + 1;
+        running.turn.start_own(tag, number);
+        running.since_ms = crate::links::now_ms();
+        let (grant, adapter) = (running.grant, running.adapter);
+        self.tell(SeatReport::OwnTurn {
+            grant,
+            tag,
+            adapter,
+        });
+    }
+
+    /// Ends the turn the agent started on its own when `method` with
+    /// `params` is its adapter's end of it.
+    fn own_turn_ends(&mut self, method: &str, params: &Value) {
+        let Some(tag) = self
+            .running
+            .as_ref()
+            .and_then(|running| running.turn.ends_own(method, params))
+        else {
+            return;
+        };
+        self.own_turn_ended(tag, TurnOutcome::Done);
+    }
+
+    /// The turn `tag` the agent started on its own ends as `outcome`, or as
+    /// failed when its adapter marked it so, with what its record wrote.
+    fn own_turn_ended(&mut self, tag: u64, outcome: TurnOutcome) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let Some(answered) = running.turn.end(tag) else {
+            return;
+        };
+        if let Some(text) = answered.rest {
+            self.tell(SeatReport::Text { tag, text });
+        }
+        let outcome = match (outcome, answered.failed) {
+            (TurnOutcome::Done, Some(words)) => TurnOutcome::Failed(first_line(&words)),
+            (outcome, _) => outcome,
+        };
+        self.read_record(tag);
+        let past_cap = self.past_cap();
+        self.turn_ended(tag, outcome, past_cap);
     }
 
     /// Asks the record's thread for what the session's record wrote since
@@ -1747,7 +1862,8 @@ pub(super) mod tests {
         };
         let arrivals = session::Arrivals::default();
         let host = Host::start(&launch, arrivals.sink(|_, _| {})).unwrap();
-        let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark());
+        let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark())
+            .own_turns(adapter.own_turn_end(), arrivals.next());
         turn.start(tag, arrivals.next());
         let (orders, _) = mpsc::channel();
         let (worker_orders, _) = mpsc::channel();
@@ -1769,6 +1885,7 @@ pub(super) mod tests {
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             grants: Arc::new(AtomicU64::new(grant)),
+            tags: Arc::clone(&runtime.lock().unwrap().desk.tags),
             ends: Arc::new(AtomicU64::new(0)),
             measuring: Arc::new(AtomicBool::new(false)),
             running: Some(Running {
@@ -1787,6 +1904,7 @@ pub(super) mod tests {
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then(Default::default),
                 turn,
+                unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
                 record: None,
                 node: None,
@@ -1853,6 +1971,103 @@ pub(super) mod tests {
             runtime.desk.test_queued(),
             runtime.desk.test_seat().host.state,
         )
+    }
+
+    /// Thread #41 (2026-12-07): the bot said it would report when its
+    /// background command ended, Claude Code woke itself when it did and
+    /// answered, and the thread never showed the answer, so the operator
+    /// asked again. Frames as claude-agent-acp 0.99.1 sends them after the
+    /// prompt's answer: the woken turn's call and words, then its result's
+    /// `usage_update` with `cost`. The turn is the thread's, thinking while
+    /// it runs, its words the bot's reply; a message sent meanwhile waits
+    /// for its end, and ■ ends it at once since no prompt will.
+    #[test]
+    fn a_turn_the_agent_starts_on_its_own_is_its_thread_s_reply_and_holds_the_next_message() {
+        use crate::runtime::desk::tests::stop;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        say(&mut runtime, json!({"text": "사업소득 찾아 줘"}));
+        let one = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        let runtime = Arc::new(Mutex::new(runtime));
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one.tag);
+        let update = |update: Value| Incoming::Notification {
+            method: "session/update".into(),
+            params: json!({"sessionId": "s1", "update": update}),
+        };
+        let said = |text: &str| {
+            update(json!({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text}}))
+        };
+        let result = || {
+            update(json!({"sessionUpdate": "usage_update", "used": 48247, "size": 1_000_000,
+                "cost": {"amount": 0.43, "currency": "USD"},
+                "_meta": {"_claude/origin": {"kind": "task-notification"}}}))
+        };
+        let replies = |runtime: &Arc<Mutex<Runtime>>| -> Vec<String> {
+            items(&runtime.lock().unwrap())
+                .into_iter()
+                .filter_map(|item| match item {
+                    DeskItem::Reply { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        worker.incoming(100, said("Aside가 찾고 있어요. 끝나면 알려 드릴게요."));
+        worker.incoming(101, result());
+        worker.incoming(
+            102,
+            Incoming::Reply {
+                tag: one.tag,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+        );
+        assert_eq!(after(&runtime), (false, 0, Some(DeskHostState::Ready)));
+        // A background command's late status is no work of a new turn.
+        worker.incoming(
+            103,
+            update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg1",
+                "status": "completed"})),
+        );
+        assert_eq!(after(&runtime), (false, 0, Some(DeskHostState::Ready)));
+
+        // The agent wakes itself: its first call begins its own turn.
+        worker.incoming(
+            104,
+            update(json!({"sessionUpdate": "tool_call", "toolCallId": "read1",
+                "status": "pending", "title": "Read File", "kind": "read"})),
+        );
+        assert_eq!(after(&runtime), (true, 0, Some(DeskHostState::Thinking)));
+        assert!(say(&mut runtime.lock().unwrap(), json!({"text": "어케 됏어"})));
+        assert_eq!(sends(&received), Vec::<String>::new(), "it waits for the turn");
+        worker.incoming(105, said("2024년 사업소득은 아직 확인하지 못했습니다."));
+        worker.incoming(106, result());
+        assert_eq!(
+            replies(&runtime),
+            [
+                "Aside가 찾고 있어요. 끝나면 알려 드릴게요.",
+                "2024년 사업소득은 아직 확인하지 못했습니다."
+            ]
+        );
+        let two = sent(&received);
+        assert_eq!(two.text, "어케 됏어");
+        runtime
+            .lock()
+            .unwrap()
+            .test_seat_report(SeatReport::TurnEnded {
+                tag: two.tag,
+                outcome: TurnOutcome::Done,
+            });
+
+        // ■ on a turn the agent started stops it at once.
+        worker.incoming(107, said("다시 찾아볼게요."));
+        assert!(runtime.lock().unwrap().desk.test_seat().turn.is_some());
+        assert_eq!(stop(&mut runtime.lock().unwrap(), Some(1)), json!(null));
+        worker.handle(SeatOrder::Cancel);
+        assert!(!after(&runtime).0, "■ ended the agent's own turn");
+        assert_eq!(replies(&runtime).last().map(String::as_str), Some("다시 찾아볼게요."));
+        worker.end_process();
     }
 
     /// S2, from the worker: a process that dies under a turn tells that

@@ -429,8 +429,7 @@ impl Runtime {
             return;
         };
         let opening = self.desk_opening(&of, agent, pick.profile.as_deref());
-        self.desk.next_tag += 1;
-        let tag = self.desk.next_tag;
+        let tag = self.desk_next_tag();
         let node = self.own_node();
         let held = self.desk.seats.opened(seat);
         held.thread = thread;

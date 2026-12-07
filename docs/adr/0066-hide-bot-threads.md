@@ -97,6 +97,20 @@ A new post waits with at most eight others, a ninth refused (`desk_posts_full`) 
 A send refused after hided committed its staged files (another window filled the line between the check and the send) holds those files the same way and names them in the refusal (`kept`).
 A held file leaves its hold only once the message that names it is taken, so a refused send leaves it for the next.
 
+### A turn the agent starts on its own
+
+An agent can start a turn with no prompt of Hide's open: Claude Code and Grok wake themselves when a background command, subagent or monitor they did not wait on ends, and answer, as they do in a terminal.
+ACP v1 answers no prompt for such a turn, but the adapter still sends its calls and words on the session after the answer to the last prompt, which Desk dropped until 2026-12-07: thread #41's bot said it would report when its search ended, woke and answered, and the operator saw only the end line and asked again.
+The seat's runner reads them ([Desk](0032-desk.md), `hide_desk::session::TurnReader`): words, a thought or a tool call announced while no turn runs, after the session opened, begin a turn the agent started on its own, while a load's replay and an earlier call's late status are no new work.
+The runner takes the turn's tag from the counter the runtime takes a message's from, so no two turns share one, and tells it (`SeatReport::OwnTurn`); the core takes it as the seat's turn (`desk_own_turn`) while the seat holds that process, a thread and no other turn.
+From there it is a turn like a message's: the thread reads thinking, its words and calls are the live reply, a message sent meanwhile waits in the thread's line until it ends, ■ stops it, and its end leaves the bot's reply, which Hide AI reads and the thread holds unread.
+It answers no message, so it tells the agent no guide and proves no sign-in, and one that ends done without closing words leaves no reply, as a wake of Hide's does.
+Its end is the adapter's own message, read as data from its pin (`AdapterId::own_turn_end`): claude-agent-acp 0.99.1 ends the cycle at its result, whose `usage_update` alone carries the session's `cost`, and Grok sends `_x.ai/session_notification` `turn_completed`; ■ ends it at once, since no prompt will, and so does the process's end.
+A message the core handed over before it learned of the turn still goes, and its prompt takes the turn over, as the agent folds it into the work under way.
+Desk declares no JetBrains AIR capability: claude-agent-acp's `asyncTasks` announces such a turn and its end, but declaring it makes Desk an AIR client, whose tool calls lose the upstream fields every other turn's lines are read from (`rawOutput`, `_meta.claudeCode`), measured on 2026-12-07.
+An adapter that tells no such end sends no such turn, and what it sends while no turn runs belongs to none and is logged once per process (`desk.unprompted_work`): codex-acp 2.5.0 and omp 18.7.0 leave a background end for the next prompt, Antigravity keeps its prompt open until its background command ends and answers inside that turn, and Pi runs none (measured on 2026-12-07).
+Check: `a_turn_the_agent_starts_on_its_own_is_its_thread_s_reply_and_holds_the_next_message` (`seat.rs`), `work_the_agent_does_with_no_prompt_is_a_turn_of_its_own_until_its_end` and `only_an_adapter_that_tells_the_end_begins_a_turn_of_the_agent_s_own` (`hide-desk/src/session.rs`).
+
 ### A thread's state
 
 The core decides one state per thread, read by every window and `hide thread list` alike (D-11), in this order: asking (a waiting card, a reply Hide AI read as a question, or a question of a session the thread started), thinking (its seat starts or writes), waiting in line, stopped, working (a session it started is working, starting, waiting, or open on a device that is not connected), done.

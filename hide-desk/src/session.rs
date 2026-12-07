@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::adapter::FailedTurnMark;
+use crate::adapter::{FailedTurnMark, OwnTurnEnd};
 use crate::context::{Usage, Windows};
 use crate::escapes::Escapes;
 use crate::rpc::{CallError, Connection, Incoming, Sink};
@@ -486,10 +486,23 @@ pub struct Answered {
 /// gains from each update, and the tool calls it made. A turn owns only the
 /// arrivals numbered from its prompt on ([`Arrivals`]): what came before,
 /// such as the conversation a `session/load` replayed, is no turn's.
+///
+/// A turn is either a prompt's or one the agent started on its own: work
+/// that arrives while no turn runs, after the session opened, begins one
+/// when the adapter tells such a turn's end ([`OwnTurnEnd`]), and that end
+/// message ends it, since no prompt is answered for it.
 #[derive(Debug, Default)]
 pub struct TurnReader {
     tag: Option<u64>,
     from: u64,
+    /// The running turn is one the agent started on its own.
+    own: bool,
+    /// How the adapter tells the end of a turn the agent started on its
+    /// own; none for an adapter that sends no such turn.
+    own_end: Option<OwnTurnEnd>,
+    /// The first arrival after the session opened: what came before, a
+    /// load's replay, is no work of the agent's now.
+    opened: u64,
     /// The running turn's newest calls, at most [`MAX_TURN_CALLS`].
     calls: std::collections::VecDeque<String>,
     /// The startup text the adapter said it writes on its own (Pi's), until
@@ -514,9 +527,62 @@ impl TurnReader {
         }
     }
 
+    /// Lets the agent start turns of its own on this session, ended by
+    /// `end`; `opened`, read from [`Arrivals::next`] once the session
+    /// opened, is the first arrival that can begin one.
+    pub fn own_turns(mut self, end: Option<OwnTurnEnd>, opened: u64) -> Self {
+        self.own_end = end;
+        self.opened = opened;
+        self
+    }
+
     /// The running turn's tag.
     pub fn running(&self) -> Option<u64> {
         self.tag
+    }
+
+    /// The running turn's tag while it is one the agent started on its own.
+    pub fn own(&self) -> Option<u64> {
+        self.tag.filter(|_| self.own)
+    }
+
+    /// Whether `update`, numbered `number`, is work the agent does while no
+    /// turn runs: words, a thought or a tool call it announces, after its
+    /// session opened. A late status of an earlier call is no new work
+    /// (Codex ends a background command so), and neither is the startup
+    /// text an adapter said it writes.
+    pub fn unprompted(&self, number: u64, update: &Update) -> bool {
+        if self.tag.is_some() || number < self.opened {
+            return false;
+        }
+        match update {
+            Update::Text { text, .. } => {
+                !text.is_empty() && self.prelude.as_deref() != Some(text.as_str())
+            }
+            Update::Thought { text } => !text.is_empty(),
+            Update::Tool { call, .. } => call["sessionUpdate"] == "tool_call",
+            _ => false,
+        }
+    }
+
+    /// Whether `update` begins a turn the agent started on its own: work
+    /// while no turn runs, from an adapter that tells such a turn's end.
+    pub fn begins_own(&self, number: u64, update: &Update) -> bool {
+        self.own_end.is_some() && self.unprompted(number, update)
+    }
+
+    /// The agent started turn `tag` on its own with the arrival numbered
+    /// `from`, which it owns.
+    pub fn start_own(&mut self, tag: u64, from: u64) {
+        self.start(tag, from);
+        self.own = true;
+    }
+
+    /// The turn the agent started on its own that the message `method`
+    /// with `params` ends, if one runs.
+    pub fn ends_own(&self, method: &str, params: &Value) -> Option<u64> {
+        let end = self.own_end?;
+        self.own().filter(|_| end.ends(method, params))
     }
 
     /// The running turn's tag when the arrival numbered `number` is its.
@@ -534,6 +600,7 @@ impl TurnReader {
     pub fn start(&mut self, tag: u64, from: u64) {
         self.tag = Some(tag);
         self.from = from;
+        self.own = false;
         self.calls.clear();
         self.reply = ReplyBlocks::default();
         self.failed = None;
@@ -601,6 +668,7 @@ impl TurnReader {
             return None;
         }
         self.tag = None;
+        self.own = false;
         let rest = self.escapes.finish();
         let mut failed = self.failed.take();
         let rest = match &mut failed {
@@ -701,6 +769,79 @@ mod tests {
         );
         assert_eq!(turn.running(), None);
         assert_eq!(turn.end(7), None);
+    }
+
+    /// Thread #41 (2026-12-07): Claude Code woke itself when a background
+    /// command ended, after its prompt was answered, and its answer reached
+    /// no turn. Frames as claude-agent-acp 0.99.1 sent them (Desk's
+    /// initialize, measured on 2026-12-07): the cycle's own calls and words,
+    /// then its result's `usage_update`, the one that carries `cost`. A
+    /// load's replay and an earlier call's late status begin nothing.
+    #[test]
+    fn work_the_agent_does_with_no_prompt_is_a_turn_of_its_own_until_its_end() {
+        let claude = AdapterId::CLAUDE.own_turn_end();
+        let mut turn = TurnReader::new(None, None).own_turns(claude, 4);
+        let update = |value: Value| read_update(&json!({"update": value}));
+        let replayed = update(said("지난 답"));
+        assert!(!turn.begins_own(2, &replayed), "a load's replay is no work of now");
+        let late = update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "old",
+            "status": "completed"}));
+        assert!(!turn.begins_own(5, &late), "a late status is no new work");
+        let usage = json!({"sessionUpdate": "usage_update", "used": 48023, "size": 1_000_000});
+        assert!(!turn.begins_own(6, &update(usage.clone())));
+        let read = update(json!({"sessionUpdate": "tool_call", "toolCallId": "x4Tx",
+            "status": "pending", "title": "Read File"}));
+        assert!(turn.begins_own(7, &read));
+        turn.start_own(9, 7);
+        assert_eq!(turn.read(7, &read), None);
+        assert!(turn.made("x4Tx"));
+        assert_eq!(
+            turn.read(8, &update(said("백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다."))),
+            Some((
+                9,
+                "백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다.".to_owned()
+            ))
+        );
+        assert_eq!(turn.ends_own("session/update", &json!({"update": usage})), None);
+        let result = json!({"update": {"sessionUpdate": "usage_update", "used": 48247,
+            "size": 1_000_000, "cost": {"amount": 0.43, "currency": "USD"},
+            "_meta": {"_claude/origin": {"kind": "task-notification"}}}});
+        assert_eq!(turn.ends_own("session/update", &result), Some(9));
+        assert!(turn.end(9).is_some());
+        assert_eq!(turn.own(), None);
+        // A prompt's turn is never ended by that message: its answer ends it.
+        turn.start(10, 11);
+        assert_eq!(turn.ends_own("session/update", &result), None);
+    }
+
+    /// Grok ends a turn it started on its own with its own notification;
+    /// an adapter that tells no such end (Codex, omp, Antigravity, Pi)
+    /// begins none, so its unprompted words stay out of every turn.
+    #[test]
+    fn only_an_adapter_that_tells_the_end_begins_a_turn_of_the_agent_s_own() {
+        let words = read_update(&json!({"update": said("The background command finished")}));
+        let grok = TurnReader::new(None, None).own_turns(AdapterId::GROK.own_turn_end(), 0);
+        assert!(grok.begins_own(0, &words));
+        let mut grok = grok;
+        grok.start_own(3, 0);
+        let completed = json!({"sessionId": "s", "update": {"sessionUpdate": "turn_completed",
+            "prompt_id": "task-completed-299e", "stop_reason": "end_turn"}});
+        assert_eq!(grok.ends_own("_x.ai/queue/changed", &completed), None);
+        assert_eq!(grok.ends_own("_x.ai/session_notification", &completed), Some(3));
+        for adapter in [
+            AdapterId::CODEX,
+            AdapterId::OMP,
+            AdapterId::ANTIGRAVITY,
+            AdapterId::PI,
+        ] {
+            let reader = TurnReader::new(None, None).own_turns(adapter.own_turn_end(), 0);
+            assert!(reader.unprompted(0, &words), "{adapter:?}");
+            assert!(!reader.begins_own(0, &words), "{adapter:?}");
+        }
+        let pi = TurnReader::new(Some("pi v1 started".into()), None)
+            .own_turns(AdapterId::CLAUDE.own_turn_end(), 0);
+        let prelude = read_update(&json!({"update": said("pi v1 started")}));
+        assert!(!pi.unprompted(0, &prelude), "an adapter's startup text is no work");
     }
 
     /// letter-48464 (omp's `/context`, frames from the audit): a command's

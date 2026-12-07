@@ -208,6 +208,7 @@ pub(super) fn start(
     platform: Arc<dyn DeskPlatform>,
     runtime: Weak<Mutex<Runtime>>,
     notifier: ChangeNotifier,
+    tags: Arc<AtomicU64>,
 ) -> std::io::Result<Handle> {
     let (orders, received) = mpsc::channel();
     let worker = Worker {
@@ -225,6 +226,7 @@ pub(super) fn start(
         open: Arc::new(Mutex::new(BTreeMap::new())),
         runners: Vec::new(),
         grants: Arc::new(AtomicU64::new(0)),
+        tags,
     };
     std::thread::Builder::new()
         .name("hide-core-desk".into())
@@ -261,6 +263,9 @@ struct Worker {
     /// (`hide:desk:<grant>`): only grows, never reused, in memory, since a
     /// hided start starts every process again (D-06).
     grants: Arc<AtomicU64>,
+    /// Desk's turn tags, shared with the runtime, which each runner takes
+    /// one of for a turn its agent starts on its own.
+    tags: Arc<AtomicU64>,
 }
 
 impl Worker {
@@ -368,6 +373,7 @@ impl Worker {
                 self.reporter.clone(),
                 Arc::clone(&self.open),
                 Arc::clone(&self.grants),
+                Arc::clone(&self.tags),
             ) {
                 Ok(runner) => self.runners[seat] = Some(runner),
                 Err(error) => {
@@ -736,6 +742,7 @@ mod tests {
             open: Arc::new(Mutex::new(BTreeMap::new())),
             runners: Vec::new(),
             grants: Arc::new(AtomicU64::new(0)),
+            tags: Arc::new(AtomicU64::new(0)),
         };
         let (zero, zero_process, zero_open) =
             seat::tests::idle_runner(&runtime, root.path(), 0, tag, Arc::clone(&platform));
