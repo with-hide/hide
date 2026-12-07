@@ -565,7 +565,7 @@ pub fn open_still(
     let (id, still) = (request_id.to_owned(), still.to_owned());
     let task = tokio::spawn(async move {
         let opened = mobile.page_stills().open(&still);
-        match read_still(&id, &still, "still", opened, IMAGE_CAP).await {
+        match read_still(&id, &still, "still", opened, IMAGE_CAP, true).await {
             Ok(read) => send_read(&id, &still, "image", read, &frames, &pace).await,
             Err(state) => {
                 let _ = frames.send(result(&id, &still, state)).await;
@@ -579,9 +579,9 @@ pub fn open_still(
 /// Hide's own folders of sent files and nothing else: a picture as
 /// [`open_still`] sends a kept one (`Attachments::open_sent`, the desktop's
 /// reader of a sent picture), any other file as a View of a document is
-/// sent (`Attachments::open_sent_file`), its text or Markdown under the text
-/// cap, or a `look_result` `other` when it is not text, as a PDF View is
-/// named. A file not kept any more is a `look_result` `not_found`.
+/// sent (`Attachments::open_sent_file`), its text or Markdown, its first
+/// `TEXT_CAP` bytes and said cut when it is longer, or a `look_result`
+/// `other` when it is not text, as a PDF View is named. A file not kept any more is a `look_result` `not_found`.
 pub fn open_sent(
     mobile: &Arc<Mobile>,
     pace: &Arc<Pace>,
@@ -598,7 +598,7 @@ pub fn open_sent(
         } else {
             (mobile.attachments().open_sent_file(&name), TEXT_CAP)
         };
-        match read_still(&id, &name, "sent", opened, cap).await {
+        match read_still(&id, &name, "sent", opened, cap, picture).await {
             Ok(read) if picture => send_read(&id, &name, "image", read, &frames, &pace).await,
             Ok(read) if !is_text(&read.bytes) => {
                 let _ = frames.send(result(&id, &name, "other")).await;
@@ -612,16 +612,19 @@ pub fn open_sent(
     Transfer { task }
 }
 
-/// Reads the picture named `still` that `opened` opened, a kept one
-/// (`kind` `still`) or a sent one (`sent`), through the frames the desktop's
-/// `file_bytes` read of it sends (`send_opened_file_bytes`), refused past
-/// `cap`. The error is the `look_result` state to answer.
+/// Reads the file named `still` that `opened` opened, a kept picture
+/// (`kind` `still`) or a sent file (`sent`), through the frames the desktop's
+/// `file_bytes` read of it sends (`send_opened_file_bytes`): a picture
+/// (`whole`) refused past `cap`, as a View's image is, any other file its
+/// first `cap` bytes, as a View's document is, its head then saying it was
+/// cut. The error is the `look_result` state to answer.
 async fn read_still(
     request_id: &str,
     still: &str,
     kind: &str,
     opened: server::OpenedFile,
     cap: u64,
+    whole: bool,
 ) -> Result<Read, &'static str> {
     let event = json!({
         "schema_version": 2, "kind": "file_bytes",
@@ -632,7 +635,7 @@ async fn read_still(
         let mut sink = sink;
         let _ = server::send_opened_file_bytes(&mut sink, &event, opened).await;
     });
-    let outcome = collect(frames, still, cap, true).await;
+    let outcome = collect(frames, still, cap, whole).await;
     reading.abort();
     let (bytes, total) = outcome?;
     Ok(Read {

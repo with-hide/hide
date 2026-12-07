@@ -43,7 +43,9 @@ test("a tap on a web link in the phone's conversation opens it in a new tab, its
     // A long address wraps onto a second line wherever the system's font runs wide (Linux's), and a tap at the middle of
     // its box then lands between its two lines, off its words: a finger taps the words, here the middle of its first line.
     const tapWords = async (form: string) => {
-      const at = await links.filter({ hasText: `?${form}` }).evaluate((link) => {
+      const link = links.filter({ hasText: `?${form}` });
+      await link.scrollIntoViewIfNeeded();
+      const at = await link.evaluate((link) => {
         const line = link.getClientRects()[0]!;
         return { x: line.x + line.width / 2, y: line.y + line.height / 2 };
       });

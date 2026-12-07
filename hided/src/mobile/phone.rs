@@ -5632,6 +5632,25 @@ mod tests {
             (&named["type"], &named["state"]),
             (&json!("look_result"), &json!("other"))
         );
+        // A text past the cap is its first part, said cut, as a View's
+        // document is; never refused as too large.
+        let long_stage = "44444444-4444-4444-8444-444444444444";
+        let long = vec![b'a'; super::super::looks::TEXT_CAP as usize + 1];
+        upload(&mobile, 7, long_stage, "holder.log", &long);
+        mobile
+            .attachments()
+            .commit_named(&[long_stage.to_owned()], &[])
+            .unwrap();
+        let head = answer_to("s-15", format!("{long_stage}-holder.log")).await;
+        assert_eq!(
+            (&head["type"], &head["mode"], &head["truncated"], &head["total"]),
+            (
+                &json!("look_head"),
+                &json!("text"),
+                &json!(true),
+                &json!(long.len())
+            )
+        );
         mobile.shutdown().await;
     }
 
@@ -5649,11 +5668,14 @@ mod tests {
             frame("attach_begin", json!({"name": name, "size": bytes.len()}))["begun"],
             json!(true)
         );
-        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        assert_eq!(
-            frame("attach_chunk", json!({"seq": 0, "data": data}))["seq"],
-            json!(0)
-        );
+        // In chunks of the phone's own size, as a phone sends a file.
+        for (seq, part) in bytes.chunks(super::super::uploads::CHUNK).enumerate() {
+            let data = base64::engine::general_purpose::STANDARD.encode(part);
+            assert_eq!(
+                frame("attach_chunk", json!({"seq": seq, "data": data}))["seq"],
+                json!(seq)
+            );
+        }
         assert_eq!(frame("attach_end", json!({}))["done"], json!(true));
     }
 

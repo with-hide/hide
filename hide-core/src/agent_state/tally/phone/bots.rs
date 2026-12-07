@@ -426,20 +426,27 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         bot: ask.bot.clone(),
         title: ask.title.clone(),
         since_unix_ms: ask.since_unix_ms,
-        ask: match &ask.ask {
-            DeskThreadAskKind::Approval { card } => PhoneBotAskKind::Approval { card: *card },
-            DeskThreadAskKind::Question { line } => PhoneBotAskKind::Question { line: cut(line) },
-            DeskThreadAskKind::Bot { line } => PhoneBotAskKind::Bot { line: cut(line) },
-            DeskThreadAskKind::Session { name, line, .. } => PhoneBotAskKind::Session {
-                name: name.clone(),
-                line: cut(line),
-            },
+        ask: phone_ask_kind(&ask.ask),
+    }
+}
+
+/// What a thread asks as the phone is sent it, a 내 차례 line and a thread's
+/// page alike: its words cut to one line, the pane of a session it names left
+/// on the Mac.
+pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
+    match ask {
+        DeskThreadAskKind::Approval { card } => PhoneBotAskKind::Approval { card: *card },
+        DeskThreadAskKind::Question { line } => PhoneBotAskKind::Question { line: cut(line) },
+        DeskThreadAskKind::Bot { line } => PhoneBotAskKind::Bot { line: cut(line) },
+        DeskThreadAskKind::Session { name, line, .. } => PhoneBotAskKind::Session {
+            name: name.clone(),
+            line: cut(line),
         },
     }
 }
 
 /// The first line of `text`, at most [`LINE_CHARS`] characters.
-pub(super) fn cut(text: &str) -> String {
+fn cut(text: &str) -> String {
     text.lines()
         .next()
         .unwrap_or_default()

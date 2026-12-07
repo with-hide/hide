@@ -11,13 +11,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bots::{PhoneBotAskKind, PhoneThreadRow, cut};
+use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind};
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
     DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskSelection, DeskThreadRow,
+    DeskSelection, DeskThreadAskKind, DeskThreadRow,
 };
 use hide_desk::AdapterId;
 
@@ -73,22 +73,14 @@ pub struct PhoneThreadQuestion {
     pub ask: PhoneBotAskKind,
 }
 
-/// The page's question as the core writes it, read only as far as the
-/// phone shows it.
+/// The page's question as the core writes it (`DeskThreadPage::question`),
+/// read only as far as the phone shows it, its words through the one
+/// mapping a 내 차례 line takes (`phone_ask_kind`).
 #[derive(Deserialize)]
 struct QuestionIn {
     id: String,
     since_unix_ms: u64,
-    ask: AskIn,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum AskIn {
-    Approval { card: DeskCardKind },
-    Question { line: String },
-    Bot { line: String },
-    Session { name: String, line: String },
+    ask: DeskThreadAskKind,
 }
 
 impl From<QuestionIn> for PhoneThreadQuestion {
@@ -96,15 +88,7 @@ impl From<QuestionIn> for PhoneThreadQuestion {
         Self {
             id: question.id,
             since_unix_ms: question.since_unix_ms,
-            ask: match question.ask {
-                AskIn::Approval { card } => PhoneBotAskKind::Approval { card },
-                AskIn::Question { line } => PhoneBotAskKind::Question { line: cut(&line) },
-                AskIn::Bot { line } => PhoneBotAskKind::Bot { line: cut(&line) },
-                AskIn::Session { name, line } => PhoneBotAskKind::Session {
-                    name,
-                    line: cut(&line),
-                },
-            },
+            ask: phone_ask_kind(&question.ask),
         }
     }
 }

@@ -41,6 +41,7 @@ import {
   agentWorking,
   askIdentity,
   listedAgents,
+  MAX_MESSAGES,
   messageCount,
   QUICK_KEYS,
   boxDrawingRow,
@@ -421,7 +422,13 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
  * detail. A pull to the top reads the page before.
  */
 function SessionConversation({ conversation, agent, ask, disabled, bar }: { conversation: Conversation; agent: PhoneAgent | null; ask: PhoneAsk | null; disabled: boolean; bar: (tray: ReactNode) => ReactNode }) {
+  const { t } = useInterfaceTranslation();
   const { before } = conversation;
+  // The phone holds at most `MAX_MESSAGES` messages and reads no page past them: the conversation then has nothing more to
+  // read before them, so a question or running work asked further up reads as not in it, and the line says the cap.
+  const count = messageCount(conversation);
+  const capped = before !== null && count >= MAX_MESSAGES;
+  const older = before !== null && !capped;
   const groups = usePhone((s) => s.groups);
   const agents = useMemo(() => (groups ? listedAgents(groups) : []), [groups]);
   const { lines, keys } = useMemo(() => phoneLines(conversation, agents), [conversation, agents]);
@@ -456,7 +463,8 @@ function SessionConversation({ conversation, agent, ask, disabled, bar }: { conv
     if (target) openDetail(target);
   }, [agents, key, keys]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background" data-phone-conversation={messageCount(conversation)} data-phone-older={before !== null ? "more" : undefined}>
+    <div className="flex min-h-0 flex-1 flex-col bg-background" data-phone-conversation={count} data-phone-older={capped ? "capped" : older ? "more" : undefined}>
+      {capped ? <p className="shrink-0 px-lg py-xs text-center text-body text-muted-foreground" data-phone-message-limit={MAX_MESSAGES}>{t("mobile.messageLimit", { limit: MAX_MESSAGES })}</p> : null}
       <ThreadView
         job={null}
         agent={agent?.agent_kind ?? null}
@@ -473,8 +481,8 @@ function SessionConversation({ conversation, agent, ask, disabled, bar }: { conv
         ask={ask ? <AskCard ask={ask} disabled={disabled} /> : null}
         asks={agent?.open_asks}
         views={views}
-        onReachTop={before !== null ? loadOlder : undefined}
-        olderLeft={before !== null}
+        onReachTop={older ? loadOlder : undefined}
+        olderLeft={older}
         scrollKey={key ? `phone:${key.device_id}|${key.pane_id}` : null}
         size="phone"
         onMission={(id) => { openMission(id); closeDetail(); }}

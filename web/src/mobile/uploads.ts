@@ -7,7 +7,7 @@
 // computer's copies with it (hided releases a connection's uploads no reply committed), so every file not yet sent is uploaded again
 // under a new stage once the phone is back; the relay's daily limit ends the upload with its own line. A reply owns the files it
 // named when it was sent: only those leave the bar once it lands, and a file picked while it was on its way stays; each photo is
-// kept by its stage as the desktop keeps a file it sent (`keepSent`), so the message draws it at once (`messageFiles.ts`).
+// kept by its stage as the desktop keeps a file it sent (`keepSent`), so the message draws it at once (`lineFiles` in `deskComposer.ts`).
 
 import { keepSent } from "../deskComposer";
 import type { PhoneMessage } from "./protocol";

@@ -76,7 +76,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   /** The panel's head, drawn once the card is here. */
   head?: ReactNode;
   asks?: readonly AskLine[];
-  /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it no question line is drawn. */
+  /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it a question has no `×`. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
   /** The Views to look at the tray over the box lists (`ThreadAsks`' `views`): the ones the panel's head chip lists, null with none. */
   views: TrayViews | null;
