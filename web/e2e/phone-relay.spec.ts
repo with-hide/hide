@@ -933,7 +933,10 @@ test("a read bot question rests in 쉬는 중, and a thread's unread reply is on
   await expect(page.locator('[data-phone-bot-read]')).toHaveCount(1);
   // 내 차례 counts the agent alone: the reply is to read, not the operator's turn.
   await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
+  // 쉬는 중 folds whole, the read question too, as the desktop's does; 더 보기 counts it and opens it.
   const rest = page.locator('[data-phone-group="seen"] [data-phone-bot-ask="desk:5:9"]');
+  await expect(rest).toHaveCount(0);
+  await page.locator('[data-phone-group="seen"] [data-phone-fold]').click();
   await expect(rest).toHaveAttribute("data-phone-bot-ask-rest", "true");
   await expect(rest).toContainText("Make a new key?");
   // Read on the computer, the core takes the reply off its list and the line leaves.
