@@ -45,7 +45,7 @@ async function withChip(opened: OpenedView[], check: (container: HTMLElement, op
     await act(async () => root.unmount());
   }
 }
-const times = (...ids: string[]) => ids.map((id) => document.querySelector(`[data-pane-view-opened="${id}"]`)?.textContent ?? null);
+const times = (...ids: string[]) => ids.map((id) => document.querySelector(`[data-desk-view-opened="${id}"]`)?.textContent ?? null);
 const grid = () => document.querySelector("[data-pane-views-list]")!.className;
 
 it("shows each row's last-open time in the sidebar's short form, and none for a View without a stamp", async () => {
@@ -66,12 +66,25 @@ it("reads the clock when the list opens, not when the snapshot last arrived", as
 it("draws a right-hand column only when some row fills it, so an empty one leaves no gap", async () => {
   await withChip([row("a"), row("b")], async (_, open) => {
     await open();
-    expect(grid()).toContain("grid-cols-[auto_minmax(0,1fr)]");
+    expect(grid()).toContain("grid-cols-[auto_minmax(0,1fr)_fit-content(40%)]");
   });
   document.body.innerHTML = "";
   await withChip([row("a", { ...ago(60_000), comments: 2 }), row("b", { unseen: true })], async (_, open) => {
     await open();
-    expect(grid()).toContain("grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]");
-    expect(document.querySelectorAll("[data-pane-view-unseen]")).toHaveLength(1);
+    expect(grid()).toContain("grid-cols-[auto_minmax(0,1fr)_fit-content(40%)_auto_auto_auto]");
+    expect(document.querySelectorAll("[data-desk-view-unseen]")).toHaveLength(1);
+  });
+});
+
+// letter-60070: one row for every list of Views, on one line as the tray's (Doop 볼 것 더 잘 보이게 ⑤); the full path the
+// pane's menu drew under the name stands in the row's hint, and where it is beside the name, under the pane's checkout.
+it("draws each View on one line, where it is beside its name, and its full path or address on a rest", async () => {
+  await withChip([row("plan", { path: "/repo/docs/plan.md" }), row("page", { kind: "browser", label: "gallery", path: "", url: "http://localhost:5173/gallery" })], async (_, open) => {
+    await open();
+    const drawn = (id: string) => document.querySelector<HTMLElement>(`[data-desk-view-row="${id}"]`)!;
+    expect(drawn("plan").querySelector("[data-desk-view-where]")?.textContent).toBe("/repo/docs");
+    expect(drawn("plan").getAttribute("aria-label")).toBe("plan.md\n/repo/docs/plan.md");
+    expect(drawn("page").querySelector("[data-desk-view-where]")?.textContent).toBe("localhost:5173/gallery");
+    expect(drawn("page").getAttribute("aria-label")).toBe("gallery\nhttp://localhost:5173/gallery");
   });
 });

@@ -25,7 +25,7 @@ import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, 
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { roomSent, threadSent } from "./components/desk/recall";
-import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf } from "./deskThreads";
+import { freshRows, leftLive, listRows, nextThread, outputKey, threadRow, threadShelf, type ThreadShelf } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
@@ -46,7 +46,7 @@ import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf, ShelfChips, shelfCount } from "./components/desk/output-shelf";
+import { OutputShelf, ShelfChips, outputTrayViews, shelfCount, type TrayViews } from "./components/desk/output-shelf";
 import { PaneMissionChip } from "./PaneMissionChip";
 import { botGlance, GlanceCrumb, GlancePanel, QuickViewCrumb } from "./components/desk/glance-panel";
 import { AutomationForm } from "./AutomationForm";
@@ -844,6 +844,10 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
   const folders = useMemo(() => latest, [foldersKey]);
   const findPlace = useMemo(() => ({ bot: { thread } }), [thread]);
   const lines = useThreadSessionLines(sessions);
+  // What the thread's sessions made, read once for its head's chips and for the tray over its box (볼 것).
+  const shelf = useThreadShelf(thread, sessions);
+  const openOutput = useCallback((output: DeskOutput) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null }), [actions, shelf]);
+  const views = useMemo<TrayViews | null>(() => outputTrayViews(shelf.outputs, openOutput), [shelf.outputs, openOutput]);
   // Its chips read the gone sessions its page keeps past the snapshot's caps too, so an ended one still opens (D-28).
   const chips = useSessionChipSource(room.session, null, records);
   if (!row) return <p className="m-auto px-md text-caption text-muted-foreground" data-desk-thread-reading={thread}>{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>;
@@ -854,7 +858,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
     <GoneThreads.Provider value={goneThreads}>
     <SessionChipProvider source={chips}>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background" data-hide-bot-thread={thread}>
-      <ThreadMade thread={thread} projects={projects} sessions={sessions} actions={actions} deskActions={deskActions}>
+      <ThreadMade shelf={shelf} projects={projects} actions={actions} deskActions={deskActions} onOpen={openOutput}>
         {(made, files) => (
           <ThreadHead
             thread={thread}
@@ -870,7 +874,7 @@ function DeskThreadView({ thread, older, actions, deskActions, room }: { thread:
         )}
       </ThreadMade>
       <DeskFindBar actions={actions} place={findPlace} />
-      <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} open={open} actions={actions} room={room} box={box} posts={posts} />
+      <ThreadReplies key={thread} thread={thread} row={row} read={read} cards={cards} open={open} views={views} actions={actions} room={room} box={box} posts={posts} />
     </div>
     </SessionChipProvider>
     </GoneThreads.Provider>
@@ -904,13 +908,8 @@ function useThreadSessionLines(sessions: readonly ThreadSession[]): ThreadSessio
  * then their pull requests; and `파일` for the projects the catalog lists of those its sessions went to. Each opens as
  * it would from its session's pane, and with nothing gathered there is nothing drawn.
  */
-function ThreadMade({ thread, projects, sessions, actions, deskActions, children }: { thread: number; projects: readonly ThreadProject[]; sessions: readonly ThreadSession[]; actions: Actions; deskActions: Actions; children: (made: ReactNode, files: ReactNode) => ReactNode }) {
-  const agents = useShellStore((s) => s.agents);
-  const remote = useShellStore((s) => s.rest?.status?.remote);
-  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+function ThreadMade({ shelf, projects, actions, deskActions, onOpen, children }: { shelf: ThreadShelf; projects: readonly ThreadProject[]; actions: Actions; deskActions: Actions; onOpen: (output: DeskOutput) => void; children: (made: ReactNode, files: ReactNode) => ReactNode }) {
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
-  const rows = useMemo(() => agentsByPane(allAgents(agents, remote)), [agents, remote]);
-  const shelf = useMemo(() => threadShelf(thread, sessions.flatMap((one) => (one.card ? [one.card] : [])), rows, files), [thread, sessions, rows, files]);
   // A mission is drawn from the core's record of it, as its Conductor's pane head draws it, so no count is invented while the record cannot be read.
   const missions = shelf.missions.flatMap((mission) => kept?.find((one) => one.id === mission.id) ?? []);
   const snapshot = useShellStore((s) => s.rest);
@@ -930,11 +929,20 @@ function ThreadMade({ thread, projects, sessions, actions, deskActions, children
       pulls={shelf.pulls}
       size="head"
       work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
-      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: shelf.outputProject.get(outputKey(output)) ?? null })}
+      onOpen={onOpen}
       onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(shelf.pullPane.get(pull.url))))}
     />
   );
   return children(made, folders.length > 0 ? <ThreadFilesButton folders={folders} shown={shown} chord={chord} picking={picking} onPicking={onPicking} onToggle={toggle} /> : null);
+}
+
+/** What the thread's sessions made (`threadShelf`), which its head's chips and the tray over its box both read. */
+function useThreadShelf(thread: number, sessions: readonly ThreadSession[]): ThreadShelf {
+  const agents = useShellStore((s) => s.agents);
+  const remote = useShellStore((s) => s.rest?.status?.remote);
+  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
+  const rows = useMemo(() => agentsByPane(allAgents(agents, remote)), [agents, remote]);
+  return useMemo(() => threadShelf(thread, sessions.flatMap((one) => (one.card ? [one.card] : [])), rows, files), [thread, sessions, rows, files]);
 }
 
 /** What a thread knows of the sessions it started: their panes and cards, and the records of the ones whose pane is gone. */
@@ -993,7 +1001,7 @@ function threadMention(actions: Actions, thread: number, open: ThreadOpen, menti
  * left), and the thread's own box, whose words and files stay with the thread. The core reads the replies while this
  * window shows them (`windowThread.ts`).
  */
-function ThreadReplies({ thread, row, read, cards, open, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; open: ThreadOpen; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
+function ThreadReplies({ thread, row, read, cards, open, views, actions, room, box, posts }: { thread: number; row: DeskThreadRow; read: ReturnType<typeof useDeskThreadPage>; cards: Readonly<Record<string, DeskJob>>; open: ThreadOpen; views: TrayViews | null; actions: Actions; room: RoomActions; box: RefObject<MentionInputHandle | null>; posts: DeskPostMenu & { bot: string } }) {
   // The queued posts are one message of mine, lit as one.
   const queueHover = useMessageHover();
   const { t } = useInterfaceTranslation();
@@ -1194,7 +1202,7 @@ function ThreadReplies({ thread, row, read, cards, open, actions, room, box, pos
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} lit={seekLit} gone={questionGone} headed running={running} />
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} lit={seekLit} gone={questionGone} headed views={views} running={running} />
           <div className="relative min-w-0">
             <DraftComposer
               thread={thread}
@@ -1548,6 +1556,8 @@ function DeskRecordPanel({ record, actions, deskActions, room }: { record: DeskR
       paneId={record.pane_id}
       actions={actions}
       handedBy={handedBy}
+      // An ended session's head draws no `뷰 N` chip, so its tray lists nothing to look at.
+      views={null}
       head={
         <>
           <SessionHead {...recordTools} job={job} row={null} machine={machine} disconnected={false} ended={{ pulls: record.pull_requests }} />
@@ -1640,6 +1650,7 @@ function DeskLivePanel({ paneId, identity, asleep, actions, deskActions, room }:
         const asking = row ? askingSession(row) : null;
         if (asking) actions.setMissedStatus(asking, id, status);
       }}
+      views={outputTrayViews(job?.outputs ?? NO_OUTPUTS, openOutput)}
       asleep={asleep}
       onSessionWake={() => setWaking(identity)}
       onTerminal={() => actions.deskTerminal()}
