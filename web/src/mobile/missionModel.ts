@@ -1,6 +1,7 @@
 // What the phone's mission screens read of the record (PRD mobile-companion-ui
-// B28, B31-B36): the groups and the badge are the desktop Mission tool's own
-// rules (`missionList.ts`) run over the missions hided sent, and a mission
+// B28, B31-B36): the groups are the desktop Mission tool's own rules
+// (`missionList.ts`) run over the missions hided sent and the computer's
+// notice list, which says which stand in 내 차례 (mission-135), and a mission
 // page's steps use the shared desktop graph, so a
 // mission reads the same on both screens. Pure, so every rule is tested
 // without a socket.
@@ -14,18 +15,26 @@ import {
 } from "../missions";
 import type { LineNode } from "../missionLine";
 import type { MissionHeldNode } from "../snapshot";
+import type { Notices } from "../notices";
 import type { AgentKey, PhoneMission, PhoneMissionNode, PhonePr } from "./protocol";
 import { usePhone } from "./store";
 
-/** Each mission with its group and what waits on the operator; the worker's escalation is the one hided read from its row. */
-export function missionEntries(missions: readonly PhoneMission[]): MissionEntry<PhoneMission>[] {
-  return missions.map((mission) => missionEntry(mission, workerOf));
+/** No list yet: nothing stands in 내 차례 until the computer's `notices` frame says so. */
+const NO_NOTICES: Pick<Notices, "items"> = { items: [] };
+
+/**
+ * Each mission with its group and what waits on the operator, as the computer's notice list (`notices`) stands it; the worker's
+ * escalation is the one hided read from its row.
+ */
+export function missionEntries(missions: readonly PhoneMission[], notices: Pick<Notices, "items"> | null): MissionEntry<PhoneMission>[] {
+  return missions.map((mission) => missionEntry(mission, workerOf, notices ?? NO_NOTICES));
 }
 
 /** The entries of the current record; null until the Mac has sent it. */
 export function useMissionEntries(): MissionEntry<PhoneMission>[] | null {
   const missions = usePhone((s) => s.missions);
-  return useMemo(() => (missions ? missionEntries(missions) : null), [missions]);
+  const notices = usePhone((s) => s.notices);
+  return useMemo(() => (missions ? missionEntries(missions, notices) : null), [missions, notices]);
 }
 
 /** The subtitle's number: missions still the Conductor's to carry. */
@@ -81,13 +90,13 @@ const sameAgent = (a: AgentKey | null, b: AgentKey) => a !== null && a.device_id
  * or a pull request that merely shares its checkout is not one. A finished mission links nothing; a pull request links while the
  * PR tab lists it.
  */
-export function agentLinks(key: AgentKey, missions: readonly PhoneMission[] | null, prs: readonly PhonePr[] | null): AgentLinks {
+export function agentLinks(key: AgentKey, missions: readonly PhoneMission[] | null, prs: readonly PhonePr[] | null, notices: Pick<Notices, "items"> | null): AgentLinks {
   const linked: AgentLinks["missions"] = [];
   for (const mission of missions ?? []) {
     if (!missionOpen(mission)) continue;
     const node = sameAgent(mission.conductor.agent, key) ? null : mission.nodes.find((each) => sameAgent(each.agent, key));
     if (node === undefined) continue;
-    linked.push({ mission, node, turn: missionEntry(mission, workerOf).turn.length > 0 });
+    linked.push({ mission, node, turn: missionEntry(mission, workerOf, notices ?? NO_NOTICES).turn.length > 0 });
   }
   return { missions: linked, prs: (prs ?? []).filter((pr) => pr.agents.some((agent) => sameAgent(agent, key))) };
 }

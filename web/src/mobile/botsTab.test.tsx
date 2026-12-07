@@ -64,6 +64,16 @@ function page(): PhoneThreadPage {
 
 const BOTS: ServerFrame = { type: "bots", bots: [bot("hide"), bot("deploy", { turn: true, counts: { asking: 1, active: 0 } }), bot("notes", { unread: true })], rows: [row(12)], asks: [ASK] };
 
+/** The notice list a computer's core sends beside its bots frame: each thread that asks, in 내 차례, counted. */
+function askedList(asks: readonly PhoneBotAsk[]): ServerFrame {
+  return {
+    type: "notices",
+    items: asks.map((ask) => ({ kind: "bot_thread_asks", place: { kind: "bot", device: "local", bot: ask.bot, thread: ask.thread }, group: "needs_you", alerts: { dot: true, count: true, push: true } })),
+    omitted: 0,
+    needs_you: asks.length,
+  };
+}
+
 function olderRoomFrame(rev: number, asks: PhoneBotAsk[]): ServerFrame {
   return {
     type: "bots",
@@ -247,7 +257,12 @@ async function connect(fakeTimers = false, hello: { thread_look?: boolean } = {}
   // The sockets this test's app opened, each read by its own handle.
   const opened: FakeSocket[] = [];
   let socket!: FakeSocket;
-  const serve = (frame: ServerFrame) => act(async () => socket.onmessage?.({ data: JSON.stringify(frame) }));
+  const send = (frame: ServerFrame) => act(async () => socket.onmessage?.({ data: JSON.stringify(frame) }));
+  // The computer's core lists each question its bots frame carries in 내 차례 and sends that list after it, as hided does.
+  const serve = async (frame: ServerFrame) => {
+    await send(frame);
+    if (frame.type === "bots") await send(askedList(frame.asks ?? []));
+  };
   const open = async () => {
     const before = FakeSocket.instances.length;
     await act(async () => connection.pairNow());

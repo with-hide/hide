@@ -632,92 +632,22 @@ const fn gap(
     }
 }
 
-const FINISHED_MISSION: &str = "The phone's Missions list keeps open missions only (web/src/missionList.ts missionEntry without the notice list).";
-const PUT_AWAY: &str = "The phone's Missions list regroups by a mission's asks, not the notice list, which skips a put-away mission (web/src/missionList.ts missionEntry without the notice list).";
 const PEER_LINES: &str = "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
-const PHONE_PAUSE: &str = "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks).";
 
 /// The cells no surface keeps yet. Strike one when its surface is moved
 /// onto the core's list; never add one, but where the operator moves a row
-/// ahead of a surface that does not read its list yet (gap 9, mission-132
-/// bot-reads, whose phone mission-135 carries), or where a surface splits
-/// and the part that does not read the list yet keeps the gap (gaps 2 and
-/// 3, mission-135: seven cells struck, two moved to `PhoneMissions`).
+/// ahead of a surface that does not read its list yet, or where a surface
+/// splits and the part that does not read the list yet keeps the gap
+/// (mission-135: the desktop struck seven, the phone the rest but the
+/// paired machines' gap 4).
 pub const KNOWN_GAPS: &[Gap] = {
-    use Decider::{Core, Screen};
+    use Decider::Core;
     use NoticeKind::*;
     use Surface::*;
     &[
-        // Gaps 2 and 3 once stood on `Missions` and `RowMark` together;
-        // the desktop's screen and chip read the notice list now, and the
-        // phone's list, which does not yet, keeps them on its own surface.
-        gap(
-            2,
-            FinishedMissionAsk,
-            PhoneMissions,
-            None,
-            Screen,
-            FINISHED_MISSION,
-        ),
-        gap(
-            3,
-            PutAwayMissionAsk,
-            PhoneMissions,
-            NEEDS_YOU,
-            Screen,
-            PUT_AWAY,
-        ),
         gap(4, PeerOwnLine, Sidebar, None, Core, PEER_LINES),
         gap(4, PeerOwnLine, Tasks, None, Core, PEER_LINES),
         gap(4, PeerOwnLine, DeviceTile, None, Core, PEER_LINES),
-        gap(
-            6,
-            BotThreadReadQuestion,
-            Phone,
-            None,
-            Core,
-            "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs).",
-        ),
-        gap(
-            9,
-            BotThreadUnreadReply,
-            Phone,
-            None,
-            Core,
-            "The phone's bots frame carries the asks and no list to read; mission-135 brings the phone onto the desktop's list (hide-core/src/agent_state/tally/phone/bots.rs).",
-        ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            Phone,
-            NEEDS_YOU,
-            Screen,
-            PHONE_PAUSE,
-        ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            PhoneTab,
-            COUNTED,
-            Screen,
-            PHONE_PAUSE,
-        ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            AppBadge,
-            COUNTED,
-            Screen,
-            PHONE_PAUSE,
-        ),
-        gap(
-            8,
-            AutomationPastPhoneFrame,
-            PhoneTab,
-            None,
-            Screen,
-            "The phone's tab counts the lines its frame sent and not the ones it left out (web/src/mobile/store.ts useOwnLines).",
-        ),
     ]
 };
 
@@ -786,17 +716,9 @@ mod tests {
         use NoticeKind::*;
         use Surface::*;
         &[
-            (2, FinishedMissionAsk, PhoneMissions, None),
-            (3, PutAwayMissionAsk, PhoneMissions, NEEDS_YOU),
             (4, PeerOwnLine, Sidebar, None),
             (4, PeerOwnLine, Tasks, None),
             (4, PeerOwnLine, DeviceTile, None),
-            (6, BotThreadReadQuestion, Phone, None),
-            (9, BotThreadUnreadReply, Phone, None),
-            (7, AutomationPausedByOperator, Phone, NEEDS_YOU),
-            (7, AutomationPausedByOperator, PhoneTab, COUNTED),
-            (7, AutomationPausedByOperator, AppBadge, COUNTED),
-            (8, AutomationPastPhoneFrame, PhoneTab, None),
         ]
     };
 

@@ -4,7 +4,7 @@ import { ConnectionLine, OfflineText } from "./OfflineText";
 // detail is `Detail.tsx`. Every value comes from the store the socket writes.
 
 import { PlusIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { Button } from "../components/ui/button";
 import { closeDetail, openStartSheet, pairNow } from "./connection";
@@ -31,14 +31,14 @@ import {
   headerLine,
   machinesName,
   noticeText,
-  OWN_LINE_KINDS,
   ownCount,
   ownGroups,
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
 import { useAppNotices } from "./useAppNotices";
-import { closeSettings, ownListed, patch, useOwnLines, usePhone } from "./store";
+import { ownLinesOf } from "./gather";
+import { closeSettings, ownListed, patch, useOwnRows, usePhone } from "./store";
 import { appHost } from "./appHost";
 import { hostedPhone, PHONE_PROTOCOL } from "./relayRuntime";
 import { HostPicker } from "./HostPicker";
@@ -188,8 +188,8 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
   const relayError = usePhone((s) => s.relayError);
   // The lines with no agent row, each in the group the core puts it in: an automation stopped for a person, a mission's own item and a
   // Hide Bot thread that asks in 내 차례 (PRD automations D-12, B23; Hide Bot 2 B37), a once automation's result in 읽을 것 (2026-12-03).
-  const own = useOwnLines();
-  const ownGroupsOf = usePhone((s) => s.ownLineGroups);
+  const ownRows = useOwnRows();
+  const own = useMemo(() => ownLinesOf(ownRows), [ownRows]);
   const scope = usePhone((s) => s.listScope);
   const bots = usePhone((s) => s.bots);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
@@ -245,7 +245,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
           return (
             <section key={id} className="px-xl pt-lg" data-phone-group={id}>
               <GroupHead id={id} count={count} />
-              {OWN_LINE_KINDS.filter((kind) => ownGroupsOf[kind] === id).map((kind) => <OwnRows key={kind} kind={kind} group={id} />)}
+              {ownRows.filter((rows) => rows.group === id).map((rows) => <OwnRows key={rows.kind} own={rows} />)}
               {group && group.count > 0 ? <GroupRows group={group} /> : null}
             </section>
           );

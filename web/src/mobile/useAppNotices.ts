@@ -4,7 +4,10 @@
 import { useEffect } from "react";
 import { computerTurn, settleComputer, useAppNoticeSweep } from "./appNotices";
 import { useConnectableHosts } from "./Gathered";
+import type { PhoneBotAsk } from "./protocol";
 import { usePhone } from "./store";
+
+const NO_ASKS: readonly PhoneBotAsk[] = [];
 
 /**
  * The app's own notifications on a computer's page: the open computer's once its list came (and again each time the app comes to
@@ -17,11 +20,11 @@ export function useAppNotices(on: boolean): void {
   const connected = usePhone((s) => s.connected);
   const groups = usePhone((s) => s.groups);
   const omitted = usePhone((s) => s.agentsOmitted);
-  const known = usePhone((s) => s.ownKnown);
-  const ownGroups = usePhone((s) => s.ownLineGroups);
+  const notices = usePhone((s) => s.notices);
+  const asks = usePhone((s) => (s.bots ? s.bots.asks ?? NO_ASKS : null));
   const standing = usePhone((s) => s.noticeStanding);
   const fronts = useAppNoticeSweep(on ? hosts : null, room);
   useEffect(() => {
-    if (on && groups && connected && room) void settleComputer(room, computerTurn(groups, omitted, known, ownGroups, standing));
-  }, [on, groups, connected, room, omitted, known, ownGroups, standing, fronts]);
+    if (on && groups && connected && room) void settleComputer(room, computerTurn(groups, omitted, notices, asks, standing));
+  }, [on, groups, connected, room, omitted, notices, asks, standing, fronts]);
 }

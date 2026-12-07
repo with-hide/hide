@@ -5,17 +5,18 @@
 
 import type { ComposerFile, FileNotice } from "./uploads";
 import type { SentReply } from "./sentReplies";
+import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
-import type { NoticeStanding, OwnGroups, OwnKnown, OwnLineKind, OwnLines } from "./protocol";
+import type { NoticeStanding, PhoneNotices } from "./protocol";
 import type { AgentGroup, AgentKey, ListTab, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
-import { askOf, askThread, keyTag, LEGACY_OWN_GROUPS, listedAgents, mergeConversation, missionsOnWire, OWN_LINE_KINDS, ownCount, ownListedOf, sameKey, withOwnFrame, type OwnListed } from "./protocol";
+import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
 import { NO_CHOICE, type StartChoice } from "./start";
-import { listScopeOf } from "./gather";
+import { listScopeOf, ownRowsOf, type KindRows } from "./gather";
 
 export type Screen =
   /** The native app is still reading its saved connection, so no destination is known yet. */
@@ -322,16 +323,12 @@ type PhoneState = {
   automations: PhoneAutomation[] | null;
   /** The zone the computer reads schedules in, so a time reads as the schedule does; undefined reads in the phone's own. */
   automationsZone: string | undefined;
-  /** The automations paused for a person to fix, oldest pause first: each is a line of the agents tab in the group `ownLineGroups` names, 내 차례 (PRD automations D-12, B23). */
-  automationAsks: string[];
-  /** The once automations whose run ended and waits to be opened, first ended first: each is a line of the agents tab in the group `ownLineGroups` names, 읽을 것 (mission-104 S-5). */
-  automationLooks: string[];
-  /** The missions that are their own item (a merge due, a safety net, a raise no row carries), oldest first: each is a row of the agents tab in the group `ownLineGroups` names, counted where the desktop counts it. */
-  missionAsks: string[];
-  /** The group each kind of own line stands in, the computer's core's (`own_groups` on its frames; an older computer's frames carry none and count every one in 내 차례). */
-  ownLineGroups: OwnGroups;
-  /** Each own kind's lines as its frames told them, whole or not, for what closes a notice and what the icon counts (mission-126). */
-  ownKnown: OwnKnown;
+  /**
+   * The core's one notice list as this computer's last `notices` frame said (mission-135 phone): where each mission, automation and
+   * Hide Bot thread stands, which the lists, the Missions tab and the notifications read, and 내 차례's whole count, the 알림 tab's and
+   * the icon's number; null before it came.
+   */
+  notices: PhoneNotices | null;
   /** This computer's notices to this app that still stand, as its last `notice_state` frame said; null from a computer that says none. */
   noticeStanding: NoticeStanding | null;
   /** The automation whose page is open on the 에이전트 tab. */
@@ -442,11 +439,7 @@ const initial: PhoneState = {
   missionReopen: null,
   automations: null,
   automationsZone: undefined,
-  automationAsks: [],
-  automationLooks: [],
-  missionAsks: [],
-  ownLineGroups: LEGACY_OWN_GROUPS,
-  ownKnown: {},
+  notices: null,
   noticeStanding: null,
   automationOpen: null,
   bots: null,
@@ -564,9 +557,6 @@ export function applyFrame(frame: ServerFrame): void {
         missions: missionsOnWire(frame.items),
         missionsFailed: frame.failed,
         missionsOmitted: frame.omitted ?? 0,
-        missionAsks: frame.asks ?? [],
-        ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
-        ownKnown: withOwnFrame(state.ownKnown, frame),
         // A mission that left the record takes its page and its draft with it.
         missionOpen: state.missionOpen && listed.has(state.missionOpen) ? state.missionOpen : null,
         missionDrafts: Object.fromEntries(Object.entries(state.missionDrafts).filter(([id]) => listed.has(id))),
@@ -575,14 +565,12 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "bots": {
-      const bots: PhoneBotsState = { bots: frame.bots, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, unreadable: frame.unreadable };
+      const bots: PhoneBotsState = { bots: frame.bots, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
       const open = state.botOpen !== null && bots.bots.some((bot) => bot.id === state.botOpen) ? state.botOpen : null;
       const thread = open === null ? null : state.threadOpen;
       patch({
         bots,
-        ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
-        ownKnown: withOwnFrame(state.ownKnown, frame),
         botOpen: open,
         threadOpen: thread,
         botPage: thread !== null && state.botPage?.thread === thread ? state.botPage : null,
@@ -596,14 +584,15 @@ export function applyFrame(frame: ServerFrame): void {
       patch({
         automations: frame.items,
         automationsZone: frame.zone ?? undefined,
-        automationAsks: frame.asks ?? [],
-        automationLooks: frame.looks ?? [],
-        ownLineGroups: frame.own_groups ?? LEGACY_OWN_GROUPS,
-        ownKnown: withOwnFrame(state.ownKnown, frame),
         // An automation that left the list takes its page and its line with it.
         automationOpen: state.automationOpen && listed.has(state.automationOpen) ? state.automationOpen : null,
         automationNotice: state.automationNotice && listed.has(state.automationNotice.id) ? state.automationNotice : null,
       });
+      return;
+    }
+    case "notices": {
+      const { type: _, ...notices } = frame;
+      patch({ notices });
       return;
     }
     case "prs": {
@@ -820,10 +809,9 @@ export function openBotAsk(id: string): void {
   });
 }
 
-/** What each kind's frame lists in 내 차례 now, for the notices that still stand (`staleTags`). */
-/** The ids each own kind lists whole now, for what a notice's line closes by (`ownListedOf`). */
-export function ownListed(state: Pick<PhoneState, "ownKnown">): OwnListed {
-  return ownListedOf(state.ownKnown);
+/** The ids each own kind's notice list holds whole now, for what a notice's line closes by (`ownListedOf`). */
+export function ownListed(state: Pick<PhoneState, "notices" | "bots">): OwnListed {
+  return ownListedOf(state.notices, state.bots ? state.bots.asks ?? [] : null);
 }
 
 export function closeThread(): void {
@@ -904,22 +892,16 @@ export function agentOf(groups: AgentGroup[] | null, key: AgentKey | null): Phon
   return listedAgents(groups).find((candidate) => sameKey(candidate, key)) ?? null;
 }
 
-/** This computer's own lines, each kind in the group its core puts it in. */
-export function useOwnLines(): OwnLines[] {
-  const groups = usePhone((s) => s.ownLineGroups);
-  const desk = usePhone((s) => s.bots?.asks?.length ?? 0);
-  const asks = usePhone((s) => s.automationAsks.length);
-  const missions = usePhone((s) => s.missionAsks.length);
-  const looks = usePhone((s) => s.automationLooks.length);
-  return ownLines(groups, { desk_asks: desk, automation_asks: asks, mission_asks: missions, automation_looks: looks });
+/** This computer's own lines, each kind in the group its notice list stands it in, with the words its frames carry (`ownRowsOf`). */
+export function useOwnRows(): KindRows[] {
+  const notices = usePhone((s) => s.notices);
+  const missions = usePhone((s) => s.missions);
+  const automations = usePhone((s) => s.automations);
+  const bots = usePhone((s) => s.bots);
+  return useMemo(() => ownRowsOf(notices, { missions, automations, bots }), [notices, missions, automations, bots]);
 }
 
-/** Each own kind's lines in the group `groups` names, `counts` of them: the lines its frame named (`useOwnLines`). */
-export function ownLines(groups: OwnGroups, counts: Record<OwnLineKind, number>): OwnLines[] {
-  return OWN_LINE_KINDS.map((kind) => ({ kind, group: groups[kind], count: counts[kind] }));
-}
-
-/** The 알림 tab's number: the agent list's 내 차례 rows and the own lines its core puts there. */
-export function attentionBadge(groups: readonly AgentGroup[] | null, lines: readonly OwnLines[]): number {
-  return (groups?.find((group) => group.group === "needs_you")?.count ?? 0) + ownCount(lines, "needs_you");
+/** The 알림 tab's and the icon's number on one computer: 내 차례's whole count, its core's (`PhoneNotices`); none before its list came. */
+export function attentionBadge(notices: PhoneNotices | null): number {
+  return notices?.needs_you ?? 0;
 }

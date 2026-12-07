@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::agent_state::notice_table::{self, Decider, NoticeKind, Place, Surface};
 use crate::agent_state::notices::{NoticePlace, Notices};
-use crate::agent_state::phone::{PhoneAutomations, PhoneBots, PhoneMissions, Projection};
+use crate::agent_state::phone::{
+    PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, Projection,
+};
 use crate::agent_state::push::{OwnAsks, TurnList};
 use crate::agent_state::sessions::Revisit;
 use crate::agent_state::tally::scope::OwnGroups;
@@ -119,6 +121,26 @@ fn notices(runtime: &Runtime) -> Notices {
     crate::agent_state::notices::Memo::default().compose(&runtime.snapshot)
 }
 
+/// The notice list as the phone reads it (`PhoneNotices`, mission-135
+/// phone): what its frame carries and its 알림 tab counts.
+fn phone_notices(runtime: &Runtime) -> PhoneNotices {
+    PhoneNotices::project(&notices(runtime), &projection(runtime))
+}
+
+/// The group the phone's list stands an item at `place` in, when its words
+/// are in their frame (`framed`): where the phone draws its line.
+fn on_phone(
+    runtime: &Runtime,
+    place: impl Fn(&NoticePlace) -> bool,
+    framed: impl Fn(AgentGroup) -> bool,
+) -> Option<Place> {
+    phone_notices(runtime)
+        .items
+        .iter()
+        .find(|item| place(&item.place) && framed(item.group))
+        .map(|item| Place::Group(item.group))
+}
+
 /// Whether the notice list holds a `group` item of `kind` at `place`.
 fn listed(
     list: &Notices,
@@ -149,6 +171,10 @@ fn counts(runtime: &Runtime) -> Cells {
         },
     );
     cells.insert(Surface::AppBadge, counted(scope.needs_you_lines > 0));
+    cells.insert(
+        Surface::PhoneTab,
+        counted(phone_notices(runtime).needs_you > 0),
+    );
     cells.insert(
         Surface::AutomationCount,
         counted(
@@ -259,14 +285,13 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::Sidebar, line);
             cells.insert(Surface::Tasks, line);
             let frame = PhoneMissions::project(&rest(runtime), &local(runtime), &phone);
-            let listed = frame.asks.iter().any(|ask| ask == id);
             cells.insert(
                 Surface::Phone,
-                if listed {
-                    place(frame.own_groups.mission_asks)
-                } else {
-                    None
-                },
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Mission { id: listed, .. } if listed == id),
+                    |_| frame.find(id).is_some(),
+                ),
             );
             cells.insert(Surface::Push, counted(rung(id)));
         }
@@ -286,19 +311,15 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 |place| matches!(place, NoticePlace::Automation { id: listed, run: Some(_), .. } if listed == id),
             );
             cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
-            let frame = PhoneAutomations::project(
-                runtime.snapshot.automations.as_deref(),
-                &scope.automation_asks,
-                &scope.automation_looks,
+            let frame = PhoneAutomations::project(runtime.snapshot.automations.as_deref());
+            cells.insert(
+                Surface::Phone,
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Automation { id: listed, .. } if listed == id),
+                    |_| frame.find(id).is_some(),
+                ),
             );
-            let listed = if frame.asks.iter().any(|ask| ask == id) {
-                place(frame.own_groups.automation_asks)
-            } else if frame.looks.iter().any(|look| look == id) {
-                place(frame.own_groups.automation_looks)
-            } else {
-                None
-            };
-            cells.insert(Surface::Phone, listed);
             cells.insert(Surface::Push, counted(rung(id)));
         }
         Item::Request(id) => {
@@ -353,7 +374,23 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::RowMark, mark(row.mark, row.mark_read, row.unread));
             let phone_bots = bots(runtime);
             let ask = phone_bots.asks.iter().find(|ask| ask.thread == *number);
-            cells.insert(Surface::Phone, ask.and(place(desk_group)));
+            // Each group's line draws its words from its own part of the
+            // bots frame: a question its ask, a reply its row, a read
+            // question its resting line.
+            let framed = |group| match group {
+                AgentGroup::NeedsYou => ask.is_some(),
+                AgentGroup::Done => phone_bots.row(*number).is_some(),
+                AgentGroup::Seen => phone_bots.resting.iter().any(|line| line.thread == *number),
+                AgentGroup::Working => false,
+            };
+            cells.insert(
+                Surface::Phone,
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Bot { thread, .. } if thread == number),
+                    framed,
+                ),
+            );
             cells.insert(Surface::Push, counted(ask.is_some_and(|ask| rung(&ask.id))));
         }
     }

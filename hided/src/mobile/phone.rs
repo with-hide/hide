@@ -41,7 +41,9 @@ use super::calls::Calls;
 use super::conversation::{self, Form, Tail, Transcript};
 use super::looks;
 use super::pane::{self, PaneError};
-use super::projection::{AgentKey, PhoneAutomations, PhoneMissions, PhonePrs, Projection};
+use super::projection::{
+    AgentKey, PhoneAutomations, PhoneMissions, PhoneNotices, PhonePrs, Projection,
+};
 use super::prs;
 use super::store::{ApnsRegistration, FcmRegistration, Notifications, PushSubscription};
 use super::{InputState, Mobile, PhoneMeta, Reservation, Road};
@@ -319,13 +321,22 @@ fn note_agents_omitted(phone_id: &str, before: &mut usize, omitted: usize) {
 }
 
 /// The missions the phone lists (PRD mobile-companion-ui B28, B31-B36): the
-/// record's trimmed projection, republished when it changes, with the group
-/// its own items (`asks`) stand in (`own_groups`, the core's one table).
+/// record's trimmed projection, republished when it changes; which of them
+/// stand in 내 차례 is the `notices` frame's.
 fn missions_frame(missions: &PhoneMissions) -> Value {
     json!({
         "type": "missions", "items": missions.items, "failed": missions.failed,
-        "omitted": missions.omitted, "asks": missions.asks,
-        "asks_omitted": missions.asks_omitted, "own_groups": missions.own_groups,
+        "omitted": missions.omitted,
+    })
+}
+
+/// The core's one notice list as the phone reads it (mission-135 phone,
+/// `PhoneNotices`): where each mission, automation and Hide Bot thread
+/// stands, and the 내 차례 count its 알림 tab and its icon show.
+pub(super) fn notices_frame(notices: &PhoneNotices) -> Value {
+    json!({
+        "type": "notices", "items": notices.items, "omitted": notices.omitted,
+        "needs_you": notices.needs_you,
     })
 }
 
@@ -352,18 +363,12 @@ fn prs_frame(prs: &PhonePrs) -> Value {
 
 /// The automations the phone lists (PRD automations B34, B35): the core's
 /// section trimmed to the list and each one's records, republished when it
-/// changes.
-/// The phone's automations frame: the list, the ones stopped for a person
-/// (`asks`) and the once automations whose run ended and waits to be opened
-/// (`looks`, mission-104 O-4), each one line of the phone's list in the
-/// group `own_groups` names, as on the desktop. An older bundle ignores
-/// `looks` and `own_groups`.
+/// changes; which of them stand in 내 차례 or 읽을 것 is the `notices`
+/// frame's.
 pub(super) fn automations_frame(automations: &PhoneAutomations) -> Value {
     json!({
         "type": "automations", "items": automations.items, "omitted": automations.omitted,
-        "zone": automations.zone, "asks": automations.asks, "looks": automations.looks,
-        "asks_omitted": automations.asks_omitted, "looks_omitted": automations.looks_omitted,
-        "own_groups": automations.own_groups, "unreadable": automations.unreadable,
+        "zone": automations.zone, "unreadable": automations.unreadable,
     })
 }
 
@@ -1211,6 +1216,7 @@ async fn run(
     let mut prs = mobile.subscribe_prs();
     let mut automations = mobile.subscribe_automations();
     let mut bots = mobile.subscribe_bots();
+    let mut notices = mobile.subscribe_notices();
     let mut meta = mobile.subscribe_meta();
     let mut notice_moves = mobile.subscribe_notice_moves();
     notice_moves.mark_changed();
@@ -1298,6 +1304,8 @@ async fn run(
         // An addition: an older bundle passes an unknown frame by, and draws
         // no bot tab (PRD Hide Bot 2 B35).
         Some(super::bots::bots_frame(&bots.borrow_and_update())),
+        // After the lists it names, so the phone finds each item's words.
+        Some(notices_frame(&notices.borrow_and_update())),
     ];
     for frame in first.iter().flatten() {
         if !send_frame(socket, frame, phone_id).await {
@@ -1349,6 +1357,11 @@ async fn run(
             changed = bots.changed() => {
                 if changed.is_err() { return; }
                 let frame = super::bots::bots_frame(&bots.borrow_and_update());
+                if !send_frame(socket, &frame, phone_id).await { return; }
+            }
+            changed = notices.changed() => {
+                if changed.is_err() { return; }
+                let frame = notices_frame(&notices.borrow_and_update());
                 if !send_frame(socket, &frame, phone_id).await { return; }
             }
             changed = meta.changed() => {
@@ -4697,11 +4710,6 @@ mod tests {
 
     fn listed_automations(running: bool) -> PhoneAutomations {
         PhoneAutomations {
-            asks: Vec::new(),
-            looks: Vec::new(),
-            asks_omitted: 0,
-            looks_omitted: 0,
-            own_groups: Default::default(),
             unreadable: false,
             items: vec![hide_core::agent_state::phone::PhoneAutomation {
                 id: "auto-1".into(),
@@ -4725,11 +4733,10 @@ mod tests {
     }
 
     /// A once automation whose run ended reaches the phone as it reaches the
-    /// desktop: its line in `looks`, and the item says it is done and which
-    /// run waits, so the phone's Needs You counts what the desktop's does
-    /// (mission-104 O-4).
+    /// desktop: the item says it is done and which run waits, and its line
+    /// is the notice list's (mission-104 O-4).
     #[test]
-    fn the_automations_frame_carries_a_once_automations_line_and_its_done_state() {
+    fn the_automations_frame_carries_a_once_automations_done_state() {
         let mut listed = listed_automations(false);
         let once = &mut listed.items[0];
         once.schedule =
@@ -4738,10 +4745,8 @@ mod tests {
         once.next_run_at_unix_ms = None;
         once.done = true;
         once.look_run = Some(3);
-        listed.looks = vec!["auto-1".into()];
         let frame = automations_frame(&listed);
-        assert_eq!(frame["looks"], json!(["auto-1"]));
-        assert_eq!(frame["asks"], json!([]));
+        assert_eq!(frame.get("looks"), None, "the notice list says where it stands");
         let item = &frame["items"][0];
         assert_eq!(
             (&item["schedule"], &item["done"], &item["look_run"]),
@@ -4753,28 +4758,48 @@ mod tests {
         );
         // A repeating automation's frame says it has no such line.
         let repeating = automations_frame(&listed_automations(false));
-        assert_eq!(repeating["looks"], json!([]));
         assert_eq!(repeating["items"][0]["done"], json!(false));
         assert_eq!(repeating["items"][0].get("look_run"), None);
     }
 
-    /// Operator decision 2026-12-03: every frame that carries own lines (a
-    /// mission's items, an automation's asks and results, a Hide Bot thread's
-    /// question) carries the core's one table of the group each stands in,
-    /// so no frame the phone takes after another sets its lines back to an
-    /// older build's places.
+    /// mission-135 phone: the notices frame carries the core's list as the
+    /// phone reads it, each item's place and group, and the 내 차례 count,
+    /// while no other frame carries a table of groups of its own.
     #[test]
-    fn every_frame_with_own_lines_carries_the_cores_table_of_their_groups() {
-        let table = json!({
-            "mission_asks": "needs_you", "automation_asks": "needs_you",
-            "automation_looks": "done", "desk_asks": "needs_you",
-            "desk_reads": "done", "connection_requests": "needs_you",
-        });
+    fn the_notices_frame_carries_the_list_and_its_count_and_no_frame_its_own_groups() {
+        use hide_core::agent_state::notice_table::NoticeKind;
+        use hide_core::agent_state::notices::{Alerts, Notice, NoticePlace};
+        let list = PhoneNotices {
+            items: vec![Notice {
+                kind: NoticeKind::FinishedMissionAsk,
+                place: NoticePlace::Mission {
+                    device: "mac".into(),
+                    id: "m1".into(),
+                },
+                group: hide_core::agent_state::turn::AgentGroup::NeedsYou,
+                alerts: Alerts::of(NoticeKind::FinishedMissionAsk),
+            }],
+            omitted: 0,
+            needs_you: 4,
+        };
+        let frame = notices_frame(&list);
+        assert_eq!(frame["type"], "notices");
+        assert_eq!(frame["needs_you"], 4);
+        assert_eq!(
+            frame["items"][0],
+            json!({
+                "kind": "finished_mission_ask",
+                "place": {"kind": "mission", "device": "mac", "id": "m1"},
+                "group": "needs_you",
+                "alerts": {"dot": true, "count": true, "push": true},
+            })
+        );
         let missions = missions_frame(&PhoneMissions::default());
         let automations = automations_frame(&listed_automations(false));
         let bots = super::super::bots::bots_frame(&Default::default());
         for frame in [&missions, &automations, &bots] {
-            assert_eq!(frame["own_groups"], table, "{}", frame["type"]);
+            assert_eq!(frame.get("own_groups"), None, "{}", frame["type"]);
+            assert_eq!(frame.get("asks_omitted"), None, "{}", frame["type"]);
         }
     }
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GatheredList, usePresences, type ConnectableHost, type Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import { watchHost } from "./presence";
-import { LIST_TAB_GROUPS, type PhoneBot, type PhoneBotAsk, type PhoneMission } from "./protocol";
+import { LIST_TAB_GROUPS, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type ServerFrame } from "./protocol";
 import { patch, usePhone } from "./store";
 
 /** The sockets the watcher opened, in order; each is a stand-in the test speaks for. */
@@ -43,6 +43,11 @@ function Gathered({ hosts, activeRoom, watch }: { hosts: ConnectableHost[]; acti
   return <GatheredList hosts={hosts} activeRoom={activeRoom} dim={false} presence={presence} shown={[...LIST_TAB_GROUPS.attention, ...LIST_TAB_GROUPS.agents]} empty="mobile.gather.empty" />;
 }
 
+/** A computer's notice list frame standing these items in 내 차례, counted as its core counts them. */
+function listing(items: [string, PhoneNotices["items"][number]["place"]][]): Extract<ServerFrame, { type: "notices" }> {
+  return { type: "notices", items: items.map(([kind, place]) => ({ kind, place, group: "needs_you", alerts: { dot: true, count: true, push: true } })), omitted: 0, needs_you: items.length };
+}
+
 let root: Root;
 
 beforeEach(() => {
@@ -51,7 +56,7 @@ beforeEach(() => {
   sockets.length = 0;
   container = document.createElement("div");
   root = createRoot(container);
-  patch({ groups: [], automationAsks: [], missionAsks: [], missions: [], listScope: "all", connected: true });
+  patch({ groups: [], missions: [], listScope: "all", connected: true });
 });
 
 afterEach(async () => {
@@ -71,7 +76,8 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   const merge = mission("m-merge", { title: "Merge permission", decision: "Merge?" });
   await send({ type: "hello" });
   // Before its list, the computer is still connecting: its missions wait for the list rather than stand alone.
-  await send({ type: "missions", failed: false, items: [merge, mission("m-run")], asks: ["m-merge"] });
+  await send({ type: "missions", failed: false, items: [merge, mission("m-run")] });
+  await send(listing([["mission_ask", { kind: "mission", device: "local", id: "m-merge" }]]));
   expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
   await send({ type: "agents", groups: [], devices: [] });
 
@@ -86,7 +92,7 @@ it("gathers another computer's missions that are their own 내 차례 item from 
   expect(assign).toHaveBeenCalledWith(`/?host=${MINI.room}&mission=m-merge`);
 
   // Resolved there, it leaves here.
-  await send({ type: "missions", failed: false, items: [merge, mission("m-run")], asks: [] });
+  await send(listing([]));
   expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
 });
 
@@ -101,7 +107,7 @@ it("gives another computer's row the chip of the mission it conducts there, from
   const gathered = () => container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|local|w1:p1"]`)!;
   expect(gathered().querySelector("[data-phone-row-mission]")).toBeNull();
   const conducted = mission("m-run", { conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "local", pane_id: "w1:p1" } } });
-  await send({ type: "missions", failed: false, items: [conducted], asks: [] });
+  await send({ type: "missions", failed: false, items: [conducted] });
   expect(gathered().querySelector('[data-session-row-head] [data-phone-row-mission="m-run"]')).not.toBeNull();
 });
 
@@ -114,6 +120,7 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
   const send = async (frame: unknown) => act(async () => sockets[0]!.onmessage!({ data: JSON.stringify(frame) }));
   await send({ type: "hello" });
   await send({ type: "bots", bots: [deploy], rows: [], asks: [ask("desk:12:40", 12)] });
+  await send(listing([["bot_thread_asks", { kind: "bot", device: "local", bot: "deploy", thread: 12 }]]));
   await send({ type: "agents", groups: [], devices: [] });
   const needs = () => container.querySelector('[data-phone-group="needs_you"]');
   expect(needs()!.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
@@ -123,7 +130,7 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
   await act(async () => there.querySelector<HTMLElement>("button")!.click());
   expect(assign).toHaveBeenCalledWith(`/?${new URLSearchParams({ host: MINI.room, open: "hide:bot|desk:12:40" })}`);
   // This computer's own question stands beside it with this computer's mark.
-  await act(async () => patch({ bots: { bots: [deploy], rows: [], asks: [ask("desk:3:7", 3)] } }));
+  await act(async () => patch({ bots: { bots: [deploy], rows: [], asks: [ask("desk:3:7", 3)] }, notices: listing([["bot_thread_asks", { kind: "bot", device: "local", bot: "deploy", thread: 3 }]]) }));
   expect(needs()!.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const here = [...container.querySelectorAll<HTMLElement>('[data-phone-bot-ask="desk:3:7"]')];
   expect(here).toHaveLength(1);
@@ -132,6 +139,7 @@ it("gathers this computer's and another computer's Hide Bot questions, and opens
   expect(there.querySelector("[data-phone-computer]")?.getAttribute("data-phone-computer")).toBe("맥미니");
   // Answered there, it leaves here.
   await send({ type: "bots", bots: [deploy], rows: [], asks: [] });
+  await send(listing([]));
   expect(container.querySelector('[data-phone-bot-ask="desk:12:40"]')).toBeNull();
 });
 

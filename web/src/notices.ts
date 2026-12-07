@@ -38,7 +38,7 @@ export function noticesOf(rest: SnapshotRest | null | undefined): Notices {
 }
 
 /** Whether mission `id` stands in 내 차례: what it asks is the operator's turn, a finished mission's too, a put-away one's not (`docs/status-model/questions.md`). */
-export function missionListed(notices: Notices, id: string): boolean {
+export function missionListed(notices: Pick<Notices, "items">, id: string): boolean {
   return notices.items.some((item) => item.place.kind === "mission" && item.place.id === id && item.group === "needs_you");
 }
 

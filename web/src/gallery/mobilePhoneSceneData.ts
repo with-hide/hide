@@ -139,7 +139,12 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
-    asks: [{ id: "morning-report", name: "아침 리포트", once: false, reason: "login_expired" }],
+    frames: { missions: null, bots: null, automations: [
+      { id: "morning-report", name: "아침 리포트", schedule: { kind: "daily", time: "08:00" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [], paused: { reason: "login_expired", at_unix_ms: Date.now() - 120 * MINUTE } },
+    ] },
+    notices: { omitted: 0, needs_you: 2, items: [
+      { kind: "automation_paused", place: { kind: "automation", device: "imac", id: "morning-report" }, group: "needs_you", alerts: { dot: false, count: true, push: true } },
+    ] },
     // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).
     bots: [
       { id: "hide", name: "Hide", default: true, look: null, unread: false, turn: false },
