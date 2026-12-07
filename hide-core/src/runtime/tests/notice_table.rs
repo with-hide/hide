@@ -904,6 +904,13 @@ fn peer(sender: &Runtime, id: &str) -> Cells {
         .expect("event");
         runtime.dispatch_json(&event);
     }
+    // What was told rings on the machine that told it and nothing here: the
+    // receiving machine's one list every notice reads holds none of it.
+    assert_eq!(
+        turn_list(&runtime).len(),
+        0,
+        "a told row or line rings nothing on the machine that receives it"
+    );
     let work = runtime
         .snapshot
         .navigator
