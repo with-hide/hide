@@ -4746,7 +4746,11 @@ mod tests {
         once.done = true;
         once.look_run = Some(3);
         let frame = automations_frame(&listed);
-        assert_eq!(frame.get("looks"), None, "the notice list says where it stands");
+        assert_eq!(
+            frame.get("looks"),
+            None,
+            "the notice list says where it stands"
+        );
         let item = &frame["items"][0];
         assert_eq!(
             (&item["schedule"], &item["done"], &item["look_run"]),

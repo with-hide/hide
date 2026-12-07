@@ -165,7 +165,9 @@ mod tests {
     #[test]
     fn a_list_past_the_budget_keeps_its_first_items_and_the_whole_count() {
         let long = "가".repeat(LIST_BUDGET / 600);
-        let items: Vec<Notice> = (0..400).map(|at| mission("mac", &format!("{long}{at}"))).collect();
+        let items: Vec<Notice> = (0..400)
+            .map(|at| mission("mac", &format!("{long}{at}")))
+            .collect();
         let phone = PhoneNotices::project(
             &Notices {
                 items: items.clone(),
