@@ -43,7 +43,7 @@ import {
 import { NO_CHOICE, mayHaveStarted, selectionOf, startFailure, startProblem, type StartChoice } from "./start";
 import type { QueueAction } from "../snapshot";
 import { confirmOf, holds, prHostOf, prOf } from "./prModel";
-import { CLOSED_SHEET, agentOf, listTabOf, answerSentFor, applyFrame, automationOf, openAutomation, openBot, openBotAsk, openMission, openPr, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
+import { CLOSED_SHEET, agentOf, answerSentFor, applyFrame, automationOf, followBotAddress, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
@@ -510,7 +510,7 @@ export function openNoticed(key: AgentKey): void {
     return;
   }
   if (usePhone.getState().detail) closeDetail();
-  if (own.kind === "list") setPhoneTab("attention");
+  if (own.kind === "list") setPhoneTab("agents");
   else if (own.kind === "bot") openBotAsk(own.id);
   else if (own.kind === "mission") openMission(own.id);
   else openAutomation(own.id);
@@ -1378,6 +1378,8 @@ async function startRelay(): Promise<void> {
 
 /** What the hosted page follows for as long as it is open: the network, the foreground, leaving, and Back between computers. */
 function listenToPage(): void {
+  // The open bot and thread follow into the address, which a reload opens again (`openAsked`).
+  usePhone.subscribe(followBotAddress);
   // A network change ends every direct door's rest after a failure: the next attempt tries it first again.
   window.addEventListener("online", () => { directMayRetry(); wake(); });
   window.addEventListener("offline", () => { if (socket) lose(socket); });
@@ -1407,9 +1409,14 @@ function openAsked(query: URLSearchParams): void {
   // Likewise another computer's mission that is its own 내 차례 item.
   const mission = query.get("mission");
   if (mission) openMission(mission);
-  // And another computer's bot, pressed in the 에이전트 tab's bot section, opens its room here (mission-131).
+  // And another computer's bot, pressed in the 에이전트 tab's bot section, opens its room here (mission-131); a reload opens
+  // the room or the thread left open (`followBotAddress`, mission-135).
   const bot = query.get("bot");
-  if (bot) openBot(bot);
+  const thread = Number(query.get("thread"));
+  if (bot) {
+    if (Number.isSafeInteger(thread) && thread > 0) openThread(bot, thread);
+    else openBot(bot);
+  }
 }
 
 /** Connects this page to a saved computer: the one path a page load and an in-place switch take. */
@@ -1475,7 +1482,7 @@ export function openAddress(address: string): void {
   if (room === relayHost?.room) {
     // The open computer: what the address asks of it, in front of any detail, or its list.
     asked += 1;
-    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); setPhoneTab(listTabOf(usePhone.getState().tab)); setListScope(listScopeOf(query)); }
+    if (!query.has("open")) { if (usePhone.getState().detail) closeDetail(); setPhoneTab("agents"); setListScope(listScopeOf(query)); }
     openAsked(query);
     return;
   }

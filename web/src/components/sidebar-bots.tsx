@@ -1,5 +1,5 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
@@ -77,11 +77,10 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
                 <Hint label={reason ? [bot.name, reason].join(", ") : selected === bot.id && leave ? `${bot.name} · ${leave.label}` : label} shortcut={selected === bot.id && leave ? leave.chord : null}>
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
-                    className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-                    {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, cut out of it (operator 2026-12-05). */}
-                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={dot ? { dot } : null} />
-                    <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
-                    {numbered && !reason && index < DIGITS.length ? <Keycap number={DIGITS[index]!} /> : null}
+                    className={botTileClass("desktop", selected === bot.id)}>
+                    <BotTileBody face={<BotFace bot={bot} size="face" />} name={bot.name} dot={dot}>
+                      {numbered && !reason && index < DIGITS.length ? <Keycap number={DIGITS[index]!} /> : null}
+                    </BotTileBody>
                   </Button>
                 </Hint>
               </span>
@@ -90,6 +89,33 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, number
         })}
       </div>}
     </section>
+  );
+}
+
+/**
+ * A bot tile's press: the sidebar's, the same height whatever its name's length, and the phone's at a finger's size over
+ * its 에이전트 tab's list (operator 2026-12-07, mission-135).
+ */
+export function botTileClass(size: "desktop" | "phone", selected = false): string {
+  return cn(
+    "relative min-w-0 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal",
+    size === "phone" ? "h-auto min-w-(--size-bot-tile-phone-min) pb-xs" : "h-(--size-bot-tile) flex-1",
+    selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground",
+  );
+}
+
+/**
+ * What a bot tile shows: every face at the same height a step under the tile's top, its name one step under it in up to two
+ * lines, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right
+ * corner, cut out of it (operator 2026-12-05). `face` is the face at the tile's size, the sidebar's or the phone's.
+ */
+export function BotTileBody({ face, name, dot, children }: { face: ReactNode; name: string; dot: ReturnType<typeof botTileDot>; children?: ReactNode }) {
+  return (
+    <>
+      <BotFaceWithDot face={face} badge={dot ? { dot } : null} />
+      <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{name}</span>
+      {children}
+    </>
   );
 }
 

@@ -352,7 +352,7 @@ impl Runtime {
             }
             DeskBox::Post(bot) => {
                 let bot = self.desk.bots.live(Some(bot)).ok()?.id.clone();
-                let pick = self.desk_selection(&bot).clone();
+                let pick = self.desk_box_selection(&bot);
                 Wanted {
                     thread: None,
                     bot,

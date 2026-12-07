@@ -25,8 +25,6 @@ import { ScreenHead, SectionHead } from "./layout";
 import {
   GROUP_TITLE,
   type GroupId,
-  LIST_TAB_GROUPS,
-  type ListTab,
   REFUSAL_NOTICE,
   headerLine,
   machinesName,
@@ -119,7 +117,7 @@ function Screens() {
   // An automation's page and a bot's room open over the 에이전트 tab, whose bot section leads its list (mission-131).
   if (automationOpen && automationsRead) return <AutomationDetail />;
   if (bot) return thread !== null ? <BotThread bot={bot} thread={thread} /> : <BotRoom bot={bot} />;
-  return <ListScreen tab={tab} />;
+  return <ListScreen />;
 }
 
 /** The page the QR opens (B11). */
@@ -174,7 +172,7 @@ function standalone(): boolean {
  * `hosted` and `picker` are the gallery's: the list as a hosted phone draws it,
  * with the device sheet already open on the Mac it names. A phone passes none.
  */
-export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { /** 알림 or 에이전트: which of the list's groups this screen shows (`LIST_TAB_GROUPS`). */ tab: ListTab; hosted?: boolean; picker?: { room: string; open: boolean }; /** The gallery's: the computer the page is open on and how other computers are watched, in place of the address and sockets. */ gathered?: GatheredStage }) {
+export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hosted?: boolean; picker?: { room: string; open: boolean }; /** The gallery's: the computer the page is open on and how other computers are watched, in place of the address and sockets. */ gathered?: GatheredStage }) {
   const { t } = useInterfaceTranslation();
   const macName = usePhone((s) => s.macName);
   const otherPhones = usePhone((s) => s.otherPhones);
@@ -191,12 +189,11 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
   const own = useMemo(() => ownLinesOf(ownRows), [ownRows]);
   // 내 차례 counts what the core counts there; what the frames did not carry stands as one dim line at its end (mission-135).
   const notices = usePhone((s) => s.notices);
-  const beyond = LIST_TAB_GROUPS[tab].includes("needs_you") ? turnBeyond(notices, groups, ownRows) : 0;
+  const beyond = turnBeyond(notices, groups, ownRows);
   const scope = usePhone((s) => s.listScope);
   const bots = usePhone((s) => s.bots);
   // A hosted phone paired with two computers or more chooses between all of them and this one (PRD device-connect-iroh B55).
   const { hosts, computers, activeRoom, presence, line: deviceLine } = useDeviceLine(hosted, gathered);
-  const shown = LIST_TAB_GROUPS[tab];
   // A notice of a line that is no agent's stands while its own frame lists it whole (PRD Hide Bot 2 B37, mission-126), and an
   // agent's while the list left agents out.
   const listed = usePhone((s) => JSON.stringify(ownListed(s)));
@@ -204,7 +201,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
     if (groups && connected) void closeStaleNotifications(groups, JSON.parse(listed) as OwnListed, omitted === 0);
   }, [groups, connected, listed, omitted]);
   const dim = unreachable && !connected;
-  // The 알림 tab's number follows the list shown: one computer's list hands it back to that computer's own count.
+  // The 에이전트 tab's number follows the list shown: one computer's list hands it back to that computer's own count.
   const gatheredView = Boolean(computers && activeRoom && scope === "all");
   useEffect(() => {
     if (!gatheredView) patch({ gatheredNeedsYou: null });
@@ -215,7 +212,7 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
       <ScreenHead
         data-phone-connected={connected ? "true" : "false"}
         data-phone-header={!hosted && macName ? headerLine(t, macName, otherPhones, devices) : undefined}
-        title={computers && activeRoom ? t(tab === "attention" ? "mobile.tab.attention" : "mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : macName ? machinesName(macName, devices) : "hide"}
+        title={computers && activeRoom ? t("mobile.tab.agents") : hosted ? <HostPicker name={macName} activeRoom={picker?.room} defaultOpen={picker?.open} /> : macName ? machinesName(macName, devices) : "hide"}
         line={deviceLine ?? (otherPhones > 0 ? t("mobile.otherPhonesLine", { count: otherPhones }) : null)}
         action={
           <>
@@ -232,15 +229,15 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
       {installHint && !standalone() ? <InstallHint /> : null}
       {hosted && hosts ? <AddMachineHint hosts={hosts} /> : null}
       {/* The bots lead the 에이전트 tab, as the desktop sidebar's bots stand above its task list (mission-131, 2026-12-06). */}
-      {tab === "agents" ? <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} /> : null}
-      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} shown={shown} empty={tab === "attention" ? "mobile.gather.empty" : "mobile.noAgents"} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
-        {/* Empty only when no group of the tab has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
-        {groups && groups.every((group) => !shown.includes(group.group) || group.count === 0) && own.every((line) => !shown.includes(line.group) || line.count === 0) && beyond === 0 ? (
-          <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty={tab}>
-            {t(tab === "attention" ? "mobile.gather.empty" : "mobile.noAgents")}
+      <BotSection tiles={botTileItems(bots?.bots, computers && activeRoom && scope === "all" ? { hosts: computers, activeRoom, presence } : undefined)} dim={dim} />
+      {computers && activeRoom && scope === "all" ? <GatheredList hosts={computers} activeRoom={activeRoom} dim={dim} presence={presence} /> : <div className={dim ? "opacity-(--opacity-dimmed)" : undefined} aria-busy={dim}>
+        {/* Empty only when no group has a line either: an automation, a mission, a bot's question or a once automation's result is one. */}
+        {groups && groups.every((group) => group.count === 0) && own.every((line) => line.count === 0) && beyond === 0 ? (
+          <p className="px-lg py-xxl text-center text-title text-muted-foreground" data-phone-empty="agents">
+            {t("mobile.noAgents")}
           </p>
         ) : null}
-        {groups ? drawnGroups(groups.map((group) => group.group), own, beyond).filter((id) => shown.includes(id)).map((id) => {
+        {groups ? drawnGroups(groups.map((group) => group.group), own, beyond).map((id) => {
           const group = groups.find((one) => one.group === id);
           const count = (group?.count ?? 0) + ownCount(own, id) + (id === "needs_you" ? beyond : 0);
           if (count === 0) return null;
@@ -253,11 +250,11 @@ export function ListScreen({ tab, hosted = hostedPhone(), picker, gathered }: { 
             </section>
           );
         }) : null}
-        {groups && omitted > 0 && tab === "agents" ? (
+        {groups && omitted > 0 ? (
           <p className="px-xl py-md text-body text-muted-foreground" data-phone-agents-omitted={omitted}>{t("mobile.omitted", { count: omitted })}</p>
         ) : null}
       </div>}
-      <TabBar active={tab} />
+      <TabBar active="agents" />
       <StartSheet />
     </main>
   );

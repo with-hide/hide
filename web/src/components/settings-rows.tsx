@@ -31,7 +31,8 @@ export function Group({ title, caption, note, action, columns, empty, children, 
       ) : null}
       {columns}
       {empty ?? <div className="divide-y divide-border rounded-md border border-border bg-card">{children}</div>}
-      {note ? <div className="mt-sm text-body text-muted-foreground">{note}</div> : null}
+      {/* Korean wraps between words, so a sentence's last syllables never stand alone on a line (`요.`). */}
+      {note ? <div className="mt-sm break-keep text-body text-muted-foreground" data-settings-group-note="true">{note}</div> : null}
     </section>
   );
 }

@@ -252,6 +252,57 @@ pub(super) fn seen_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &
     .into_bytes())
 }
 
+/// A phone's pick for a bot's next post or a thread's next turns
+/// (mission-135): the agent, model, effort and profile its box's agent bar
+/// changed, as the desktop's bar sends them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Select {
+    #[serde(default)]
+    bot: Option<String>,
+    #[serde(default)]
+    thread: Option<u64>,
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    profile: Option<String>,
+}
+
+/// A phone's `bot_select`: the desktop's own `desk_select`, which the core
+/// judges as it judges a window's (no rule of the phone's own). It names a
+/// bot the phone was sent, or a thread, whose agent stays its own (D-10);
+/// only while Hide Bot is on.
+pub(super) fn select_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
+    if bots.bots.is_empty() {
+        return Err("desk_off");
+    }
+    let select: Select = message
+        .get("select")
+        .cloned()
+        .map(serde_json::from_value)
+        .and_then(Result::ok)
+        .ok_or("invalid_request")?;
+    match (&select.bot, select.thread) {
+        (Some(bot), None) if bots.bot(bot).is_none() => return Err("gone"),
+        (Some(_), None) => {}
+        (None, Some(_)) if select.agent.is_none() => {}
+        _ => return Err("invalid_request"),
+    }
+    Ok(json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "desk_select",
+        "payload": {
+            "bot": select.bot, "thread": select.thread, "agent": select.agent,
+            "model": select.model, "effort": select.effort, "profile": select.profile,
+        },
+    })
+    .to_string()
+    .into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +321,7 @@ mod tests {
                     agent: None,
                     model: None,
                     effort: None,
+                    selection: Default::default(),
                     unread: false,
                     turn: false,
                     counts: Default::default(),
@@ -351,6 +403,67 @@ mod tests {
         assert_eq!(event["kind"], "desk_thread_seen");
         assert_eq!(event["payload"], json!({"thread": 2, "through": 9}));
         assert!(seen_event(&json!({"thread": 2}), &bots(&["hide"])).is_err());
+    }
+
+    /// mission-135: a phone's agent bar reaches the core as the desktop's
+    /// `desk_select`, for a bot it was sent or a thread, a thread keeping its
+    /// agent; nothing while Hide Bot is off.
+    #[test]
+    fn a_phone_s_pick_is_the_desktop_s_select_for_a_bot_it_was_sent_or_a_thread() {
+        let pick = |select: Value| json!({"type": "bot_select", "select": select});
+        let event = |select: Value| -> Value {
+            serde_json::from_slice(&select_event(&pick(select), &bots(&["hide"])).unwrap()).unwrap()
+        };
+        let bot = event(json!({"bot": "hide", "agent": "claude", "profile": "p-work"}));
+        assert_eq!(bot["kind"], "desk_select");
+        assert_eq!(bot["payload"]["bot"], "hide");
+        assert_eq!(bot["payload"]["agent"], "claude");
+        assert_eq!(bot["payload"]["profile"], "p-work");
+        let thread = event(json!({"thread": 4, "model": "opus"}));
+        assert_eq!(thread["payload"]["thread"], 4);
+        assert_eq!(thread["payload"]["model"], "opus");
+        assert!(thread["payload"]["agent"].is_null());
+        let refused = |select: Value, on: &[&str]| select_event(&pick(select), &bots(on)).err();
+        assert_eq!(
+            refused(json!({"bot": "hide", "agent": "claude"}), &[]),
+            Some("desk_off")
+        );
+        assert_eq!(
+            refused(json!({"bot": "b9", "agent": "claude"}), &["hide"]),
+            Some("gone")
+        );
+        for invalid in [
+            json!({"thread": 4, "agent": "codex"}),
+            json!({"bot": "hide", "thread": 4}),
+            json!({"model": "opus"}),
+            json!({"bot": "hide", "words": "x"}),
+        ] {
+            assert_eq!(
+                refused(invalid.clone(), &["hide"]),
+                Some("invalid_request"),
+                "{invalid}"
+            );
+        }
+    }
+
+    /// The bots frame grows only by additions (mission-135): the agents a box
+    /// picks from and each bot's pick by id stand beside the agent, model and
+    /// effort names an older phone page draws, which keep their places.
+    #[test]
+    fn the_frame_keeps_what_an_older_phone_reads_beside_the_agents_and_picks() {
+        let mut sent = bots(&["hide"]);
+        sent.bots[0].agent = Some(hide_desk::AdapterId::CLAUDE);
+        sent.bots[0].model = Some("Opus 5.5".into());
+        let frame = bots_frame(&sent);
+        for older in [
+            "id", "name", "default", "agent", "model", "effort", "unread", "turn", "counts", "more",
+        ] {
+            assert!(frame["bots"][0].get(older).is_some(), "{older}");
+        }
+        assert_eq!(frame["bots"][0]["model"], "Opus 5.5");
+        assert_eq!(frame["bots"][0]["selection"]["agent"], Value::Null);
+        // Sent empty while no agent is on: only a Mac before it sends none.
+        assert_eq!(frame["agents"], json!([]));
     }
 
     #[test]

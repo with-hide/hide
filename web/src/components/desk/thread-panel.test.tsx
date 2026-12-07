@@ -1908,7 +1908,7 @@ it("stands the questions as a tray behind the input box's top: directly over it,
   expect([tray.className.includes("rounded-t-lg"), tray.className.includes("rounded-b"), tray.className.includes("border-b-0")]).toEqual([true, false, true]);
 });
 
-it("goes to the answer of a question kept without its sentence, in Hide AI's words, lighting nothing", async () => {
+it("goes to the answer of a question kept without its sentence, in Hide AI's words, lighting the message once and no sentence, again on each press", async () => {
   const scrolled: string[] = [];
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this.textContent ?? ""); };
@@ -1920,6 +1920,13 @@ it("goes to the answer of a question kept without its sentence, in Hide AI's wor
   await act(async () => row.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
   expect(scrolled.at(-1)).toContain("라이트를 찍었어요.");
   expect(container.querySelector("[data-markdown-lit]")).toBeNull();
+  // The whole message lights with the found fill, which a press while it is lit starts over.
+  const wash = container.querySelector('[data-desk-thread-message] [data-found-wash]');
+  expect(wash?.className).toContain("animate-quote-found");
+  await act(async () => row.querySelector<HTMLElement>('[data-desk-thread-ask="missed-1-0"]')!.click());
+  const again = container.querySelector('[data-desk-thread-message] [data-found-wash]');
+  expect(again).not.toBeNull();
+  expect(again).not.toBe(wash);
 });
 
 it("reads the pages before for a question asked further up, and says so when the conversation no longer holds it", async () => {

@@ -17,10 +17,10 @@ import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
-import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
+import { useConversationFoot } from "./useConversationFoot";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, deskTakesMessage, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -64,6 +64,7 @@ import { BotSettingsPanel, useRefusalWords } from "./BotWindows";
 import { deskPostTray, keepSent, outgoing, pickCommand, pickMention, useComposerTray, type ComposerTray } from "./deskComposer";
 import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
+import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
 import { threadRunningWork, threadWorkItem } from "./components/desk/running-work";
@@ -108,9 +109,6 @@ export function DeskSettingsPage({ actions }: { actions: Actions }) {
   if (!desk) return null;
   return <DeskSettingsTab settings={desk.settings} onChange={(settings) => actions.deskSettings(settings)} />;
 }
-
-/** A conversation this close to its end follows what arrives. */
-const STICK_PX = 48;
 
 /**
  * Reads the job cards the operator can see (a card read is its row read, as
@@ -177,82 +175,6 @@ function useAnswerEndsWithItsPane() {
 }
 
 /**
- * Keeps a conversation's foot in view while the operator reads there, and
- * where they scrolled otherwise (`holdsFoot`): it follows sizes, not events,
- * since a reply's text fills its editor after this pass, a card grows and the
- * box under it gains a line. Left above its foot, it comes back to the item
- * the operator was reading (`keptScroll`) until they scroll.
- */
-function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: unknown): RefObject<boolean> {
-  const stick = useRef(true);
-  // The conversation the effect last followed: one that changed while the room stayed open never comes back, so its
-  // place is let go, never read from the new conversation's lines.
-  const followed = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    if (followed.current !== null && followed.current !== scrollKey) keepScroll(followed.current, null);
-    followed.current = scrollKey;
-    let anchor = keptScroll(scrollKey);
-    stick.current = anchor === null;
-    const pin = () => {
-      if (stick.current) box.scrollTop = box.scrollHeight;
-      else if (anchor) placeAt(box, anchor);
-    };
-    let last = box.scrollTop;
-    const follow = () => {
-      if (anchor && stillAt(box, anchor)) {
-        last = box.scrollTop;
-        return;
-      }
-      anchor = null;
-      stick.current = holdsFoot(stick.current, last, box.scrollTop, box.scrollHeight - box.scrollTop - box.clientHeight, STICK_PX);
-      last = box.scrollTop;
-    };
-    pin();
-    box.addEventListener("scroll", follow, { passive: true });
-    const resized = new ResizeObserver(pin);
-    resized.observe(box);
-    for (const child of box.children) resized.observe(child);
-    return () => {
-      keepScroll(scrollKey, stick.current ? null : (anchor ?? scrollPlace(box)));
-      box.removeEventListener("scroll", follow);
-      resized.disconnect();
-    };
-  }, [scroller, scrollKey, drawn]);
-  return stick;
-}
-
-const PROFILE_REFUSED_HINT = {
-  profile_gone: "desk.profileRefusedHint.gone",
-  profile_removing: "desk.profileRefusedHint.removing",
-  profile_signed_out: "desk.profileRefusedHint.signed_out",
-  profile_program: "desk.profileRefusedHint.program",
-} as const;
-
-/** What the box says when the core refused a post or a reply (PRD hide-bot-threads B22, B23, B32): words and files stay. */
-function sendRefusal(code: string, agent: string | null, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
-  switch (code) {
-    case "desk_posts_full":
-    case "desk_queued_full":
-    case "desk_thread_blocked":
-    case "desk_threads_unreadable":
-    case "desk_ask_not_waiting":
-      return t(`desk.send.${code}`);
-    case "desk_command_left_out":
-      return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
-    // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
-    case "profile_gone":
-    case "profile_removing":
-    case "profile_signed_out":
-    case "profile_program":
-      return t(PROFILE_REFUSED_HINT[code]);
-    default:
-      return refusalText(code, t) ?? t("desk.send.failed");
-  }
-}
-
-/**
  * Stages a box's files and sends its words with them as one `desk_thread_call` `send` (PRD hide-bot-threads D-02,
  * B6, B22, B23): a new post with no `thread`, a reply with one. The words and the files leave the box only once the
  * core took them; a refusal keeps both and says why under the box.
@@ -313,7 +235,7 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
           files.forEach((file) => tray.remove(file.id));
           setKept([...keptNow().filter((one) => !back.some((file) => file.path === one.path)), ...back]);
         }
-        return setNotice(sendRefusal(answer.code, agent, t));
+        return setNotice(deskSendRefusal(answer.code, agent, t));
       }
       postKey.taken();
       // Words typed while the post was on its way stay in the box.
@@ -335,7 +257,7 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
     const mentions = message.mentions.map(({ kind, id, name }) => ({ kind, id, name }));
     void callDeskThreads({ send: { thread, text: message.text, mentions, again: message.id } }).then((answer) => {
       setSending(false);
-      if (!answer.ok) setNotice(sendRefusal(answer.code, agent, t));
+      if (!answer.ok) setNotice(deskSendRefusal(answer.code, agent, t));
     });
   };
   /**
@@ -350,7 +272,7 @@ function useThreadSend({ thread, bot = null, setDraft, tray, agent, onSent }: {
     // before many bots reads it from the words.
     const named = useShellStore.getState().desk?.bots !== undefined;
     return callDeskThreads({ send: { thread, text, mentions: [], ask: card, ...(named ? { way } : {}) } }).then((answered) => {
-      if (!answered.ok) setNotice(sendRefusal(answered.code, agent, t));
+      if (!answered.ok) setNotice(deskSendRefusal(answered.code, agent, t));
       return answered.ok;
     });
   };
@@ -424,8 +346,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const rowOf = (number: number) => threadRow(number, threads, older?.rows ?? NO_ROWS);
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
-  const agent = selection.agent ? desk?.agents.find((one) => one.id === selection.agent) : undefined;
-  const canSend = deskTakesMessage(agent?.state) && !(threads?.unreadable ?? false);
+  const agent = deskChosenAgent(selection, desk?.agents ?? NO_AGENTS);
+  const canSend = deskBoxSends(agent) && !(threads?.unreadable ?? false);
   const post = useThreadSend({
     thread: null,
     bot: named ? botId : null,
@@ -541,7 +463,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       >
         <DeskPermissionMenu permission={desk.settings.permission} agent={agent?.label ?? null} onPermission={(permission) => actions.deskPermission(permission)} />
         <Separator orientation="vertical" className="mx-xxs data-[orientation=vertical]:h-(--size-icon)" />
-        <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
+        <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} pickFirst={agent === undefined} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} />
       </DraftComposer>
     </div>
   );
@@ -591,7 +513,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   );
 }
 
-type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onHeld" | "onRecall"> & {
+type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "draft" | "inputRef" | "textRef" | "focused" | "menu" | "menuOpen" | "menuEmpty" | "menuIds" | "onMenuOpenChange" | "onChange" | "onCaret" | "onKeyDown" | "onSend" | "onRecall"> & {
   /** The thread a reply box writes in, or null for a bot room's new-post box. */
   thread: number | null;
   /** The bot whose room the new-post box is (`deskDrafts`); a reply box's words are its thread's. */
@@ -606,7 +528,10 @@ type DraftComposerProps = Omit<ComponentProps<typeof DeskComposer>, "value" | "d
   /** The bot whose threads the `@` menu lists. */
   face: Parameters<typeof useComposerMenus>[0]["threads"];
   inputRef?: RefObject<MentionInputHandle | null>;
-  /** A ↵ with words or files and no agent to send to says to pick one under the box, until one is picked or the box is emptied. */
+  /**
+   * The box has no agent to send to (`deskChosenAgent`): the line under it says to pick one before anything is
+   * sent, as the phone's box does, and its agent menu stands out (operator 2026-12-07, mission-135).
+   */
   pickFirst?: boolean;
   onSend: (words: DeskDraft) => void;
 };
@@ -628,11 +553,6 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
   const commandSection = useShellStore((s) => s.deskCommands);
   // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
   const typed = useDeskTyping(typing, draft.text, actions.deskTyping);
-  // A ↵ that found no agent to send to (no default, or one Hide Bot no longer lists): the words stay, and the line
-  // under the box says to pick one until one is picked or the box is emptied; typing alone says nothing.
-  const [unpicked, setUnpicked] = useState(false);
-  const holds = draft.text.trim() !== "" || (tray?.files.length ?? 0) > 0;
-  if (unpicked && (!pickFirst || !holds)) setUnpicked(false);
   // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
@@ -658,7 +578,8 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
       draft={draft}
       inputRef={box}
       tray={tray}
-      notice={unpicked ? t("desk.composer.pickAgent") : notice}
+      notice={notice}
+      hint={pickFirst ? t("desk.composer.pickAgent") : null}
       focused={menus.menuOpen}
       menuOpen={menus.menuOpen}
       menuEmpty={menus.menuEmpty}
@@ -675,7 +596,6 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
       // A message called back comes with its chips, the caret after its words.
       onRecall={(words) => writeDraft({ draft: { text: words.text, mentions: [...words.mentions] }, caret: words.text.length })}
       onSend={() => onSend(draft)}
-      onHeld={() => setUnpicked(pickFirst)}
     >
       {children}
     </DeskComposer>
@@ -1129,12 +1049,18 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const question = page?.question ?? null;
   const questionLines = useMemo<readonly AskLine[]>(() => (question ? [{ id: question.id, text: deskAskLine(question, t), at_unix_ms: question.since_unix_ms }] : NO_ASK_LINES), [question, t]);
   // Pressed, a question is gone to by its item, its card or the reply Hide AI read as one, as a session's tray goes to
-  // its message: while it is not drawn, the page before is read in, and past the first page it is gone.
-  const [seek, setSeek] = useState<number | null>(null);
+  // its message, and its tray row stays lit until the conversation has lit the item (`DeskChat`'s `goTo`): while the
+  // item is not held, the page before is read in, and with no page left the question is gone (`대화에 없음`).
+  const [seek, setSeek] = useState<{ item: number; press: number; from: string } | null>(null);
+  const holds = (item: number) => page !== null && (item === page.head.item || items.some((one) => one.id === item));
+  const go = (item: number, from: string) => setSeek((now) => ({ item, from, press: (now?.press ?? 0) + 1 }));
+  const questionItem = question && question.ask.kind !== "session" ? deskAskItem(question.id) : null;
+  const questionGone = useMemo<ReadonlySet<string>>(() => (question && questionItem !== null && page !== null && !page.more && !holds(questionItem) ? new Set([question.id]) : NO_GONE), [question, questionItem, page, items]);
   const goToQuestion = () => {
     if (!question) return;
     if (question.ask.kind === "session") return openThreadSession(actions, thread, question.ask.pane_id, open, true);
-    setSeek(deskAskItem(question.id));
+    if (questionItem === null) return useShellStore.getState().noteDiagnostic(`desk thread question: ${question.id} names no item`);
+    go(questionItem, question.id);
   };
   // A find over this thread's whole record (`DeskFindBar`): a hit on a reply before the held ones reads back to it,
   // and is lit and brought to the middle once held; the conversation stops following its foot.
@@ -1162,34 +1088,32 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const work = useMemo(() => threadRunningWork(row, sessionRows), [row, sessionRows]);
   // A piece of work pressed is gone to where it started, the newest message written by then (`threadWorkItem`); while
   // none held was, the page before is read in, and past the first page there is nowhere to go.
-  const [workSeek, setWorkSeek] = useState<number | null>(null);
+  const [workSeek, setWorkSeek] = useState<{ since: number; from: string } | null>(null);
   useEffect(() => {
     if (workSeek === null || page === null) return;
     const messages = [{ id: page.head.item, at_ms: page.head.at_unix_ms }, ...items.flatMap((item) => (item.kind === "user" || item.kind === "reply" ? [item] : []))];
-    const at = threadWorkItem(messages, workSeek);
+    const at = threadWorkItem(messages, workSeek.since);
     if (at !== null || !page.more) {
       setWorkSeek(null);
-      if (at !== null) setSeek(at);
+      if (at !== null) go(at, workSeek.from);
       return;
     }
     earlier();
   }, [workSeek, page, items, earlier]);
+  const seekLit = seek?.from ?? null;
   const running = useMemo<TrayRunning | null>(() => (work ? {
     work,
-    onGo: (item) => { if (item.since !== null) setWorkSeek(item.since); },
+    onGo: (item) => { if (item.since !== null) setWorkSeek({ since: item.since, from: item.id }); },
     onOpen: (item) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); },
     canGo: (item) => item.since !== null,
-  } : null), [work, actions, thread, open]);
+    lit: seekLit,
+  } : null), [work, actions, thread, open, seekLit]);
+  const seekHeld = seek !== null && holds(seek.item);
   useEffect(() => {
-    if (seek === null) return;
-    const row = scroller.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${seek}"]`);
-    if (row || !page?.more) {
-      setSeek(null);
-      row?.scrollIntoView({ block: "center" });
-      return;
-    }
-    earlier();
-  }, [seek, page, earlier]);
+    if (seek === null || seekHeld) return;
+    if (page?.more) earlier();
+    else setSeek(null);
+  }, [seek, seekHeld, page, earlier]);
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
@@ -1201,7 +1125,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
               first={{ item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: row.replies, author: row.opener }}
               bot={writer}
               earlier={page.more ? <Button variant="text" size="inline" className="text-caption text-muted-foreground" data-desk-thread-earlier="true" onClick={read.earlier}>{t("desk.panel.earlier")}</Button> : null}
-              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} outsideReaches={outside} {...chatActions}
+              jobs={cards} agents={desk?.agents ?? NO_AGENTS} queued={queued} held={held} live={liveAnswer} working={turnLine} posts={posts} found={hitHeld ? hit : null} goTo={seekHeld ? seek : null} onGoEnd={() => setSeek(null)} outsideReaches={outside} {...chatActions}
             />
             {quietLine && queued.length > 0 ? (
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
@@ -1224,14 +1148,14 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
             state={paused ? "paused" : held ? "held" : "waiting"}
             lines={quietLine ? [] : queued.map((one) => ({ id: one.id, text: one.text, files: (one.attachments ?? []).map((file) => file.name), sending: one.once }))}
             cleared={cleared}
-            sendable={!answering && deskTakesMessage(agent?.state)}
+            sendable={!answering && deskBoxSends(agent)}
             onAction={(action, id) => actions.deskQueue(thread, action, id)}
           />
         ) : null}
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
-          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} headed views={views} running={running} />
+          <ThreadAsks asks={questionLines} onGo={goToQuestion} onSet={actions.deskAskFold} lit={seekLit} gone={questionGone} headed views={views} running={running} />
           <div className="relative min-w-0">
             <DraftComposer
               thread={thread}
@@ -1297,6 +1221,7 @@ function usePostMenu(thread: number, bot: string, actions: Actions, box: RefObje
 
 const NO_ITEMS: readonly DeskItem[] = [];
 const NO_ASK_LINES: readonly AskLine[] = [];
+const NO_GONE: ReadonlySet<string> = new Set();
 const NO_PARTS: readonly DeskBotPart[] = [];
 const NO_AGENTS: readonly DeskAgent[] = [];
 const NO_KEPT: readonly DeskAttachment[] = [];
