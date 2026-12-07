@@ -635,8 +635,8 @@ pub trait PaneHolders: Send + Sync {
     /// `recovery_unfinished` when it has not finished by then.
     fn recovered(&self, timeout: std::time::Duration) -> Result<HolderRecovery, HolderError>;
     /// Tells `ended`, from now on, the id of each pane whose program exits
-    /// on its own while the node holds its screen, so the engine closes it
-    /// when its program ends, and of each pane the node ended for a close
+    /// on its own, whether or not a screen is attached, so the engine closes
+    /// it when its program ends, and of each pane the node ended for a close
     /// the engine did not ask for (a host's window ending a guest's pane,
     /// `hide_node::terminal::holder::Holders::end_for_host`), told once. A
     /// pane ended by [`PaneHolders::terminate`] is not told.

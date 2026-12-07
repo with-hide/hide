@@ -1268,7 +1268,14 @@ impl OwnEngine<'_> {
     fn program_exited(&self, pane: &str) {
         // A pane the engine closed first, or never held, is left alone.
         let removed = self.topology().remove_pane(pane);
-        if removed.is_ok() {
+        if let Ok(closed) = removed {
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "pane.program_exited",
+                "pane_id": pane,
+                "closed_tab": closed.tab,
+                "closed_workspace": closed.workspace,
+            }));
             self.changed();
         }
     }

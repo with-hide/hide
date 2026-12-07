@@ -1825,3 +1825,113 @@ fn a_node_logs_the_answers_its_holder_refused_with_the_pane_and_keeps_the_sessio
         }
     }
 }
+
+/// An unattached pane whose program exits on its own is still told to
+/// `Holders::watch_ends` once (through its facts watch), and an attached pane
+/// whose screen and facts watch both hear `ProgramExited` is still told once
+/// while its screen reports `ended` / `program_exited`.
+#[test]
+fn an_unattached_pane_whose_program_exits_is_told_ended_once_and_an_attached_one_is_told_once() {
+    let folder = Folder::new();
+    let node = Node::start(folder.home.path(), &folder.state);
+    let told_facts = Arc::new(Told::default());
+    node.holders().watch_facts(told_facts.sink());
+
+    let ended = Arc::new((Mutex::new(Vec::<String>::new()), Condvar::new()));
+    node.holders().watch_ends(Arc::new({
+        let ended = Arc::clone(&ended);
+        move |pane: &str| {
+            let (list, changed) = &*ended;
+            list.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(pane.to_owned());
+            changed.notify_all();
+        }
+    }));
+
+    let wait_ended = |pane: &str| {
+        let (list, changed) = &*ended;
+        let deadline = Instant::now() + HANG_LIMIT;
+        let mut guard = list.lock().unwrap_or_else(PoisonError::into_inner);
+        while !guard.iter().any(|seen| seen == pane) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "watch_ends never heard {pane}: {guard:?}");
+            guard = changed
+                .wait_timeout(guard, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    };
+
+    let go_unattached = folder.home.path().join("go-unattached");
+    let go_attached = folder.home.path().join("go-attached");
+    let pids = folder.home.path().join("pids");
+    let make = |pane: &str, go: &Path| {
+        request(
+            folder.home.path(),
+            pane,
+            role_program("exit_when_told"),
+            vec![
+                (ROLE.into(), "exit_when_told".into()),
+                (GO.into(), go.as_os_str().to_owned()),
+                (PIDS_FILE.into(), pids.as_os_str().to_owned()),
+            ],
+        )
+    };
+
+    node.start_pane(&make("unattached", &go_unattached));
+    node.start_pane(&make("attached", &go_attached));
+    node.screens.first_full("unattached");
+    node.screens.first_full("attached");
+    told_facts.wait("unattached", "initial facts", |_| true);
+    told_facts.wait("attached", "initial facts", |_| true);
+
+    // Detach the first pane's screen while its facts watch stays open.
+    node.service.control(TerminalControl::Release {
+        pane: "unattached".to_owned(),
+        message: "released for unattached exit test".to_owned(),
+    });
+    node.reports.wait_state("unattached", "released");
+    wait_until("only the attached pane keeps a screen", || {
+        node.service.attached() == 1
+    });
+
+    // Exit the unattached pane's program: watch_ends must hear it.
+    std::fs::write(&go_unattached, b"go").unwrap();
+    wait_ended("unattached");
+    wait_until("unattached holder finishes", || {
+        let record = folder.record("unattached");
+        record.phase == Phase::Ended
+            && record.end.as_ref().map(|end| end.reason) == Some(EndReason::ProgramExited)
+            && record
+                .holder
+                .is_some_and(|holder| holder.judge() == Liveness::Gone)
+    });
+
+    // Exit the attached pane's program: both screen and watch hear ProgramExited,
+    // screen still reports ended/program_exited, and watch_ends hears it once.
+    std::fs::write(&go_attached, b"go").unwrap();
+    wait_ended("attached");
+    let report = node.reports.wait_state("attached", "ended");
+    assert_eq!(report.exit_category.as_deref(), Some("program_exited"));
+    wait_until("attached holder and watch finish", || {
+        let record = folder.record("attached");
+        let gone = record.phase == Phase::Ended
+            && record.end.as_ref().map(|end| end.reason) == Some(EndReason::ProgramExited)
+            && record
+                .holder
+                .is_some_and(|holder| holder.judge() == Liveness::Gone);
+        let watch_done = matches!(
+            node.holders().set_rules("attached", None),
+            Err(HolderError::NoPane { .. })
+        );
+        gone && watch_done
+    });
+
+    let list = ended.0.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(
+        *list,
+        vec!["unattached".to_owned(), "attached".to_owned()],
+        "each exited pane must be told once"
+    );
+}
