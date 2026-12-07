@@ -275,9 +275,10 @@ export function viewColumns(lines: readonly ViewLine[]): ViewColumns {
 /**
  * One View's row (B23, B24; PRD unseen-agent-views B10): its kind, its name, where it is, then the comment count, when
  * it was last opened and the 볼 것 mark while not looked at, each in the list's own column; its preview tile, or its
- * full address, beside it on a rest. In a menu it is the menu's item; in the tray (`place="tray"`) a row of the tray.
+ * full address, beside it on a rest. In a menu it is the menu's item; in the tray (`place="tray"`) a row of the tray,
+ * placed by the tray (`className`).
  */
-export function ViewRow({ line, columns, place = "menu" }: { line: ViewLine; columns: ViewColumns; place?: "menu" | "tray" }) {
+export function ViewRow({ line, columns, place = "menu", className }: { line: ViewLine; columns: ViewColumns; place?: "menu" | "tray"; className?: string }) {
   const { t } = useInterfaceTranslation();
   const now = useMinuteClock();
   const opened = line.opened === undefined ? null : relativeActivity(line.opened, now, t);
@@ -300,7 +301,7 @@ export function ViewRow({ line, columns, place = "menu" }: { line: ViewLine; col
       {place === "menu" ? (
         <DropdownMenuItem className={row} {...marks} onSelect={line.open}>{face}</DropdownMenuItem>
       ) : (
-        <RowButton className={cn(row, "rounded-none px-md py-sm")} onClick={line.open} {...marks}>{face}</RowButton>
+        <RowButton className={cn(row, "rounded-none", className)} onClick={line.open} {...marks}>{face}</RowButton>
       )}
     </Hint>
   );

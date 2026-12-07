@@ -2621,17 +2621,20 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     document.body.append(host);
     const root = createRoot(host);
     onTestFinished(() => { act(() => root.unmount()); host.remove(); });
-    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} headed views={null} running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
+    await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} views={null} running={{ work: threadRunningWork({ subagents: row.subagents, subagent_rows: row.subagent_rows }, [])!, onGo: vi.fn(), onOpen: vi.fn(), canGo: () => true }} /></TooltipProvider>));
     await act(async () => host.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
     const drawn = (scope: Element) => scope.querySelector('[data-desk-thread-asks] [data-running-tray="open"]')!.outerHTML;
     expect(drawn(host)).toBe(drawn(container));
     expect(host.querySelectorAll("[data-running-row]")).toHaveLength(2);
   });
 
-  it("stands alone in the tray with no question, and draws nothing for an agent whose row counts nothing", async () => {
+  it("stands alone in the tray with no question, one job as its own row, and draws nothing for an agent whose row counts nothing", async () => {
     const { container } = await mount();
     await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow(undefined, 1)] }));
-    expect(container.querySelector("[data-desk-thread-asks]")?.querySelector('[data-running-tray="folded"] [data-running-counts]')?.textContent).toBe("Background 1");
+    // One-regular.html ①: one piece of work is its own row, its words in place of the count, with nothing to fold.
+    const one = container.querySelector("[data-desk-thread-asks]")?.querySelector<HTMLElement>('[data-running-tray="one"]');
+    expect(one?.textContent).toContain("Running·pnpm test --watch");
+    expect(one?.getAttribute("aria-expanded")).toBeNull();
     // The record still says the call started background work, but the core counts none: nothing over the box.
     await act(async () => useShellStore.setState({ agents: [claudeRow] }));
     expect(container.querySelector("[data-desk-thread-asks]")).toBeNull();
@@ -2674,6 +2677,23 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     expect(rows[0]!.querySelector("[data-session-row-body] [data-agent-title]")?.textContent).toBe("결제 테스트 정리");
     expect(rows[0]!.querySelector("[data-session-row-detail] [data-running-now]")?.textContent).toBe("명령 실행 중");
     await act(async () => container.querySelector<HTMLElement>('button[data-running-row="session:w1:p7"]')!.click());
+    expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
+  });
+
+  // mission-135 tray-hierarchy (one-regular.html ①, operator 2026-12-07): the one session a session runs is its own row,
+  // its logo and title after `도는 중`, what it does now in grey under them, and a press opens it at once.
+  it("draws the one session it started as its own row with what it does now under it, and opens it on one press", async () => {
+    const onSession = vi.fn();
+    const { container } = await mount(job, null, { onSession });
+    const child = { ...claudeRow, pane_id: "w1:p7", identity_label: "결제 테스트 정리", agent_kind: "codex", mark: "going", lineage_parent_pane_id: "w1:p2", detail: "명령 실행 중",
+      state: { ...claudeRow.state, working: true, line: { text: "명령 실행 중", mode: "quiet", tone: { kind: "subtle", read: false } }, mark_tone: { kind: "working", read: false } }, turn: { phase: "working", started_at_unix_ms: 400, left: { background: 0, children: 0, subagents: 0 } } } as AgentRow;
+    const parent = { ...runningRow(undefined, 0), lineage_child_pane_ids: ["w1:p7"], direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 } } as AgentRow;
+    await act(async () => useShellStore.setState({ sessionThread: section({ tail: page }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [parent, child] }));
+    const one = container.querySelector<HTMLElement>('button[data-running-tray="one"]')!;
+    expect(one.dataset.runningRow).toBe("session:w1:p7");
+    expect(one.querySelector("[data-tray-head-words]")?.textContent).toBe("결제 테스트 정리");
+    expect(one.querySelector("[data-running-now]")?.textContent).toBe("명령 실행 중");
+    await act(async () => one.click());
     expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });
   });
 
@@ -2722,7 +2742,7 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     const asking = { sessionUpdate: "user_message_chunk", content: { type: "text", text: "테스트 감시를 뒤에서 돌려 줘" }, _meta: { hide: { at_ms: 900 } } };
     const tail = { record: "r1", start: 0, updates: [asking, ...backgrounded("w1", "pnpm test --watch", 1_000), answer("돌려 뒀어요.", 1_100)], parts: {}, sessions: {} };
     await act(async () => useShellStore.setState({ sessionThread: section({ tail }), sessionThreadHistory: { generation: 4, pages: [] }, agents: [runningRow(undefined, 1)] }));
-    await act(async () => container.querySelector<HTMLElement>('[data-running-tray="folded"]')!.click());
+    // Its one job is its own row: one press goes there, with nothing to unfold first.
     await act(async () => container.querySelector<HTMLElement>('button[data-running-row="w1"]')!.click());
     expect(scrolled.at(-1)).toContain("테스트 감시를 뒤에서 돌려 줘");
   });
