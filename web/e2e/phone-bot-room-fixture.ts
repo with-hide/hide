@@ -21,6 +21,14 @@ export const MADE: PhoneThreadMade = {
   pulls: [{ url: MADE_PR.url, number: MADE_PR.number, title: MADE_PR.title, state: "pending", own: true, holders: ["mention"], stale: false, last_read_at_unix_ms: null }],
 };
 
+/** What thread 42's agent runs in the background with `tray`, as the core counts and names it on the row (`DeskRunningWork`). */
+const TRAY_WORK: Partial<PhoneThreadRow> = {
+  subagents: 1,
+  subagent_rows: [{ id: "a-1", kind: "Explore", task: "mention 버튼 쓰는 곳 찾기", started_unix_ms: Date.now() - 3 * MINUTE }],
+  background: 1,
+  background_rows: [{ id: "b-1", task: "pnpm --dir web exec vitest run mention", started_unix_ms: Date.now() - 2 * MINUTE }],
+};
+
 const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", profiles: [],
     models: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }, { id: "haiku", label: "Haiku 5.5" }],
@@ -37,7 +45,7 @@ type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | 
  * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
  * `PhoneFile`s, so the phone reads its thread back as hided's would.
  */
-export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false) {
+export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
@@ -50,7 +58,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   });
   const rows = (): PhoneThreadRow[] => [
     row(41, "release 노트 초안 써 줘", 40, { replies: 2, sessions: 1, line: { kind: "text", text: "notes.md에 초안을 씀 · 표현 검토 부탁" } }),
-    row(42, "mention 버튼 정리하고 PR까지 올려 줘", 5, { replies: 3, sessions: 2, state: "working", mark: "going", line: { kind: "text", text: "테스트는 mention 세션에 이어서 맡겼어요." }, ...(made() ? { made: MADE } : {}) }),
+    row(42, "mention 버튼 정리하고 PR까지 올려 줘", 5, { replies: 3, sessions: 2, state: "working", mark: "going", line: { kind: "text", text: "테스트는 mention 세션에 이어서 맡겼어요." }, ...(made() || tray() ? { made: MADE } : {}), ...(tray() ? TRAY_WORK : {}) }),
     row(43, "갤러리 캡처 라이트·다크로 비교해 줘", 4, { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", line: { kind: "text", text: "다크 모드도 찍을지 정해 주세요" } }),
     row(44, "어제 머지된 PR 요약해 줘", 3, { agent: "codex", unread: true, line: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
     row(48, "온보딩 문구 두 안 비교해 줘", 2, { replies: 2, state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "A안과 B안 중 고르기" } }),
@@ -90,6 +98,8 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
       queued: [],
       context: { used: 45_210, size: 1_000_000 },
       selection: threadPick,
+      // With `tray`, the reply Hide AI read as a question stands over thread 42's box until it is answered.
+      ...(number === 42 && tray() ? { question: { id: "desk:42:21", since_unix_ms: at(5), ask: { kind: "question" as const, line: "테스트가 끝나면 PR까지 바로 올릴까요?" } } } : {}),
     } as PhoneThreadPage;
   };
   /** hided's answer to one `bot_thread` call: a thread's page, the room's older rows (none), or a post taken. */

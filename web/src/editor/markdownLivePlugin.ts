@@ -490,12 +490,12 @@ const CLICK_SLOP_PX = 4;
  * view rather than by a drawing, so a widget an earlier configuration drew
  * reads the same press.
  */
-const presses = new WeakMap<EditorView, { x: number; y: number }>();
+const presses = new WeakMap<EditorView, { x: number; y: number; touch: boolean }>();
 
 /**
  * Whether a click opens the link under it in a read-only text: the primary
- * button's single click with no modifier (a modifier-press opened it already)
- * whose press stayed put, so a drag, wherever it began and whatever the
+ * button's single click (or a finger's tap, however its taps counted) with no
+ * modifier (a modifier-press opened it already) whose press stayed put, so a drag, wherever it began and whatever the
  * selection did on its release, the second click of a double-click and a
  * click that extends a selection open nothing. A press that stayed put is a
  * click even inside words still selected, which the browser lets go only
@@ -503,9 +503,12 @@ const presses = new WeakMap<EditorView, { x: number; y: number }>();
  * opens.
  */
 function clickOpens(event: MouseEvent, view: EditorView): boolean {
-  if (event.button !== 0 || event.detail > 1 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
   if (event.detail === 0) return true;
   const press = presses.get(view);
+  // A finger's taps count up as a mouse's clicks do, so a tap soon after another (opening the screen, scrolling to the
+  // link) reaches here as a second click; a tap selects no word, so only a mouse's second click is not a press to open.
+  if (event.detail > 1 && press?.touch !== true) return false;
   return press !== undefined && Math.hypot(event.clientX - press.x, event.clientY - press.y) <= CLICK_SLOP_PX;
 }
 
@@ -682,7 +685,7 @@ export function markdownLive({ reveal = true, files, parts = NO_PARTS, copy }: {
     // A conversation leaves a press on its words to the browser and stops its
     // mousedown (`useBrowserSelection`); its pointerdown still arrives here.
     pointerdown(event, view) {
-      presses.set(view, { x: event.clientX, y: event.clientY });
+      presses.set(view, { x: event.clientX, y: event.clientY, touch: event.pointerType === "touch" });
       return false;
     },
     // A link opens on a modifier-press, before the editor places a caret or a

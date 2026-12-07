@@ -22,6 +22,22 @@ const LOOK_WINDOW = 3;
 /** A View the fixture's agent opened: bytes sent in chunks, or a `look_result` state alone (a page's with its address and why). */
 export type FixtureLook = { id: string; kind: LookRow["kind"]; name: string } & ({ mode: LookHead["mode"]; bytes: Buffer } | { result: LookResultState; url?: string; reason?: LookPageReason });
 
+/** The tray's agent (mission-135 tray-phone): the question its session asks, a child session and a subagent still running. */
+const TRAY_AGENT: Partial<PhoneAgent> = {
+  open_asks: [{ id: "q-1", text: "릴리즈 노트에 새 단축키도 넣을까요?", at_unix_ms: Date.now() - 4 * 60_000, quote: "새 단축키도 릴리즈 노트에 넣을까요?" }],
+  children_working: 1,
+  children: [{ ...({} as PhoneAgent), device_id: "local", pane_id: "pane-tray-child", root_pane_id: "pane-one", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "codex", title: "단축키 목록 정리", place: null, device_label: null, changed_at_unix_ms: Date.now() - 3 * 60_000, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false, working: true, turn: { phase: "working", started_at_unix_ms: Date.now() - 3 * 60_000, left: { background: 0, children: 0, subagents: 0 } } }],
+  subagents: 1,
+  subagent_rows: [{ id: "a-1", kind: "Explore", task: "이전 릴리즈 노트 형식 찾기", started_unix_ms: Date.now() - 2 * 60_000 }],
+  turn: { phase: "working", started_at_unix_ms: Date.now() - 6 * 60_000, left: { background: 0, children: 0, subagents: 0 } },
+};
+
+/** The two Views the tray's agent opened that are not looked at yet. */
+const TRAY_VIEWS = (): LookRow[] => [
+  { id: "v-notes", kind: "doc", name: "release-notes.md", unseen: true, at: Date.now() - 60_000 },
+  { id: "v-shot", kind: "image", name: "shortcut-sheet.png", unseen: true, at: Date.now() - 2 * 60_000 },
+];
+
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 type Reply = { qr?: string; frames: string[]; text: string | null };
 
@@ -128,7 +144,12 @@ export async function startPhoneRelay(port = 0) {
      * What a bot thread's sessions made (phone-thread-head): thread 42's row carries it, the PR list holds its pull request, and
      * `thread_looks` lists its two Views, `look` opening one.
      */
-    threadMade: false };
+    threadMade: false,
+    /**
+     * The tray over a conversation's box (mission-135 tray-phone): the agent's session asks a question, has two Views not looked at
+     * and a child session and a subagent running, and thread 42 asks, has its Views and runs its agent's work in the background.
+     */
+    tray: false };
   // What the phone uploaded, by stage: its name and bytes once it ended.
   const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
   const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {
@@ -136,7 +157,7 @@ export async function startPhoneRelay(port = 0) {
     if (!upload?.ended) return undefined;
     state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
     return upload.name;
-  }, () => state.threadMade);
+  }, () => state.threadMade, () => state.tray);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -153,7 +174,7 @@ export async function startPhoneRelay(port = 0) {
     }
   };
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
+    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
     state.working
       ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
       : { group: "working", count: 2, rows: [] },
@@ -222,8 +243,9 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
       // An HTML file the agent opened, sent as hided sends it: one document with its files folded in.
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
+      else if (state.tray) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: TRAY_VIEWS(), omitted: 0 });
       else if (state.look) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: state.look.id, kind: state.look.kind, name: state.look.name, unseen: true, at: Date.now() }], omitted: 0 });
-    } else if (data.type === "thread_looks" && state.threadMade) {
+    } else if (data.type === "thread_looks" && (state.threadMade || state.tray)) {
       const views: LookRow[] = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
       await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
     } else if (data.type === "look_open" && state.look) {
@@ -242,7 +264,9 @@ export async function startPhoneRelay(port = 0) {
       if (!state.sentFiles || !bytes) { await send(id, { type: "look_result", request_id, view_id: data.sent, state: "not_found" }); return; }
       const parts: string[] = [];
       for (let at = 0; at < bytes.length; at += LOOK_CHUNK) parts.push(bytes.subarray(at, at + LOOK_CHUNK).toString("base64"));
-      await send(id, { type: "look_head", request_id, view_id: data.sent, mode: "image", size: bytes.length, total: bytes.length, truncated: false, chunks: parts.length });
+      // A picture as its image, any other sent file as hided reads a document: Markdown by its name, else its text.
+      const mode = /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(data.sent) ? "image" : data.sent.endsWith(".md") ? "markdown" : "text";
+      await send(id, { type: "look_head", request_id, view_id: data.sent, mode, size: bytes.length, total: bytes.length, truncated: false, chunks: parts.length });
       transfer = { id, requestId: request_id, viewId: data.sent, parts, sent: 0, acked: 0, ended: false };
       await pump();
     } else if (data.type === "attach_begin") {
@@ -375,6 +399,7 @@ export const relayTest = base.extend<{ relay: Awaited<ReturnType<typeof startPho
  */
 export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, origin = relay.origin): Promise<void> {
   await page.goto(origin + "/" + new URL(relay.qr).hash);
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  // The page's own words: Connect, or 연결 on a phone in Korean.
+  await page.getByRole("button", { name: /^(Connect|연결)$/ }).click();
   await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }

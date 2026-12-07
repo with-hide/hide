@@ -37,8 +37,8 @@ function seedBotThread(stateDir: string) {
 }
 
 /** The bot's letter stands in that bot's message, under its face and name, on whichever screen draws it (verify F1). */
-async function checkBotLetter(conversation: Locator, writer: "data-desk-message" | "data-phone-writer") {
-  const message = conversation.locator(`[${writer}="bot"]`).filter({ hasText: BOT_LETTER });
+async function checkBotLetter(conversation: Locator) {
+  const message = conversation.locator('[data-desk-message="bot"]').filter({ hasText: BOT_LETTER });
   await expect(message).toHaveCount(1);
   await expect(message.locator("[data-desk-message-head] b")).toHaveText(BOT);
   await expect(message.locator("[data-bot-face]")).toHaveCount(1);
@@ -86,7 +86,7 @@ async function noticesOf(conversation: Locator) {
       lines: Array.from(box.querySelectorAll<HTMLElement>("[data-conversation-notice]"), (line) => line.dataset.conversationNotice),
       dashed: getComputedStyle(box.querySelector("[data-notice-box]")!).borderTopStyle,
     })),
-    inMessage: root.querySelectorAll("[data-desk-message] [data-conversation-notices], [data-phone-writer] [data-conversation-notices], [data-rail-mark] [data-conversation-notices]").length,
+    inMessage: root.querySelectorAll("[data-desk-message] [data-conversation-notices], [data-rail-mark] [data-conversation-notices]").length,
     owl: root.querySelectorAll('[data-bot-face="hide"]').length,
   }));
 }
@@ -184,7 +184,7 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     const desktop = page.locator(`[data-pane-conversation="${pane}"] [data-desk-thread-conversation]`);
     await checkNotices(desktop, { one: "Hide Progress", run: "3 Hide notices" }, (target) => target.click());
     await checkBoxWidth(desktop, desktop.locator("[data-desk-message]").first(), page.viewportSize()!.width);
-    await checkBotLetter(desktop, "data-desk-message");
+    await checkBotLetter(desktop);
     await desktopShots(page, desktop, "hide-notice-desktop-unfolded");
     // A press again folds it.
     await desktop.locator('[data-conversation-notices="3"] [data-notices-head] button').click();
@@ -197,8 +197,8 @@ test("Hide's own notices are its log line in a dashed box on the desktop's conve
     await (await phoneRow(phone, pane)).tap();
     const conversation = phone.locator("[data-phone-conversation]");
     await checkNotices(conversation, { one: "Hide 진행", run: "Hide 알림 3개" }, (target) => target.tap());
-    await checkBoxWidth(conversation, conversation.locator("[data-phone-writer]").first(), PHONE.width);
-    await checkBotLetter(conversation, "data-phone-writer");
+    await checkBoxWidth(conversation, conversation.locator("[data-desk-message]").first(), PHONE.width);
+    await checkBotLetter(conversation);
     for (const press of await conversation.locator("[data-conversation-notices] button").all()) {
       expect((await press.boundingBox())!.height, `${await press.getAttribute("aria-label")} is a finger's height`).toBeGreaterThanOrEqual(TOUCH - 0.5);
     }

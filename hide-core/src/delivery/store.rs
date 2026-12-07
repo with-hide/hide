@@ -1208,6 +1208,11 @@ mod tests {
                 letter.body = "body and the core's list".into();
                 letter.written = Some("body".len());
             }
+            // A returned letter acknowledged by its sender keeps its returned
+            // state and its optional acknowledgement timestamp.
+            if matches!(end, State::NoRecipient | State::Expired) {
+                letter.return_acknowledged_at_unix_ms = Some(3);
+            }
         }
         ledger.validate().unwrap();
         store.write(&before, &ledger).unwrap();

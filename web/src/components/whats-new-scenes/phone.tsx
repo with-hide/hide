@@ -21,7 +21,7 @@ import { BotSection, botTileItems } from "../../mobile/BotsScreen";
 import { DeviceFold } from "../../mobile/Gathered";
 import { GatheredAgentFace } from "../../mobile/ListRows";
 import { Composer, PageHead, ScreenHead, SectionHead } from "../../mobile/layout";
-import { PhoneMessages } from "../../mobile/messages";
+import { SceneConversation } from "../../mobile/SceneConversation";
 import { AgentLead, PlaceParts } from "../../mobile/parts";
 import { GROUP_TITLE, type GroupId, type PhoneAgent, type PhoneBot, type PhoneThreadUpdate } from "../../mobile/protocol";
 import type { PhoneTab } from "../../mobile/store";
@@ -152,7 +152,7 @@ export function PhoneScene({ at }: SceneProps) {
           <div className="wns-fade flex min-h-0 flex-1 flex-col" data-scene-screen="conversation">
             <PageHead back={{ label: t("mobile.list"), onClick: noop, tag: "true" }} lead={<AgentLead agent={told.news} />} title={told.news.title} line={<PlaceParts agent={told.news} alone />} />
             <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden pb-md">
-              <PhoneMessages messages={NO_MESSAGES} updates={said.filter((one) => at >= one.from).map((one) => one.update)} agent="claude" className="gap-md px-lg" />
+              <SceneConversation messages={NO_MESSAGES} updates={said.filter((one) => at >= one.from).map((one) => one.update)} agent="claude" />
             </div>
             <div className="px-lg pb-md">
               <Composer value="" onChange={noop} onSubmit={noop} placeholder={t("mobile.replyPlaceholder")} disabled={false} sendDisabled input={{ "aria-label": t("mobile.reply") }} />

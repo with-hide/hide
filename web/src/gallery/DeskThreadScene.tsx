@@ -49,6 +49,10 @@ export const DESK_THREAD_SCENES = [
   { state: "running-asking", label: "Thread from the store: a question Hide found and the running line in one tray, the question first, under a hairline (candidate A ⑥)" },
   { state: "running-views", label: "Thread from the store: the tray's three lines in urgency order, 확인할 것, 볼 것 and 도는 중, each one head row folded (Doop page 볼 것 더 잘 보이게 (12-07), candidate B ⑥)" },
   { state: "running-views-open", label: "Thread from the store: the 볼 것 line unfolded under the same head row, the 뷰 N chip's rows of the Views not looked at yet (candidate B ⑤)" },
+  { state: "tray-one", label: "Thread from the store: one question, one View and one running session, each its own row a press acts on at once, no count and no chevron (mission-135 one-regular.html ①)" },
+  { state: "tray-mixed", label: "Thread from the store: one question, three Views not looked at folded under 볼 것 3 with its count and chevron, one running session (one-regular.html ②)" },
+  { state: "tray-mixed-open", label: "Thread from the store: the three Views unfolded, their rows from the head's words, no hairline under the head (one-regular.html ③)" },
+  { state: "tray-asks-two", label: "Thread from the store: two questions folded under 확인할 것 2 and one View as its own row (one-regular.html ④)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -302,6 +306,18 @@ function runningRow(base: AgentRow, now: number): AgentRow {
   };
 }
 
+/** The row of a session that started one session, which still works, and runs nothing else: the tray's one running row. */
+function runningOneRow(base: AgentRow): AgentRow {
+  return {
+    ...base,
+    lineage_child_pane_ids: ["w1:7c"],
+    direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 },
+    mark: "waiting",
+    state: { ...base.state, working: false, asking: false },
+    turn: { phase: "waiting", left: { background: 0, children: 1, subagents: 0 } },
+  };
+}
+
 /** A session that compacted its conversation while it worked: the messages before it stay, one divider says where. */
 function compactionPage(now: number): ThreadPage {
   return {
@@ -365,7 +381,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
     const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
-    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), ...(state.startsWith("running") ? [runningRow(own, now), ...runningChildren(own.pane_id, now)] : [own])];
+    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), ...(state.startsWith("running") ? [runningRow(own, now), ...runningChildren(own.pane_id, now)] : state === "tray-one" || state.startsWith("tray-mixed") ? [runningOneRow(own), runningChildren(own.pane_id, now)[0]!] : [own])];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       rows: thread(job.pane_id!, rowsPage()),
@@ -399,6 +415,10 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       "running-asking": thread(job.pane_id!, runningPage(now)),
       "running-views": thread(job.pane_id!, runningPage(now)),
       "running-views-open": thread(job.pane_id!, runningPage(now)),
+      "tray-one": thread(job.pane_id!, runningPage(now)),
+      "tray-mixed": thread(job.pane_id!, runningPage(now)),
+      "tray-mixed-open": thread(job.pane_id!, runningPage(now)),
+      "tray-asks-two": thread(job.pane_id!, runningPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -452,7 +472,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
 
   // The running line is unfolded as the operator unfolds it: a press on it, once the tray draws it.
   useEffect(() => {
-    if (state !== "running-open" && state !== "running-views-open") return undefined;
+    if (state !== "running-open" && state !== "running-views-open" && state !== "tray-mixed-open") return undefined;
     const press = () => {
       const line = document.querySelector<HTMLElement>(state === "running-open" ? '[data-running-tray="folded"]' : '[data-tray-views-head]');
       if (!line) return false;
@@ -486,7 +506,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
           {state === "find" ? <FindBar actions={actions} paneId={job.pane_id!} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" || state === "running-asking" || state.startsWith("running-views") ? ASKS.slice(2) : undefined} onAsk={noop} views={state.startsWith("running-views") ? outputTrayViews([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes], noop) : null} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "tray-asks-two" ? ASKS.slice(1) : state === "asking-one" || state === "running-asking" || state.startsWith("running-views") || state.startsWith("tray-") ? ASKS.slice(2) : undefined} onAsk={noop} views={state.startsWith("running-views") ? outputTrayViews([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes], noop) : state.startsWith("tray-mixed") ? outputTrayViews([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.light3], noop) : state === "tray-one" || state === "tray-asks-two" ? outputTrayViews([OUTPUTS.compareLight], noop) : null} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

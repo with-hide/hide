@@ -1750,6 +1750,7 @@ mod tests {
             bell_failure: None,
             bell_ended: Some(0),
             core_id: None,
+            return_acknowledged_at_unix_ms: None,
         }
     }
 

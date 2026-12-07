@@ -22,10 +22,12 @@ import { agentProductName } from "../agentAdapters";
 import { TOLD_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
 import { SessionRowBody } from "../components/session-row";
+import type { SessionFace } from "../components/desk/thread-asks";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
 import { actOnSleepingSession, openAddress, openDetail } from "./connection";
-import type { GatheredRow } from "./gather";
+import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } from "./gather";
+import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
 import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
@@ -34,26 +36,30 @@ import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, setChildrenOpen, usePhone } from "./store";
 
-/** A group's rows: the first few, then the folded ones once "더 보기" opened them (B7). */
-export function GroupRows({ group }: { group: AgentGroup }) {
+/**
+ * A group's rows: the first few, then the folded ones once "더 보기" opened them (B7), with this computer's own lines (`own`) stood
+ * among them as the desktop's 태스크 list stands them, an own line among the folded rows folded with them (`groupLines`).
+ */
+export function GroupRows({ group, own = [] }: { group: AgentGroup; own?: readonly KindRows[] }) {
   const { t } = useInterfaceTranslation();
   const key = foldKey.group(group.group);
   const opened = usePhone((s) => s.foldsOpen[key] === true);
   const more = group.more ?? [];
+  const { runs, folded } = groupLines(group.group, [...group.rows, ...more], own.map((rows) => ({ own: rows })), (row) => row, !opened && groupFolds(group.group, more) ? group.rows.length : undefined);
   return (
-    <ul>
-      {[...group.rows, ...(opened ? more : [])].map((row) => <TopRow key={rowKey(row)} row={row} />)}
-      {more.length > 0 && !opened ? (
-        <li>
-          <FoldButton
-            label={t("mobile.more", { count: more.length })}
-            note={group.more_asleep ? t("mobile.moreAsleep", { count: group.more_asleep }) : null}
-            data-phone-fold={key}
-            onOpen={() => openFold(key)}
-          />
-        </li>
+    <>
+      {runs.map((run) => ("rows" in run ? (
+        <ul key={rowKey(run.rows[0]!)}>{run.rows.map((row) => <TopRow key={rowKey(row)} row={row} />)}</ul>
+      ) : <OwnRows key={ownRunKey(run.own.own)} own={run.own.own} />))}
+      {folded > 0 ? (
+        <FoldButton
+          label={t("mobile.more", { count: folded })}
+          note={group.more_asleep ? t("mobile.moreAsleep", { count: group.more_asleep }) : null}
+          data-phone-fold={key}
+          onOpen={() => openFold(key)}
+        />
       ) : null}
-    </ul>
+    </>
   );
 }
 
@@ -316,6 +322,26 @@ function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent
       {children}
     </SessionRowBody>
   );
+}
+
+/**
+ * How the tray over a conversation's box draws a running child on the phone (mission-135 tray-phone): the phone's own agent row
+ * (`AgentRowBody`), its name, logo and line two, a press opening that agent's detail.
+ */
+export const PHONE_FACE: SessionFace<PhoneAgent> = {
+  name: (agent) => agent.title,
+  logo: (agent) => <AgentMark kind={agent.agent_kind} />,
+  detail: agentDetail,
+  row: (agent) => <RunningAgentRow agent={agent} />,
+  ref: (agent) => ({ name: agent.title, mark: agent.mark, agent_kind: agent.agent_kind, pane_id: agent.pane_id }),
+};
+
+/** A running child as the tray's unfolded list draws it: the phone's agent row, with its marks, title, time and line two. */
+function RunningAgentRow({ agent }: { agent: PhoneAgent }) {
+  const { t } = useInterfaceTranslation();
+  const elapsed = useElapsed(agentSince(agent));
+  const links = useRowLinks(agent);
+  return <AgentRowBody agent={agent} links={links} elapsed={elapsed} detail={agentDetail(t, agent)} foot={null} />;
 }
 
 /**

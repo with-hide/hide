@@ -5458,11 +5458,12 @@ mod tests {
 
     /// mission-135 phone-files: a picture the operator sent is read by the
     /// name Hide kept it under, from Hide's own folders of sent files and
-    /// nothing else: a name of another shape, a file that is not a picture,
-    /// a path or a field beyond the request is refused with no byte read, and
-    /// a picture no longer kept is not found.
+    /// nothing else: a name of another shape, a path or a field beyond the
+    /// request is refused with no byte read, and a picture no longer kept is
+    /// not found. tray-phone: a sent file that is not a picture is read the
+    /// same way, its text as Markdown or text and anything else named.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_sent_picture_is_read_by_its_stored_name_from_hides_folders_only() {
+    async fn a_sent_file_is_read_by_its_stored_name_from_hides_folders_only() {
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile(directory.path(), &gate);
@@ -5488,7 +5489,6 @@ mod tests {
             ask
         };
         for (request, fields) in [
-            ("s-1", json!({"sent": format!("{stage}-holder.log")})),
             ("s-2", json!({"sent": format!("../{stage}-화면.png")})),
             ("s-3", json!({"sent": kept[0].path.clone()})),
             (
@@ -5587,6 +5587,75 @@ mod tests {
             (&result["type"], &result["state"]),
             (&json!("look_result"), &json!("not_found"))
         );
+
+        let notes_stage = "22222222-2222-4222-8222-222222222222";
+        let binary_stage = "33333333-3333-4333-8333-333333333333";
+        upload(&mobile, 7, notes_stage, "notes.md", "# 메모".as_bytes());
+        upload(&mobile, 7, binary_stage, "data.bin", &[0, 1, 2, 0xff]);
+        mobile
+            .attachments()
+            .commit_named(&[notes_stage.to_owned(), binary_stage.to_owned()], &[])
+            .unwrap();
+        let mut answer_to = async |request: &str, name: String| {
+            let message = ask(request, json!({"sent": name}));
+            assert_eq!(
+                handle(
+                    &mobile,
+                    1,
+                    &phone_id,
+                    &message,
+                    &mut open,
+                    &frames,
+                    &projection
+                )
+                .await,
+                None
+            );
+            loop {
+                let frame = next().await;
+                if frame["request_id"] == json!(request) {
+                    break frame;
+                }
+            }
+        };
+        let head = answer_to("s-9", format!("{notes_stage}-notes.md")).await;
+        assert_eq!(
+            (&head["type"], &head["mode"], &head["size"]),
+            (
+                &json!("look_head"),
+                &json!("markdown"),
+                &json!("# 메모".len())
+            )
+        );
+        let named = answer_to("s-10", format!("{binary_stage}-data.bin")).await;
+        assert_eq!(
+            (&named["type"], &named["state"]),
+            (&json!("look_result"), &json!("other"))
+        );
+        // A text past the cap is its first part, said cut, as a View's
+        // document is; never refused as too large.
+        let long_stage = "44444444-4444-4444-8444-444444444444";
+        let long = vec![b'a'; super::super::looks::TEXT_CAP as usize + 1];
+        upload(&mobile, 7, long_stage, "holder.log", &long);
+        mobile
+            .attachments()
+            .commit_named(&[long_stage.to_owned()], &[])
+            .unwrap();
+        let head = answer_to("s-15", format!("{long_stage}-holder.log")).await;
+        assert_eq!(
+            (
+                &head["type"],
+                &head["mode"],
+                &head["truncated"],
+                &head["total"]
+            ),
+            (
+                &json!("look_head"),
+                &json!("text"),
+                &json!(true),
+                &json!(long.len())
+            )
+        );
         mobile.shutdown().await;
     }
 
@@ -5604,11 +5673,14 @@ mod tests {
             frame("attach_begin", json!({"name": name, "size": bytes.len()}))["begun"],
             json!(true)
         );
-        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-        assert_eq!(
-            frame("attach_chunk", json!({"seq": 0, "data": data}))["seq"],
-            json!(0)
-        );
+        // In chunks of the phone's own size, as a phone sends a file.
+        for (seq, part) in bytes.chunks(super::super::uploads::CHUNK).enumerate() {
+            let data = base64::engine::general_purpose::STANDARD.encode(part);
+            assert_eq!(
+                frame("attach_chunk", json!({"seq": seq, "data": data}))["seq"],
+                json!(seq)
+            );
+        }
         assert_eq!(frame("attach_end", json!({}))["done"], json!(true));
     }
 
