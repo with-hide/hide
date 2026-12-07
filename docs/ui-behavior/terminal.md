@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/components/terminal-pet.tsx`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -29,6 +29,14 @@ The band is a bottom-layer decoration, so a drag selection (`term.select`) is pa
 Third limit: that holds for the WebGL renderer only. When the terminal falls back to xterm's DOM renderer (WebGL failed to start or its context was lost), the band is drawn over the selection, so selecting a letter row does not show the selection background on it; the copied text is unchanged. It is an emergency path, and showing the selection in both renderers needs an overlay designed apart from decorations, which is out of this feature's scope; no test holds this behavior, since it follows the renderer.
 The prompt glyphs and the output marks that end a wrapped line are the agents' declarations (`BellEcho`, [delivery.md](../delivery.md#the-bell-line)), not a list in the web shell.
 Web owner: `web/src/terminalBellLines.ts`, read after a frame by `web/src/terminals.ts`; cost contract: [PERFORMANCE_TESTING.md](../PERFORMANCE_TESTING.md#the-doorbells-lines-in-a-terminal).
+
+### The terminal's pet
+
+Every terminal pane holds a pet (operator 2026-12-08): Hide's lime pixel figure, the default bot's face (`PixelPet` in `web/src/components/pixel-figure.tsx`), two rows tall, standing on the line over the prompt, to the screen's right edge, resting, turning and walking back: over the nearest row at or up to 15 rows above the cursor that starts with a prompt glyph (`>`, `❯`, `›`, inside a box's `│` or not), since an agent with a terminal UI leaves the cursor under its input box, else over the cursor's own row, as at a shell's prompt (`promptRow`).
+It does nothing: it takes no pointer, no keyboard and no selection, is hidden from assistive technology, and covers the cells under it only while it passes.
+It follows the prompt as the program writes (`TerminalPet`: on the terminal's cursor, scroll and write events it reads the buffer once a frame, and it measures the screen's box only when the pane or the terminal is resized or the terminal is made again, so a write costs no layout), and leaves while the operator scrolls back, while the cursor stands on the top row, in a conversation, a sleeping pane and one whose restore failed.
+Its walk and its frames are CSS animations (`terminal-pet-*` and `pixel-frame-*` in `web/src/index.css`), so it runs no timer; where motion is reduced it stands still at the line's start.
+It is drawn by the window over the pane, so it is the same on every system and on a connected device's pane, and nothing of it reaches the program.
 
 ### Terminal links
 

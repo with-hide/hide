@@ -43,6 +43,7 @@ import { useInterfaceTranslation } from "./i18n/client";
 import { modChord, TERMINAL_COPY, TERMINAL_PASTE } from "./shortcuts";
 import { conversationSleep } from "./sleep";
 import { SleepCard } from "./components/sleep-card";
+import { TerminalPet } from "./components/terminal-pet";
 import type { AgentSleep, AgentStatusCode, PaneRow, RowMark, TerminalPane } from "./snapshot";
 import { PaneNoticeBody } from "./PaneNotice";
 import { caughtUp } from "./operatorFocus";
@@ -560,6 +561,7 @@ export const PaneView = memo(function PaneView({
       {focused && !conversation ? <FindBar actions={actions} paneId={paneId} /> : null}
       <div className="relative min-h-0 flex-1">
         <div ref={setHost} className="absolute inset-0 overflow-hidden" data-terminal-host={paneId} onContextMenu={openTerminalMenu} />
+        {conversation || sleep || pane.failed_terminal_id ? null : <TerminalPet paneId={paneId} host={hostRef} />}
         {refusal?.pane_id === paneId ? (
           <div className="absolute inset-x-0 top-0 flex items-center gap-sm bg-card px-sm py-xxs text-caption text-destructive" data-pane-attachment-refusal="true">
             <span className="min-w-0 flex-1 truncate">{refusalText(refusal.reason, t)}</span>
