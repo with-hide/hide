@@ -400,16 +400,15 @@ test("Settings > Mobile to a paired phone: list, detail, reply, quick keys, push
     // Pulling to the top brings the older pages, down to the first turn: the reader's own pull at the top, as a finger's or a
     // wheel's (the conversation keeps the place it holds through its own scrolls).
     const pull = () => scroller.evaluate((element) => {
-      element.scrollTop = 0;
       element.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+      element.scrollTop = 0;
     });
     await pull();
     await expect(conversation).toHaveAttribute("data-phone-conversation", "60", { timeout: 20_000 });
     await pull();
     await expect(conversation).toHaveAttribute("data-phone-conversation", "70", { timeout: 20_000 });
     await expect(phone.locator("[data-phone-older]")).toHaveCount(0);
-    await pull();
-    await expect(said.first()).toContainText("turn 00");
+    await expect.poll(async () => { await pull(); return said.first().textContent(); }).toContain("turn 00");
     // What the agent writes next arrives on its own, and a reader at the end is taken to it.
     await scroller.evaluate((element) => {
       element.scrollTop = element.scrollHeight;

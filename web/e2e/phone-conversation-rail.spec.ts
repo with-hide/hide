@@ -51,7 +51,10 @@ function turn(child: string): object[] {
 }
 
 /** Whether two boxes share any area. */
-const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+// The conversation stands each row at a whole pixel of its measured height (the desktop's `ThreadView`), so a step may reach
+// under a pixel into the next row's; anything past a pixel is a step standing on another.
+const SUBPIXEL = 1;
+const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height - SUBPIXEL && b.y < a.y + a.height - SUBPIXEL;
 type Box = { x: number; y: number; width: number; height: number };
 const boxOf = async (locator: Locator): Promise<Box> => (await locator.boundingBox())!;
 
@@ -94,7 +97,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     // The conversation draws each row where its measured height puts it, so the steps are read once every row has been
     // measured and none stands on the one before.
-    await expect.poll(() => steps.evaluateAll((all) => all.map((step) => step.getBoundingClientRect()).some((box, at, boxes) => at > 0 && box.top < boxes[at - 1]!.bottom - 0.5))).toBe(false);
+    await expect.poll(() => steps.evaluateAll((all) => all.map((step) => step.getBoundingClientRect()).some((box, at, boxes) => at > 0 && box.top < boxes[at - 1]!.bottom - 1))).toBe(false);
     // Every step and its mark are read in one frame, so a list still settling cannot set one against the other.
     const placed = await steps.evaluateAll((all) => all.map((step) => {
       const rect = (element: Element) => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };

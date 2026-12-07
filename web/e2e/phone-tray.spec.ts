@@ -18,8 +18,8 @@ const NOTE_TEXT = "# 1.4.1 릴리즈 노트\n\n- 새 단축키 ⌘K\n- 폰 트�
 async function both(page: Page, name: string) {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running"));
+    // The colours ease to the new scheme over the theme's own transition; the working dot breathes for as long as work runs.
+    await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || (animation.effect?.getComputedTiming().iterations ?? 1) === Infinity));
     await screenshot(page, `${name}-${colorScheme}`);
   }
   await page.emulateMedia({ colorScheme: "light" });
