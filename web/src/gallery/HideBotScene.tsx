@@ -3,6 +3,7 @@
 // in the wire's own shape. A thread's page is answered here, as the core
 // answers `desk_thread_call` `read`; nothing leaves the page.
 
+import { EMPTY_GALLERY_SCOPE } from "./agentScopes";
 import { useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { DeskScreen } from "../DeskScreen";
@@ -443,7 +444,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     });
     // The thread worked in two projects, so its replies tab's 파일 asks which (Doop 12-04 ⑨, 3).
     const deskThreads = section(many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList, asks);
-    const scope = { raised: [], desk_asks: asks.map((ask) => ask.thread) };
+    const scope = { ...EMPTY_GALLERY_SCOPE, raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: state === "needs-you" ? [READ_FILE] : [] } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
