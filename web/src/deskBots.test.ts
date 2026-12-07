@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
+import type { Notice, Notices } from "./notices";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
 import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
 
@@ -132,15 +133,17 @@ describe("개요's projects", () => {
 });
 
 // Operator 2026-12-04: a tile's working dot is a thread that thinks or has a session at work, never a wait for a
-// seat, which the bot's `counts.active` counts too.
+// seat, which the bot's `counts.active` counts too; the core's notice list says which (mission-135), and the tile
+// draws only that.
 describe("a bot's tile", () => {
   const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
-  const thread = (number: number, bot: string | undefined, state: DeskThreadRow["state"]) => ({ number, bot, state }) as unknown as DeskThreadRow;
-  const entry = (bot: string) => ({ bot, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false });
+  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, active: 1 }, more: false });
+  const working = (bot: string, thread: number): Notice => ({ kind: "bot_thread_working", place: { kind: "bot", device: "local", bot, thread }, group: "working", alerts: { dot: true, count: false, push: false } });
 
-  it("works only while a thread of it thinks or has a session at work, one older than the listed rows too", () => {
-    const section = { bots: bots.map((bot) => entry(bot.id)), rows: [thread(3, undefined, "thinking"), thread(4, "b1", "waiting"), thread(5, "b2", "done")], live_rows: [thread(1, "b2", "working")] };
-    expect(botTiles(bots, section).map((tile) => [tile.bot.id, tile.working])).toEqual([["hide", true], ["b1", false], ["b2", true]]);
-    expect(botTiles(bots, null).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
+  it("works only while the notice list says a thread of it works, and its turn is the section's", () => {
+    const section = { bots: [entry("hide"), entry("b1", true), entry("b2")] };
+    const notices: Notices = { items: [working("hide", 3), working("b2", 1)], tiles: [] };
+    expect(botTiles(bots, section, notices).map((tile) => [tile.bot.id, tile.turn, tile.working])).toEqual([["hide", false, true], ["b1", true, false], ["b2", false, true]]);
+    expect(botTiles(bots, null, { items: [], tiles: [] }).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
   });
 });

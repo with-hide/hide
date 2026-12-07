@@ -12,17 +12,17 @@
 // that is (`own_groups`), and each item carries that group, so each list
 // that draws the number draws these rows with its agents. In the
 // 태스크 list's 쉬는 중 it is an automation's run the operator looked at
-// after it came to Needs You or 읽을 것 (`automation_rest`), which the list
-// reads from the automation's records, or a Hide Bot thread's line the
-// operator read (`deskRests`), which the core keeps.
+// after it came to Needs You or 읽을 것 (`automation_rest`), or a Hide Bot
+// thread's line the operator read, each where the core's one notice list
+// says it rests (`listedRests`, `notices.ts`).
 
-import { isOnce } from "./automationWords";
 import type { MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
 import type { ConnectionRequestLine, OwnGroup, OwnGroups } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
+import { restingOn, type Notices } from "./notices";
 
 /** An automation stopped for a person to fix (B23): why, since when, and the machine that runs it. */
 export type AutomationAsk = { automation: Automation; reason: AutomationPauseReason; since_unix_ms: number; device_id: string };
@@ -167,14 +167,6 @@ export function deskAsks(section: DeskThreadsSection | null, ids: readonly numbe
 }
 
 /**
- * The Hide Bot lines the operator read (`desk_threads.resting`), resting in the 태스크 list's 쉬는 중 on the machine
- * that runs Hide Bot as a read session row does (operator 2026-12-04), in no group.
- */
-export function deskRests(section: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
-  return (section?.resting ?? []).map((ask) => ({ kind: "desk", ask: { ...ask, device_id: deviceId }, group: null }));
-}
-
-/**
  * The Hide Bot threads `ids` names (a scope's `desk_reads`) on `deviceId`, in its order, each with its row as the
  * section carries it; one this window's section no longer carries is left out.
  */
@@ -254,31 +246,27 @@ export function automationLooks(section: AutomationsSection | null, ids: readonl
 }
 
 /**
- * Whether a run is told in a bot alone (PRD bot-automation D-18, B14): its
- * post is a thread in the bot's room, so no list makes an automation line of
- * it. The core leaves such a run out of what it names and counts
- * (`automation_looks`, `unseen`); a line the screen reads from the records
- * itself asks this. A bot automation's run that ended with no post left
- * nothing in a bot, so it is an automation's line like any other.
+ * What rests in the 태스크 list's 쉬는 중 on `deviceId`, in the core's order, as the notice list says (`restingOn`): each
+ * automation's last run the operator looked at after it came to Needs You or 읽을 것, and each Hide Bot line the
+ * operator read, as a read session row rests (operator 2026-12-04), in no group; the words are the sections'. An item
+ * whose automation, ended run or line this window's section no longer holds is left out.
  */
-function runToldInBot(run: Extract<AutomationRecord, { kind: "run" }>): boolean {
-  return run.thread !== undefined;
-}
+type EndedRun = Extract<AutomationRecord, { kind: "run" }> & { ended_at_unix_ms: number };
 
-/**
- * Each automation's last run looked at after it came to Needs You, resting in
- * the 태스크 list's 쉬는 중: its newest finished run that is seen and that came
- * there, a once automation's by its end and another's by what its agent opened
- * (`has_results`, B15). A newer one looked at takes its place; the older ones
- * stay in the automation's records. A run that only asked and opened nothing
- * leaves no mark in its record, so it does not rest here. A run told in a bot
- * (`runToldInBot`) takes the older runs' place too, and rests nothing.
- */
-export function automationRests(section: AutomationsSection | null, deviceId: string): OwnAsk[] {
-  if (!section) return [];
-  return section.items.flatMap((automation): OwnAsk[] => {
-    const run = automation.records.find((record): record is Extract<AutomationRecord, { kind: "run" }> => record.kind === "run" && (runToldInBot(record) || (record.seen && record.ended_at_unix_ms !== undefined && (isOnce(automation) || record.has_results === true))));
-    return run && !runToldInBot(run) ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms!, device_id: deviceId } }] : [];
+export function listedRests(notices: Notices, section: AutomationsSection | null, threads: DeskThreadsSection | null, deviceId: string): OwnAsk[] {
+  return restingOn(notices, deviceId).flatMap((item): OwnAsk[] => {
+    const place = item.place;
+    if (place.kind === "automation") {
+      const automation = section?.items.find((one) => one.id === place.id);
+      // The core rests only a run that ended, so it rests since its end.
+      const run = automation?.records.find((record): record is EndedRun => record.kind === "run" && record.number === place.run && record.ended_at_unix_ms !== undefined);
+      return automation && run ? [{ kind: "automation_rest", ask: { automation, run, since_unix_ms: run.ended_at_unix_ms, device_id: deviceId } }] : [];
+    }
+    if (place.kind === "bot") {
+      const ask = threads?.resting?.find((one) => one.thread === place.thread);
+      return ask ? [{ kind: "desk", ask: { ...ask, device_id: deviceId }, group: null }] : [];
+    }
+    return [];
   });
 }
 

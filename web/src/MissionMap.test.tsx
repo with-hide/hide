@@ -6,6 +6,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { missionsAsking } from "../test/notices";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
@@ -37,14 +38,15 @@ function mission(extra: Partial<Mission> = {}): Mission {
   return { id: "mission-1", title: "Fix the bug", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: Date.now() - 180_000, closed_at_unix_ms: null, running: 2, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
-async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = []) {
+/** Mounts mission-1's map; the core's notice list holds each mission in 내 차례 unless `notices` says otherwise. */
+async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = [], notices = missionsAsking(missions.items.map((one) => one.id))) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
   useShellStore.setState({
     agents,
-    rest: { ...more, missions, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }], workspaces: [] }, status: { remote }, overview_graph: { sessions } } as unknown as SnapshotRest,
+    rest: { ...more, missions, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }], workspaces: [], notices }, status: { remote }, overview_graph: { sessions } } as unknown as SnapshotRest,
   });
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
@@ -200,6 +202,15 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     // A cleared decision takes the banner away.
     await map.rerender(asked({ decision: null, question: null }));
     expect(map.q("[data-mission-banner]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+it("keeps a put-away mission's decision to answer with no 내 차례 head, as the notice list leaves it out (notice map hole 3, mission-135)", async () => {
+  const map = await mount({ items: [asked()] }, [], [], {}, [], missionsAsking([]));
+  try {
+    expect(map.q('[data-mission-banner="decision"] [data-mission-question]')?.textContent).toBe("Which base for the screen PR?");
+    expect(map.q("[data-mission-option]")).not.toBeNull();
+    expect(map.q("[data-mission-turn-head]")).toBeNull();
   } finally { await map.unmount(); }
 });
 

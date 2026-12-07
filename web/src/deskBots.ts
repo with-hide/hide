@@ -11,6 +11,7 @@ import { deskOn } from "./desk";
 import { directDevice, frontDeviceId, sidebarBody } from "./devices";
 import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
+import { botWorking, type Notices } from "./notices";
 import type { SnapshotRest } from "./snapshot";
 import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
@@ -70,15 +71,14 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
 }
 
 /**
- * The sidebar's tiles: each bot with what its dot reads. A bot works while a thread of its thinks or a session it
- * started works (the thread's state, whose reply bar draws the second as the still dot of a parent waiting on its
- * child); `counts.active` also counts a wait for a seat. Every such thread is among the core's rows or live rows.
+ * The sidebar's tiles: each bot with what its dot reads, its turn and its unread reply as the core's threads section
+ * says, and its work as the notice list says (a thread of it thinks or a session it started works, never a wait for a
+ * seat); off, Hide Bot calls no one and every dot is out.
  */
-export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile<Bot>[] {
-  const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.state === "thinking" || row.state === "working").map(rowBot));
+export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots"> | null | undefined, notices: Notices): BotTile<Bot>[] {
   return bots.map((bot) => {
     const own = botThreads(section, bot.id);
-    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: working.has(bot.id) };
+    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: botWorking(notices, bot.id) };
   });
 }
 

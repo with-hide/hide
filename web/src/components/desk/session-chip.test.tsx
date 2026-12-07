@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskJob, DeskMention, DeskSessionRef, SessionFacts } from "../../desk";
 import type { SnapshotRest } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { missionsAsking } from "../../../test/notices";
 import { TooltipProvider } from "../ui/tooltip";
 import { DeskReply } from "./desk-chat";
 import { SessionCard, SessionChip, SessionChipProvider } from "./session-chip";
@@ -130,7 +131,8 @@ it("draws a session named inside a table cell, a list item and a quote as a chip
 it("draws each mission the app holds as its one-line chip in its name's place, in a paragraph, a table's cell and a list's item, with no row after any block, and keeps the title of one it does not hold", async () => {
   const saved = useShellStore.getState();
   const mission = (id: string, title: string, decision: string | null = null) => ({ id, title, status: "running", nodes: [], conductor: { present: true }, decision, question: null, delay: null, closed_at_unix_ms: null });
-  useShellStore.setState({ rest: { missions: { items: [mission("mission-63", "결제 흐름 정리"), mission("mission-64", "설치 정리", "뼈대의 check 줄을 건너뛸까요?"), mission("mission-65", "문서 정리")] } } as unknown as SnapshotRest });
+  // The core lists mission-64, which asks a decision, in 내 차례.
+  useShellStore.setState({ rest: { navigator: { notices: missionsAsking(["mission-64"]) }, missions: { items: [mission("mission-63", "결제 흐름 정리"), mission("mission-64", "설치 정리", "뼈대의 check 줄을 건너뛸까요?"), mission("mission-65", "문서 정리")] } } as unknown as SnapshotRest });
   try {
     const missions = [{ id: "mission-63", title: "결제 흐름 정리" }, { id: "mission-64", title: "설치 정리" }, { id: "mission-65", title: "문서 정리" }, { id: "mission-9", title: "모르는 미션" }];
     const text = "| 미션 | 상태 |\n| --- | --- |\n| @mission(mission-63 결제 흐름 정리) | running |\n\n- 머지 대기: @mission(mission-64 설치 정리)\n\n@mission(mission-65 문서 정리)도 돌고 @mission(mission-9 모르는 미션)은 몰라요.\n\nSecond paragraph names no mission.";

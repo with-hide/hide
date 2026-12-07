@@ -9,6 +9,7 @@ import { revealFirstPlan } from "./missionReveal";
 import { PaneWorkChip } from "./PaneMissionChip";
 import type { AgentRow, Mission, MissionNode, PlanView, SnapshotRest } from "./snapshot";
 import { legacyAgentRow } from "../test/legacyAgentRow";
+import { missionsAsking } from "../test/notices";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
@@ -60,20 +61,21 @@ function plan(): PlanView {
   return { pane_id: "p1", session: SESSION, steps: [], review: "approved", ask: null, progress: { current: null, next: null, done: 0, total: 1, finished: false }, created_at_unix_ms: 1, updated_at_unix_ms: 1 };
 }
 
-function snapshot(missions: Mission[], plans: PlanView[] = []): SnapshotRest {
+/** `asking`: the missions the core lists in 내 차례. */
+function snapshot(missions: Mission[], plans: PlanView[] = [], asking: string[] = []): SnapshotRest {
   return {
-    navigator: { devices: [{ id: "mac", kind: "local" }], workspaces: [{ id: "w", checkouts: [{ id: "c", workspace_id: "w", path: "/repo", tabs: [] }] }] },
+    navigator: { devices: [{ id: "mac", kind: "local" }], notices: missionsAsking(asking), workspaces: [{ id: "w", checkouts: [{ id: "c", workspace_id: "w", path: "/repo", tabs: [] }] }] },
     missions: { items: missions },
     plans: { items: plans },
   } as unknown as SnapshotRest;
 }
 
-async function mount(missions: Mission[], { pane = "p1", plans = [] as PlanView[] } = {}) {
+async function mount(missions: Mission[], { pane = "p1", plans = [] as PlanView[], asking = [] as string[] } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
-  useShellStore.setState({ agents: [agent("p1"), agent("p2")], focusedPaneId: pane, rest: snapshot(missions, plans) });
+  useShellStore.setState({ agents: [agent("p1"), agent("p2")], focusedPaneId: pane, rest: snapshot(missions, plans, asking) });
   useUiStore.setState({ planPane: null });
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
@@ -103,7 +105,7 @@ it("reads each state in words with a cell per node, in the plan chip's place, an
     [{ status: "cancelled", closed_at_unix_ms: 9 }, "cancelled", "M1 · Cancelled", "done cancelled cancelled"],
   ];
   for (const [extra, state, text, cells] of cases) {
-    const view = await mount([mission(extra)], { plans: [plan()] });
+    const view = await mount([mission(extra)], { plans: [plan()], asking: state === "turn" ? ["mission-1"] : [] });
     try {
       const words = [...view.chip()!.children].map((part) => part.textContent).filter(Boolean).join(" ");
       expect([view.chip()?.dataset.missionChipState, words]).toEqual([state, text]);

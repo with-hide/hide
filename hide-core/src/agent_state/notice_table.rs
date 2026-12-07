@@ -100,7 +100,10 @@ listed! {
         RowMark = "row_mark", "The status mark on the item's row, a mission's chip or a bot group's head";
         BotTile = "bot_tile", "The dot on a bot's tile in the sidebar";
         AutomationCount = "automation_count", "The number on the sidebar's automation line";
-        Missions = "missions", "The 내 차례 of the Missions screen, the mission map and the phone's Missions list";
+        Missions = "missions", "The 내 차례 of the Missions screen and the mission map";
+        // The phone's list stands apart from the desktop's screen, which
+        // reads the notice list ahead of it (mission-135 desktop).
+        PhoneMissions = "phone_missions", "The 내 차례 of the phone's Missions list";
         Phone = "phone", "The phone's lists";
         PhoneTab = "phone_tab", "The number on the phone's 알림 tab";
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
@@ -147,6 +150,7 @@ pub struct Row {
     pub bot_tile: Option<Place>,
     pub automation_count: Option<Place>,
     pub missions: Option<Place>,
+    pub phone_missions: Option<Place>,
     pub phone: Option<Place>,
     pub phone_tab: Option<Place>,
     pub push: Option<Place>,
@@ -164,6 +168,7 @@ impl Row {
             Surface::BotTile => self.bot_tile,
             Surface::AutomationCount => self.automation_count,
             Surface::Missions => self.missions,
+            Surface::PhoneMissions => self.phone_missions,
             Surface::Phone => self.phone,
             Surface::PhoneTab => self.phone_tab,
             Surface::Push => self.push,
@@ -191,6 +196,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -205,6 +211,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -218,6 +225,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: DONE,
             phone_tab: None,
             push: None,
@@ -231,6 +239,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: WORKING,
             phone_tab: None,
             push: None,
@@ -244,6 +253,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: SEEN,
             phone_tab: None,
             push: None,
@@ -257,6 +267,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: NEEDS_YOU,
+            phone_missions: NEEDS_YOU,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -272,6 +283,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: NEEDS_YOU,
+            phone_missions: NEEDS_YOU,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -287,6 +299,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -300,6 +313,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -313,6 +327,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -326,6 +341,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: COUNTED,
             missions: None,
+            phone_missions: None,
             phone: DONE,
             phone_tab: None,
             push: None,
@@ -340,6 +356,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -353,6 +370,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: COUNTED,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -368,6 +386,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -384,6 +403,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -399,6 +419,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: COUNTED,
             missions: None,
+            phone_missions: None,
             phone: DONE,
             phone_tab: None,
             push: None,
@@ -412,6 +433,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -425,6 +447,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: NEEDS_YOU,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: NEEDS_YOU,
             phone_tab: COUNTED,
             push: COUNTED,
@@ -442,6 +465,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: DONE,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: DONE,
             phone_tab: None,
             push: None,
@@ -457,6 +481,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: SEEN,
             phone_tab: None,
             push: None,
@@ -470,6 +495,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: WORKING,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -485,6 +511,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -498,6 +525,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: None,
@@ -514,6 +542,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: COUNTED,
@@ -529,6 +558,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: COUNTED,
@@ -542,6 +572,7 @@ pub fn row(kind: NoticeKind) -> Row {
             bot_tile: None,
             automation_count: None,
             missions: None,
+            phone_missions: None,
             phone: None,
             phone_tab: None,
             push: COUNTED,
@@ -601,46 +632,44 @@ const fn gap(
     }
 }
 
-const FINISHED_MISSION: &str =
-    "The Missions screen keeps open missions only (web/src/missions.ts turnItems).";
-const PUT_AWAY: &str = "Only the core's 내 차례 list skips a put-away mission; the Missions screen regroups by its asks (web/src/missionList.ts missionEntry).";
+const FINISHED_MISSION: &str = "The phone's Missions list keeps open missions only (web/src/missionList.ts missionEntry without the notice list).";
+const PUT_AWAY: &str = "The phone's Missions list regroups by a mission's asks, not the notice list, which skips a put-away mission (web/src/missionList.ts missionEntry without the notice list).";
 const PEER_LINES: &str = "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
 const PHONE_PAUSE: &str = "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks).";
-const BOT_OFF: &str = "The core's resting list, a thread's mark and a bot's turn are not gated on Hide Bot being on, and the screen draws them (web/src/ownAsks.ts deskRests, web/src/threadTabs.ts botGroupTurn).";
 
 /// The cells no surface keeps yet. Strike one when its surface is moved
 /// onto the core's list; never add one, but where the operator moves a row
 /// ahead of a surface that does not read its list yet (gap 9, mission-132
-/// bot-reads, whose phone mission-135 carries).
+/// bot-reads, whose phone mission-135 carries), or where a surface splits
+/// and the part that does not read the list yet keeps the gap (gaps 2 and
+/// 3, mission-135: seven cells struck, two moved to `PhoneMissions`).
 pub const KNOWN_GAPS: &[Gap] = {
     use Decider::{Core, Screen};
     use NoticeKind::*;
     use Surface::*;
     &[
+        // Gaps 2 and 3 once stood on `Missions` and `RowMark` together;
+        // the desktop's screen and chip read the notice list now, and the
+        // phone's list, which does not yet, keeps them on its own surface.
         gap(
             2,
             FinishedMissionAsk,
-            Missions,
+            PhoneMissions,
             None,
             Screen,
             FINISHED_MISSION,
         ),
         gap(
-            2,
-            FinishedMissionAsk,
-            RowMark,
-            None,
+            3,
+            PutAwayMissionAsk,
+            PhoneMissions,
+            NEEDS_YOU,
             Screen,
-            FINISHED_MISSION,
+            PUT_AWAY,
         ),
-        gap(3, PutAwayMissionAsk, Missions, NEEDS_YOU, Screen, PUT_AWAY),
-        gap(3, PutAwayMissionAsk, RowMark, NEEDS_YOU, Screen, PUT_AWAY),
         gap(4, PeerOwnLine, Sidebar, None, Core, PEER_LINES),
         gap(4, PeerOwnLine, Tasks, None, Core, PEER_LINES),
         gap(4, PeerOwnLine, DeviceTile, None, Core, PEER_LINES),
-        gap(5, BotThreadAsksWhileOff, RowMark, NEEDS_YOU, Core, BOT_OFF),
-        gap(5, BotThreadAsksWhileOff, BotTile, NEEDS_YOU, Core, BOT_OFF),
-        gap(5, BotThreadReadWhileOff, Tasks, SEEN, Core, BOT_OFF),
         gap(
             6,
             BotThreadReadQuestion,
@@ -757,16 +786,11 @@ mod tests {
         use NoticeKind::*;
         use Surface::*;
         &[
-            (2, FinishedMissionAsk, Missions, None),
-            (2, FinishedMissionAsk, RowMark, None),
-            (3, PutAwayMissionAsk, Missions, NEEDS_YOU),
-            (3, PutAwayMissionAsk, RowMark, NEEDS_YOU),
+            (2, FinishedMissionAsk, PhoneMissions, None),
+            (3, PutAwayMissionAsk, PhoneMissions, NEEDS_YOU),
             (4, PeerOwnLine, Sidebar, None),
             (4, PeerOwnLine, Tasks, None),
             (4, PeerOwnLine, DeviceTile, None),
-            (5, BotThreadAsksWhileOff, RowMark, NEEDS_YOU),
-            (5, BotThreadAsksWhileOff, BotTile, NEEDS_YOU),
-            (5, BotThreadReadWhileOff, Tasks, SEEN),
             (6, BotThreadReadQuestion, Phone, None),
             (9, BotThreadUnreadReply, Phone, None),
             (7, AutomationPausedByOperator, Phone, NEEDS_YOU),

@@ -26,7 +26,7 @@ describe("command palette start and bot matches", () => {
   afterEach(resetRecent);
 
   it("finds the loaded thread by title, number or first post and draws the same dot as its bot", () => {
-    const entries = botSearchEntries(desk, threads, t);
+    const entries = botSearchEntries(desk, threads, { items: [], tiles: [] }, t);
     for (const query of ["Launch notes", "#8", "8", "migration stanza"]) {
       expect(filterEntries(entries, query)[0]).toMatchObject({ id: "thread:8", title: "#8 Launch notes", subtitle: "Deploy", botDot: "turn", group: { id: "threads" } });
     }
@@ -42,7 +42,7 @@ describe("command palette start and bot matches", () => {
     const child = agents.find((agent) => agent.pane_id === "p-child")!;
     Object.assign(child, { delegated: true, lineage_path_pane_ids: ["p-parent"] });
     agents.push({ ...child, id: "child-2", pane_id: "child-2" });
-    const entries = [...searchEntries(rest, t), ...botSearchEntries(desk, threads, t)];
+    const entries = [...searchEntries(rest, t), ...botSearchEntries(desk, threads, { items: [], tiles: [] }, t)];
     const visits = [
       { id: "agent:p-child", at: 61 }, { id: "thread:8", at: 60 }, { id: "agent:child-2", at: 59 },
       { id: "checkout:c-main", at: 58 }, { id: "agent:p-dag", at: 57 }, { id: "agent:p-parent", at: 56 },
@@ -58,7 +58,7 @@ describe("command palette start and bot matches", () => {
   });
 
   it("uses a bot-owned session's thread as its recent parent", () => {
-    const entries = [...searchEntries(RICH, t), ...botSearchEntries(desk, threads, t)];
+    const entries = [...searchEntries(RICH, t), ...botSearchEntries(desk, threads, { items: [], tiles: [] }, t)];
     const jobs = [{ pane_id: "p-dag", thread: 8 }] as DeskJob[];
     const sections = emptySearchSections({ rest: RICH, entries, visits: [{ id: "agent:p-dag", at: 7 }],
       needsYou: [], project: null, expanded: false, jobs, t });

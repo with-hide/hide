@@ -6,21 +6,24 @@ import { botTileDot, botTiles } from "./deskBots";
 import { tileCounts } from "./devices";
 import { peerRows } from "./guestWork";
 import { missionEntry } from "./missionList";
-import { turnItems } from "./missions";
+import { missionTurn } from "./missions";
+import { noticeItem } from "./noticeStandIn";
+import { missionListed, type Notice, type NoticePlace } from "./notices";
 import { missionEntries } from "./mobile/missionModel";
 import { asksOf, botAsksOf, looksOf, missionAsksOf } from "./mobile/gather";
 import { needsYouTotal, withOwnFrame, type OwnGroups as PhoneOwnGroups, type OwnKnown, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type ServerFrame } from "./mobile/protocol";
 import { attentionBadge, ownLines } from "./mobile/store";
-import { automationRests, deskRests, ownAskGroup } from "./ownAsks";
+import { listedRests, ownAskGroup } from "./ownAsks";
 import type { AgentGroup as PhoneAgentGroup } from "./mobile/protocol";
 import type { Automation, DeskThreadsSection, Mission, SnapshotRest } from "./snapshot";
 import { taskList } from "./taskList";
 import { frontOwnAsks } from "./useSidebarAsks";
 
-// The screens' own derivations against the notice table the core writes (`contracts/notice-surfaces.json`, mission-132):
-// for every kind of item, the raw sections the core sends today with one item of that kind, and where the screen's own
-// functions put it, as the table says or as its known gap says. What the screen only draws from a list of the core's is
-// `hide-core/src/runtime/tests/notice_table.rs`'s; a surface a kind's item has no screen derivation on is left out here.
+// The screens against the notice table the core writes (`contracts/notice-surfaces.json`, mission-132): for every kind
+// of item, what the core sends with one item of that kind, its sections and its one notice list (`navigator.notices`,
+// mission-135), and where the screens' functions put it, as the table says or as its known gap says. That the core
+// builds the list as the table says is `hide-core/src/runtime/tests/notice_table.rs`'s; a surface a kind's item has no
+// screen function on is left out here.
 
 type Place = "needs_you" | "done" | "working" | "seen" | "counted";
 type Cell = Place | null;
@@ -41,7 +44,12 @@ type World = {
   threadTabs?: number[];
   peer?: { needs_you: number; done: number; rows: { id: string; group: "needs_you" | "done"; mark: string }[] };
   phone?: { groups?: { group: string; count: number }[]; missions?: Mission[]; missionAsks?: string[]; automationAsks?: string[]; automationLooks?: string[]; asksOmitted?: number; botAsks?: PhoneBotAsk[] };
+  /** The core's one notice list: each item as `listed` makes it; the tiles are counted from it as the core counts them. */
+  notices?: Notice[];
 };
+
+/** One item of the core's list, alerting as its kind's row says. */
+const listed = noticeItem;
 
 /** What the screens of one kind's item are derived from: the item's family, which says the surfaces a screen derives for it. */
 type Fixture = { family: "agent" | "mission" | "automation" | "thread" | "connection" | "peer"; world: World };
@@ -72,41 +80,61 @@ const PHONE_BOTS = [{ id: "hide", name: "Hide Bot", default: true }] as unknown 
 const asking = { id: "ask-1", thread: 1, bot: "hide", title: "thread", since_unix_ms: 1, ask: { kind: "bot", line: "Merge?" } };
 
 /** A mission that asks, as the core sends it: in its scope's list (unless put away), its section and the phone's frames. */
-function missionWorld(status: Mission["status"], listed: boolean): Fixture {
+function missionWorld(status: Mission["status"], inList: boolean): Fixture {
   const items = [mission("m1", status, RAISE)];
-  const ids = listed ? ["m1"] : [];
-  return { family: "mission", world: { scope: { groups: { needs_you: ids.length, done: 0 }, mission_asks: ids }, missions: items, phone: { missions: items, missionAsks: ids } } };
+  const ids = inList ? ["m1"] : [];
+  const kind = status === "running" ? "mission_ask" : "finished_mission_ask";
+  const notices = ids.map((id) => listed(kind, { kind: "mission", device: LOCAL, id }, "needs_you"));
+  return { family: "mission", world: { scope: { groups: { needs_you: ids.length, done: 0 }, mission_asks: ids }, missions: items, phone: { missions: items, missionAsks: ids }, notices } };
 }
 
 /** An automation that asks or reads as the core sends it: its scope's lists and the phone's frame naming the same ids. */
-function automationWorld(item: Automation, lists: { asks?: string[]; looks?: string[]; asksOmitted?: number } = {}): Fixture {
+function automationWorld(item: Automation, lists: { asks?: string[]; looks?: string[]; asksOmitted?: number; rests?: number[] } = {}): Fixture {
   const asks = lists.asks ?? [];
   const looks = lists.looks ?? [];
   const omitted = lists.asksOmitted ?? 0;
+  const bot = item.bot !== undefined;
+  const place = (run?: number): NoticePlace => ({ kind: "automation", device: LOCAL, id: item.id, ...(run === undefined ? {} : { run }) });
+  const notices = [
+    ...[...asks, ...(omitted ? ["item"] : [])].map(() => listed(bot ? "bot_automation_paused" : "automation_paused", place(), "needs_you")),
+    ...looks.map(() => listed(bot ? "bot_automation_no_post" : "automation_look", place(), "done")),
+    ...(lists.rests ?? []).map((run) => listed("automation_rest", place(run), "seen")),
+  ];
   return {
     family: "automation",
-    world: { scope: { groups: { needs_you: asks.length + omitted, done: looks.length }, automation_asks: [...asks, ...(omitted ? ["item"] : [])], automation_looks: looks }, automations: [item], phone: { automationAsks: asks, automationLooks: looks, asksOmitted: omitted } },
+    world: { scope: { groups: { needs_you: asks.length + omitted, done: looks.length }, automation_asks: [...asks, ...(omitted ? ["item"] : [])], automation_looks: looks }, automations: [item], phone: { automationAsks: asks, automationLooks: looks, asksOmitted: omitted }, notices },
   };
 }
 
-/** A thread as the core sends it: the scope names it when it asks (`desk_asks`) or has a reply to read (`desk_reads`). */
-function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean, reads = false): Fixture {
-  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: reads ? 1 : 0 }, desk_asks: asks ? [1] : [], desk_reads: reads ? [1] : [] }, desk, threadTabs: [1], phone: { botAsks: asks ? [asking as unknown as PhoneBotAsk] : [] } } };
+/**
+ * A thread as the core sends it: the scope names it when it asks (`desk_asks`) or has a reply to read (`desk_reads`),
+ * and the notice list holds it there, resting (`rests`) or at work (`works`); off, Hide Bot is on no list.
+ */
+function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean, reads = false, also: { rests?: boolean; works?: boolean } = {}): Fixture {
+  const place: NoticePlace = { kind: "bot", device: LOCAL, bot: "hide", thread: 1 };
+  const notices = [
+    ...(asks ? [listed("bot_thread_asks", place, "needs_you")] : []),
+    ...(reads ? [listed("bot_thread_unread_reply", place, "done")] : []),
+    ...(also.rests ? [listed("bot_thread_read_question", place, "seen")] : []),
+    ...(also.works ? [listed("bot_thread_working", place, "working")] : []),
+  ];
+  return { family: "thread", world: { scope: { groups: { needs_you: asks ? 1 : 0, done: reads ? 1 : 0 }, desk_asks: asks ? [1] : [], desk_reads: reads ? [1] : [] }, desk, threadTabs: [1], phone: { botAsks: asks ? [asking as unknown as PhoneBotAsk] : [] }, notices } };
 }
 
-function agentWorld(group: "needs_you" | "done" | "working" | "seen"): Fixture {
+function agentWorld(group: "needs_you" | "done" | "working" | "seen", kind: string): Fixture {
   const counted = group === "needs_you" || group === "done";
-  return { family: "agent", world: { scope: { groups: { needs_you: group === "needs_you" ? 1 : 0, done: group === "done" ? 1 : 0 } }, phone: { groups: counted ? [{ group, count: 1 }] : [] } } };
+  const notices = counted ? [listed(kind, { kind: "pane", device: LOCAL, pane_id: "w1:p1" }, group)] : [];
+  return { family: "agent", world: { scope: { groups: { needs_you: group === "needs_you" ? 1 : 0, done: group === "done" ? 1 : 0 } }, phone: { groups: counted ? [{ group, count: 1 }] : [] }, notices } };
 }
 
 /** One item of each kind as the core sends it today; a kind the table names and this does not fails below. */
 const FIXTURES: Record<string, () => Fixture> = {
-  agent_turn: () => agentWorld("needs_you"),
+  agent_turn: () => agentWorld("needs_you", "agent_turn"),
   // A connected device's pane: the core counts it on that device's scope, which the screens read as this Mac's.
-  device_agent_turn: () => agentWorld("needs_you"),
-  agent_done: () => agentWorld("done"),
-  agent_working: () => agentWorld("working"),
-  agent_resting: () => agentWorld("seen"),
+  device_agent_turn: () => agentWorld("needs_you", "device_agent_turn"),
+  agent_done: () => agentWorld("done", "agent_done"),
+  agent_working: () => agentWorld("working", "agent_working"),
+  agent_resting: () => agentWorld("seen", "agent_resting"),
   mission_ask: () => missionWorld("running", true),
   finished_mission_ask: () => missionWorld("done", true),
   put_away_mission_ask: () => missionWorld("running", false),
@@ -117,7 +145,7 @@ const FIXTURES: Record<string, () => Fixture> = {
     return { ...fixture, world: { ...fixture.world, phone: { automationAsks: ["item"] } } };
   },
   automation_look: () => automationWorld(automation({ once: true, look_run: 1, unseen: 1, records: [run(false)] }), { looks: ["item"] }),
-  automation_rest: () => automationWorld(automation({ once: true, records: [run(true)] })),
+  automation_rest: () => automationWorld(automation({ once: true, records: [run(true)] }), { rests: [1] }),
   automation_unseen_run: () => automationWorld(automation({ unseen: 1, records: [run(false, { has_results: true })] })),
   automation_past_phone_frame: () => automationWorld(automation({ paused: { reason: "login_expired", at_unix_ms: 1 } }), { asksOmitted: 1 }),
   bot_automation_posted: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, records: [run(true, { thread: { number: 1, bot: "hide" } })] } as Partial<Automation>)),
@@ -125,13 +153,14 @@ const FIXTURES: Record<string, () => Fixture> = {
   bot_automation_paused: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, paused: { reason: "bot_deleted", at_unix_ms: 1 } } as Partial<Automation>), { asks: ["item"] }),
   bot_thread_asks: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, true),
   bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("done", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }], reads: [1] } as unknown as DeskThreadsSection, false, true),
-  bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
-  bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false),
-  // Off, the core names no ask and sends no bots frame; the section keeps the thread's row and its resting list.
-  bot_thread_asks_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, false),
+  bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false, false, { rests: true }),
+  bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false, false, { works: true }),
+  // Off, the core names no ask, sends no bots frame, draws the row read and its tile without a dot, and lists none of
+  // it; the section keeps the thread's row, its ask and its resting line.
+  bot_thread_asks_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], asks: [asking] } as unknown as DeskThreadsSection, false),
   bot_thread_read_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
   // One request waiting: the core names it on its own scope alone, and no phone frame carries it.
-  connection_request: () => ({ family: "connection", world: { scope: { groups: { needs_you: 1, done: 0 }, connection_requests: [{ id: "r1", line: "r1", name: "claude-code", since_unix_ms: 1 }] } } }),
+  connection_request: () => ({ family: "connection", world: { scope: { groups: { needs_you: 1, done: 0 }, connection_requests: [{ id: "r1", line: "r1", name: "claude-code", since_unix_ms: 1 }] }, notices: [listed("connection_request", { kind: "request", device: LOCAL, id: "r1" }, "needs_you")] } }),
   peer_agent_turn: () => ({ family: "peer", world: { peer: { needs_you: 1, done: 0, rows: [{ id: "w1:p1", group: "needs_you", mark: "turn" }] } } }),
   // The paired machine tells of its agent rows only (`peer_work::told`), so its mission's line reaches nothing here.
   peer_own_line: () => ({ family: "peer", world: { peer: { needs_you: 0, done: 0, rows: [] } } }),
@@ -142,7 +171,11 @@ function restOf(world: World): SnapshotRest {
   const devices: unknown[] = [{ id: LOCAL, label: "This Mac", kind: "local", state: "local", message: null, agent_scope: { ...scope, groups: { working: 0, seen: 0, ...scope.groups } } }];
   if (world.peer) devices.push({ id: PEER, label: "Other", kind: "peer", state: "ready", message: null, peer_key: "k1" });
   const peer_work = world.peer ? [{ key: "k1", device_id: PEER, ...world.peer, rows: world.peer.rows.map((row) => ({ title: row.id, agent_kind: "claude", status_code: "question", ...row })) }] : [];
-  return { navigator: { focused_device_id: LOCAL, devices, peer_work }, missions: { items: world.missions ?? [] } } as unknown as SnapshotRest;
+  // The tiles as the core counts them: this Mac's its counted items, a paired machine's what it told.
+  const items = world.notices ?? [];
+  const count = (group: string) => items.filter((item) => item.alerts.count && item.group === group).length;
+  const tiles = [{ device: LOCAL, needs_you: count("needs_you"), done: count("done") }, ...(world.peer ? [{ device: PEER, needs_you: world.peer.needs_you, done: world.peer.done }] : [])];
+  return { navigator: { focused_device_id: LOCAL, devices, peer_work, notices: { items, tiles } }, missions: { items: world.missions ?? [] } } as unknown as SnapshotRest;
 }
 
 function section(world: World) {
@@ -177,7 +210,8 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   const phone = world.phone ?? {};
   const cells: Record<string, Cell> = {};
   const asks = frontOwnAsks({ rest, automations, deskThreads }, LOCAL);
-  const rests = [...automationRests(automations, LOCAL), ...deskRests(deskThreads, LOCAL)];
+  const notices = rest.navigator!.notices!;
+  const rests = listedRests(notices, automations, deskThreads, LOCAL);
   const peers = [...peerRows(rest, "needs_you"), ...peerRows(rest, "done")].map(({ row }) => row.group);
   if (family !== "agent") {
     const listed = taskList(null, LOCAL, new Map(), [], "status", [], asks, [], rests);
@@ -186,14 +220,14 @@ function observe({ family, world }: Fixture): Record<string, Cell> {
   }
   const missions = world.missions ?? [];
   const phoneMissions = (phone.missions ?? []) as unknown as PhoneMission[];
-  const turn = missions.some((one) => missionEntry(one, () => null).group === "turn") || missionEntries(phoneMissions).some((entry) => entry.group === "turn");
-  cells.missions = turn ? "needs_you" : null;
-  if (family === "mission") cells.row_mark = missions.some((one) => turnItems(one, () => null).length > 0) ? "needs_you" : null;
+  cells.missions = missions.some((one) => missionEntry(one, () => null, notices).group === "turn") ? "needs_you" : null;
+  cells.phone_missions = missionEntries(phoneMissions).some((entry) => entry.group === "turn") ? "needs_you" : null;
+  if (family === "mission") cells.row_mark = missions.some((one) => missionTurn(one, missionListed(notices, one.id)) !== null) ? "needs_you" : null;
   if (family === "thread") {
-    const head = botGroupTurn({ threads: (world.threadTabs ?? []).map((thread) => ({ thread, tab_id: `t${thread}` })) }, deskThreads);
+    const head = botGroupTurn({ threads: (world.threadTabs ?? []).map((thread) => ({ thread, tab_id: `t${thread}` })) }, notices);
     cells.row_mark = head ? "needs_you" : null;
   }
-  const dot = botTileDot(botTiles([{ id: "hide" }], deskThreads)[0]!);
+  const dot = botTileDot(botTiles([{ id: "hide" }], deskThreads, notices)[0]!);
   cells.bot_tile = dot === "turn" ? "needs_you" : dot === "unread" ? "done" : dot;
   const tiles = [tileCounts(rest, [], LOCAL), ...(world.peer ? [tileCounts(rest, [], PEER)] : [])];
   cells.device_tile = tiles.some((tile) => tile.needs_you > 0) ? "needs_you" : tiles.some((tile) => tile.done > 0) ? "done" : null;
@@ -217,12 +251,12 @@ const gapOf = (kind: string, surface: string) => contract.known_gaps.find((gap) 
 
 /** The surfaces a screen derives for each family's item, which `observe` must read every time: a cell it stops reading fails. */
 const SURFACES: Record<Fixture["family"], readonly string[]> = {
-  agent: ["missions", "bot_tile", "device_tile", "phone_tab", "app_badge"],
-  mission: ["sidebar", "tasks", "missions", "row_mark", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
-  automation: ["sidebar", "tasks", "missions", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
-  thread: ["sidebar", "tasks", "missions", "row_mark", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
-  connection: ["sidebar", "tasks", "missions", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
-  peer: ["sidebar", "tasks", "missions", "bot_tile", "device_tile", "phone_tab", "app_badge"],
+  agent: ["missions", "phone_missions", "bot_tile", "device_tile", "phone_tab", "app_badge"],
+  mission: ["sidebar", "tasks", "missions", "phone_missions", "row_mark", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  automation: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  thread: ["sidebar", "tasks", "missions", "phone_missions", "row_mark", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  connection: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile", "phone", "phone_tab", "app_badge"],
+  peer: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile", "phone_tab", "app_badge"],
 };
 
 /** What a screen can show of a cell: a bot group's head draws only the turn of one of its threads, no other mark, and the phone's icon no connection request. */

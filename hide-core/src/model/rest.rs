@@ -131,6 +131,7 @@ struct SectionWire<'a, T> {
 
 section!(whole NavigatorSections, NavigatorSnapshot, s, {
     agent_scope: crate::agent_state::Scope => s.agent_scope,
+    notices: crate::agent_state::Notices => s.notices,
     siblings_shown: usize => s.siblings_shown,
     root_path: Option<String> => s.root_path,
     changes_root_path: Option<String> => s.changes_root_path,

@@ -46,6 +46,7 @@ import { catalogOf, type Mission } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { ToolMark } from "./components/tool-mark";
+import { noticesOf } from "./notices";
 
 // The mission screen (PRD mission-screen D-01-D-11, B1-B23): one device's
 // missions, every project of it, as a table in the Mission tool's four
@@ -68,11 +69,12 @@ export function useDeviceMissions(deviceId: string): DeviceMissions {
   const missions = useShellStore((s) => s.rest?.missions);
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
   const escalationOf = useWorkerEscalation();
+  const notices = useShellStore((s) => noticesOf(s.rest));
   return useMemo(() => {
     if (!missions) return LOADING;
     if (missions.failed) return FAILED;
-    return { state: "ready", entries: deviceMissions(missions.items, deviceId, (id) => missionHome(devices, id)).map((mission) => missionEntry(mission, escalationOf)) };
-  }, [missions, devices, deviceId, escalationOf]);
+    return { state: "ready", entries: deviceMissions(missions.items, deviceId, (id) => missionHome(devices, id)).map((mission) => missionEntry(mission, escalationOf, notices)) };
+  }, [missions, devices, deviceId, escalationOf, notices]);
 }
 
 /** A group's name. */
