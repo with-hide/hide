@@ -2,12 +2,24 @@
 // each bot's pick, a room of threads, a thread's page read with `bot_thread`, and a pick from the box's agent bar
 // (`bot_select`) kept as the core keeps it, the frame sent again. A bot with no pick shows and posts on the first agent
 // switched on, as the core's `desk_box_selection` does, and with `off` none is on and its post is refused `no_agent`. The words are the gallery's Hide Bot room
-// (`src/gallery/HideBotScene.tsx`), so the phone's thread is read beside the desktop's.
+// (`src/gallery/HideBotScene.tsx`), so the phone's thread is read beside the desktop's. With `made`, thread 42's sessions made two
+// Views, led the fixture's mission and opened pull request 3741, as the core puts it on the thread's row, and a reply names the
+// mission and the fixture's automation (phone-thread-head).
 
-import type { BotSelect, PhoneFile, PhoneFileWire, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, PhoneFile, PhoneFileWire, PhoneThreadMade, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
 import type { DeskAgent, DeskAgentId } from "../src/snapshot";
 
 const MINUTE = 60_000;
+
+/** The pull request thread 42's session opened, as the computer's PR list holds it. */
+export const MADE_PR = { number: 3741, title: "mention 버튼 정리", url: "https://github.com/with-hide/hide/pull/3741" };
+
+/** What thread 42's sessions made: a note not looked at and a capture that was, the mission and the pull request. */
+export const MADE: PhoneThreadMade = {
+  outputs: [{ id: "v-notes", kind: "doc", label: "mention-버튼-정리.md", seen: false }, { id: "v-shot", kind: "image", label: "mention-before-after.png", seen: true }],
+  missions: ["mission-one"],
+  pulls: [{ url: MADE_PR.url, number: MADE_PR.number, title: MADE_PR.title, state: "pending", own: true, holders: ["mention"], stale: false, last_read_at_unix_ms: null }],
+};
 
 const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", profiles: [],
@@ -25,7 +37,7 @@ type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | 
  * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
  * `PhoneFile`s, so the phone reads its thread back as hided's would.
  */
-export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined) {
+export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
@@ -38,7 +50,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   });
   const rows = (): PhoneThreadRow[] => [
     row(41, "release 노트 초안 써 줘", 40, { replies: 2, sessions: 1, line: { kind: "text", text: "notes.md에 초안을 씀 · 표현 검토 부탁" } }),
-    row(42, "mention 버튼 정리하고 PR까지 올려 줘", 5, { replies: 3, sessions: 2, state: "working", mark: "going", line: { kind: "text", text: "테스트는 mention 세션에 이어서 맡겼어요." } }),
+    row(42, "mention 버튼 정리하고 PR까지 올려 줘", 5, { replies: 3, sessions: 2, state: "working", mark: "going", line: { kind: "text", text: "테스트는 mention 세션에 이어서 맡겼어요." }, ...(made() ? { made: MADE } : {}) }),
     row(43, "갤러리 캡처 라이트·다크로 비교해 줘", 4, { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", line: { kind: "text", text: "다크 모드도 찍을지 정해 주세요" } }),
     row(44, "어제 머지된 PR 요약해 줘", 3, { agent: "codex", unread: true, line: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
     row(48, "온보딩 문구 두 안 비교해 줘", 2, { replies: 2, state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "A안과 B안 중 고르기" } }),
@@ -72,6 +84,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
         { kind: "job", id: 4, title: "mention 테스트", agent_kind: "codex", mark: "going" },
         { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), files: number === 41 ? [...files()] : [] },
         { kind: "reply", id: 21, agent: "claude", text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", sessions: [], missions: [] },
+        ...(number === 42 && made() ? [{ kind: "reply", id: 22, agent: "claude", text: "머지는 @mission(mission-one Ship the release)에 올렸고, 매일 아침 @automation(nightly Nightly build)이 다시 확인해요.", at_ms: at(4), state: "done", sessions: [], missions: [{ id: "mission-one", title: "Ship the release" }], automations: [{ id: "nightly", name: "Nightly build" }] }] : []),
       ],
       more: false,
       queued: [],

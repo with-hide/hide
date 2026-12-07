@@ -200,3 +200,52 @@ test.describe("a short screen", () => {
     await expect.poll(() => scroller.evaluate((box) => box.scrollTop)).toBeCloseTo(read, 0);
   });
 });
+
+// phone-thread-head: a thread's head draws what its sessions made, as the core put it on the thread's row, with the desktop's parts
+// at the phone's size: `뷰 N` opens the thread's 볼 것 and a View full screen, the mission and the pull request open their phone
+// pages, and a reply's mission and automation are the desktop's chips; no 작업공간 ↗ or 파일 on the phone. The unit tests
+// (`botsTab.test.tsx`) hold what the head draws and sends; only the built page over the relay shows the View's content
+// arriving in chunks and drawn full screen at the phone's size, and finger taps reaching the presses in the head's row.
+test("a thread's head shows its Views, mission and pull request, and each opens on the phone", async ({ page, relay }) => {
+  relay.state.bots = true;
+  relay.state.botRoom = true;
+  relay.state.automations = true;
+  relay.state.threadMade = true;
+  relay.state.look = { id: "v-notes", kind: "doc", name: "mention-버튼-정리.md", mode: "markdown", bytes: Buffer.from("# mention 버튼 정리\n\n- 버튼 크기를 하나로\n- 테스트는 mention 세션에서\n") };
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="42"]').tap();
+  const thread = page.locator('[data-phone-bot-thread="42"]');
+  const made = thread.locator('[data-desk-thread-head-row="2"]');
+  await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views", "2");
+  await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views-unseen", "true");
+  await expect(made.locator('[data-mission-chip="mission-one"]')).toBeVisible();
+  await expect(made.locator("[data-agent-pr]")).toContainText("3741");
+  await expect(made.locator("[data-workspace-chip], [data-desk-thread-files]")).toHaveCount(0);
+  // A reply's mission and automation are the desktop's chips, each opening its phone page.
+  await expect(thread.locator('[data-desk-item="reply"] [data-mission-chip="mission-one"]')).toContainText("Ship the release");
+  await expect(thread.locator('[data-desk-automation-chip="nightly"]')).toContainText("Nightly build");
+  await screenshot(page, "phone-bot-thread-made");
+
+  // 뷰 2: the thread's 볼 것, then one View full screen, back to the list and back to the thread.
+  await made.locator("[data-phone-thread-views]").tap();
+  await expect(page.locator('[data-phone-thread-looks="42"] [data-phone-look]')).toHaveCount(2);
+  await screenshot(page, "phone-bot-thread-looks");
+  await page.locator('[data-phone-look="v-notes"]').tap();
+  await expect(page.locator('[data-phone-viewing="mention-버튼-정리.md"]')).toBeVisible();
+  await expect(page.locator('[data-phone-thread-looks="42"]')).toContainText("버튼 크기를 하나로");
+  await screenshot(page, "phone-bot-thread-look-open");
+  await page.locator('[data-phone-back="looks"]').tap();
+  await page.locator('[data-phone-back="thread"]').tap();
+  await expect(thread).toBeVisible();
+
+  // The mission and the pull request open their phone pages.
+  await made.locator('[data-mission-chip="mission-one"]').tap();
+  await expect(page.locator('[data-phone-mission-page="mission-one"]')).toBeVisible();
+  await page.locator('[data-phone-mission-page="mission-one"] [data-phone-back]').tap();
+  await made.locator("[data-agent-pr]").tap();
+  await expect(page.locator('[data-phone-pr-page="p1#3741"]')).toBeVisible();
+  await page.locator('[data-phone-pr-page="p1#3741"] [data-phone-back]').tap();
+  await thread.locator('[data-desk-automation-chip="nightly"]').tap();
+  await expect(page.locator('[data-phone-automation-page="nightly"]')).toBeVisible();
+});

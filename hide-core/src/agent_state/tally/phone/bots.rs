@@ -15,10 +15,11 @@ use serde::Serialize;
 
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
+use crate::agent_state::work::family::SessionPull;
 use crate::model::{
-    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskSelection, DeskSnapshot,
-    DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadPreview,
-    DeskThreadRow, DeskThreadState, DeskThreadsSection,
+    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind, DeskSelection,
+    DeskSnapshot, DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts,
+    DeskThreadMade, DeskThreadPreview, DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
 
@@ -127,9 +128,65 @@ pub struct PhoneThreadRow {
     pub mark: RowMark,
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
+    /// What the sessions it started made, which its head draws as the
+    /// desktop's does (`DeskThreadMade`, mission-135); absent while they
+    /// made nothing, and from a Mac before it, whose phone head shows the
+    /// replies alone.
+    #[serde(skip_serializing_if = "PhoneThreadMade::is_empty")]
+    pub made: PhoneThreadMade,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
+}
+
+/// What a thread's sessions made as the phone is sent it: no View's file,
+/// page, checkout or device, which its 볼 것 list reads by the thread and the
+/// View's id (`thread_looks`); no project and no session's pane; each pull
+/// request as every PR list draws it, which the phone's PR list finds by its
+/// address.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PhoneThreadMade {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<PhoneMadeView>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pulls: Vec<SessionPull>,
+}
+
+impl PhoneThreadMade {
+    fn is_empty(&self) -> bool {
+        self.outputs.is_empty() && self.missions.is_empty() && self.pulls.is_empty()
+    }
+
+    fn of(made: &DeskThreadMade) -> Self {
+        PhoneThreadMade {
+            outputs: made
+                .outputs
+                .iter()
+                .map(|one| PhoneMadeView {
+                    id: one.output.id.clone(),
+                    kind: one.output.kind,
+                    label: one.output.label.clone(),
+                    seen: one.output.seen,
+                })
+                .collect(),
+            more: made.more,
+            missions: made.missions.clone(),
+            pulls: made.pulls.iter().map(|one| one.pull.clone()).collect(),
+        }
+    }
+}
+
+/// A View a thread's sessions or its bot opened, by its id, kind and name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneMadeView {
+    pub id: String,
+    pub kind: DeskOutputKind,
+    pub label: String,
+    pub seen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -348,6 +405,7 @@ impl PhoneThreadRow {
             mark: row.mark,
             mark_read: row.mark_read,
             blocked: row.blocked,
+            made: PhoneThreadMade::of(&row.made),
             rev: row.rev,
         }
     }
@@ -487,8 +545,76 @@ mod tests {
             mark: RowMark::Quiet,
             mark_read: false,
             blocked: None,
+            made: DeskThreadMade::default(),
             rev: number,
         }
+    }
+
+    /// mission-135: what a thread's sessions made reaches the phone without
+    /// a View's file, page, checkout or device, and with each pull request
+    /// as every PR list draws it.
+    #[test]
+    fn a_rows_made_reaches_the_phone_without_a_path() {
+        use crate::model::{DeskJobOutput, DeskThreadOutput, DeskThreadPull, PrState};
+        let mut thread = row(1, "hide");
+        let view = |id: &str, kind: DeskOutputKind, url: Option<&str>| DeskThreadOutput {
+            output: DeskJobOutput {
+                id: id.into(),
+                kind,
+                label: format!("{id} label"),
+                thumb: None,
+                seen: false,
+                pr_state: None,
+                device_id: Some("this".into()),
+                checkout: Some("/secret/work".into()),
+                path: (kind == DeskOutputKind::Doc).then(|| "/secret/work/a.md".into()),
+                url: url.map(str::to_owned),
+            },
+            project: Some("project-1".into()),
+        };
+        thread.made = DeskThreadMade {
+            outputs: vec![
+                view("v1", DeskOutputKind::Doc, None),
+                view(
+                    "v2",
+                    DeskOutputKind::Page,
+                    Some("file:///secret/work/page.html"),
+                ),
+            ],
+            more: true,
+            missions: vec!["mission-1".into()],
+            pulls: vec![DeskThreadPull {
+                pull: SessionPull {
+                    url: "https://example.com/o/r/pull/8".into(),
+                    number: 8,
+                    title: "Fix login".into(),
+                    state: PrState::Pending,
+                    own: true,
+                    holders: vec!["agent".into()],
+                    stale: false,
+                    last_read_at_unix_ms: None,
+                    reference: None,
+                },
+                pane: "p1".into(),
+            }],
+            cut: false,
+        };
+        let wire = serde_json::to_value(PhoneThreadRow::of(&thread)).unwrap();
+        assert_eq!(
+            wire["made"],
+            serde_json::json!({
+                "outputs": [
+                    {"id": "v1", "kind": "doc", "label": "v1 label", "seen": false},
+                    {"id": "v2", "kind": "page", "label": "v2 label", "seen": false},
+                ],
+                "more": true,
+                "missions": ["mission-1"],
+                "pulls": [{"url": "https://example.com/o/r/pull/8", "number": 8, "title": "Fix login", "state": "pending", "own": true, "holders": ["agent"], "stale": false, "last_read_at_unix_ms": null, "reference": null}],
+            })
+        );
+        // A thread whose sessions made nothing sends no field, as a Mac before it.
+        let wire = serde_json::to_value(PhoneThreadRow::of(&row(2, "hide"))).unwrap();
+        assert!(wire.get("made").is_none());
     }
 
     /// B35: with Hide Bot off the phone gets no bot, so it draws no bot tab,

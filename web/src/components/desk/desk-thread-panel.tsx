@@ -319,7 +319,8 @@ export function ThreadHead({ thread, title, face, replies, at, workspace, made, 
         </div>
         <div className="flex min-w-0 items-center gap-sm pr-lg pl-[calc(var(--size-touch-target)+var(--spacing-xs))] text-body text-muted-foreground" data-desk-thread-head-row="2">
           {workspace ? <WorkspaceChip {...workspace} /> : null}
-          <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">{made}</div>
+          {/* A narrow phone wraps what the sessions made, as an agent's detail wraps its chips, rather than cut one. */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-xs gap-y-xxs" data-desk-shelf-made="true">{made}</div>
           {repliesAt}
         </div>
       </header>

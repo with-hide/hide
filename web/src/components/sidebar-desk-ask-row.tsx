@@ -27,8 +27,7 @@ import { EntryContextMenu } from "./entry-menu";
 import { RowTimeSlot } from "./row-time-slot";
 import { threadRowMenu, useThreadRowMenu, type ThreadRowAction } from "./desk/thread-row-menu";
 import { previewText, threadRow, threadToLook } from "../deskThreads";
-import { laneCards } from "../desk";
-import type { DeskBot, DeskOutput, LookAt } from "../snapshot";
+import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
@@ -141,17 +140,16 @@ function useRowBot(bot: string | undefined): DeskBot | null {
 }
 
 /**
- * The View thread `thread` opened that the operator has not looked at, as a session row's 볼 것 chip takes it: the
- * newest of those its chip line gathers (`threadToLook`), how many there are, and the project it opens in.
+ * The View thread's sessions or its bot opened that the operator has not looked at, as a session row's 볼 것 chip takes it:
+ * the newest of what the core says the thread made (`threadToLook`), how many there are, and the project it opens in.
  */
-function useThreadLook(thread: number): { look: LookAt; output: DeskOutput; project: string | null } | null {
-  const jobs = useShellStore((s) => s.deskJobs);
+function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output: DeskOutput; project: string | null } | null {
   return useMemo(() => {
-    const found = threadToLook(thread, laneCards(jobs), jobs?.glance.files ?? []);
+    const found = threadToLook(made);
     if (!found) return null;
     const { output, project, count } = found;
     return { output, project, look: { group: "done", count, view_id: output.id, label: output.label, workspace_id: project, checkout_id: output.checkout } };
-  }, [thread, jobs]);
+  }, [made]);
 }
 
 /**
@@ -169,7 +167,7 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
   const jobs = useShellStore((s) => s.deskJobs?.jobs);
   const byId = useMemo(() => Object.fromEntries((jobs ?? []).map((job) => [job.id, job])), [jobs]);
   const reply = previewText(row, byId, t)?.text ?? null;
-  const look = useThreadLook(read.thread);
+  const look = useThreadLook(row.made);
   const menu = useThreadRowMenu(actions);
   const title = `#${read.thread} ${row.title}`;
   const place = bot ? bot.name : t("desk.name");

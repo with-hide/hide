@@ -2266,9 +2266,76 @@ pub struct DeskThreadRow {
     /// read or not.
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
+    /// What the sessions it started made, which its head draws as
+    /// `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`); absent while
+    /// they made nothing and from a core before it.
+    #[serde(default, skip_serializing_if = "DeskThreadMade::is_empty")]
+    pub made: DeskThreadMade,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
+}
+
+/// The most Views a thread's row carries of what its sessions made, those
+/// not looked at first, then the newest; past it `more` says the rest were
+/// left out, and the phone's 볼 것 list of the thread reads them all
+/// (`Runtime::thread_looks`).
+pub const DESK_THREAD_MADE_OUTPUTS: usize = 12;
+/// The most missions and pull requests a thread's row carries of what its
+/// sessions made, the open ones first, then the newest; a cut is said in
+/// `cut`.
+pub const DESK_THREAD_MADE_MISSIONS: usize = 8;
+pub const DESK_THREAD_MADE_PULLS: usize = 12;
+
+/// What the sessions a Hide Bot thread started made (PRD Hide Bot 2 D-43,
+/// B47; mission-135), decided once in the core and read by the desktop's
+/// thread head and the phone's alike: the Views each session opened and the
+/// ones the thread's bot opened in it, each file or page once, not a pull
+/// request; the missions they lead, each once; and their pull requests with
+/// their descendants', each once, with the pane of the session whose list
+/// holds it. Each list has what the operator would still act on first
+/// (`made.rs`, `Gather::done`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadMade {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<DeskThreadOutput>,
+    /// Older Views were left out of `outputs`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    /// The missions, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pulls: Vec<DeskThreadPull>,
+    /// Missions or pull requests past their cap were left out; no screen
+    /// shows it, as the operator cannot act on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
+impl DeskThreadMade {
+    pub fn is_empty(&self) -> bool {
+        self.outputs.is_empty() && self.missions.is_empty() && self.pulls.is_empty()
+    }
+}
+
+/// One View a thread's sessions or its bot opened, with the project of the
+/// session that opened it, which a press opens it in; none for the bot's.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadOutput {
+    #[serde(flatten)]
+    pub output: DeskJobOutput,
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+/// One pull request a thread's sessions made, with the pane of the session
+/// whose list holds it, which a press opens it as.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadPull {
+    #[serde(flatten)]
+    pub pull: crate::agent_state::work::family::SessionPull,
+    pub pane: String,
 }
 
 /// The work an agent runs in the background, counted and named as a pane

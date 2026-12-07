@@ -260,3 +260,64 @@ fn a_session_read_from_its_record_alone_takes_no_place_in_glance() {
     });
     assert!(guard.desk_stored_for_test().glance.is_empty());
 }
+
+/// What thread `thread`'s row says its sessions and its bot made: each
+/// View's name and whether it was looked at.
+fn thread_made(runtime: &mut Runtime, thread: u64) -> Vec<(String, bool)> {
+    runtime.compose_desk_jobs();
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.as_deref().expect("threads");
+    let row = section
+        .rows
+        .iter()
+        .find(|row| row.number == thread)
+        .expect("the thread's row");
+    row.made
+        .outputs
+        .iter()
+        .map(|one| (one.output.label.clone(), one.output.seen))
+        .collect()
+}
+
+/// mission-135: a file a thread's bot opens is part of what the thread made,
+/// on its row, which every screen's thread head reads, and in its 볼 것 list
+/// on the phone; looking at it moves both, and another thread made nothing.
+#[test]
+fn a_file_a_threads_bot_opens_is_what_the_thread_made_on_its_row_and_its_phone_list() {
+    let (mut runtime, other, _) = desk_runtime_with_other("glance-thread-made");
+    let file = other.join("plan.md");
+    std::fs::write(&file, "plan\n").expect("fixture");
+    agent_open(&mut runtime, "r-1", &file).expect("Desk opens a file of a project");
+    let thread = runtime.test_thread();
+    assert_eq!(
+        thread_made(&mut runtime, thread),
+        [("plan.md".into(), false)]
+    );
+    let looks = runtime
+        .thread_looks(thread)
+        .expect("a thread Hide Bot holds");
+    let listed: Vec<(&str, bool)> = looks
+        .views
+        .iter()
+        .map(|view| (view.label.as_str(), view.unseen))
+        .collect();
+    assert_eq!(listed, [("plan.md", true)]);
+
+    let view = desk_views(&mut runtime)[0].id.clone();
+    let node = runtime.node.as_str().to_owned();
+    let desk = format!("hide:desk/thread/{thread}");
+    runtime.dispatch_json(&explorer_event(
+        "desk_view_open",
+        json!({"kind": "output", "thread": thread, "device_id": node, "checkout": desk, "id": view}),
+    ));
+    assert_eq!(
+        thread_made(&mut runtime, thread),
+        [("plan.md".into(), true)]
+    );
+    assert!(!runtime.thread_looks(thread).unwrap().views[0].unseen);
+
+    let elsewhere = runtime.test_new_thread();
+    assert_eq!(thread_made(&mut runtime, elsewhere), []);
+    assert_eq!(runtime.thread_looks(elsewhere).unwrap().views, []);
+    assert!(runtime.thread_looks(elsewhere + 100).is_none());
+}

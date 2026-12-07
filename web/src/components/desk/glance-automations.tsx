@@ -1,12 +1,11 @@
 import { EllipsisIcon, PlusIcon, RepeatIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { deskAgentText } from "../../AutomationBotFields";
-import { ToneMark, useWords } from "../../automationMarks";
+import { ToneMark, useWords, useWordsIn } from "../../automationMarks";
 import { onceTaken, onceText, recordText, scheduleText, whenText } from "../../automationWords";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { Automation, DeskAutomationMention, DeskSection } from "../../snapshot";
-import { useShellStore } from "../../store";
 import { AutomationRemoveDialog } from "../automation-remove-dialog";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Badge } from "../ui/badge";
@@ -14,6 +13,7 @@ import { Button } from "../ui/button";
 import { Dialog, DialogContent } from "../ui/dialog";
 import { RowOverlayButton } from "../ui/row-button";
 import { CountedName, Folded, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
+import type { ChipSize } from "../mission-chip";
 
 // A bot's 개요 automations (PRD bot-automation B5, B6, Doop ③; mission-134
 // decision 3): drawn whether the bot has any or not, `자동화 N` with
@@ -83,6 +83,9 @@ export function GlanceAutomations({ automations, desk, onOpen, newForm, onAction
   );
 }
 
+/** An automation as a reply's chip draws it, as the window's store or the phone's holds it. */
+export type MentionedAutomation = Pick<Automation, "id" | "name" | "paused" | "next_run_at_unix_ms" | "reads_as">;
+
 /**
  * The dialog over a bot's screen that holds the automation screen's own form (`AutomationForm` with `dialog`): `＋ 새
  * 자동화` in 개요 and `편집` pressed inside the room open it (mission-132 three-asks 3, mission-135 bot-side-automation).
@@ -101,12 +104,13 @@ export function AutomationDialog({ open, onClose, returnFocusTo, children }: { o
 
 /**
  * An automation a bot's reply names (`@automation(<id> <name>)`, PRD bot-automation B7): one chip of its name, schedule and
- * next time, pressed to open it (`onOpen`: at the bot's right in its room, on the automation screen elsewhere). One the app no longer holds is its name as the reply wrote it.
+ * next time read in `zone`, pressed to open it (`onOpen`: at the bot's right in its room, on the automation screen elsewhere);
+ * at the phone's size (`size="phone"`, operator 2026-12-07) its name alone, the schedule and next time in its label. One the
+ * screen does not hold (`automation` null) is its name as the reply wrote it.
  */
-export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutomationMention; onOpen?: (id: string) => void }) {
-  const words = useWords();
+export function AutomationMentionChip({ mention, automation, zone, size, onOpen }: { mention: DeskAutomationMention; automation: MentionedAutomation | null; zone: string | undefined; size?: ChipSize; onOpen?: (id: string) => void }) {
+  const words = useWordsIn(zone);
   const { t } = words;
-  const automation = useShellStore((s) => s.automations?.items.find((one) => one.id === mention.id) ?? null);
   if (!automation || !onOpen) return <span className="font-semibold text-foreground" data-desk-automation-mention={mention.id}>{mention.name}</span>;
   const next = automation.paused ? null : automation.next_run_at_unix_ms;
   const parts = [automation.name, scheduleText(automation.reads_as, words.language, t), next != null ? whenText(next, words.now, words.zone, words.language, t) : null].filter(Boolean);
@@ -124,7 +128,7 @@ export function AutomationMentionChip({ mention, onOpen }: { mention: DeskAutoma
     >
       <RepeatIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       <span className="truncate font-semibold text-foreground">{automation.name}</span>
-      <span className="truncate">· {parts.slice(1).join(" · ")}</span>
+      {size === "phone" ? null : <span className="truncate">· {parts.slice(1).join(" · ")}</span>}
     </Button>
   );
 }
