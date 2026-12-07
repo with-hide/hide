@@ -4,7 +4,7 @@
 // switched on, as the core's `desk_box_selection` does, and with `off` none is on and its post is refused `no_agent`. The words are the gallery's Hide Bot room
 // (`src/gallery/HideBotScene.tsx`), so the phone's thread is read beside the desktop's.
 
-import type { BotSelect, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, PhoneFile, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "../src/mobile/protocol";
 import type { DeskAgent, DeskAgentId } from "../src/snapshot";
 
 const MINUTE = 60_000;
@@ -19,12 +19,18 @@ const AGENTS: DeskAgent[] = [
 
 type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile: string | null };
 
-export function botRoom(off: () => boolean) {
+/**
+ * `files` are the files of thread 41's message as the core names them, each with the name Hide kept it under; a post that names
+ * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
+ * `PhoneFile`s, so the phone reads its thread back as hided's would.
+ */
+export function botRoom(off: () => boolean, files: () => readonly PhoneFile[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
   const threadPick: Pick = { agent: "claude", model: "opus", effort: "high", profile: null };
   const revs: Record<number, number> = {};
+  let posted: { text: string; files: PhoneFile[] } | null = null;
   const row = (number: number, title: string, minutes: number, over: Partial<PhoneThreadRow> = {}): PhoneThreadRow => ({
     number, bot: "hide", at_unix_ms: at(minutes + 2), last_at_unix_ms: at(minutes), last_reply_at_unix_ms: at(minutes), agent: "claude", title, files: 0, replies: 1, sessions: 0,
     state: "done", wait: null, unread: false, mark: "done", mark_read: false, blocked: null, rev: revs[number] ?? 1, line: null, ...over,
@@ -35,6 +41,7 @@ export function botRoom(off: () => boolean) {
     row(43, "갤러리 캡처 라이트·다크로 비교해 줘", 4, { replies: 4, sessions: 1, state: "asking", unread: true, mark: "turn", line: { kind: "text", text: "다크 모드도 찍을지 정해 주세요" } }),
     row(44, "어제 머지된 PR 요약해 줘", 3, { agent: "codex", unread: true, line: { kind: "text", text: "어제 머지된 PR은 6개예요. 대부분 Hide Bot 화면 정리예요." } }),
     row(48, "온보딩 문구 두 안 비교해 줘", 2, { replies: 2, state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "A안과 B안 중 고르기" } }),
+    ...(posted ? [row(49, posted.text, 0, { files: posted.files.length, replies: 1, sessions: 0, line: { kind: "text", text: "로그를 읽고 있어요." } })] : []),
   ];
   const label = (agent: DeskAgentId | null, id: string | null, of: "models" | "efforts") => AGENTS.find((one) => one.id === agent)?.[of].find((one) => one.id === id)?.label ?? null;
   const shown = (id: string): Pick => {
@@ -49,6 +56,12 @@ export function botRoom(off: () => boolean) {
   const frame = (): ServerFrame => ({ type: "bots", agents: off() ? [] : AGENTS, bots: [bot("hide", "Hide", null), bot("notes", "메모", { animal: "fox", color: "teal" })], rows: rows(), asks: [], resting: [] } as ServerFrame);
   const page = (number: number): PhoneThreadPage => {
     const opened = rows().find((one) => one.number === number)!;
+    if (number === 49 && posted) return {
+      row: opened,
+      head: { item: 1, text: posted.text, mentions: [], files: posted.files, at_unix_ms: opened.at_unix_ms },
+      items: [{ kind: "reply", id: 2, agent: "claude", text: "로그를 읽고 있어요.", at_ms: at(0), state: "done", sessions: [], missions: [] }],
+      more: false, queued: [], selection: threadPick,
+    } as PhoneThreadPage;
     return {
       row: opened,
       head: { item: 1, text: opened.title, mentions: [], files: [], at_unix_ms: opened.at_unix_ms },
@@ -56,7 +69,7 @@ export function botRoom(off: () => boolean) {
         { kind: "reply", id: 2, agent: "claude", text: "두 세션을 띄울게요. 버튼 정리는 PR로 낼 일이라 새 worktree에서 해요.", at_ms: at(14), state: "done", sessions: [], missions: [] },
         { kind: "job", id: 3, title: "mention 버튼 정리", agent_kind: "claude", mark: "going" },
         { kind: "job", id: 4, title: "mention 테스트", agent_kind: "codex", mark: "going" },
-        { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), files: [] },
+        { kind: "user", id: 20, text: "테스트도 같이 돌려 줘", at_ms: at(6), files: number === 41 ? [...files()] : [] },
         { kind: "reply", id: 21, agent: "claude", text: "테스트는 mention 세션에 이어서 맡겼어요. 끝나면 여기 알려 드릴게요.", at_ms: at(5), state: "done", sessions: [], missions: [] },
       ],
       more: false,
@@ -69,7 +82,13 @@ export function botRoom(off: () => boolean) {
   const answer = (call: Record<string, Record<string, unknown>>): { ok: boolean; value?: unknown; code?: string } => {
     if (call.read) return { ok: true, value: page(Number(call.read.thread)) };
     if (call.list) return { ok: true, value: { rows: [], more: false } };
-    if (call.send) return call.send.thread === undefined && shown(String(call.send.bot ?? "hide")).agent === null ? { ok: false, code: "no_agent" } : { ok: true, value: { thread: 49 } };
+    if (call.send) {
+      if (call.send.thread === undefined && shown(String(call.send.bot ?? "hide")).agent === null) return { ok: false, code: "no_agent" };
+      const stages = (call.send.stages ?? []) as string[];
+      if (stages.some((stage) => uploaded(stage) === undefined)) return { ok: false, code: "attachment_lost" };
+      if (call.send.thread === undefined) posted = { text: String(call.send.text), files: stages.map((stage) => ({ name: uploaded(stage)!, stored: `${stage}-${uploaded(stage)}` })) };
+      return { ok: true, value: { thread: 49 } };
+    }
     return { ok: false, code: "invalid_request" };
   };
   /** A pick from a box's agent bar, as the core's `desk_select` keeps it: a thread's moves its row's revision, so the phone reads it again. */
