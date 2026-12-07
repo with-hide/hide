@@ -367,14 +367,16 @@ function runningSession(now: number, cards: DeskJob[]): AgentRow {
 
 /**
  * What the core puts on an open thread's row as its sessions' made (`hide-core/src/runtime/desk/made.rs`), for the scene's invented
- * cards: each mission once, each View once, and each pull request of their rows once with the pane whose list holds it.
+ * cards, a gallery stand-in for the core it has not: each mission once, each View once, and each pull request of their rows once
+ * with the pane whose list holds it.
  */
 function sceneMade(cards: readonly DeskJob[], rows: readonly AgentRow[], files: readonly DeskGlanceFile[]): DeskThreadMade {
   const outputs: NonNullable<DeskThreadMade["outputs"]> = [];
   const add = (output: DeskOutput, project: string | null) => {
     if (!outputs.some((one) => one.id === output.id)) outputs.push({ ...output, project });
   };
-  for (const card of cards) for (const output of card.outputs) add(output, card.project.workspace_id);
+  // The core's made holds Views alone; a card's pull request outputs are its row's PR list, gathered below.
+  for (const card of cards) for (const output of card.outputs) if (output.kind !== "pr") add(output, card.project.workspace_id);
   for (const file of files) add(file, null);
   const missions = [...new Set(cards.flatMap((card) => (card.mission ? [card.mission.id] : [])))];
   const pulls = rows.flatMap((row) => (row.pulls?.pulls ?? []).map((pull) => ({ ...pull, pane: row.pane_id })))

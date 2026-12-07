@@ -132,8 +132,8 @@ impl Gather {
 /// What a View shows, whoever opened it: the file on its machine, the page,
 /// or with neither the View itself. A session's View of a file and the bot's
 /// View of it are two Views of one file, which a list names once (operator
-/// 2026-12-03).
-fn shown_key(output: &DeskJobOutput) -> String {
+/// 2026-12-03): a thread's made and 개요's files both read it.
+pub(super) fn shown_key(output: &DeskJobOutput) -> String {
     let device = output.device_id.as_deref().unwrap_or("");
     match output.path.as_deref().or(output.url.as_deref()) {
         Some(shown) => format!("{device}:{shown}"),

@@ -224,7 +224,7 @@ export async function startPhoneRelay(port = 0) {
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
       else if (state.look) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: state.look.id, kind: state.look.kind, name: state.look.name, unseen: true, at: Date.now() }], omitted: 0 });
     } else if (data.type === "thread_looks" && state.threadMade) {
-      const views: LookRow[] = (MADE.outputs ?? []).flatMap((one, at) => (one.kind === "pr" ? [] : [{ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }]));
+      const views: LookRow[] = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
       await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
     } else if (data.type === "look_open" && state.look) {
       const look = state.look;

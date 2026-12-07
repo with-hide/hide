@@ -65,8 +65,9 @@ describe("leftLive and freshRows (structure 4.2, review round 1 O2)", () => {
 describe("threadToLook (mission-132 bot-reads, from the core's made, mission-135)", () => {
   const view = (id: string, extra: Partial<DeskOutput> = {}): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen: true, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null, ...extra });
 
-  it("names the first View not looked at, its project and how many wait, never a pull request", () => {
-    const made = { outputs: [{ ...view("pr", { kind: "pr" as const, seen: false }), project: "w1" }, { ...view("seen"), project: "w1" }, { ...view("plan", { seen: false }), project: "w2" }, { ...view("bot", { seen: false }), project: null }] };
+  // The core's made holds Views alone (`made.rs`), so every one not looked at counts.
+  it("names the first View not looked at, its project and how many wait", () => {
+    const made = { outputs: [{ ...view("seen"), project: "w1" }, { ...view("plan", { seen: false }), project: "w2" }, { ...view("bot", { seen: false }), project: null }] };
     expect(threadToLook(made)).toEqual({ output: view("plan", { seen: false }), project: "w2", count: 2 });
   });
 

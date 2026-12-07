@@ -18,7 +18,7 @@ export const MADE_PR = { number: 3741, title: "mention 버튼 정리", url: "htt
 export const MADE: PhoneThreadMade = {
   outputs: [{ id: "v-notes", kind: "doc", label: "mention-버튼-정리.md", seen: false }, { id: "v-shot", kind: "image", label: "mention-before-after.png", seen: true }],
   missions: ["mission-one"],
-  pulls: [{ url: MADE_PR.url, number: MADE_PR.number, title: MADE_PR.title, state: "pending" }],
+  pulls: [{ url: MADE_PR.url, number: MADE_PR.number, title: MADE_PR.title, state: "pending", own: true, holders: ["mention"], stale: false, last_read_at_unix_ms: null }],
 };
 
 const AGENTS: DeskAgent[] = [
