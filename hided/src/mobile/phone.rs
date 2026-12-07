@@ -14,11 +14,12 @@
 //! open detail's waiting words (`queue`), register or
 //! report its push subscription, ask whether hided still answers (`ping`),
 //! and look at one View an agent of its open detail opened (`look_open`,
-//! `look_ack`, `look_seen`) or a kept picture of a done mission step its
-//! mission frame lists (`still_open`). Anything else is refused and recorded.
+//! `look_ack`, `look_seen`), a kept picture of a done mission step its
+//! mission frame lists, or a picture Hide kept as a sent file, by that file's
+//! name (`still_open`). Anything else is refused and recorded.
 //! It never receives a path, a setting or the core's snapshot, and a file
 //! only as the content of a View that is open now, asked for by its id, or
-//! as a listed picture, asked for by its name (`looks.rs`); the
+//! as a listed picture or a sent one, asked for by its name (`looks.rs`); the
 //! one setting is the interface language, which rides each `agents` frame so
 //! the phone speaks the language the operator chose.
 //!
@@ -1248,6 +1249,12 @@ async fn run(
     // offers to attach files to a reply (`uploads.rs`) only on a computer
     // that says it takes them; an older bundle ignores the field.
     hello["attachments"] = json!(true);
+    // An addition (docs/adr/0059-mobile-companion/frames-and-push.md): a
+    // bundle offers a Hide Bot box's `+` (`bot_thread` sends with `stages`)
+    // and reads a sent picture back by the name Hide gave it (`still_open`
+    // with `sent`) only on a computer that says it does; an older bundle
+    // ignores the field.
+    hello["sent_files"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -1965,8 +1972,10 @@ async fn look_open(
 }
 
 /// `still_open`: starts sending a done step's kept picture, named as the
-/// mission frame this connection sent lists it (mission-136), along a View's
-/// transfer (`looks::open_still`); the next `open`, `close`, `look_open` or
+/// mission frame this connection sent lists it (mission-136), or with `sent`
+/// a picture Hide kept as a sent file, by the name it kept it under, from its
+/// own folders of sent files (`looks::open_sent`, mission-135), along
+/// a View's transfer (`looks::open_still`); the next `open`, `close`, `look_open` or
 /// `still_open` replaces it, and the phone asks again what it cut off. A
 /// request of another shape, from a phone no longer let in or for a name the
 /// frame this connection sent does not list is recorded as `scope.refused`
@@ -1978,12 +1987,42 @@ fn still_open(
     open: &mut Open,
     frames: &mpsc::Sender<Value>,
 ) -> Option<Value> {
+    let sent = message.get("sent").is_some();
     let refused = || {
         Some(json!({
             "type": "look_result", "request_id": message.get("request_id"),
-            "view_id": message.get("still"), "state": "refused",
+            "view_id": message.get(if sent { "sent" } else { "still" }), "state": "refused",
         }))
     };
+    if sent {
+        // A picture the operator sent, read by the name Hide kept it under
+        // from its folders of sent files alone (mission-135 phone-files).
+        let request = match looks::sent_request(message) {
+            Ok(request) => request,
+            Err(looks::Malformed::Beyond(field)) => {
+                refusal_logged(
+                    "scope.refused",
+                    Some(phone_id),
+                    &format!("sent_field:{field}"),
+                );
+                return refused();
+            }
+            Err(looks::Malformed::Invalid) => {
+                refusal_logged("scope.refused", Some(phone_id), "sent_request");
+                return refused();
+            }
+        };
+        if mobile.still_admitted(phone_id).is_err() {
+            return refused();
+        }
+        open.look = Some(looks::open_sent(
+            mobile,
+            &open.pace,
+            &request,
+            frames.clone(),
+        ));
+        return None;
+    }
     let request = match looks::still_request(message) {
         Ok(request) => request,
         Err(looks::Malformed::Beyond(field)) => {
@@ -2674,7 +2713,7 @@ fn claim_answer(answer: &impl Fn(bool, Option<&str>) -> Value, state: InputState
 
 /// The stages a reply attaches (`uploads.rs`), in order; `Err` for a field of
 /// another shape, more files than one input attaches, or a stage named twice.
-fn stages_of(message: &Value) -> Result<Vec<String>, &'static str> {
+pub(super) fn stages_of(message: &Value) -> Result<Vec<String>, &'static str> {
     let Some(stages) = message.get("stages") else {
         return Ok(Vec::new());
     };
@@ -5316,6 +5355,140 @@ mod tests {
         assert_eq!(
             (&head["type"], &head["view_id"]),
             (&json!("look_head"), &json!(name))
+        );
+        mobile.shutdown().await;
+    }
+
+    /// mission-135 phone-files: a picture the operator sent is read by the
+    /// name Hide kept it under, from Hide's own folders of sent files and
+    /// nothing else: a name of another shape, a file that is not a picture,
+    /// a path or a field beyond the request is refused with no byte read, and
+    /// a picture no longer kept is not found.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sent_picture_is_read_by_its_stored_name_from_hides_folders_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = super::super::test_mobile(directory.path(), &gate);
+        let phone_id = paired(&mobile);
+        let stage = "01234567-0123-4123-8123-0123456789ab";
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+        upload(&mobile, 7, stage, "화면.png", &png);
+        // The bot's post committed it, as a window's send does.
+        let kept = mobile
+            .attachments()
+            .commit_named(&[stage.to_owned()], &[])
+            .unwrap();
+        let stored = format!("{stage}-화면.png");
+        assert!(kept[0].path.ends_with(&stored), "{}", kept[0].path);
+        let (frames, mut sent) = mpsc::channel::<Value>(64);
+        let projection = Arc::new(sleeping_projection(None));
+        let mut open = Open::default();
+        let ask = |request: &str, fields: Value| {
+            let mut ask = json!({"type": "still_open", "request_id": request});
+            ask.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            ask
+        };
+        for (request, fields) in [
+            ("s-1", json!({"sent": format!("{stage}-holder.log")})),
+            ("s-2", json!({"sent": format!("../{stage}-화면.png")})),
+            ("s-3", json!({"sent": kept[0].path.clone()})),
+            (
+                "s-4",
+                json!({"sent": stored.clone(), "path": "/etc/passwd"}),
+            ),
+            ("s-5", json!({"sent": "화면.png"})),
+            (
+                "s-8",
+                json!({"sent": stored.clone(), "device_id": mobile.node().as_str()}),
+            ),
+        ] {
+            let message = ask(request, fields.clone());
+            let answer = handle(
+                &mobile,
+                1,
+                &phone_id,
+                &message,
+                &mut open,
+                &frames,
+                &projection,
+            )
+            .await;
+            assert_eq!(
+                answer.as_ref().map(|answer| answer["state"].clone()),
+                Some(json!("refused")),
+                "{fields}"
+            );
+        }
+        assert!(sent.try_recv().is_err(), "no byte of a refused name");
+
+        let message = ask("s-6", json!({"sent": stored.clone()}));
+        assert_eq!(
+            handle(
+                &mobile,
+                1,
+                &phone_id,
+                &message,
+                &mut open,
+                &frames,
+                &projection
+            )
+            .await,
+            None
+        );
+        let mut next = async || {
+            tokio::time::timeout(std::time::Duration::from_secs(10), sent.recv())
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let head = next().await;
+        assert_eq!(
+            (
+                &head["type"],
+                &head["view_id"],
+                &head["mode"],
+                &head["size"]
+            ),
+            (
+                &json!("look_head"),
+                &json!(stored),
+                &json!("image"),
+                &json!(png.len())
+            )
+        );
+        let chunk = next().await;
+        use base64::Engine as _;
+        assert_eq!(
+            chunk["data"],
+            json!(base64::engine::general_purpose::STANDARD.encode(png))
+        );
+
+        let gone = format!("{}-gone.png", "11111111-1111-4111-8111-111111111111");
+        let message = ask("s-7", json!({"sent": gone}));
+        assert_eq!(
+            handle(
+                &mobile,
+                1,
+                &phone_id,
+                &message,
+                &mut open,
+                &frames,
+                &projection
+            )
+            .await,
+            None
+        );
+        let result = loop {
+            let frame = next().await;
+            if frame["request_id"] == json!("s-7") {
+                break frame;
+            }
+        };
+        assert_eq!(
+            (&result["type"], &result["state"]),
+            (&json!("look_result"), &json!("not_found"))
         );
         mobile.shutdown().await;
     }

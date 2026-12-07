@@ -7,7 +7,8 @@ import type { AutomationCall, CallAnswer } from "../automationCall";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { NodeUsage } from "../generated/hided-ws";
 import type { PhoneAsk } from "../mobile/protocol";
-import type { ComposerFile, FileNotice, SentFile } from "../mobile/uploads";
+import type { SentAttachment } from "../deskComposer";
+import type { ComposerFile, FileNotice } from "../mobile/uploads";
 import type { Notice } from "../notices";
 import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
 import type { PairingResult, PairingView } from "../pairing";
@@ -87,7 +88,7 @@ export type PracticePhoneScreen = {
    */
   reply?: { text: string; files: ComposerFile[]; notice: FileNotice | null; sendable: boolean };
   /** The files over an operator's message, by its place in `said` (Doop 09). */
-  attached?: Record<number, SentFile[]>;
+  attached?: Record<number, SentAttachment[]>;
 };
 
 export type PracticeWorld<M> = {

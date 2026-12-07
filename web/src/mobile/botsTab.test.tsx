@@ -235,7 +235,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   }
 });
 
-async function connect(fakeTimers = false, hello: { thread_look?: boolean } = {}) {
+async function connect(fakeTimers = false, hello: { thread_look?: boolean; attachments?: boolean; sent_files?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -539,6 +539,120 @@ it("posts to a bot from its room, keeps the words when the computer is out of re
     expect(sent.send.intent).toMatch(/\S/);
   } finally {
     await unmount();
+  }
+});
+
+// mission-135 phone-files: a bot's box takes files as the session's reply bar does, with the same parts and the same uploads,
+// and its post names their stages once every one is in; a computer before it keeps the box without `+`.
+it("attaches files in a bot's box with the reply bar's parts and uploads, and posts their stages once every one is in", async () => {
+  const { q, all, serve, click, calls, answer, type, unmount } = await connect(false, { attachments: true, sent_files: true });
+  try {
+    const uploads = await import("./uploads");
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    const box = '[data-phone-bot-box="bot:notes"]';
+    expect(q(`${box} [data-phone-attach]`)!.getAttribute("aria-label")).toBe("Attach files");
+    // Picked in this box: the reply bar's uploads, its file row on this box alone.
+    await act(async () => {
+      uploads.attachIn("bot:notes");
+      const log = uploads.reserveFile("holder.log", "file")!;
+      uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy 248 MB"), kind: "file", thumb: null });
+    });
+    expect(all(`${box} [data-phone-attached]`)).toHaveLength(1);
+    const begun = () => (FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "attach_begin") as { stage: string }[]);
+    const stage = begun()[0]!.stage;
+    await type('[data-phone-bot-input="bot:notes"]', "Why is it busy?");
+    expect((q(`${box} [data-phone-bot-send]`) as HTMLButtonElement).disabled, "send waits for the file").toBe(true);
+    await serve({ type: "attach_ack", stage, done: true });
+    await click(`${box} [data-phone-bot-send]`);
+    expect(calls().at(-1)!.call).toEqual({ send: { bot: "notes", text: "Why is it busy?", intent: expect.any(String), stages: [stage] } });
+    // The computer lost the file: it goes up again under a new stage, and the box keeps the words and the file.
+    await answer({ ok: false, code: "attachment_lost" });
+    expect(begun()).toHaveLength(2);
+    expect(all(`${box} [data-phone-attached]`)).toHaveLength(1);
+    await serve({ type: "attach_ack", stage: begun()[1]!.stage, done: true });
+    await click(`${box} [data-phone-bot-send]`);
+    expect((calls().at(-1)!.call as { send: { stages: string[] } }).send.stages).toEqual([begun()[1]!.stage]);
+    await answer({ ok: true, value: { thread: 49 } });
+    expect(all(`${box} [data-phone-attached]`)).toHaveLength(0);
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps a bot box's files with its words while a session's detail opens and closes", async () => {
+  const { q, all, serve, click, type, connection, unmount } = await connect(false, { attachments: true, sent_files: true });
+  try {
+    const uploads = await import("./uploads");
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    await act(async () => {
+      uploads.attachIn("bot:notes");
+      const log = uploads.reserveFile("holder.log", "file")!;
+      uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy"), kind: "file", thumb: null });
+    });
+    await type('[data-phone-bot-input="bot:notes"]', "Why is it busy?");
+    await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
+    await act(async () => connection.closeDetail());
+    // Back in the room, the box holds the file with the words, so a post sends both.
+    expect(all('[data-phone-bot-box="bot:notes"] [data-phone-attached]')).toHaveLength(1);
+    expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("Why is it busy?");
+  } finally {
+    await unmount();
+  }
+});
+
+it("keeps a bot's box without + for a computer that takes no bot's files", async () => {
+  const { q, serve, click, unmount } = await connect(false, { attachments: true });
+  try {
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    expect(q('[data-phone-bot-box="bot:notes"] [data-phone-bot-input]')).not.toBeNull();
+    expect(q('[data-phone-bot-box="bot:notes"] [data-phone-attach]')).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-135 phone-files: a picture sent with a thread's message is read by the name Hide kept it under, as a mission step's
+// kept picture is, and opens large in the desktop's picture view; any other file stays its name, and a computer before it sends
+// no such read.
+it("reads a thread's sent picture by its stored name and opens it large, and leaves any other file its name", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:picture", revokeObjectURL: () => undefined }));
+  const stored = "01234567-0123-4123-8123-0123456789ab-0-shot.png";
+  // A computer before stored names (no `sent_files`) sends each file's name alone.
+  const withFiles = (sends: boolean): PhoneThreadPage => ({ ...page(), items: [
+    { kind: "user", id: 39, text: "See this", at_ms: NOW - 40_000, mentions: [], files: sends ? [{ name: "shot.png", stored }, { name: "notes.md" }] : ["shot.png", "notes.md"] },
+    ...page().items,
+  ] });
+  for (const sends of [false, true]) {
+    history.replaceState(null, "", ADDRESS);
+    const { q, serve, click, answer, unmount } = await connect(false, sends ? { sent_files: true } : {});
+    try {
+      await serve(BOTS);
+      await click("[data-phone-bot-ask] button");
+      await answer({ ok: true, value: withFiles(sends) });
+      const opens = () => FakeSocket.instances.at(-1)!.sent.filter((message) => message.type === "still_open");
+      expect(q('[aria-label="notes.md"]'), "any other file is its name").not.toBeNull();
+      if (!sends) {
+        expect(opens()).toEqual([]);
+        expect(q('[data-desk-attachment-open="shot.png"]')).toBeNull();
+        continue;
+      }
+      expect(opens()).toEqual([{ type: "still_open", request_id: expect.any(String), sent: stored }]);
+      const request = (opens()[0] as { request_id: string }).request_id;
+      const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2];
+      await serve({ type: "look_head", request_id: request, view_id: stored, mode: "image", size: png.length, total: png.length, truncated: false, chunks: 1 });
+      await serve({ type: "look_chunk", request_id: request, seq: 0, data: btoa(String.fromCharCode(...png)) });
+      await serve({ type: "look_end", request_id: request, view_id: stored });
+      await click('[data-desk-attachment-open="shot.png"]');
+      expect(document.querySelector<HTMLImageElement>("[data-image-preview] img")!.src).toBe("blob:picture");
+    } finally {
+      await unmount();
+    }
   }
 });
 

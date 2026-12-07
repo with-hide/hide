@@ -61,14 +61,17 @@ const keep = (face: ReactNode) => face;
  * name and size. In the tray it has its `✕`, the band of its bytes read in
  * while it reads, and, past the cap, a red line and `20MB를 넘어요`. Over a
  * sent message, a picture with `onOpen` is a press that opens it large.
+ * `phone` draws a sent one at the phone's size: a picture as wide as the
+ * phone's sent photo, a file's chip a touch target tall in body text.
  */
-export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, onRemove, onOpen, wrap }: {
+export function AttachmentTile({ name, size, preview, state = "ready", read = 0, sent = false, phone = false, onRemove, onOpen, wrap }: {
   name: string;
   size: number | null;
   preview: string | null;
   state?: TrayFile["state"];
   read?: number;
   sent?: boolean;
+  phone?: boolean;
   onRemove?: () => void;
   onOpen?: () => void;
   /** Wraps the tile's face, as a sent file's right-click does (PRD Hide Bot 2 B12). */
@@ -85,18 +88,18 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
     </span>
   ) : null;
   const face = preview ? (
-    <span className={cn("relative block overflow-hidden rounded-md border border-border bg-secondary", sent ? "aspect-[3/2] w-(--size-desk-output-thumb)" : "size-(--size-desk-attach-thumb)")}>
+    <span className={cn("relative block overflow-hidden rounded-md border border-border bg-secondary", phone ? "aspect-[3/2] w-(--size-mobile-sent-photo)" : sent ? "aspect-[3/2] w-(--size-desk-output-thumb)" : "size-(--size-desk-attach-thumb)")}>
       <img src={preview} alt="" className={cn("size-full object-cover", state === "reading" && "opacity-(--opacity-dimmed)")} />
       {band}
     </span>
   ) : (
-    <span className={cn("relative flex h-(--size-desk-attach-thumb) max-w-(--size-tab-preferred) items-center gap-xs rounded-md border bg-secondary pr-sm pl-xs", refused ? "border-destructive" : "border-border", state === "reading" && "text-muted-foreground")}>
+    <span className={cn("relative flex items-center gap-xs rounded-md border bg-secondary pr-sm pl-xs", phone ? "h-(--size-mobile-attach-thumb) max-w-(--size-mobile-attach-chip)" : "h-(--size-desk-attach-thumb) max-w-(--size-tab-preferred)", refused ? "border-destructive" : "border-border", state === "reading" && "text-muted-foreground")}>
       <span className="flex size-(--size-form-control) shrink-0 items-center justify-center rounded-sm bg-background">
         <FileMark icon={fileIcon(name)} />
       </span>
       <span className="min-w-0 text-left">
-        <span className="block truncate text-caption text-foreground">{name}</span>
-        <span className={cn("block truncate text-micro", refused ? "text-destructive" : "text-muted-foreground")} data-desk-attachment-size="true">
+        <span className={cn("block truncate text-foreground", phone ? "text-body" : "text-caption")}>{name}</span>
+        <span className={cn("block truncate", phone ? "font-mono text-caption" : "text-micro", refused ? "text-destructive" : "text-muted-foreground")} data-desk-attachment-size="true">
           {why ?? (size === null ? "\u00a0" : bytes(size))}
         </span>
       </span>
@@ -121,12 +124,13 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
  * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
  * past those drawn as `+n`.
  */
-export function SentAttachments({ files, small = false, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
+export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's: from the left at the phone's size, under the operator's words. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   if (files.length === 0 && more === 0) return null;
+  const phone = size === "phone";
   return (
-    <ul className={cn("flex flex-wrap gap-xs", small ? "justify-start self-start" : "max-w-(--size-pr-popover) justify-end self-end")} data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} wrap={menu ? (face) => menu(index, face) : undefined} />)}
+    <ul className={cn("flex flex-wrap", phone ? "max-w-full justify-start gap-sm self-start" : small ? "justify-start gap-xs self-start" : "max-w-(--size-pr-popover) justify-end gap-xs self-end")} data-desk-sent-attachments={files.length}>
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} phone={phone} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} wrap={menu ? (face) => menu(index, face) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
   );

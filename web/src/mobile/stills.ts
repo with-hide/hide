@@ -1,7 +1,9 @@
-// The kept pictures of done mission steps on the phone (mission-136): read from the computer by the name its mission frame lists
-// (`PhonePicture.still`), over the phone link along a View's own transfer (`still_open`, answered by a `look_head` of mode
-// `image`, its chunks under the phone's `look_ack` and a `look_end`, or a `look_result`; hided/src/mobile/looks.rs). The parts
-// that draw a picture read it through the desktop's `StillReader` (`pageStills.ts`); this is the phone's reader.
+// The pictures the phone reads from the computer by name, over the phone link along a View's own transfer (`still_open`, answered
+// by a `look_head` of mode `image`, its chunks under the phone's `look_ack` and a `look_end`, or a `look_result`;
+// hided/src/mobile/looks.rs): a done mission step's kept picture by the name its mission frame lists (`PhonePicture.still`,
+// mission-136), and a picture the operator sent by the name the computer's Hide kept it under (`sent`, the desktop's
+// `SentAttachment.stored`). The parts that draw a picture read it through the desktop's readers (`StillReader` in
+// `pageStills.ts`, `SentPictureReader` in `sentPictures.ts`); this is the phone's reader for both.
 //
 // The computer sends one transfer at a time, and a `look_open`, an `open` or a `close` ends the one it is sending, so pictures are
 // read one after another, never while a View's own read is in flight, and a message that ends the computer's transfer puts the
@@ -15,7 +17,8 @@
 
 import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
-import { addChunk, assemblyImage, beginAssembly, type Assembly } from "./lookContent";
+import type { SentPictureReader } from "../sentPictures";
+import { addChunk, assemblyPicture, beginAssembly, type Assembly } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { usePhone } from "./store";
 
@@ -30,8 +33,13 @@ export function bindStills(send: Send, newRequestId: () => string): void {
   requestId = newRequestId;
 }
 
-type Settle = { resolve: (picture: Blob) => void; reject: (error: Error) => void };
-type Asked = { still: string; settle: Settle };
+/** A picture read whole: its bytes and the image type their signature says. */
+type Picture = { bytes: Uint8Array; mime: string };
+type Settle = { resolve: (picture: Picture) => void; reject: (error: Error) => void };
+/** What a `still_open` names: a kept picture or a sent one, by its name alone. */
+type Named = { still: string } | { sent: string };
+/** A picture asked for: `name` is what it is known by in line, one asker each. */
+type Asked = { name: string; named: Named; settle: Settle };
 type Reading = Asked & { requestId: string; assembly: Assembly | null };
 type Unsent = "not_connected" | "socket_closed" | "dropped" | "replaced";
 
@@ -47,16 +55,25 @@ let reading: Reading | null = null;
 
 /** Reads the kept picture `still` from the computer; rejects when the computer has no picture by that name or sends something else. */
 export function readPhoneStill(still: string): Promise<Blob> {
+  return readNamed(`still\n${still}`, { still }).then(({ bytes, mime }) => new Blob([bytes as BlobPart], { type: mime }));
+}
+
+/** Reads the picture the operator sent that the computer's Hide kept as `name`; rejects as `readPhoneStill` does. */
+export function readPhoneSent(name: string): Promise<Picture> {
+  return readNamed(`sent\n${name}`, { sent: name });
+}
+
+function readNamed(name: string, named: Named): Promise<Picture> {
   return new Promise((resolve, reject) => {
     const settle = { resolve, reject };
-    if (reading?.still === still) {
+    if (reading?.name === name) {
       unsent(reading.settle, "replaced");
       reading.settle = settle;
       return;
     }
-    const at = waiting.findIndex((asked) => asked.still === still);
+    const at = waiting.findIndex((asked) => asked.name === name);
     if (at >= 0) unsent(waiting.splice(at, 1)[0]!.settle, "replaced");
-    queue({ still, settle });
+    queue({ name, named, settle });
     pumpStills();
   });
 }
@@ -83,7 +100,7 @@ export function pumpStills(): void {
   const next = waiting.pop();
   if (!next) return;
   const id = requestId();
-  if (!sendMessage({ type: "still_open", request_id: id, still: next.still })) {
+  if (!sendMessage({ type: "still_open", request_id: id, ...next.named })) {
     // No connection now: every picture waiting is unsent, read again once the phone is connected.
     stillsLost();
     unsent(next.settle, "not_connected");
@@ -112,9 +129,9 @@ export function transferEnded(message: PhoneMessage): "taken" | "freed" | null {
 /** A message ended the picture being read on the computer: it goes back in line to be read next, by the next `pumpStills`. */
 export function stillsInterrupted(): void {
   if (!reading) return;
-  const { still, settle } = reading;
+  const { name, named, settle } = reading;
   reading = null;
-  queue({ still, settle });
+  queue({ name, named, settle });
 }
 
 /** The connection is gone: the picture being read and every one waiting reject as unsent, and are read again once it is back. */
@@ -124,7 +141,7 @@ export function stillsLost(): void {
   for (const asked of cut) unsent(asked.settle, "socket_closed");
 }
 
-function settle(picture: Blob | null): void {
+function settle(picture: Picture | null): void {
   const done = reading;
   reading = null;
   if (done) {
@@ -161,7 +178,7 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
     }
     case "look_end": {
       if (frame.request_id !== reading.requestId) return false;
-      settle(reading.assembly ? assemblyImage(reading.assembly) : null);
+      settle(reading.assembly ? assemblyPicture(reading.assembly) : null);
       return true;
     }
     case "look_result": {
@@ -181,3 +198,17 @@ function usePhoneLive(): boolean {
 
 /** The phone's source of kept pictures for the desktop's parts (`StillReaderContext`): its reader over the phone link and that link's state. */
 export const phoneStillSource: StillSource = { read: readPhoneStill, useLive: usePhoneLive };
+
+/**
+ * The phone's reader of the pictures the operator sent, for the desktop's parts (`SentPictureReaderContext`): over the phone link,
+ * the computer holding to its own cap. A read no connection carried is `BytesUnsent`, asked again later; any other failure is the
+ * computer having no such picture, which stays its name. The phone shows no device pane's conversation, and Hide Bot's files are
+ * the computer's, so a picture is never another machine's.
+ */
+export const phoneSentPictures: SentPictureReader = (name, device) =>
+  (device === null ? readPhoneSent(name) : Promise.reject(new Error("not_found"))).then(
+    ({ bytes }) => ({ bytes, total: bytes.byteLength }),
+    (error: unknown) => {
+      throw error instanceof BytesUnsent ? error : new Error("not_found");
+    },
+  );
