@@ -14,11 +14,12 @@
 //! open detail's waiting words (`queue`), register or
 //! report its push subscription, ask whether hided still answers (`ping`),
 //! and look at one View an agent of its open detail opened (`look_open`,
-//! `look_ack`, `look_seen`) or a kept picture of a done mission step its
-//! mission frame lists (`still_open`). Anything else is refused and recorded.
+//! `look_ack`, `look_seen`), a kept picture of a done mission step its
+//! mission frame lists, or a picture Hide kept as a sent file, by that file's
+//! name (`still_open`). Anything else is refused and recorded.
 //! It never receives a path, a setting or the core's snapshot, and a file
 //! only as the content of a View that is open now, asked for by its id, or
-//! as a listed picture, asked for by its name (`looks.rs`); the
+//! as a listed picture or a sent one, asked for by its name (`looks.rs`); the
 //! one setting is the interface language, which rides each `agents` frame so
 //! the phone speaks the language the operator chose.
 //!
@@ -1971,8 +1972,10 @@ async fn look_open(
 }
 
 /// `still_open`: starts sending a done step's kept picture, named as the
-/// mission frame this connection sent lists it (mission-136), along a View's
-/// transfer (`looks::open_still`); the next `open`, `close`, `look_open` or
+/// mission frame this connection sent lists it (mission-136), or with `sent`
+/// a picture Hide kept as a sent file, by the name it kept it under, from its
+/// own folders or a device's staging (`looks::open_sent`, mission-135), along
+/// a View's transfer (`looks::open_still`); the next `open`, `close`, `look_open` or
 /// `still_open` replaces it, and the phone asks again what it cut off. A
 /// request of another shape, from a phone no longer let in or for a name the
 /// frame this connection sent does not list is recorded as `scope.refused`

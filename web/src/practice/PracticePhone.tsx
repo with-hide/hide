@@ -1,7 +1,7 @@
 // The phone a chapter about the phone puts beside the screen: one agent's
 // conversation as the phone draws it, from the phone's own parts
 // (`PhoneMessages`, `ActivityLine`, `AskCardView`, and for a reply's files
-// `ComposerFiles`, `SentFiles` and the reply bar), standing at the window's
+// `ComposerFiles`, the desktop's `SentFileList` and the reply bar), standing at the window's
 // foot like a phone held beside the computer. Its presses go to the world as
 // the computer would take them (`world.ts`, `PracticePhoneScreen`); nothing
 // leaves the page, and there is no relay or phone behind it.
