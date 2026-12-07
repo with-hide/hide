@@ -113,7 +113,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
       openThreadLook(thread, view);
     });
   }, [made?.outputs, thread]);
-  const tray = <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />;
+  const tray = <ThreadAsks tucked={false} asks={trayLines.asks} onGo={trayLines.onGo} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />;
   if (looksUp) return <ThreadLooksPage thread={thread} title={title} opener={bot.name} />;
   return (
     <main className="flex h-full flex-col" data-phone-bot-thread={thread}>

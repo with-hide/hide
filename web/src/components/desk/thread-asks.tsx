@@ -86,8 +86,13 @@ const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
  * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSet, lit = null, gone = NO_GONE, views, running }: {
+export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSet, lit = null, gone = NO_GONE, views, running, tucked = true }: {
   asks: readonly AskLine[];
+  /**
+   * Tucked behind the box's top edge, as over Desk's square box (the default); not over the phone's round reply field, whose
+   * ends would leave the tray's corners showing behind it: there the tray is a whole box of its own just over the field.
+   */
+  tucked?: boolean;
   onGo: (ask: AskLine) => void;
   /** 무시하기 and 되돌리기, as 내 차례 does it; without it (the phone, which puts no question away) a question has no `×`. */
   onSet?: (id: string, status: "open" | "dismissed") => void;
@@ -128,9 +133,9 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSe
     />
   );
   return (
-    <div className="shrink-0 -mb-md">
+    <div className={tucked ? "shrink-0 -mb-md" : "shrink-0 mb-xs"}>
       <div
-        className="flex min-w-0 flex-col overflow-hidden rounded-t-lg border border-b-0 border-hairline bg-code-block pb-md text-body"
+        className={cn("flex min-w-0 flex-col overflow-hidden border border-hairline bg-code-block text-body", tucked ? "rounded-t-lg border-b-0 pb-md" : "rounded-lg")}
         data-desk-thread-asks={open.length}
         data-desk-thread-asks-open={several ? String(listOpen) : undefined}
       >
