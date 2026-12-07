@@ -72,6 +72,19 @@ fn switched_on_there(pair: &Pair) {
         key: mini_key(),
         switched: true,
     };
+    // Connected, as the reporter's was, so a catalog read here answers.
+    mac.snapshot
+        .status
+        .remote
+        .push(crate::model::RemoteStatusSnapshot {
+            target_id: MINI.into(),
+            state: "connected".into(),
+            message: None,
+            files: crate::model::RemoteFileListSnapshot::idle(),
+            catalog: Default::default(),
+            session: None,
+            unreachable_since_unix_ms: None,
+        });
     mac.set_kit_state(MINI, KitSnapshot::from_report(&kit(false)));
     drop(mac);
     let mut mini = pair.mini.runtime.lock().unwrap();
