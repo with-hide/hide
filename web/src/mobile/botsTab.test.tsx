@@ -581,6 +581,29 @@ it("attaches files in a bot's box with the reply bar's parts and uploads, and po
   }
 });
 
+it("keeps a bot box's files with its words while a session's detail opens and closes", async () => {
+  const { q, all, serve, click, type, connection, unmount } = await connect(false, { attachments: true, sent_files: true });
+  try {
+    const uploads = await import("./uploads");
+    await serve(BOTS);
+    await click('[data-phone-tab="agents"]');
+    await click("[data-phone-bot=notes] button");
+    await act(async () => {
+      uploads.attachIn("bot:notes");
+      const log = uploads.reserveFile("holder.log", "file")!;
+      uploads.addFile(log, { name: "holder.log", bytes: new TextEncoder().encode("busy"), kind: "file", thumb: null });
+    });
+    await type('[data-phone-bot-input="bot:notes"]', "Why is it busy?");
+    await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
+    await act(async () => connection.closeDetail());
+    // Back in the room, the box holds the file with the words, so a post sends both.
+    expect(all('[data-phone-bot-box="bot:notes"] [data-phone-attached]')).toHaveLength(1);
+    expect((q('[data-phone-bot-input="bot:notes"]') as HTMLTextAreaElement).value).toBe("Why is it busy?");
+  } finally {
+    await unmount();
+  }
+});
+
 it("keeps a bot's box without + for a computer that takes no bot's files", async () => {
   const { q, serve, click, unmount } = await connect(false, { attachments: true });
   try {

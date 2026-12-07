@@ -185,6 +185,11 @@ export function dropFiles(): void {
 /** The open detail's reply bar, as the box its files are picked in (`filesFor`); a Hide Bot box is its `boxKey`. */
 export const REPLY_BAR = "reply";
 
+/** The files picked in `box` go, with their uploads; another box's stay with it (a bot box's when a session's detail closes). */
+export function dropFilesOf(box: string): void {
+  if (usePhone.getState().filesFor === box) dropFiles();
+}
+
 /** Files are about to be picked in `box`: the files another box holds leave first, so each box sends only its own. */
 export function attachIn(box: string): void {
   if (usePhone.getState().filesFor === box) return;
