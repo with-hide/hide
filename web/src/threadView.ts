@@ -9,6 +9,7 @@ import { heldBy } from "./components/mission-hold";
 import { hasScheme, isHtmlFile } from "./address";
 import { fileAddressPath } from "./terminalLinks";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
+import { missionListed, type Notices } from "./notices";
 
 export type ThreadConversation = {
   /** Every update the thread holds, oldest first. */
@@ -81,7 +82,7 @@ export function threadInputHeld(thread: SessionThreadSection | null): "pane_chan
 }
 
 /** The sections a thread's parts are found in, apart from the rows: a screen redraws the thread when only these move. */
-export type ThreadHeld = { plans?: PlansSnapshot; missions?: MissionsSnapshot };
+export type ThreadHeld = { plans?: PlansSnapshot; missions?: MissionsSnapshot; notices?: Notices };
 
 /** What a thread's screen draws from the core's sections: its lines, and whether its record is still being read or could not be read. */
 export type ThreadScreen = { lines: ThreadLine[]; reading: boolean; failure: ThreadReadFailure | null };
@@ -107,7 +108,7 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
   const lastPlan = [...conversation.updates].reverse().find((update) => update.sessionUpdate === "tool_call" && conversation.parts[update.toolCallId as string]?.kind === "plan")?.toolCallId as string | undefined;
   const parts: Record<string, ThreadHidePart> = {};
   for (const [id, part] of Object.entries(conversation.parts)) {
-    const drawn = hidePart(part, { session, plan: id === lastPlan ? plan : null, missions: held.missions });
+    const drawn = hidePart(part, { session, plan: id === lastPlan ? plan : null, missions: held.missions, notices: held.notices });
     if (drawn) parts[id] = drawn;
   }
   return {
@@ -117,7 +118,7 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
   };
 }
 
-export function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined }): ThreadHidePart | null {
+export function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined; notices?: Notices }): ThreadHidePart | null {
   switch (part.kind) {
     case "plan":
       return found.plan ? { kind: "plan", plan: found.plan, target: "plan" } : null;
@@ -144,7 +145,7 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
       if (!mission) return null;
       const { done, total } = missionCounts(mission);
       const delay = heldBy(mission);
-      return { kind: "mission", target: `mission:${mission.id}`, mission: { id: mission.id, title: mission.title, status: mission.status, done, total, turn: missionTurn(mission), delay: delay?.line ?? null, delay_until_unix_ms: delay?.until ?? null } };
+      return { kind: "mission", target: `mission:${mission.id}`, mission: { id: mission.id, title: mission.title, status: mission.status, done, total, turn: missionTurn(mission, found.notices ? missionListed(found.notices, mission.id) : false), delay: delay?.line ?? null, delay_until_unix_ms: delay?.until ?? null } };
     }
   }
 }

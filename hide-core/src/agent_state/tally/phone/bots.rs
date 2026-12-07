@@ -38,13 +38,16 @@ pub struct PhoneBots {
     /// Rows past the frame's budget, the oldest first, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The threads that ask the operator, each one line of the group
-    /// `own_groups.desk_asks` names, 내 차례 (B37), oldest first, as the
-    /// desktop lists them.
+    /// The threads that ask the operator (B37), oldest first, as the
+    /// desktop lists them: the words of each line the notice list stands in
+    /// 내 차례.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<PhoneBotAsk>,
-    /// The group each own line stands in, the scope's one table.
-    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
+    /// The questions the operator read and left (`desk_threads.resting`):
+    /// the words of each line the notice list rests in the 에이전트 tab's 쉬는
+    /// 중, as the desktop's 태스크 list rests them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub resting: Vec<PhoneBotAsk>,
     /// The thread folder holds an index this build cannot read: nothing can
     /// be posted or read.
     #[serde(skip_serializing_if = "is_false")]
@@ -181,13 +184,14 @@ impl PhoneBots {
             .collect();
         rows.sort_by_key(|row| row.number);
         rows.dedup_by_key(|row| row.number);
-        let asks: Vec<PhoneBotAsk> = threads
-            .asks
-            .iter()
-            .filter(|ask| listed(&ask.bot))
-            .map(phone_ask)
-            .collect();
-        let beside = wire_len(&bots) + wire_len(&asks);
+        let lines = |asks: &[DeskThreadAsk]| -> Vec<PhoneBotAsk> {
+            asks.iter()
+                .filter(|ask| listed(&ask.bot))
+                .map(phone_ask)
+                .collect()
+        };
+        let (asks, resting) = (lines(&threads.asks), lines(&threads.resting));
+        let beside = wire_len(&bots) + wire_len(&asks) + wire_len(&resting);
         let before: Vec<String> = rows.iter().map(|row| row.bot.clone()).collect();
         let omitted = fit(&mut rows, LIST_BUDGET.saturating_sub(beside));
         // A bot whose rows the budget dropped has older threads its room
@@ -203,7 +207,7 @@ impl PhoneBots {
             rows,
             omitted,
             asks,
-            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
+            resting,
             unreadable: threads.unreadable,
         }
     }
@@ -548,6 +552,39 @@ mod tests {
         for private in ["secret", "/desk/", "face.png", "\"menu\""] {
             assert!(!wire.contains(private), "{private} in {wire}");
         }
+    }
+
+    /// mission-135 phone (notice map hole 6): a question the operator read
+    /// reaches the phone with its words, as the desktop rests it, its
+    /// session's pane left on the Mac; one of a bot the phone does not list
+    /// does not.
+    #[test]
+    fn the_phone_gets_the_read_questions_words_without_their_pane() {
+        let resting = |thread: u64, bot: &str| DeskThreadAsk {
+            id: format!("desk:{thread}:1"),
+            thread,
+            bot: bot.into(),
+            title: format!("thread {thread}"),
+            since_unix_ms: 3,
+            menu: Default::default(),
+            ask: DeskThreadAskKind::Session {
+                name: "release-check".into(),
+                pane_id: "secret-pane".into(),
+                line: "서명 키를 새로 만들까요?".into(),
+            },
+        };
+        let threads = DeskThreadsSection {
+            rows: vec![row(4, "hide")],
+            resting: vec![resting(4, "hide"), resting(9, "gone")],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        let rested: Vec<u64> = bots.resting.iter().map(|ask| ask.thread).collect();
+        assert_eq!(rested, [4]);
+        assert!(bots.asks.is_empty());
+        let wire = serde_json::to_string(&bots).unwrap();
+        assert!(wire.contains("서명 키를 새로 만들까요?"));
+        assert!(!wire.contains("secret-pane"), "{wire}");
     }
 
     /// A row's line is Hide AI's one line before the reply's words, and a

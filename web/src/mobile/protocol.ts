@@ -15,6 +15,7 @@ import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, D
 import type { AcpSessionUpdate, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
+import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
 
@@ -287,7 +288,10 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
 };
 
 /** One run as the phone gets it (`hide-core` phone `PhoneRun`): no pane, branch, conversation or answer. */
-export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "started_at_unix_ms" | "ended_at_unix_ms" | "state" | "attempt" | "reason" | "seen" | "spend" | "thread">;
+export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "started_at_unix_ms" | "ended_at_unix_ms" | "state" | "attempt" | "reason" | "spend" | "thread"> & {
+  /** It ended and no window opened it since, the dot its row draws: the core's (`automations::run_unseen`). */
+  unseen: boolean;
+};
 
 export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exclude<AutomationRecord, { kind: "run" }>;
 
@@ -487,19 +491,21 @@ export type ServerFrame =
   /** `omitted` counts the agents hided left out to keep the frame within one relay message. */
   | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null; agent_copies?: AgentCopy[] }
   /** The missions this Mac holds, newest first in each state; `failed` when the record could not be read; `omitted` counts the ones past the frame's caps. */
-  /** `asks`: the listed missions that are their own 내 차례 item, oldest first, as the computer counts them in Needs You; absent from a Mac before it. */
-  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[]; asks_omitted?: number; own_groups?: OwnGroups }
+  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number }
+  /** The core's one notice list as this computer's phone reads it (mission-135 phone, `PhoneNotices`): where each own line stands, and 내 차례's whole count. */
+  | ({ type: "notices" } & PhoneNotices)
   /** hided's answer to `answer_mission`, `ask_mission_material` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
   | { type: "mission_result"; request_id?: string; mission?: string | null; ok: boolean; reason: string | null }
   /** The open pull requests this Mac lists, the cards it read and its one feedback read; `omitted` counts the ones past the frame's cap. */
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
-  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; asks_omitted?: number; looks_omitted?: number; own_groups?: OwnGroups; unreadable?: boolean }
+  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; unreadable?: boolean }
   /**
    * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › 봇 is on (none while
-   * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
+   * it is off), the threads its section lists, oldest first, the threads that ask the operator and the questions the operator read
+   * (`resting`): the words of the lines the notice list stands where it says.
    */
-  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean }
   /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
   | { type: "notice_state"; tags: string[]; complete: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
@@ -769,20 +775,66 @@ export function noticeText(t: TFunction<"translation">, notice: Notice, words?: 
   return "limit" in notice ? t(notice.key, { limit: notice.limit }) : t(notice.key, words);
 }
 
+/** The core's one notice list as a computer's `notices` frame carries it (`PhoneNotices`): its items past the frame's budget left out and counted, and 내 차례's whole count, the 알림 tab's and the icon's number. */
+export type PhoneNotices = { items: ListNotice[]; omitted: number; needs_you: number };
+
 /**
- * The group each kind of a computer's own lines, the items with no agent row, stands in, as its core decides and counts it
- * (`own_groups` on its missions, automations and bots frames, operator decision 2026-12-03); the phone places them by it alone.
+ * The kinds of a computer's own lines, the items with no agent row, each drawn from its own frame's words: a Hide Bot thread's
+ * question, an automation stopped for a person, a mission's item, an automation's result to read, a Hide Bot thread's unread reply,
+ * and a question the operator read and left. Where each stands is the core's notice list's (operator decision 2026-12-03,
+ * mission-135), never the phone's.
  */
-export type OwnGroups = { mission_asks: GroupId; automation_asks: GroupId; automation_looks: GroupId; desk_asks: GroupId };
-export type OwnLineKind = keyof OwnGroups;
+export const OWN_LINE_KINDS = ["desk_asks", "automation_asks", "mission_asks", "automation_looks", "desk_reads", "desk_rests"] as const;
+export type OwnLineKind = (typeof OWN_LINE_KINDS)[number];
 
-/** The order a group draws its own lines in: a Hide Bot's question, an automation stopped for a person, a mission's item, a once automation's result. */
-export const OWN_LINE_KINDS: readonly OwnLineKind[] = ["desk_asks", "automation_asks", "mission_asks", "automation_looks"];
+/** Which line draws an item of each kind of the notice table that a phone reads (`contracts/notice-surfaces.json`). */
+const OWN_LINE_OF: Record<string, OwnLineKind> = {
+  bot_thread_asks: "desk_asks",
+  automation_paused: "automation_asks",
+  bot_automation_paused: "automation_asks",
+  mission_ask: "mission_asks",
+  finished_mission_ask: "mission_asks",
+  automation_look: "automation_looks",
+  bot_automation_no_post: "automation_looks",
+  bot_thread_unread_reply: "desk_reads",
+  bot_thread_read_question: "desk_rests",
+};
 
-/** What a computer of a build before `own_groups` counted, every own line in 내 차례, for its frames, which carry none. */
-export const LEGACY_OWN_GROUPS: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "needs_you", desk_asks: "needs_you" };
+/** One kind of own lines in one group, as the notice list stands them, in its order. */
+export type OwnList = { kind: OwnLineKind; group: GroupId; items: readonly ListNotice[] };
 
-/** One kind of own lines: the group its core puts it in and how many there are. */
+const ownListCache = new WeakMap<PhoneNotices, OwnList[]>();
+
+/** A computer's own lines by kind and the group the core stands each in, in `OWN_LINE_KINDS`' order; none before its list came. Kept per list, so a store selector gets the same value back. */
+export function ownListOf(notices: PhoneNotices | null): OwnList[] {
+  if (!notices) return NO_OWN_LIST;
+  const kept = ownListCache.get(notices);
+  if (kept) return kept;
+  const lists: OwnList[] = [];
+  for (const kind of OWN_LINE_KINDS) {
+    for (const item of notices.items) {
+      if (OWN_LINE_OF[item.kind] !== kind) continue;
+      const list = lists.find((one) => one.kind === kind && one.group === item.group);
+      if (list) (list.items as ListNotice[]).push(item);
+      else lists.push({ kind, group: item.group, items: [item] });
+    }
+  }
+  ownListCache.set(notices, lists);
+  return lists;
+}
+const NO_OWN_LIST: OwnList[] = [];
+
+/** The ids of a list's missions or automations, in its order. */
+export function listedIds(items: readonly ListNotice[]): string[] {
+  return items.flatMap((item) => (item.place.kind === "mission" || item.place.kind === "automation" ? [item.place.id] : []));
+}
+
+/** The Hide Bot threads of a list, in its order. */
+export function listedThreads(items: readonly ListNotice[]): number[] {
+  return items.flatMap((item) => (item.place.kind === "bot" ? [item.place.thread] : []));
+}
+
+/** One kind of own lines: the group its core puts it in and how many of them its frames have the words of. */
 export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
 
 /** How many own lines stand in `group`. */
@@ -791,48 +843,19 @@ export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
 }
 
 /**
- * Each own kind's lines as one computer's frames tell them (mission-126): the ids its frame names and how many past the frame's
- * caps it could not name; `null` when its frame came but cannot say (a record it could not read, a computer from before it said how
- * many it left out), and absent until that frame came. What closes a notice and what the icon counts read this, never a list cut
- * short as if it were whole.
+ * What a computer's notifications of own lines close by (mission-126): the ids its notice list stands in 내 차례 or 읽을 것 now, a
+ * Hide Bot question by its ask's id (`asks`, the bots frame's); null for every kind while the list left items out or has not come,
+ * and for the bot kind before the bots frame came.
  */
-export type OwnKnown = Partial<Record<OwnLineKind, { ids: readonly string[]; omitted: number } | null>>;
-
-/** What one own frame tells of its kinds, folded into what was known: each frame names its own kinds whole. */
-export function withOwnFrame(known: OwnKnown, frame: ServerFrame): OwnKnown {
-  const told = (ids: readonly string[] | undefined, omitted: number | undefined) => omitted === undefined ? null : { ids: ids ?? [], omitted };
-  if (frame.type === "missions") return { ...known, mission_asks: frame.failed ? null : told(frame.asks, frame.asks_omitted) };
-  if (frame.type === "automations") {
-    return frame.unreadable
-      ? { ...known, automation_asks: null, automation_looks: null }
-      : { ...known, automation_asks: told(frame.asks, frame.asks_omitted), automation_looks: told(frame.looks, frame.looks_omitted) };
-  }
-  // A bots frame's asks are never cut (`PhoneBots::project`).
-  if (frame.type === "bots") return { ...known, desk_asks: frame.unreadable ? null : { ids: (frame.asks ?? []).map((ask) => ask.id), omitted: 0 } };
-  return known;
-}
-
-/** The ids each own kind lists whole now, or null where its frame has not come, cannot say, or left lines out. */
-export function ownListedOf(known: OwnKnown): OwnListed {
-  const whole = (kind: OwnLineKind) => { const one = known[kind]; return one && one.omitted === 0 ? one.ids : null; };
-  const asks = whole("automation_asks");
-  const looks = whole("automation_looks");
-  return { bot: whole("desk_asks"), mission: whole("mission_asks"), automation: asks && looks ? [...asks, ...looks] : null };
-}
-
-/**
- * 내 차례's whole count on one computer: its group's rows, counted before any were left out of the frame, and every own line its
- * core puts there, those past the caps included; null while a kind that stands there cannot be counted.
- */
-export function needsYouTotal(groups: readonly AgentGroup[], known: OwnKnown, groupsOfOwn: OwnGroups): number | null {
-  let total = groups.find((group) => group.group === "needs_you")?.count ?? 0;
-  for (const kind of OWN_LINE_KINDS) {
-    if (groupsOfOwn[kind] !== "needs_you") continue;
-    const one = known[kind];
-    if (!one) return null;
-    total += one.ids.length + one.omitted;
-  }
-  return total;
+export function ownListedOf(notices: PhoneNotices | null, asks: readonly PhoneBotAsk[] | null): OwnListed {
+  if (!notices || notices.omitted > 0) return { bot: null, mission: null, automation: null };
+  const of = (kind: OwnLineKind) => ownListOf(notices).filter((list) => list.kind === kind).flatMap((list) => list.items);
+  const threads = listedThreads(of("desk_asks"));
+  return {
+    bot: asks ? asks.filter((ask) => threads.includes(ask.thread)).map((ask) => ask.id) : null,
+    mission: listedIds(of("mission_asks")),
+    automation: listedIds([...of("automation_asks"), ...of("automation_looks")]),
+  };
 }
 
 /** The mark an own line wears in `group`: the operator's turn in 내 차례, a result to read anywhere else. */

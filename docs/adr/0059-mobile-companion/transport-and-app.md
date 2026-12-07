@@ -84,7 +84,7 @@ The phone app is a static shell and a data channel, kept apart.
 `web/src/mobile/loader.tsx` is the small start page for `app.withhide.dev`; `web/src/mobile/main.tsx` is the phone UI, built as a versioned bundle; a computer serves no phone page of its own.
 `pnpm --dir web build:phone` writes `web/phone-dist/`: the root `index.html`, `protocols.json`, root manifest and `/sw.js`, shared icons, and `/p/<PHONE_PROTOCOL>/index.html` with its own hashed assets.
 `PHONE_PROTOCOL` is declared in `web/src/mobile/phoneVersion.ts` and, as the number the relay announces, in `hided/src/mobile/relay.rs`; the two are raised together, and only for a change an older side would misread.
-It is 5: protocol 2 is the agents frame that carries the list as a tree (below), protocol 3 a page View's screenshot, protocol 4 the `prs` frame with the pull request requests (below), and protocol 5 the `html` kind of a View and its `look_head` mode (below).
+It is 6: protocol 2 is the agents frame that carries the list as a tree (below), protocol 3 a page View's screenshot, protocol 4 the `prs` frame with the pull request requests (below), protocol 5 the `html` kind of a View and its `look_head` mode (below), and protocol 6 the phone's own lines and 알림 count read from the core's notice list, the `notices` frame, in place of the lists and group table the missions, automations and bots frames carried ([frames-and-push.md](frames-and-push.md), mission-135).
 A bundle opens only against a Hide that announces its own number, so every raise sends a phone whose Hide is a build ahead of the hosted site to the update screen until the next release candidate uploads that number's bundle; that is why an addition does not raise it.
 An addition keeps the number and works in both directions:
 

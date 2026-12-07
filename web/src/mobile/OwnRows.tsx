@@ -1,19 +1,33 @@
-// The lines with no agent row on this computer's agent list, by kind: each is drawn in the group its core puts it in
-// (`own_groups`, operator decision 2026-12-03), which the list and the gathered view read from the frames.
+// The lines with no agent row on this computer's agent list, by kind: each is drawn in the group the core's notice list stands it
+// in (operator decision 2026-12-03, mission-135), with the words its own frame carries (`ownRowsOf`).
 import { AutomationAskRows, AutomationLookRows } from "./AutomationRows";
-import { BotAskRows } from "./BotsScreen";
+import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { MissionAskRows } from "./MissionsScreen";
-import type { GroupId, OwnLineKind } from "./protocol";
-/** This computer's own lines of one kind, in the group its core puts them in. */
-export function OwnRows({ kind, group, computer }: { kind: OwnLineKind; group: GroupId; computer?: string }) {
-  switch (kind) {
+import type { KindRows } from "./gather";
+import { openThread } from "./store";
+
+/** This computer's own lines of one kind in one group; `computer` is the gathered view's name of this computer, drawn under each. */
+export function OwnRows({ own, computer }: { own: KindRows; computer?: string }) {
+  if (own.rows.length === 0) return null;
+  switch (own.kind) {
     case "desk_asks":
-      return <BotAskRows computer={computer} />;
+    case "desk_rests":
+      return (
+        <ul data-phone-bot-asks={own.kind === "desk_asks" ? own.rows.length : undefined} data-phone-bot-rests={own.kind === "desk_rests" ? own.rows.length : undefined}>
+          {own.rows.map(({ ask, bot }) => <BotAskRow key={ask.id} ask={ask} bot={bot} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openThread(bot.id, ask.thread)} />)}
+        </ul>
+      );
+    case "desk_reads":
+      return (
+        <ul data-phone-bot-reads={own.rows.length}>
+          {own.rows.map(({ row, bot }) => <BotReadRow key={row.number} row={row} bot={bot} computer={computer} onOpen={() => openThread(bot.id, row.number)} />)}
+        </ul>
+      );
     case "automation_asks":
-      return <AutomationAskRows computer={computer} />;
-    case "mission_asks":
-      return <MissionAskRows computer={computer} />;
+      return <AutomationAskRows ids={own.rows.map((ask) => ask.id)} computer={computer} />;
     case "automation_looks":
-      return <AutomationLookRows computer={computer} group={group} />;
+      return <AutomationLookRows ids={own.rows.map((look) => look.id)} group={own.group} computer={computer} />;
+    case "mission_asks":
+      return <MissionAskRows ids={own.rows.map((mission) => mission.id)} computer={computer} />;
   }
 }

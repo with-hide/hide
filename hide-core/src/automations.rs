@@ -461,6 +461,13 @@ impl Run {
     }
 }
 
+/// Whether a run counts as one the operator has not looked at (B1, B14): it
+/// ended and no window opened it since. The automation's `unseen` count and
+/// the phone's dot on each run read this.
+pub fn run_unseen(state: RunState, seen: bool) -> bool {
+    !state.active() && !seen
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SkipReason {
@@ -807,7 +814,7 @@ impl Automation {
     /// Finished runs the operator has not looked at (B1, B14).
     pub fn unseen(&self) -> usize {
         self.runs()
-            .filter(|run| run.finished() && !run.seen)
+            .filter(|run| run_unseen(run.state, run.seen))
             .count()
     }
 

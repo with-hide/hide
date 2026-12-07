@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
 import type { PhoneAgent, PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { openPairing, pairingPage } from "./pairingPage";
+import { notice } from "../../test/notices";
 
 /** What the page scrolled into sight, which jsdom does not do itself. */
 const scrolled = vi.hoisted(() => {
@@ -63,6 +64,16 @@ function page(): PhoneThreadPage {
 }
 
 const BOTS: ServerFrame = { type: "bots", bots: [bot("hide"), bot("deploy", { turn: true, counts: { asking: 1, active: 0 } }), bot("notes", { unread: true })], rows: [row(12)], asks: [ASK] };
+
+/** The notice list a computer's core sends beside its bots frame: each thread that asks, in 내 차례, counted. */
+function askedList(asks: readonly PhoneBotAsk[]): ServerFrame {
+  return {
+    type: "notices",
+    items: asks.map((ask) => notice("bot_thread_asks", { kind: "bot", device: "local", bot: ask.bot, thread: ask.thread }, "needs_you")),
+    omitted: 0,
+    needs_you: asks.length,
+  };
+}
 
 function olderRoomFrame(rev: number, asks: PhoneBotAsk[]): ServerFrame {
   return {
@@ -247,7 +258,12 @@ async function connect(fakeTimers = false, hello: { thread_look?: boolean } = {}
   // The sockets this test's app opened, each read by its own handle.
   const opened: FakeSocket[] = [];
   let socket!: FakeSocket;
-  const serve = (frame: ServerFrame) => act(async () => socket.onmessage?.({ data: JSON.stringify(frame) }));
+  const send = (frame: ServerFrame) => act(async () => socket.onmessage?.({ data: JSON.stringify(frame) }));
+  // The computer's core lists each question its bots frame carries in 내 차례 and sends that list after it, as hided does.
+  const serve = async (frame: ServerFrame) => {
+    await send(frame);
+    if (frame.type === "bots") await send(askedList(frame.asks ?? []));
+  };
   const open = async () => {
     const before = FakeSocket.instances.length;
     await act(async () => connection.pairNow());

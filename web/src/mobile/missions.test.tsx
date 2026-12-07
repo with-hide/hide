@@ -7,8 +7,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
+import { missionOpen } from "../missions";
+import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
+import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -61,6 +64,24 @@ function deciding(over: Partial<PhoneMission> = {}): PhoneMission {
 const closed = (id: string, at: number, status: PhoneMission["status"] = "done") => mission(id, { status, created_at_unix_ms: at - 10, closed_at_unix_ms: at, nodes: [node("a", "done")] });
 
 /** A phone paired and connected to a fake hided that has listed the given missions. */
+/**
+ * The missions a computer's core lists in 내 차례 (mission-135): an open one with anything that awaits the operator, a finished one
+ * only while its core still asks something of it.
+ */
+function asked(items: readonly PhoneMission[]): string[] {
+  return items.filter((one) => (missionOpen(one) ? missionEntries([one], listing([one.id]))[0]!.turn.length > 0 : (one.asks?.length ?? 0) > 0)).map((one) => one.id);
+}
+
+/** The computer's notice list standing missions `ids` in 내 차례, counted as its core counts them. */
+function listing(ids: string[]): Extract<ServerFrame, { type: "notices" }> {
+  return {
+    type: "notices",
+    items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")),
+    omitted: 0,
+    needs_you: ids.length,
+  };
+}
+
 async function connect(items: PhoneMission[]) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -83,6 +104,7 @@ async function connect(items: PhoneMission[]) {
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" });
   await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
   await serve({ type: "missions", items, failed: false });
+  await serve(listing(asked(items)));
   await act(async () => root.render(<App />));
   const click = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
   const answers = () => socket.sent.filter((message) => message.type === "answer_mission");
@@ -982,7 +1004,7 @@ it("draws a mission's asks on its one 내 차례 row, the first the core says wa
   const both = mission("m-both", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held }, asks });
   const { container, serve, unmount } = await connect([both]);
   try {
-    await serve({ type: "missions", items: [both], failed: false, asks: ["m-both"] });
+    await serve(listing(["m-both"]));
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelectorAll("[data-phone-mission]")).toHaveLength(1);
     expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet · +1 more (Step bots · waiting for approval)");
@@ -1014,10 +1036,11 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
   const net = mission("m-net", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held } });
   const { container, click, serve, unmount } = await connect([net, mission("m-run")]);
   try {
-    // A Mac that names none adds nothing.
+    // A list that names none adds nothing.
+    await serve(listing([]));
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     expect(container.querySelector('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBeNull();
-    await serve({ type: "missions", items: [net, mission("m-run")], failed: false, asks: ["m-net"] });
+    await serve(listing(["m-net"]));
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
     expect([...group.querySelectorAll("[data-phone-mission]")].map((row) => row.getAttribute("data-phone-mission"))).toEqual(["m-net"]);
@@ -1027,7 +1050,7 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
     await click('[data-phone-group="needs_you"] [data-phone-mission="m-net"]');
     expect(container.querySelector('[data-phone-back="missions"]')).not.toBeNull();
     // Resolved, the computer names it no more and the line goes.
-    await serve({ type: "missions", items: [net, mission("m-run")], failed: false, asks: [] });
+    await serve(listing([]));
     await click('[data-phone-back="missions"]');
     await click('[data-phone-tab="attention"]');
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();

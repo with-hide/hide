@@ -6,7 +6,7 @@
 // its rows are not there yet. Pure, so every rule is tested without a socket.
 
 import { isOnce } from "../automationWords";
-import { GROUP_ORDER, missionsOnWire, type AgentGroup, type GroupId, type GroupRow, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneMissionOnWire } from "./protocol";
+import { GROUP_ORDER, listedIds, ownGroups, listedThreads, ownListOf, type AgentGroup, type GroupId, type GroupRow, type OwnLines, type PhoneAutomation, type PhoneBot, type PhoneBotAsk, type PhoneMission, type PhoneNotices, type PhoneThreadRow } from "./protocol";
 import type { Presence } from "./presence";
 
 /** The groups the gathered view carries, in the same order as a single computer's list. */
@@ -113,15 +113,100 @@ export function botTilesOf(bots: readonly PhoneBot[]): BotTileOf[] {
 /** A Hide Bot thread's question on a computer, with the bot that asks, as its own list draws it (`BotAskRow`). */
 export type GatheredBotAsk = { ask: PhoneBotAsk; bot: BotFaceOf };
 
-/** The questions a computer's `bots` frame lists, each with its bot; one whose bot the frame does not list is not kept. */
-export function botAsksOf(bots: readonly PhoneBot[], asks: readonly PhoneBotAsk[]): GatheredBotAsk[] {
-  return asks.flatMap((ask) => {
-    const bot = bots.find((one) => one.id === ask.bot);
-    return bot ? [{ ask, bot: { id: bot.id, name: bot.name, default: bot.default, look: bot.look } }] : [];
+/**
+ * The questions of the threads `threads` names, in its order, each with its bot, from the `bots` frame's lines (`asks`, or `resting` for
+ * the ones the operator read); one whose words or bot the frame does not carry is not kept.
+ */
+export function botAsksOf(bots: readonly PhoneBot[], lines: readonly PhoneBotAsk[], threads: readonly number[]): GatheredBotAsk[] {
+  return threads.flatMap((thread) => {
+    const ask = lines.find((one) => one.thread === thread);
+    const bot = ask && bots.find((one) => one.id === ask.bot);
+    return ask && bot ? [{ ask, bot: botFaceOf(bot) }] : [];
   });
 }
 
-/** The automations a computer's `asks` names that are paused, as its own list draws them (`AutomationAskRows`); the rest is not kept. */
+/** What a bot's line draws of it. */
+function botFaceOf(bot: PhoneBot): BotFaceOf {
+  return { id: bot.id, name: bot.name, default: bot.default, look: bot.look };
+}
+
+/** A Hide Bot thread's finished reply to read, with the bot that wrote it, as its own list draws it (`BotReadRow`). */
+export type GatheredBotRead = { row: PhoneThreadRow; bot: BotFaceOf };
+
+/** The threads `threads` names, in its order, each with its row and bot from the `bots` frame; one the frame does not carry is not kept. */
+export function botReadsOf(bots: readonly PhoneBot[], rows: readonly PhoneThreadRow[], threads: readonly number[]): GatheredBotRead[] {
+  return threads.flatMap((thread) => {
+    const row = rows.find((one) => one.number === thread);
+    const bot = row && bots.find((one) => one.id === row.bot);
+    return row && bot ? [{ row, bot: botFaceOf(bot) }] : [];
+  });
+}
+
+/** The frames a computer's own lines take their words from, as it last sent them; null before each came. */
+export type OwnFrames = {
+  missions: readonly PhoneMission[] | null;
+  automations: readonly PhoneAutomation[] | null;
+  bots: { bots: readonly PhoneBot[]; rows: readonly PhoneThreadRow[]; asks?: readonly PhoneBotAsk[]; resting?: readonly PhoneBotAsk[] } | null;
+};
+
+/** One kind of a computer's own lines in one group, with what each of its rows draws. */
+export type KindRows =
+  | { kind: "desk_asks" | "desk_rests"; group: GroupId; rows: GatheredBotAsk[] }
+  | { kind: "desk_reads"; group: GroupId; rows: GatheredBotRead[] }
+  | { kind: "automation_asks"; group: GroupId; rows: GatheredAsk[] }
+  | { kind: "automation_looks"; group: GroupId; rows: GatheredLook[] }
+  | { kind: "mission_asks"; group: GroupId; rows: PhoneMission[] };
+
+/**
+ * A computer's own lines as its notice list stands them (`ownListOf`), each with the words its own frame carries; an item whose words
+ * its frame does not carry draws no row. The open computer's list and every other computer's in the gathered view read this one rule.
+ */
+export function ownRowsOf(notices: PhoneNotices | null, frames: OwnFrames): KindRows[] {
+  const bots = frames.bots;
+  return ownListOf(notices).map((list): KindRows => {
+    const { kind, group } = list;
+    const threads = listedThreads(list.items);
+    const ids = listedIds(list.items);
+    switch (kind) {
+      case "desk_asks":
+        return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.asks ?? [], threads) : [] };
+      case "desk_rests":
+        return { kind, group, rows: bots ? botAsksOf(bots.bots, bots.resting ?? [], threads) : [] };
+      case "desk_reads":
+        return { kind, group, rows: bots ? botReadsOf(bots.bots, bots.rows, threads) : [] };
+      case "automation_asks":
+        return { kind, group, rows: asksOf(frames.automations ?? [], ids) };
+      case "automation_looks":
+        return { kind, group, rows: looksOf(frames.automations ?? [], ids) };
+      case "mission_asks":
+        return { kind, group, rows: ids.flatMap((id) => frames.missions?.filter((mission) => mission.id === id) ?? []) };
+    }
+  });
+}
+
+/** Each kind of own lines with how many rows it draws (`ownRowsOf`). */
+/**
+ * How many of a computer's 내 차례 items its core counts (`needs_you`) that its frames did not carry to the phone (mission-135,
+ * operator decision 2026-12-07): the count less the agents its agents frame counts there and the own lines drawn there; none
+ * before both its list and its agents frame came.
+ */
+export function turnBeyond(notices: PhoneNotices | null, groups: readonly AgentGroup[] | null, own: readonly KindRows[]): number {
+  if (!notices || !groups) return 0;
+  const agents = groups.find((group) => group.group === "needs_you")?.count ?? 0;
+  const lines = own.reduce((sum, rows) => sum + (rows.group === "needs_you" ? rows.rows.length : 0), 0);
+  return Math.max(0, notices.needs_you - agents - lines);
+}
+
+/** The groups a list draws: those of `ids` and of the own `lines`, with 내 차례 while its core counts items beyond the frames. */
+export function drawnGroups(ids: readonly GroupId[], lines: readonly OwnLines[], beyond: number): GroupId[] {
+  return ownGroups(beyond > 0 && !ids.includes("needs_you") ? ["needs_you", ...ids] : ids, lines);
+}
+
+export function ownLinesOf(rows: readonly KindRows[]): OwnLines[] {
+  return rows.map((own) => ({ kind: own.kind, group: own.group, count: own.rows.length }));
+}
+
+/** The automations of `asks` that are paused, as its own list draws them (`AutomationAskRows`): the notice list names an automation that stopped for a person, and its pause says why; the rest is not kept. */
 export function asksOf(automations: readonly PhoneAutomation[], asks: readonly string[]): GatheredAsk[] {
   return asks.flatMap((id) => {
     const automation = automations.find((candidate) => candidate.id === id);
@@ -173,9 +258,4 @@ export function gatheredOf(groups: readonly AgentGroup[]): AgentGroup[] {
  */
 export function listScopeOf(query: URLSearchParams): "all" | "one" {
   return query.has("one") ? "one" : "all";
-}
-
-/** The missions a computer's `asks` names, in that order, as its own list draws them (`MissionAskRows`); the rest is not kept. */
-export function missionAsksOf(items: readonly PhoneMissionOnWire[], asks: readonly string[]): PhoneMission[] {
-  return missionsOnWire(asks.flatMap((id) => items.filter((mission) => mission.id === id)));
 }

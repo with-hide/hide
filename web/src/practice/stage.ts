@@ -15,6 +15,7 @@ import { useUiStore } from "../ui";
 import type { PracticeChapter } from "./chapter";
 import { standInHost } from "./mount";
 import type { CoreEvent } from "./world";
+import { withNotices } from "../noticeStandIn";
 
 export const NOW = Date.UTC(2026, 9, 23, 12);
 
@@ -67,7 +68,13 @@ export function stage(chapter: PracticeChapter, { record = false }: { record?: b
     model = next;
     let state = drawn.get(next);
     if (!state) {
-      const { rest, agents, focused, usage } = world.snapshot(next, NOW);
+      const { rest: drawnRest, agents, focused, usage, notices } = world.snapshot(next, NOW);
+      const rest = withNotices(drawnRest, notices);
+      // The core's notice list rides every snapshot, each device's tile counting its scope's 내 차례 and 읽을 것.
+      for (const device of rest.navigator!.devices ?? []) {
+        if (device.peer_key) continue;
+        expect(rest.navigator!.notices!.tiles.find((tile) => tile.device === device.id)).toEqual({ device: device.id, needs_you: device.agent_scope.groups.needs_you, done: device.agent_scope.groups.done });
+      }
       for (const id of world.panes(next)) expect(typeof world.screen(next, id, 80)).toBe("string");
       state = { rest, agents, connection: "live", focusedPaneId: focused, usage: usage ? { nodes: [usage] } : null };
       drawn.set(next, state);

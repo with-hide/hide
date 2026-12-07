@@ -198,8 +198,8 @@ function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; 
 const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
 
 /** The open missions this agent conducts (a step's worker gets none, as on the desktop) and the pull requests that name it. */
-function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2]): AgentLinks {
-  const links = agentLinks({ device_id: agent.device_id, pane_id: agent.pane_id }, missions, prs);
+function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2], notices: Parameters<typeof agentLinks>[3]): AgentLinks {
+  const links = agentLinks({ device_id: agent.device_id, pane_id: agent.pane_id }, missions, prs, notices);
   return { ...links, missions: links.missions.filter((link) => link.node === null) };
 }
 
@@ -207,14 +207,16 @@ function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | n
 function useRowLinks(agent: PhoneAgent): AgentLinks {
   const missions = usePhone((s) => s.missions);
   const prs = usePhone((s) => s.prs?.items ?? null);
-  return useMemo(() => conductorLinks(agent, missions, prs), [agent, missions, prs]);
+  const notices = usePhone((s) => s.notices);
+  return useMemo(() => conductorLinks(agent, missions, prs, notices), [agent, missions, prs, notices]);
 }
 
 /**
- * Each other computer's missions by its room, from its own missions frame (`Presence.rowMissions`), which the gathered view gives
- * its rows: a row's pane ids are its computer's, so it takes its mission chips from that computer's missions only.
+ * Each other computer's missions and notice list by its room, from its own frames (`Presence.frames`, `Presence.notices`), which the
+ * gathered view gives its rows: a row's pane ids are its computer's, so it takes its mission chips, and whether one waits on the
+ * operator, from that computer's only.
  */
-export const OtherRowMissions = createContext<Readonly<Record<string, readonly PhoneMission[]>>>({});
+export const OtherRowMissions = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Parameters<typeof agentLinks>[3] }>>>({});
 
 /**
  * The desktop row's marks after the title (`sidebar-agent-row.tsx`): the pull requests, one as its state's mark and `#number`,
@@ -398,7 +400,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
   // page, another's from its own missions frame. Pull requests are watched on the open computer only, so another's rows show none.
   const own = useRowLinks(agent);
   const others = useContext(OtherRowMissions)[item.host.room];
-  const otherLinks = useMemo(() => (item.here ? null : conductorLinks(agent, others ?? null, null)), [item.here, agent, others]);
+  const otherLinks = useMemo(() => (item.here ? null : conductorLinks(agent, others?.missions ?? null, null, others?.notices ?? null)), [item.here, agent, others]);
   const links = otherLinks ?? own;
   const marks = [...links.prs.map((pr) => pullLabel(pr)), ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`)];
   const label = [words, agent.title, ...marks, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");

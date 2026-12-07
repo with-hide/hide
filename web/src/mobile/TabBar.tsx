@@ -10,7 +10,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { attentionBadge, openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
+import { attentionBadge, openSettings, setTab, usePhone, type PhoneTab } from "./store";
 
 export const PHONE_TABS: readonly { id: PhoneTab; icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>; label: MessageKey }[] = [
   { id: "attention", icon: BellIcon, label: "mobile.tab.attention" },
@@ -20,13 +20,12 @@ export const PHONE_TABS: readonly { id: PhoneTab; icon: ComponentType<{ classNam
 ];
 
 /**
- * The 알림 tab's number, the 내 차례 count of the list shown: in 모든 기기 every computer's together, as that list draws them
- * (`gatheredNeedsYou`); else the open computer's, its rows and the own lines its core puts there (an automation stopped for a
- * person, PRD automations D-12, B23; a mission's own item; a Hide Bot thread that asks, PRD Hide Bot 2 B37, B40), the number the
- * desktop's 내 차례 says. No other place carries one (mission-131: a bot tile's dot and a mission row's mark say theirs).
+ * The 알림 tab's number, the 내 차례 count of the list shown: in 모든 기기 every computer's together (`gatheredNeedsYou`); else the
+ * open computer's, the count its core's notice list says (`PhoneNotices`), the number the desktop's 내 차례 and the icon say. No other
+ * place carries one (mission-131: a bot tile's dot and a mission row's mark say theirs).
  */
 function useAttentionCount(): number {
-  const here = attentionBadge(usePhone((s) => s.groups), useOwnLines());
+  const here = attentionBadge(usePhone((s) => s.notices));
   return usePhone((s) => s.gatheredNeedsYou) ?? here;
 }
 

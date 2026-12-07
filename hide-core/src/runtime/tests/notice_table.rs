@@ -2,16 +2,21 @@
 //! mission-132): for every kind of item a runtime that holds one of it, and
 //! where the core's own lists put it, the sidebar's 내 차례 and 읽을 것, the
 //! task list's groups, the row's mark, the bot tile, the automation line's
-//! number, the phone's lists, the one notice list (`TurnList`), the app's
+//! number, the phone's lists, the notifier's list (`TurnList`), the app's
 //! number and the device tile, each as the table says, or as its known gap
-//! says while the core decides that gap. The screens' own derivations from
-//! the same lists are `web/src/noticeSurfaces.test.ts`'s.
+//! says while the core decides that gap; the screens' surfaces are read from
+//! the one notice list the snapshot carries (`agent_state::notices`,
+//! mission-135). What the screens draw of it is
+//! `web/src/noticeSurfaces.test.ts`'s.
 
 use std::collections::BTreeMap;
 
 use super::*;
 use crate::agent_state::notice_table::{self, Decider, NoticeKind, Place, Surface};
-use crate::agent_state::phone::{PhoneAutomations, PhoneBots, PhoneMissions, Projection};
+use crate::agent_state::notices::{NoticePlace, Notices};
+use crate::agent_state::phone::{
+    PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, Projection,
+};
 use crate::agent_state::push::{OwnAsks, TurnList};
 use crate::agent_state::sessions::Revisit;
 use crate::agent_state::tally::scope::OwnGroups;
@@ -30,16 +35,6 @@ enum Item {
 
 /// Where the core put the item on each surface it decides.
 type Cells = BTreeMap<Surface, Option<Place>>;
-
-/// The cells a screen derives from the raw sections, not from a list of
-/// the core's, which `web/src/noticeSurfaces.test.ts` checks: the core holds
-/// no list to read them from (the notice map's S keys).
-const SCREEN_DERIVED: &[(NoticeKind, Surface)] = &[
-    // S1: `automationRests` reads the run records.
-    (NoticeKind::AutomationRest, Surface::Tasks),
-    // S2: `botTiles` reads the thread rows' states.
-    (NoticeKind::BotThreadWorking, Surface::BotTile),
-];
 
 fn group(name: &str) -> Option<Place> {
     match name {
@@ -120,33 +115,66 @@ fn turn_list(runtime: &Runtime) -> TurnList {
     )
 }
 
+/// The one notice list as the core lays it on the snapshot at a publish
+/// (`agent_state::notices`).
+fn notices(runtime: &Runtime) -> Notices {
+    crate::agent_state::notices::Memo::default().compose(&runtime.snapshot)
+}
+
+/// The notice list as the phone reads it (`PhoneNotices`, mission-135
+/// phone): what its frame carries and its 알림 tab counts.
+fn phone_notices(runtime: &Runtime) -> PhoneNotices {
+    PhoneNotices::project(&notices(runtime), &projection(runtime))
+}
+
+/// The group the phone's list stands an item at `place` in, when its words
+/// are in their frame (`framed`): where the phone draws its line.
+fn on_phone(
+    runtime: &Runtime,
+    place: impl Fn(&NoticePlace) -> bool,
+    framed: impl Fn(AgentGroup) -> bool,
+) -> Option<Place> {
+    phone_notices(runtime)
+        .items
+        .iter()
+        .find(|item| place(&item.place) && framed(item.group))
+        .map(|item| Place::Group(item.group))
+}
+
+/// Whether the notice list holds a `group` item of `kind` at `place`.
+fn listed(
+    list: &Notices,
+    kind: NoticeKind,
+    group: AgentGroup,
+    place: impl Fn(&NoticePlace) -> bool,
+) -> bool {
+    list.items
+        .iter()
+        .any(|item| item.kind == kind && item.group == group && place(&item.place))
+}
+
 /// Where the core's counts and tiles stand in a settled `runtime`, which
 /// holds one item.
 fn counts(runtime: &Runtime) -> Cells {
     let scope = &runtime.snapshot.navigator.agent_scope;
     let threads = runtime.snapshot.desk_threads.as_deref();
+    let list = notices(runtime);
     let mut cells = Cells::new();
-    let (needs_you, done) =
-        runtime
-            .snapshot
-            .navigator
-            .devices
-            .iter()
-            .fold((0, 0), |(needs_you, done), device| {
-                let groups = device.agent_scope.groups;
-                (needs_you + groups.needs_you, done + groups.done)
-            });
     cells.insert(
         Surface::DeviceTile,
-        if needs_you > 0 {
+        if list.tiles.iter().any(|tile| tile.needs_you > 0) {
             Some(Place::NEEDS_YOU)
-        } else if done > 0 {
+        } else if list.tiles.iter().any(|tile| tile.done > 0) {
             Some(Place::DONE)
         } else {
             None
         },
     );
     cells.insert(Surface::AppBadge, counted(scope.needs_you_lines > 0));
+    cells.insert(
+        Surface::PhoneTab,
+        counted(phone_notices(runtime).needs_you > 0),
+    );
     cells.insert(
         Surface::AutomationCount,
         counted(
@@ -160,12 +188,18 @@ fn counts(runtime: &Runtime) -> Cells {
     let tiles = threads
         .map(|section| section.bots.as_slice())
         .unwrap_or_default();
+    let working = list
+        .items
+        .iter()
+        .any(|item| item.kind == NoticeKind::BotThreadWorking && item.group == AgentGroup::Working);
     cells.insert(
         Surface::BotTile,
         if tiles.iter().any(|bot| bot.turn) {
             Some(Place::NEEDS_YOU)
         } else if tiles.iter().any(|bot| bot.unread) {
             Some(Place::DONE)
+        } else if working {
+            Some(Place::WORKING)
         } else {
             None
         },
@@ -251,14 +285,13 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::Sidebar, line);
             cells.insert(Surface::Tasks, line);
             let frame = PhoneMissions::project(&rest(runtime), &local(runtime), &phone);
-            let listed = frame.asks.iter().any(|ask| ask == id);
             cells.insert(
                 Surface::Phone,
-                if listed {
-                    place(frame.own_groups.mission_asks)
-                } else {
-                    None
-                },
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Mission { id: listed, .. } if listed == id),
+                    |_| frame.find(id).is_some(),
+                ),
             );
             cells.insert(Surface::Push, counted(rung(id)));
         }
@@ -271,20 +304,22 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 None
             };
             cells.insert(Surface::Sidebar, line);
-            cells.insert(Surface::Tasks, line);
-            let frame = PhoneAutomations::project(
-                runtime.snapshot.automations.as_deref(),
-                &scope.automation_asks,
-                &scope.automation_looks,
+            let rests = listed(
+                &notices(runtime),
+                NoticeKind::AutomationRest,
+                AgentGroup::Seen,
+                |place| matches!(place, NoticePlace::Automation { id: listed, run: Some(_), .. } if listed == id),
             );
-            let listed = if frame.asks.iter().any(|ask| ask == id) {
-                place(frame.own_groups.automation_asks)
-            } else if frame.looks.iter().any(|look| look == id) {
-                place(frame.own_groups.automation_looks)
-            } else {
-                None
-            };
-            cells.insert(Surface::Phone, listed);
+            cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
+            let frame = PhoneAutomations::project(runtime.snapshot.automations.as_deref());
+            cells.insert(
+                Surface::Phone,
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Automation { id: listed, .. } if listed == id),
+                    |_| frame.find(id).is_some(),
+                ),
+            );
             cells.insert(Surface::Push, counted(rung(id)));
         }
         Item::Request(id) => {
@@ -309,7 +344,12 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
                 None
             };
             cells.insert(Surface::Sidebar, line);
-            let rests = section.resting.iter().any(|ask| ask.thread == *number);
+            let rests = listed(
+                &notices(runtime),
+                NoticeKind::BotThreadReadQuestion,
+                AgentGroup::Seen,
+                |place| matches!(place, NoticePlace::Bot { thread, .. } if thread == number),
+            );
             cells.insert(Surface::Tasks, line.or(rests.then_some(Place::SEEN)));
             let row = section
                 .rows
@@ -334,7 +374,23 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::RowMark, mark(row.mark, row.mark_read, row.unread));
             let phone_bots = bots(runtime);
             let ask = phone_bots.asks.iter().find(|ask| ask.thread == *number);
-            cells.insert(Surface::Phone, ask.and(place(desk_group)));
+            // Each group's line draws its words from its own part of the
+            // bots frame: a question its ask, a reply its row, a read
+            // question its resting line.
+            let framed = |group| match group {
+                AgentGroup::NeedsYou => ask.is_some(),
+                AgentGroup::Done => phone_bots.row(*number).is_some(),
+                AgentGroup::Seen => phone_bots.resting.iter().any(|line| line.thread == *number),
+                AgentGroup::Working => false,
+            };
+            cells.insert(
+                Surface::Phone,
+                on_phone(
+                    runtime,
+                    |place| matches!(place, NoticePlace::Bot { thread, .. } if thread == number),
+                    framed,
+                ),
+            );
             cells.insert(Surface::Push, counted(ask.is_some_and(|ask| rung(&ask.id))));
         }
     }
@@ -391,9 +447,15 @@ fn agent_turn() -> Cells {
     observe(&runtime, &Item::Agent("item"))
 }
 
+const AWAY: &str = "remote:mini:pane:p1";
+
 /// The same turn on a connected device, as `phone_task_list.rs` places one.
 fn device_agent_turn() -> Cells {
-    let away = "remote:mini:pane:p1";
+    observe(&device_turn(), &Item::Agent(AWAY))
+}
+
+fn device_turn() -> Runtime {
+    let away = AWAY;
     let mut runtime = runtime();
     let mut device = crate::workspace::local_device(&crate::node::test_node(), None, None);
     device.id = "mini".into();
@@ -440,7 +502,7 @@ fn device_agent_turn() -> Cells {
         }),
     }];
     assert!(runtime.refresh_agent_scopes());
-    observe(&runtime, &Item::Agent(away))
+    runtime
 }
 
 fn agent_done() -> Cells {
@@ -784,10 +846,10 @@ fn bot_thread_read_question() -> Cells {
     })
 }
 
-/// A post waits in the thread for Hide Bot's seat: its work in progress,
-/// short of a seat's turn, which a runtime test does not run.
+/// A turn under way in the thread's seat: Hide Bot writes its answer. A
+/// post that only waits for a seat is no work on the tile.
 fn bot_thread_working() -> Cells {
-    thread(|runtime, thread| runtime.test_thread_waits(thread))
+    thread(|runtime, _| runtime.test_turn_start())
 }
 
 fn bot_thread_asks_while_off() -> Cells {
@@ -935,9 +997,6 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
     for &kind in NoticeKind::ALL {
         let row = notice_table::row(kind);
         for (surface, shows) in observed(kind) {
-            if SCREEN_DERIVED.contains(&(kind, surface)) {
-                continue;
-            }
             let gap = notice_table::known_gap(kind, surface);
             let expected = match gap {
                 Some(gap) if gap.decider == Decider::Core => gap.today,
@@ -969,4 +1028,244 @@ fn every_kind_stands_in_the_core_s_lists_where_the_notice_table_says() {
             );
         }
     }
+}
+
+/// mission-135 desktop: a pane of a connected device stands in the one
+/// notice list as a pane of this Mac does, in the same group with the same
+/// alerts, and is counted on its own device's tile as the local one is on
+/// this Mac's.
+#[test]
+fn a_device_pane_stands_in_the_notice_list_as_a_local_pane_does() {
+    let here = agent(|row| {
+        stand(row, "needs_you", "question", "stopped");
+        row.state.request_since = Some(30);
+    });
+    let away = device_turn();
+    let pane = |list: &Notices, id: &str| {
+        list.items
+            .iter()
+            .find(|item| matches!(&item.place, NoticePlace::Pane { pane_id, .. } if pane_id == id))
+            .map(|item| (item.group, item.alerts))
+            .expect("the pane's item")
+    };
+    let (here_list, away_list) = (notices(&here), notices(&away));
+    assert_eq!(pane(&here_list, "item"), pane(&away_list, AWAY));
+    let tile = |list: &Notices, device: &str| {
+        list.tiles
+            .iter()
+            .find(|tile| tile.device == device)
+            .map(|tile| (tile.needs_you, tile.done))
+            .expect("the device's tile")
+    };
+    assert_eq!(tile(&here_list, &local(&here)), (1, 0));
+    assert_eq!(tile(&away_list, "mini"), (1, 0));
+    assert_eq!(tile(&away_list, &local(&away)), (0, 0));
+}
+
+/// The list rides the snapshot: a publish lays it, each tile counting what
+/// its device's scope counts, and a publish that moved nothing lays nothing
+/// again (hide-core/AGENTS.md, Performance Guide).
+#[test]
+fn a_publish_lays_the_notice_list_once_and_the_tiles_count_what_the_scopes_count() {
+    mission(
+        |_| {},
+        |runtime| {
+            let list = &runtime.snapshot.navigator.notices;
+            assert!(list.items.iter().any(|item| {
+                item.kind == NoticeKind::MissionAsk
+                    && item.group == AgentGroup::NeedsYou
+                    && matches!(&item.place, NoticePlace::Mission { id, .. } if id == "mission-1")
+            }));
+            for device in &runtime.snapshot.navigator.devices {
+                let tile = list
+                    .tiles
+                    .iter()
+                    .find(|tile| tile.device == device.id)
+                    .expect("one tile per device");
+                let groups = device.agent_scope.groups;
+                assert_eq!((tile.needs_you, tile.done), (groups.needs_you, groups.done));
+            }
+            let mut snapshot = runtime.snapshot.clone();
+            let mut memo = crate::agent_state::notices::Memo::default();
+            assert!(
+                !memo.publish(&mut snapshot),
+                "nothing moved since the publish"
+            );
+            Cells::new()
+        },
+    );
+}
+
+/// PRD device-connect-iroh D-50, D-55, mission-135: a paired machine's tile
+/// counts what it told of its own work; this computer's tile counts its own
+/// items and its work on each connected paired machine; a paired machine
+/// that is not connected adds nothing to it.
+#[test]
+fn each_tile_counts_its_device_as_the_rail_says() {
+    use crate::agent_state::tally::scope::{GroupRows, RowRef};
+    let key = "ab".repeat(32);
+    let mut runtime = runtime();
+    let here = local(&runtime);
+    let mut mini = crate::workspace::local_device(&crate::node::test_node(), None, None);
+    mini.id = "mini".into();
+    mini.kind = "remote".into();
+    mini.peer_key = Some(key.clone());
+    // This computer's work that runs on the paired machine.
+    mini.agent_scope.group_rows = vec![GroupRows {
+        group: "needs_you".into(),
+        rows: vec![RowRef {
+            pane_id: "remote:mini:pane:1".into(),
+            occurrence: 0,
+        }],
+    }];
+    runtime.snapshot.navigator.devices.push(mini);
+    runtime.snapshot.navigator.peer_work = vec![crate::peer_work::PeerWork {
+        device_id: "mini".into(),
+        key,
+        told: crate::peer_work::Told {
+            needs_you: 4,
+            done: 2,
+            rows: Vec::new(),
+        },
+    }];
+    let tile = |runtime: &Runtime, device: &str| {
+        notices(runtime)
+            .tiles
+            .into_iter()
+            .find(|tile| tile.device == device)
+            .map(|tile| (tile.needs_you, tile.done))
+            .expect("one tile per device")
+    };
+    assert_eq!(tile(&runtime, "mini"), (4, 2));
+    assert_eq!(
+        tile(&runtime, &here),
+        (0, 0),
+        "not connected, it adds nothing"
+    );
+    runtime.snapshot.status.remote = vec![RemoteStatusSnapshot {
+        target_id: "mini".into(),
+        state: "connected".into(),
+        unreachable_since_unix_ms: None,
+        message: None,
+        files: RemoteFileListSnapshot::idle(),
+        catalog: Default::default(),
+        session: None,
+    }];
+    assert_eq!(tile(&runtime, &here), (1, 0));
+    assert_eq!(tile(&runtime, "mini"), (4, 2));
+}
+
+/// Ended runs in the order the book keeps them, oldest first: each its
+/// number, its end, whether it is seen, and `extra` over it.
+fn runs(list: &[(u64, u64, bool, Value)]) -> Value {
+    let runs = list
+        .iter()
+        .map(|(number, at, seen, extra)| {
+            let mut run = ended(*seen, extra.clone())[0].clone();
+            run["number"] = json!(number);
+            run["started_at_unix_ms"] = json!(at - 1);
+            run["ended_at_unix_ms"] = json!(at);
+            run
+        })
+        .collect();
+    Value::Array(runs)
+}
+
+/// Operator decision 2026-11-26 and PRD bot-automation D-18, B14: the list
+/// rests each automation's newest run the operator looked at after it came
+/// to Needs You (a once automation's by its end, another's by what its
+/// agent opened); a run told in a bot rests nothing, and the older runs
+/// under it do not come back.
+#[test]
+fn the_list_rests_each_automations_newest_run_looked_at_after_it_came_to_needs_you() {
+    // Its agent opened a file for the operator.
+    let results = json!({"results": [{
+        "display_id": "d1", "at_unix_ms": 1,
+        "kept": {"kind": "file", "label": "notes.md", "address": "/srv/notes/notes.md"},
+    }]});
+    let posted = json!({"thread": {"number": 23, "bot": "hide"}});
+    let failed = json!({"state": "failed", "reason": "desk_not_started"});
+    let mut converted = bot_automation(
+        "converted",
+        json!({"records": runs(&[(1, 900, true, results.clone()), (2, 3_000, true, posted.clone())]), "next_run_number": 3}),
+    );
+    converted["schedule"] = json!({"kind": "daily", "time": "09:00"});
+    let runtime = automations(vec![
+        // The newest run opened nothing, so the one before it, which did, rests.
+        automation(
+            "brief",
+            false,
+            json!({"records": runs(&[(1, 500, true, results.clone()), (2, 3_000, true, results.clone()), (3, 5_000, true, json!({}))]), "next_run_number": 4}),
+        ),
+        automation(
+            "migrate",
+            true,
+            json!({"records": runs(&[(1, 1_000, true, json!({}))]), "next_run_number": 2}),
+        ),
+        // Not looked at yet.
+        automation(
+            "triage",
+            false,
+            json!({"records": runs(&[(4, 4_000, false, results.clone())]), "next_run_number": 5}),
+        ),
+        // A run told in a bot, with an older one by hand that wrote no post.
+        bot_automation(
+            "posted",
+            json!({"records": runs(&[(1, 1_000, true, failed.clone()), (2, 3_000, true, posted.clone())]), "next_run_number": 3}),
+        ),
+        automation(
+            "moved",
+            true,
+            json!({"records": runs(&[(2, 3_000, true, posted)]), "next_run_number": 3}),
+        ),
+        converted,
+        bot_automation(
+            "unposted",
+            json!({"records": runs(&[(1, 2_000, true, failed)]), "next_run_number": 2}),
+        ),
+    ]);
+    let mut rests: Vec<(String, Option<u64>)> = notices(&runtime)
+        .items
+        .into_iter()
+        .filter(|item| item.kind == NoticeKind::AutomationRest)
+        .map(|item| {
+            assert_eq!(item.group, AgentGroup::Seen);
+            match item.place {
+                NoticePlace::Automation { id, run, .. } => (id, run),
+                other => panic!("a rest at {other:?}"),
+            }
+        })
+        .collect();
+    rests.sort();
+    assert_eq!(
+        rests,
+        [
+            ("brief".to_owned(), Some(2)),
+            ("migrate".to_owned(), Some(1)),
+            ("unposted".to_owned(), Some(1)),
+        ]
+    );
+}
+
+/// PRD Hide Bot 2 B2: a thread that only waits for a seat is not at work, so
+/// its bot's tile breathes for none of it; one that thinks is.
+#[test]
+fn a_thread_waiting_for_its_seat_is_not_at_work_and_one_that_thinks_is() {
+    let mut runtime = runtime();
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    let working = |runtime: &mut Runtime| {
+        runtime.compose_desk_sections();
+        runtime.snapshot_delta_payload(0);
+        listed(
+            &notices(runtime),
+            NoticeKind::BotThreadWorking,
+            AgentGroup::Working,
+            |place| matches!(place, NoticePlace::Bot { thread: at, .. } if *at == thread),
+        )
+    };
+    runtime.test_thread_waits(thread);
+    assert!(!working(&mut runtime), "a wait for a seat is not work");
+    runtime.test_turn_start();
+    assert!(working(&mut runtime), "a turn under way is");
 }

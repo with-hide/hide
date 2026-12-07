@@ -10,6 +10,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { MissionScreen } from "./MissionScreen";
 import type { AgentRow, Mission, SnapshotRest } from "./snapshot";
+import { missionsAsking } from "../test/notices";
 import { useShellStore } from "./store";
 import { MISSION_ENTRY, useUiStore, type MissionPlace } from "./ui";
 import type { DispatchFn } from "./ws";
@@ -37,9 +38,10 @@ const MISSIONS = [
 
 const DEVICES: object[] = [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }];
 
-type Setup = { devices?: object[]; missions?: { items: Mission[]; failed?: string } | null; place?: Partial<MissionPlace>; remote?: unknown[]; agents?: AgentRow[]};
+/** `asking`: the missions the core lists in 내 차례 (`navigator.notices`), on `device`. */
+type Setup = { devices?: object[]; missions?: { items: Mission[]; failed?: string } | null; place?: Partial<MissionPlace>; remote?: unknown[]; agents?: AgentRow[]; asking?: string[]; device?: string };
 
-async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], agents = [], devices = DEVICES }: Setup = {}) {
+async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], agents = [], devices = DEVICES, asking = ["mission-1"], device = "mac" }: Setup = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -52,6 +54,7 @@ async function mount({ missions = { items: MISSIONS }, place = {}, remote = [], 
       navigator: {
         devices,
         focused_device_id: "mac",
+        notices: missionsAsking(asking, device),
         workspaces: [{ id: "w", label: "herdr-ide", device_id: "mac", checkouts: [] }, { id: "w2", label: "atorni-ax", device_id: "mac", checkouts: [] }],
       },
       status: { remote },
@@ -97,14 +100,14 @@ describe("the table (B2-B5)", () => {
   it("lists a mission a connection started among the device's, naming the connection on its row and on the opened mission (PRD external-connections D-12)", async () => {
     const tool = { connection: "c0ffee00c0ffee00", name: "nightly" };
     const missions = { items: [mission("mission-1"), mission("mission-4", { decision: "Which order?", tool })] };
-    const { q, all, unmount } = await mount({ missions });
+    const { q, all, unmount } = await mount({ missions, asking: ["mission-4"] });
     expect(all("[data-mission-row]").map((row) => row.dataset.missionRow)).toEqual(["mission-4", "mission-1"]);
     expect(q('[data-mission-row="mission-4"] [data-tool-mark="c0ffee00c0ffee00"]')?.textContent).toBe("nightly");
     expect(q('[data-mission-row="mission-1"] [data-tool-mark]')).toBeNull();
     // The operator's turn takes the decision colour whoever started the mission.
     expect(q('[data-mission-group="turn"] h2')?.className).toContain("text-mission-hold");
     await unmount();
-    const detail = await mount({ missions, place: { selected: "mission-4" } });
+    const detail = await mount({ missions, asking: ["mission-4"], place: { selected: "mission-4" } });
     expect(detail.q('[data-mission-list-row="mission-4"]')).not.toBeNull();
     expect(detail.q("[data-mission-screen-device-name]")?.textContent).toBe("· This computer");
     await detail.unmount();
@@ -142,7 +145,7 @@ describe("the table (B2-B5)", () => {
 
   it("marks a device that does not answer, dims its rows and holds 이어받기 (B9)", async () => {
     const orphan = mission("mission-9", { device_id: "mini", conductor: { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: true } });
-    const { q } = await mount({ missions: { items: [orphan] }, place: { deviceId: "mini" }, remote: [{ target_id: "mini", state: "not_connected", session: null }] });
+    const { q } = await mount({ missions: { items: [orphan] }, asking: ["mission-9"], device: "mini", place: { deviceId: "mini" }, remote: [{ target_id: "mini", state: "not_connected", session: null }] });
     expect(q("[data-mission-screen-offline]")).not.toBeNull();
     expect(q('[data-mission-row="mission-9"]')?.dataset.missionRowStale).toBe("true");
     expect(q("[data-mission-takeover]")).toHaveProperty("disabled", true);
@@ -231,13 +234,13 @@ describe("a row drawn as the sidebar's 내 차례 row (B5; operator decision 202
   it("leads a mission's one row with what its core asked first and counts the rest with the next named, as the sidebar does (mission-126 A1)", async () => {
     const asks = [{ kind: "decision" as const, since_unix_ms: 1 }, { kind: "takeover" as const, since_unix_ms: 2 }];
     const both = mission("mission-1", { decision: "Which order?", asks, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true } });
-    const { q } = await mount({ missions: { items: [both] } });
+    const { q } = await mount({ missions: { items: [both] }, asking: ["mission-1"] });
     expect(q('[data-mission-row="mission-1"] [data-mission-row-text]')?.textContent).toBe("Which order? · +1 more (No Conductor · Nothing left but the report)");
   });
 
   it("draws a status mark, the number, the title and one line, orange only on a 내 차례 row, no pill, and its action at the line's end shown on hover and focus", async () => {
     const gone = mission("mission-4", { conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true } });
-    const { q, press, actions } = await mount({ missions: { items: [mission("mission-1", { decision: "Which order?" }), gone] } });
+    const { q, press, actions } = await mount({ missions: { items: [mission("mission-1", { decision: "Which order?" }), gone] }, asking: ["mission-1", "mission-4"] });
     const row = (id: string) => q(`[data-mission-row="${id}"]`)!;
     for (const id of ["mission-1", "mission-4"]) {
       expect(row(id).dataset.missionRowGroup).toBe("turn");
@@ -271,7 +274,7 @@ describe("a row drawn as the sidebar's 내 차례 row (B5; operator decision 202
     const question = { key: 1, why: null, recommend: null, node: null, asked_at_unix_ms: 1 };
     const sent = mission("mission-1", { decision: "Which order?", question, answer: { key: 1, text: "A first", option: 0, state: "waiting" } });
     const failed = mission("mission-2", { decision: "Which base?", question, answer: { key: 1, text: "main", option: 0, state: "unconfirmed" } });
-    const { q, actions } = await mount({ missions: { items: [sent, failed, mission("mission-3", { status: "planning" })] } });
+    const { q, actions } = await mount({ missions: { items: [sent, failed, mission("mission-3", { status: "planning" })] }, asking: ["mission-2"] });
     const row = (id: string) => q(`[data-mission-row="${id}"]`)!;
     expect(row("mission-3").querySelector("[data-mission-row-mark]")?.getAttribute("data-mark")).toBe("going");
     expect(row("mission-1").dataset.missionRowGroup).toBe("running");

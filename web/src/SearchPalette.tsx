@@ -43,6 +43,7 @@ import { relativeActivity } from "./projects";
 import { recentPaletteVisits } from "./recent";
 import { emptySearchSections, paletteNeedsYou } from "./searchStart";
 import { useSidebarAsks } from "./useSidebarAsks";
+import { noticesOf } from "./notices";
 
 /** The window is too narrow for a list and a detail below this width; the detail is not drawn then (B26). */
 const DETAIL_MIN_WIDTH = 800;
@@ -130,7 +131,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
 
   const entries = useMemo(() => [
     ...searchEntries(rest, t),
-    ...(botsEnabled && desk ? botSearchEntries(desk, threads, t) : []),
+    ...(botsEnabled && desk ? botSearchEntries(desk, threads, noticesOf(rest), t) : []),
     ...missionEntries(rest),
     ...automationEntries(automations, language, t),
   ], [rest, t, botsEnabled, threads, desk, automations, language]);

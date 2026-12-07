@@ -220,7 +220,8 @@ function DetailLinks({ agentKey }: { agentKey: AgentKey }) {
   const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);
   const prs = usePhone((s) => s.prs?.items ?? null);
-  const links = useMemo(() => agentLinks(agentKey, missions, prs), [agentKey, missions, prs]);
+  const notices = usePhone((s) => s.notices);
+  const links = useMemo(() => agentLinks(agentKey, missions, prs, notices), [agentKey, missions, prs, notices]);
   if (links.missions.length === 0 && links.prs.length === 0) return null;
   // Each chip sits inside a press area of a touch target's height, so a row of them stays light.
   const chip = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";

@@ -106,7 +106,13 @@ export async function startPhoneRelay(port = 0) {
      * listed agent has asked since `requestSince`, its prompt three hours before; and the mission is the listed agent's to
      * conduct (`conductor`) and asks the operator on 알림 (`missionAsk`).
      */
-    deviceConnect: false, automations: false, bots: false, working: false, requestSince: null as number | null, conductor: false, missionAsk: false };
+    deviceConnect: false, automations: false, bots: false, working: false, requestSince: null as number | null, conductor: false, missionAsk: false,
+    /**
+     * The core's notice list (mission-135): the mission finished and still asks (`finished`); Hide Bot's thread 5 holds a question
+     * the operator read and left (`botRead`) and thread 6 a finished reply not read (`botReply`); `pastFrame` more missions ask past
+     * the missions frame's caps and `pastList` items past the list's own budget, counted in 내 차례 all the same.
+     */
+    finished: false, botRead: false, botReply: false, pastFrame: 0, pastList: 0 };
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -128,14 +134,38 @@ export async function startPhoneRelay(port = 0) {
       ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
       : { group: "working", count: 2, rows: [] },
   ] });
-  // One mission that waits on the Conductor's question, as the core's `missions` frame lists it.
+  // One mission that waits on the Conductor's question, as the core's `missions` frame lists it; finished, it keeps a raise it asks.
   const missions = (): ServerFrame => ({ type: "missions", failed: false, items: [{
-    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, status: "running", decision: "Sign the build?",
-    question: { key: 2, why: "The certificate expired", options: ["Sign it", "Wait"], recommend: 1, node: null, asked_at_unix_ms: 1 },
-    answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false,
+    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: Date.now() - 5 * 3_600_000, started_at_unix_ms: Date.now() - 5 * 3_600_000, stale: false,
+    ...(state.finished
+      ? { status: "done", closed_at_unix_ms: Date.now() - 40 * 60_000, decision: null, question: null, asks: [{ kind: "attention", node: "a", since_unix_ms: 1 }] }
+      : { status: "running", closed_at_unix_ms: null, decision: "Sign the build?", question: { key: 2, why: "The certificate expired", options: ["Sign it", "Wait"], recommend: 1, node: null, asked_at_unix_ms: 1 } }),
     conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: state.conductor ? { device_id: agent.device_id, pane_id: state.pane } : null },
-    nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null }],
-  }], ...(state.missionAsk ? { asks: ["mission-one"] } : {}) });
+    nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null,
+      attention: state.finished ? { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } : null }],
+  }] } as ServerFrame);
+  const botThread = (number: number, over: Record<string, unknown>) => ({ number, bot: "hide", at_unix_ms: Date.now() - 600_000, last_at_unix_ms: Date.now() - 120_000, last_reply_at_unix_ms: Date.now() - 120_000, agent: "claude", files: 0, replies: 1, sessions: 0, wait: null, blocked: null, rev: 1, unread: false, mark_read: false, ...over });
+  const bots = (): ServerFrame => ({ type: "bots", asks: [],
+    bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: state.botReply, turn: false, counts: { asking: 0, active: 0 }, more: false }],
+    rows: [
+      ...(state.botRead ? [botThread(5, { title: "Rotate the signing key", state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "Make a new key?" } })] : []),
+      ...(state.botReply ? [botThread(6, { title: "Summarise the release notes", state: "done", mark: "done", unread: true, line: { kind: "text", text: "The notes are ready" } })] : []),
+    ],
+    resting: state.botRead ? [{ id: "desk:5:9", thread: 5, bot: "hide", title: "Rotate the signing key", since_unix_ms: Date.now() - 120_000, ask: { kind: "bot", line: "Make a new key?" } }] : [],
+  } as ServerFrame);
+  // The core's notice list as a phone reads it: the agent's turn counted (its row is the agents frame's), the own lines with their
+  // places, and what a frame or the list's budget left out counted in 내 차례 too.
+  const notices = (): ServerFrame => {
+    const item = (kind: string, place: Record<string, unknown>, group: string) => ({ kind, place: { device: "test-device", ...place }, group, alerts: { dot: group !== "seen", count: group === "needs_you", push: group === "needs_you" } });
+    const asked = state.missionAsk || state.finished;
+    const items = [
+      ...(asked ? [item(state.finished ? "finished_mission_ask" : "mission_ask", { kind: "mission", id: "mission-one" }, "needs_you")] : []),
+      ...Array.from({ length: state.pastFrame }, (_, at) => item("mission_ask", { kind: "mission", id: `mission-past-${at}` }, "needs_you")),
+      ...(state.bots && state.botReply ? [item("bot_thread_unread_reply", { kind: "bot", bot: "hide", thread: 6 }, "done")] : []),
+      ...(state.bots && state.botRead ? [item("bot_thread_read_question", { kind: "bot", bot: "hide", thread: 5 }, "seen")] : []),
+    ];
+    return { type: "notices", items, omitted: state.pastList, needs_you: 1 + (asked ? 1 : 0) + state.pastFrame + state.pastList } as ServerFrame;
+  };
   const server = createServer(servePhoneDist);
   const relay = new WebSocketServer({ server, maxPayload: 65_536 });
   const send = async (id: number, frame: ServerFrame) => {
@@ -156,7 +186,8 @@ export async function startPhoneRelay(port = 0) {
       await send(id, groups());
       await send(id, missions());
       if (state.automations) await send(id, { type: "automations", zone: "UTC", items: [{ id: "nightly", name: "Nightly build", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: Date.now() + 3_600_000, running: false, unseen: 0, records: [] }] });
-      if (state.bots) await send(id, { type: "bots", rows: [], asks: [], bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false }] });
+      if (state.bots) await send(id, bots());
+      await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
       await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 }], before: null });

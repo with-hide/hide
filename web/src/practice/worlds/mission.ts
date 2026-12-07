@@ -21,6 +21,7 @@
 import type { ProjectTasksScope } from "../../agentScope";
 import type { MessageKey } from "../../i18n/catalogs";
 import { clientI18n } from "../../i18n/translator";
+import { noticeItem } from "../../noticeStandIn";
 import { nextSidebarLens, type AgentChip, type AgentRow, type AgentState, type MemorySection, type Mission, type MissionNode, type PaneFocusRequest, type PaneHeader, type SidebarLens, type DetailItem } from "../../snapshot";
 import type { CoreEvent, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, cardDesk, closedCard, counted, deskSnapshot, focusedPane, hideAiOn, shellScreen, typed, typedText, withLineage, withTasks, type DeskModel, type PracticePlace } from "./kit";
@@ -461,6 +462,8 @@ function snapshot(model: MissionModel, nowMs: number): WorldSnapshot {
       status: { ...base.status, pane_focus_request: model.focus, background_ai: { enabled: true, provider: "claude", chosen: true, agent_summary: true, providers: [], unavailable_reason: null } },
     },
     frames: { memory: memory(model, nowMs), suggestions: hideAiOn(PLACE.project) },
+    // While its decision waits, and once its pull requests wait for the operator's merge, the mission stands in 내 차례 on the core's notice list.
+    notices: model.stage === ASKING || model.stage === DONE ? [noticeItem("mission_ask", { kind: "mission", device: "local", id: MISSION_ID }, "needs_you")] : [],
   };
 }
 

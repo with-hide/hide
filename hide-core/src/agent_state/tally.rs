@@ -301,6 +301,7 @@ pub mod phone {
     mod bot_thread;
     mod bots;
     mod missions;
+    mod notices;
     mod prs;
     mod tree;
 
@@ -318,6 +319,7 @@ pub mod phone {
         MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAsk, PhoneAttention, PhoneConductor,
         PhoneEscalation, PhoneMission, PhoneMissions, PhoneNode,
     };
+    pub use notices::PhoneNotices;
     pub use prs::{
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,

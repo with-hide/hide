@@ -213,8 +213,13 @@ export function chipWords(mission: MissionBrief): { key: MessageKey; counts: str
 /** The Conductor pane's chip (PRD mission-pane-chip B2): the state it reads as, its word and its count. */
 export type PaneChipState = "planning" | "running" | "turn" | "merge_wait" | "done" | "cancelled";
 
-/** The chips read the same operator-turn reasons as the map and both lists; a decision the operator answered asks nothing more (`awaitsOperator`). */
-export function missionTurn(mission: Mission): MissionTurn | null {
+/**
+ * A chip's `!`: while the notice list puts the mission in 내 차례 (`listed`, `missionListed`; a finished mission that
+ * still asks too, a put-away one not), what it asks first, in the same reasons as the map and both lists; a decision
+ * the operator answered asks nothing more (`awaitsOperator`).
+ */
+export function missionTurn(mission: Mission, listed: boolean): MissionTurn | null {
+  if (!listed) return null;
   const [first] = turnItems(mission, () => null).filter(awaitsOperator);
   return first ? (first.kind === "decision" ? "decision" : "attention") : null;
 }
@@ -238,9 +243,9 @@ export function missionDeciding(mission: Mission): boolean {
 }
 
 /** The pane chip's words, its progress kept while the operator's turn waits; the turn only colours it (`turn`) and marks it `!` (needs-you-cleanup B6). */
-export function paneChipWords(mission: Mission): { state: PaneChipState; key: MessageKey; counts: string | null; turn: MissionTurn | null } {
+export function paneChipWords(mission: Mission, listed: boolean): { state: PaneChipState; key: MessageKey; counts: string | null; turn: MissionTurn | null } {
   const words = paneStateWords(mission);
-  const turn = missionTurn(mission);
+  const turn = missionTurn(mission, listed);
   return turn ? { ...words, state: "turn", turn } : { ...words, turn };
 }
 
@@ -367,9 +372,9 @@ export function missionHeadCells(mission: Mission): HeadCell[] {
   });
 }
 
-/** The colour a mission's own chip wears on the sidebar row, the Overview and its Conductor's pane (B35): the operator's turn, else its state. */
-export function missionTone(mission: Mission): CellTone {
-  return missionToneOf(mission.status, missionTurn(mission) !== null, missionStalled(mission));
+/** The colour a mission's own chip wears on the sidebar row, the Overview and its Conductor's pane (B35): the operator's turn while it is `listed` in 내 차례, else its state. */
+export function missionTone(mission: Mission, listed: boolean): CellTone {
+  return missionToneOf(mission.status, missionTurn(mission, listed) !== null, missionStalled(mission));
 }
 
 /**
@@ -811,8 +816,8 @@ export type EscalationCause = NonNullable<AgentRow["escalation"]>["cause"];
  * mission left, and, while the mission runs, merge a ready pull request its
  * plan gave the operator (`due`, PRD mission-destination D-11; a scope `pr`
  * mission's ready pull request is never one, D-35). A node raised to the
- * Conductor is never here, and a finished or cancelled mission has nothing
- * here.
+ * Conductor is never here; a finished mission has here only a raise it
+ * still holds (the core's asks), and a cancelled one nothing.
  */
 export type TurnItem<N extends MissionNodeBrief = MissionNode> =
   | { kind: "decision"; answered: boolean }
@@ -899,8 +904,9 @@ export function awaitsOperator(item: TurnItem<MissionNodeBrief>): boolean {
  * row, the phone the escalation its core sent with the node.
  */
 export function turnItems<N extends MissionNodeBrief>(mission: MissionBrief<N>, escalationOf: (node: N) => WorkerEscalation | null): TurnItem<N>[] {
-  if (!missionOpen(mission)) return [];
-  if (!mission.asks) return legacyTurnItems(mission, escalationOf);
+  // The core's asks hold what a finished mission still asks too (a raise it kept after the close), which the map draws
+  // as it draws an open one's (notice map hole 2, operator decision 2026-12-05); an older core's rule kept open ones only.
+  if (!mission.asks) return missionOpen(mission) ? legacyTurnItems(mission, escalationOf) : [];
   const answered: TurnItem<N>[] = mission.decision && decisionAnswered(mission) ? [{ kind: "decision", answered: true }] : [];
   const items = [...answered, ...askItems(mission, mission.asks)];
   const waiting = mission.status === "merge_wait" ? landingOrder(mission) : [];

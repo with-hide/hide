@@ -4588,6 +4588,8 @@ export type SnapshotRest = {
   remains?: RemainsSnapshot | null;
   navigator?: {
     agent_scope?: AgentScope;
+    /** The one notice list every screen draws and what each device's tile counts (hide-core `agent_state::notices`, mission-135). */
+    notices?: import("./notices").Notices;
     /** How many siblings a tree shows under one parent before its "N more" (PRD agent-hierarchy-screens B12), held by the core. */
     siblings_shown?: number;
     focused_workspace_id?: string | null;

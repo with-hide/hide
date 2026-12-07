@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjects, rowLine, rowLineText, turnCount } from "./missionList";
+import { deviceMissions, groupMissions, listedMissions, missionEntry, missionPillKey, missionProjects, rowLine, rowLineText } from "./missionList";
+import type { Notices } from "./notices";
 import { workerEscalation } from "./missions";
 import { missionHome } from "./devices";
 import type { AgentRow, Device, Mission, MissionNode } from "./snapshot";
+import { notice } from "../test/notices";
 
 // The mission screen's table (PRD mission-screen D-06, B1, B3-B5, B10, B11;
 // PRD mission-tool B5, B7): which missions a device lists, its project chips,
@@ -19,7 +21,15 @@ function mission(id: string, extra: Partial<Mission> = {}): Mission {
 const noRows = () => null;
 /** Every device lists its own missions. */
 const own = (deviceId: string) => deviceId;
-const group = (m: Mission, rows: (node: MissionNode) => AgentRow | null = noRows) => missionEntry(m, (n) => workerEscalation(rows(n))).group;
+/** The core's notice list holding the missions `ids` ask of the operator, and nothing else. */
+const listing = (...ids: string[]): Notices => ({
+  items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")),
+  tiles: [],
+});
+const entryOf = (m: Mission, listed: boolean, rows: (node: MissionNode) => AgentRow | null = noRows) => missionEntry(m, (n) => workerEscalation(rows(n)), listed ? listing(m.id) : listing());
+const group = (m: Mission, rows: (node: MissionNode) => AgentRow | null = noRows) => entryOf(m, false, rows).group;
+/** How many items the row of a mission the list holds leads with as the operator's: what awaits them, never what waits on the Conductor. */
+const turns = (m: Mission, rows: (node: MissionNode) => AgentRow | null = noRows) => entryOf(m, true, rows).turn.length;
 
 describe("the missions a device lists (D-06, B3)", () => {
   it("takes every project's missions of the device and none of another device's", () => {
@@ -50,15 +60,16 @@ describe("the missions a device lists (D-06, B3)", () => {
 });
 
 describe("the group a mission stands in (B5) and the rail's number (D-08)", () => {
-  it("puts an open mission with anything in its 내 차례 there, whatever its state", () => {
-    expect(group(mission("m", { decision: "Which order?" }))).toBe("turn");
-    expect(group(mission("m", { conductor: { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: true } }))).toBe("turn");
-    expect(group(mission("m", { nodes: [node("x", { kind: "wait", status: "working", attention: { reason: "pr_closed", pr: 3, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).toBe("turn");
+  it("leads a mission the list holds with what awaits the operator, whatever its state", () => {
+    expect(entryOf(mission("m", { decision: "Which order?" }), true).group).toBe("turn");
+    expect(turns(mission("m", { decision: "Which order?" }))).toBe(1);
+    expect(turns(mission("m", { conductor: { pane_id: "p1", name: "c", agent_kind: "claude", session: null, present: false, takes_answers: true } }))).toBe(1);
+    expect(turns(mission("m", { nodes: [node("x", { kind: "wait", status: "working", attention: { reason: "pr_closed", pr: 3, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).toBe(1);
     // What waits on the Conductor is not the operator's yet.
-    expect(group(mission("m", { nodes: [node("x", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).not.toBe("turn");
-    expect(group(mission("m", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] }))).toBe("turn");
+    expect(turns(mission("m", { nodes: [node("x", { status: "working", attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: 1, choices: ["leave", "drop"] } })] }))).toBe(0);
+    expect(turns(mission("m", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] }))).toBe(1);
     const raised = { escalation: { cause: "draft" } } as unknown as AgentRow;
-    expect(group(mission("m", { nodes: [node("x", { status: "working", pane_id: "p9" })] }), (n) => (n.pane_id === "p9" ? raised : null))).toBe("turn");
+    expect(turns(mission("m", { nodes: [node("x", { status: "working", pane_id: "p9" })] }), (n) => (n.pane_id === "p9" ? raised : null))).toBe(1);
   });
 
   it("puts a plan or a running mission with nothing for the operator in 진행 중, a quiet merge wait in 머지 기다림, and a closed one in 끝남", () => {
@@ -68,12 +79,6 @@ describe("the group a mission stands in (B5) and the rail's number (D-08)", () =
     expect(group(mission("m", { status: "done", decision: "left over" }))).toBe("closed");
     expect(group(mission("m", { status: "cancelled" }))).toBe("closed");
   });
-
-  it("counts the missions in 내 차례, so the rail and the group never disagree", () => {
-    const entries = [mission("a", { decision: "?" }), mission("b"), mission("c", { status: "done", decision: "?" }), mission("d", { status: "merge_wait", nodes: [node("x", { status: "done", pr: 1, pr_state: "pending", landing: { state: "left", action: "merge" } })], landing_order: ["x"] })].map((m) => missionEntry(m, () => null));
-    expect(turnCount(entries)).toBe(2);
-    expect(turnCount([])).toBe(0);
-  });
 });
 
 describe("the group a mission stands in, from the core's asks (mission-126 A1)", () => {
@@ -82,20 +87,18 @@ describe("the group a mission stands in, from the core's asks (mission-126 A1)",
   const waiting = { status: "merge_wait" as const, nodes: [node("x", { status: "done", pr: 3, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["x"] };
 
   it("puts a merge wait whose core asks nothing in 머지 기다림, still drawing what is left to merge, and counts it nowhere", () => {
-    const entry = missionEntry(mission("m", { ...waiting, asks: [] }), () => null);
+    const entry = missionEntry(mission("m", { ...waiting, asks: [] }), () => null, listing());
     expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["merge_wait", 0, "landing"]);
-    expect(turnCount([entry])).toBe(0);
   });
 
   it("puts a merge the core asks of the operator in 내 차례 and counts it once", () => {
-    const entry = missionEntry(mission("m", { ...waiting, asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] }), () => null);
+    const entry = missionEntry(mission("m", { ...waiting, asks: [{ kind: "merge", nodes: ["x"], since_unix_ms: 5 }] }), () => null, listing("m"));
     expect([entry.group, entry.turn.length, entry.lead?.kind]).toEqual(["turn", 1, "landing"]);
-    expect(turnCount([entry])).toBe(1);
   });
 
   it("puts a running mission whose core asks nothing in 진행 중 even with a decision it no longer asks", () => {
     expect(group(mission("m", { decision: "Which order?", asks: [] }))).toBe("running");
-    expect(group(mission("m", { decision: "Which order?", asks: [{ kind: "decision", since_unix_ms: 1 }] }))).toBe("turn");
+    expect(entryOf(mission("m", { decision: "Which order?", asks: [{ kind: "decision", since_unix_ms: 1 }] }), true).group).toBe("turn");
   });
 });
 
@@ -107,7 +110,7 @@ describe("the list's order (B5, B7)", () => {
       mission("closed-first", { status: "done", closed_at_unix_ms: 10 }),
       mission("closed-last", { status: "cancelled", closed_at_unix_ms: 30 }),
       mission("ask", { decision: "?" }),
-    ].map((m) => missionEntry(m, () => null));
+    ].map((m) => missionEntry(m, () => null, listing("ask")));
     expect(groupMissions(entries).map(({ group: name, entries: rows }) => [name, rows.map((row) => row.mission.id)])).toEqual([
       ["turn", ["ask"]],
       ["running", ["new-run", "old-run"]],
@@ -119,7 +122,7 @@ describe("the list's order (B5, B7)", () => {
 describe("the list beside the detail (B10, B11)", () => {
   it("walks the groups top down, 끝남 cut to its newest three until 모두 ›", () => {
     const closed = (id: string, at: number) => mission(id, { status: "done", closed_at_unix_ms: at });
-    const entries = [mission("run"), mission("ask", { decision: "Which?" }), closed("c1", 10), closed("c2", 40), closed("c3", 30), closed("c4", 20)].map((m) => missionEntry(m, noRows));
+    const entries = [mission("run"), mission("ask", { decision: "Which?" }), closed("c1", 10), closed("c2", 40), closed("c3", 30), closed("c4", 20)].map((m) => missionEntry(m, noRows, listing("ask")));
     const groups = groupMissions(entries);
     expect(listedMissions(groups, false).map((entry) => entry.mission.id)).toEqual(["ask", "run", "c2", "c3", "c4"]);
     expect(listedMissions(groups, true).map((entry) => entry.mission.id)).toEqual(["ask", "run", "c2", "c3", "c4", "c1"]);
@@ -131,19 +134,18 @@ describe("a mission whose Conductor has not got its letters (hide-private issue 
     const { initializeInterfaceI18n } = await import("./i18n/instance");
     const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
     const held = mission("a", { conductor_letters: { count: 4, reason: "draft", since_unix_ms: 1 } });
-    const entry = missionEntry(held, () => null);
+    const entry = missionEntry(held, () => null, listing("a"));
     expect(entry.group).toBe("turn");
-    expect(turnCount([entry])).toBe(1);
     expect(missionPillKey(held, entry.turn[0] ?? null)).toBe("missionScreen.pill.letters");
     expect(rowLineText(rowLine(held, entry.turn[0] ?? null)!, t)).toBe("Letters waiting for the Conductor: 4 · unsent text in the Conductor's input: send or clear it");
     expect(group(mission("a", { conductor_letters: null }))).toBe("running");
     // Hide's notice alone is not a letter to read: its pill names the notice (B2 review, finding 8).
     const notices = mission("a", { conductor_letters: { count: 0, notices: 1, reason: "draft", since_unix_ms: 1 } });
-    const noticeEntry = missionEntry(notices, () => null);
+    const noticeEntry = missionEntry(notices, () => null, listing("a"));
     expect(missionPillKey(notices, noticeEntry.turn[0] ?? null)).toBe("missionScreen.pill.notices");
     expect(t(missionPillKey(notices, noticeEntry.turn[0] ?? null))).toBe("Deliver notice");
     const mixed = mission("a", { conductor_letters: { count: 2, notices: 1, reason: "draft", since_unix_ms: 1 } });
-    expect(missionPillKey(mixed, missionEntry(mixed, () => null).turn[0] ?? null)).toBe("missionScreen.pill.letters");
+    expect(missionPillKey(mixed, missionEntry(mixed, () => null, listing("a")).turn[0] ?? null)).toBe("missionScreen.pill.letters");
   });
 });
 
@@ -160,5 +162,30 @@ describe("the turn pill words the operator's action (B6)", () => {
     expect(words("ja")).toEqual(["答える", "マージする", "合流する", "停止箇所を見る", "確認する", "手紙を読む", "確認する", "指揮を再開"]);
     expect(missionPillKey(mission("b", {}), null)).toBe("mission.pill.running");
     initializeInterfaceI18n("en");
+  });
+});
+
+// mission-135 desktop: whether a mission stands in 내 차례 is the core's notice list, the one the sidebar's 내 차례
+// draws, so a finished mission that still asks stands there (notice map hole 2) and a put-away one does not (hole 3).
+describe("the desktop's group, from the core's notice list", () => {
+  const asks: Mission["asks"] = [{ kind: "attention", node: "x", since_unix_ms: 5 }];
+  const raised = node("x", { status: "working", attention: { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 5, choices: ["leave", "drop"] } });
+
+  it("stands a finished mission the list holds in 내 차례, leading with what it still asks", () => {
+    const entry = missionEntry(mission("m", { status: "done", closed_at_unix_ms: 9, nodes: [raised], asks }), () => null, listing("m"));
+    expect([entry.group, entry.turn.map((item) => item.kind), entry.lead?.kind]).toEqual(["turn", ["attention"], "attention"]);
+  });
+
+  it("leaves a mission the list does not hold, put away, out of 내 차례 with no ask on its row", () => {
+    const running = missionEntry(mission("m", { nodes: [raised], asks }), () => null, listing());
+    expect([running.group, running.turn, running.lead]).toEqual(["running", [], null]);
+    const finished = missionEntry(mission("m", { status: "done", closed_at_unix_ms: 9, nodes: [raised], asks }), () => null, listing());
+    expect([finished.group, finished.turn, finished.lead]).toEqual(["closed", [], null]);
+  });
+
+  it("keeps an answered decision on a row the list does not hold, saying it is on its way", () => {
+    const answered = mission("m", { decision: "Which?", question: { key: 1, node: null }, answer: { key: 1, text: "A", option: null, state: "waiting" }, asks: [] } as unknown as Partial<Mission>);
+    const entry = missionEntry(answered, () => null, listing());
+    expect([entry.group, entry.lead?.kind]).toEqual(["running", "decision"]);
   });
 });

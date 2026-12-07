@@ -8,6 +8,7 @@ import type { DeskThreadCall } from "../deskThreadCall";
 import type { NodeUsage } from "../generated/hided-ws";
 import type { PhoneAsk } from "../mobile/protocol";
 import type { ComposerFile, FileNotice, SentFile } from "../mobile/uploads";
+import type { Notice } from "../notices";
 import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
 import type { PairingResult, PairingView } from "../pairing";
 import type { DirectoryList, Documents, FileIndexResult } from "../store";
@@ -57,7 +58,11 @@ export type HideBotSections = { desk: DeskSection; threads: DeskThreadsSection; 
  * `automations` is the core's section of the automation screen, and `hideBot` Hide Bot's; a world without one sends none,
  * and the shell then holds none (Hide Bot is off).
  */
-export type WorldSnapshot = { rest: SnapshotRest; agents: AgentRow[]; focused: string | null; usage: NodeUsage | null; frames?: WorldFrames; automations?: AutomationsSection; hideBot?: HideBotSections };
+/**
+ * `notices` are the items of the core's notice list the world's own lines make, a mission's ask or a Hide Bot thread at
+ * work, which the player lays with each device's tile (`withNotices`); a world whose lines make none sends none.
+ */
+export type WorldSnapshot = { rest: SnapshotRest; agents: AgentRow[]; focused: string | null; usage: NodeUsage | null; frames?: WorldFrames; automations?: AutomationsSection; hideBot?: HideBotSections; notices?: Notice[] };
 
 /**
  * The phone a chapter puts beside the screen (`PracticePhone.tsx`), open on

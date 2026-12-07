@@ -727,6 +727,9 @@ pub(crate) struct Cache {
     desk_reads: BTreeMap<String, Vec<u64>>,
     /// The connection requests that wait, on the core's machine.
     connection_requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
+    /// The one notice list's reads of the sections it is built from
+    /// (`agent_state::notices`), laid after the scopes.
+    pub(crate) notices: crate::agent_state::notices::Memo,
 }
 
 #[derive(Default)]

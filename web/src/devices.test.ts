@@ -2,7 +2,7 @@ import { emptyScope, legacyRest } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deviceScope } from "./agentScope";
-import { badgeText, deviceConnected, directWay, missionHome, frontDeviceId, frontTitle as frontTitleIn, railFrontId, railShown, readsHere, sidebarBody, tileCounts as drawTileCounts, tileHint as tileHintIn, tileName as tileNameIn } from "./devices";
+import { badgeText, deviceConnected, directWay, missionHome, frontDeviceId, frontTitle as frontTitleIn, railFrontId, railShown, readsHere, sidebarBody, peerCounts, tileCounts as drawTileCounts, tileHint as tileHintIn, tileName as tileNameIn } from "./devices";
 import { tileMonogram } from "./tileMonogram";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { computerTiles, numberedComputers } from "./computers";
@@ -20,8 +20,6 @@ const frontTitle = (devices: Parameters<typeof frontTitleIn>[0], frontId: string
 function agent(paneId: string, group: string): AgentRow {
   return legacyAgentRow({ id: paneId, pane_id: paneId, identity_label: paneId, agent_kind: "claude", mark: "turn", group, status_code: "idle", changed_at_unix_ms: null, emphasized: false, unread: false, demand: "none", activity: "idle" }) as AgentRow;
 }
-
-const LOCAL_AGENTS = [agent("l1", "needs_you"), agent("l2", "needs_you"), agent("l3", "working")];
 
 /** This Mac, a connected `mini` with one Needs You, and an unreachable `build-box` whose stale session still holds one. */
 function rest(devices: string[] = ["mini", "build-box"]): SnapshotRest {
@@ -61,26 +59,19 @@ describe("the device rail's facts (quick device-rail-badges)", () => {
     expect(railShown(hidden)).toBe(false);
   });
 
-  it("counts each device's own Needs You and unseen Done, and leaves Working to the Agents tab", () => {
-    const local = [...LOCAL_AGENTS, agent("l4", "done"), agent("l5", "seen")];
-    expect(tileCounts(rest(), local, "local")).toEqual({ needs_you: 2, done: 1 });
-    // Working and Seen alone mark nothing.
-    expect(tileCounts(rest(), [agent("x", "working"), agent("y", "seen")], "local")).toEqual({ needs_you: 0, done: 0 });
-    expect(tileCounts(rest(), LOCAL_AGENTS, "mini")).toEqual({ needs_you: 1, done: 1 });
-  });
-
-  // PRD device-connect-iroh D-50, D-55: a paired machine's tile is that
-  // machine's own screen, so it counts what that machine told of its own
-  // work; this computer's work that runs there is counted on this computer's
-  // tile, where it opens.
-  it("counts a paired machine's tile from what it told, and this computer's work there on this computer's tile", () => {
-    const paired = rest();
-    paired.navigator!.devices = paired.navigator!.devices!.map((device) => (device.id === "mini" ? { ...device, peer_key: "ab".repeat(32) } : device));
-    expect(tileCounts(paired, LOCAL_AGENTS, "mini")).toEqual({ needs_you: 0, done: 0 });
-    expect(tileCounts(paired, LOCAL_AGENTS, "local")).toEqual({ needs_you: 3, done: 1 });
-    paired.navigator!.peer_work = [{ device_id: "mini", key: "ab".repeat(32), needs_you: 4, done: 2 }];
-    expect(tileCounts(paired, LOCAL_AGENTS, "mini")).toEqual({ needs_you: 4, done: 2 });
-    expect(tileCounts(paired, LOCAL_AGENTS, "local")).toEqual({ needs_you: 3, done: 1 });
+  // mission-135: what each tile counts is the core's (`navigator.notices.tiles`, `agent_state::notices`), which counts
+  // a paired machine's tile from what it told and this computer's work there on this computer's tile (PRD
+  // device-connect-iroh D-50, D-55); the rail draws it and counts nothing itself.
+  it("draws each tile as the core's notice list counts it, a paired machine's by its connection too", () => {
+    const counted = rest();
+    counted.navigator!.devices = counted.navigator!.devices!.map((device) => (device.id === "mini" ? { ...device, peer_key: "ab".repeat(32) } : device));
+    counted.navigator!.notices = { items: [], tiles: [{ device: "local", needs_you: 3, done: 1 }, { device: "mini", needs_you: 4, done: 2 }] };
+    expect(drawTileCounts(counted, [], "local")).toEqual({ needs_you: 3, done: 1 });
+    expect(drawTileCounts(counted, [], "mini")).toEqual({ needs_you: 4, done: 2 });
+    expect(peerCounts(counted, "ab".repeat(32))).toEqual({ needs_you: 4, done: 2 });
+    // A device the core counts no tile for, or no list yet, marks nothing.
+    expect(drawTileCounts(counted, [], "build-box")).toEqual({ needs_you: 0, done: 0 });
+    expect(drawTileCounts(null, [], "local")).toEqual({ needs_you: 0, done: 0 });
   });
 
   it("rings this computer's tile for its own work on a paired machine and for another machine's pane here", () => {
@@ -92,9 +83,8 @@ describe("the device rail's facts (quick device-rail-badges)", () => {
     expect(railFrontId(front, false)).toBe("local");
   });
 
-  it("gives a device that is not connected no count, its stale session ignored (B4, B8)", () => {
+  it("reads a device whose connection is stale as not connected (B4, B8)", () => {
     expect(deviceConnected(rest(), "build-box")).toBe(false);
-    expect(tileCounts(rest(), LOCAL_AGENTS, "build-box")).toEqual({ needs_you: 0, done: 0 });
   });
 
   it("draws `9+` from ten and the count below it (B4)", () => {
@@ -199,19 +189,15 @@ describe("this PC's WSL distribution as a device (PRD wsl-device B5, B6)", () =>
     expect(contextAgents(front, local).map((row) => row.pane_id)).toEqual(["remote:wsl:pane:1"]);
     // Tasks and Overview read the front device's scope, the core's count of that device alone.
     expect(deviceScope(front, frontDeviceId(front))).toBe(front.navigator!.devices!.find((device) => device.id === WSL)!.agent_scope);
-    expect(tileCounts(windows(WSL), local, WSL)).toEqual({ needs_you: 1, done: 0 });
-    expect(tileCounts(windows(WSL), local, "local")).toEqual({ needs_you: 1, done: 0 });
     // ⌥⌘n numbers the tiles in the rail's order: this PC, then each device as the core lists it.
     expect([...numberedComputers(computerTiles(front))]).toEqual([[1, "local"], [2, WSL], [3, "mini"]]);
     // A stopped distribution reads as any device that is not connected: no count, the reconnect body.
     const off = windows(WSL);
     off.status!.remote![0]!.state = "not_connected";
     expect(sidebarBody(legacyRest(off, local))).toBe("disconnected");
-    expect(tileCounts(off, local, WSL)).toEqual({ needs_you: 0, done: 0 });
   });
 });
 
-function tileCounts(rest: SnapshotRest | null, agents: AgentRow[], id: string) { return drawTileCounts(rest ? legacyRest(rest, agents) : null, agents, id); }
 
 describe("which projects the core keeps as its own (PRD core-host-node-move D-29)", () => {
   it("keeps this machine's projects and a node's that dials the core, never a dialed device's", () => {

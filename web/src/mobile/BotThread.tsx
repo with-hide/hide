@@ -284,8 +284,9 @@ function ThreadName({ number, title }: { number: number; title: string }) {
 function MissionName({ id, title }: { id: string; title: string }) {
   const { t } = useInterfaceTranslation();
   const mission = usePhone((s) => s.missions?.find((one) => one.id === id) ?? null);
+  const notices = usePhone((s) => s.notices);
   if (!mission) return <span className="font-medium" data-phone-bot-mission={id}>{title}</span>;
-  const turn = (missionEntries([mission])[0]?.turn.length ?? 0) > 0;
+  const turn = (missionEntries([mission], notices)[0]?.turn.length ?? 0) > 0;
   return (
     <Button variant="ghost" className="-my-sm inline-flex h-auto min-h-(--size-touch-target) max-w-full px-none py-none align-middle font-normal hover:bg-transparent" aria-label={t("mobile.bots.mission", { title })} data-phone-bot-mission={id} onClick={() => openMission(id)}>
       <PhoneChip className={TONE_TEXT[missionToneOf(mission.status, turn, missionStalled(mission))]}>

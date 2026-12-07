@@ -143,7 +143,7 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const line = recordText(record, now, zone, language, t);
   const at = recordAt(record);
   const tag = record.kind === "run" && record.trigger !== "scheduled" ? t(record.trigger === "manual" ? "mobile.automations.manual" : "mobile.automations.missedRun") : null;
-  const unseen = record.kind === "run" && !record.seen && line.tone !== "running";
+  const unseen = record.kind === "run" && record.unseen;
   const spend = record.kind === "run" && record.spend ? spendText(record.spend, language, t) : null;
   // A bot run opens its post's thread in the room of the bot that took it, while the phone lists that bot (PRD bot-automation B13, B20).
   const listed = usePhone((s) => (line.bot !== undefined && s.bots?.bots.some((bot) => bot.id === line.bot)) === true);

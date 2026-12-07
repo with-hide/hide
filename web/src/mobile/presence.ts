@@ -1,6 +1,6 @@
 import type { PairedHost } from "./hosts";
-import { asksOf, botAsksOf, botTilesOf, gatheredOf, looksOf, missionAsksOf, type BotTileOf, type GatheredAsk, type GatheredBotAsk, type GatheredLook } from "./gather";
-import { LEGACY_OWN_GROUPS, missionsOnWire, refusalOf, withOwnFrame, type AgentGroup, type NoticeStanding, type OwnGroups, type OwnKnown, type PhoneMission, type ServerFrame } from "./protocol";
+import { botTilesOf, gatheredOf, type BotTileOf, type OwnFrames } from "./gather";
+import { missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 
 export type Presence = {
@@ -16,22 +16,18 @@ export type Presence = {
   gathered?: AgentGroup[];
   /** The agents its last list left out to fit one relay message, which the gathered view says it does not show. */
   omitted?: number;
-  /** Its automations that stopped for a person, from its last automations frame: more of 내 차례 in the gathered view. */
-  asks?: GatheredAsk[];
-  /** Its once automations whose run ended, from its last automations frame: more of 내 차례 in the gathered view (mission-104 S-5). */
-  looks?: GatheredLook[];
-  /** Its missions that are their own 내 차례 item, from its last missions frame, as the computer counts them: more of 내 차례 in the gathered view. */
-  missions?: PhoneMission[];
-  /** Every mission of its last missions frame, from which its rows take their mission chips as on its own list (mission-131). */
-  rowMissions?: PhoneMission[];
-  /** Its Hide Bot threads' questions, from its last bots frame: more of 내 차례 in the gathered view (PRD Hide Bot 2 B37). */
-  botAsks?: GatheredBotAsk[];
+  /**
+   * Its own lines' words as its last missions, automations and bots frames carried them: its missions, from which its rows also take
+   * their mission chips as on its own list (mission-131), its automations, and Hide Bot's lines.
+   */
+  frames?: OwnFrames;
   /** Its Hide Bot bots, from its last bots frame: their tiles in the 에이전트 tab's bot section of the gathered view (mission-131). */
   bots?: BotTileOf[];
-  /** The group its core puts each kind of these lines in, from its last missions, automations or bots frame. */
-  ownGroups?: OwnGroups;
-  /** Each own kind's lines as its frames told them, whole or not (`withOwnFrame`), for the app's cleanup and icon number. */
-  ownKnown?: OwnKnown;
+  /**
+   * Its core's notice list from its last `notices` frame: where each of its own lines stands in the gathered view (`ownRowsOf`), and
+   * 내 차례's whole count, for the 알림 tab, the app's cleanup and the icon number.
+   */
+  notices?: PhoneNotices;
   /** Its notices to this app that still stand, from its last `notice_state` frame, for the app's cleanup. */
   noticeStanding?: NoticeStanding;
 };
@@ -56,16 +52,11 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     let revoked = false;
     // The list, the automations and the missions arrive in separate frames; each keeps the others' last value.
     let listed: Pick<Presence, "needs" | "working" | "gathered" | "omitted"> = {};
-    let asks: GatheredAsk[] | undefined;
-    let looks: GatheredLook[] | undefined;
-    let missions: PhoneMission[] | undefined;
-    let rowMissions: PhoneMission[] | undefined;
-    let botAsks: GatheredBotAsk[] | undefined;
+    let frames: OwnFrames = { missions: null, automations: null, bots: null };
     let bots: BotTileOf[] | undefined;
-    let ownGroups: OwnGroups | undefined;
-    let ownKnown: OwnKnown = {};
+    let notices: PhoneNotices | undefined;
     let noticeStanding: NoticeStanding | undefined;
-    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, ...(asks ? { asks } : {}), ...(looks ? { looks } : {}), ...(missions ? { missions } : {}), ...(rowMissions ? { rowMissions } : {}), ...(botAsks ? { botAsks } : {}), ...(bots ? { bots } : {}), ...(ownGroups ? { ownGroups } : {}), ownKnown, ...(noticeStanding ? { noticeStanding } : {}) });
+    const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, frames, ...(bots ? { bots } : {}), ...(notices ? { notices } : {}), ...(noticeStanding ? { noticeStanding } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
     ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
@@ -83,24 +74,22 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
           };
           tell();
         }
-        // Before its list, a computer is still connecting: its automations' and missions' asks wait for the list rather than stand alone.
-        if (frame.type === "automations" || frame.type === "missions" || frame.type === "bots") {
-          ownGroups = frame.own_groups ?? LEGACY_OWN_GROUPS;
-          ownKnown = withOwnFrame(ownKnown, frame);
-        }
+        // Before its list, a computer is still connecting: its own lines wait for the list rather than stand alone.
         if (frame.type === "automations") {
-          asks = asksOf(frame.items, frame.asks ?? []);
-          looks = looksOf(frame.items, frame.looks ?? []);
+          frames = { ...frames, automations: frame.items };
           if (listed.gathered) tell();
         }
         if (frame.type === "missions") {
-          missions = missionAsksOf(frame.items, frame.asks ?? []);
-          rowMissions = missionsOnWire(frame.items);
+          frames = { ...frames, missions: missionsOnWire(frame.items) };
           if (listed.gathered) tell();
         }
         if (frame.type === "bots") {
-          botAsks = botAsksOf(frame.bots, frame.asks ?? []);
+          frames = { ...frames, bots: { bots: frame.bots, rows: frame.rows, asks: frame.asks, resting: frame.resting } };
           bots = botTilesOf(frame.bots);
+          if (listed.gathered) tell();
+        }
+        if (frame.type === "notices") {
+          notices = { items: frame.items, omitted: frame.omitted, needs_you: frame.needs_you };
           if (listed.gathered) tell();
         }
         if (frame.type === "notice_state") {
