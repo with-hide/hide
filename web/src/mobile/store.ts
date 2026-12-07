@@ -343,6 +343,11 @@ type PhoneState = {
   noticeStanding: NoticeStanding | null;
   /** The 볼 것 of the thread on screen, while its `뷰 N` list is up (mission-135); null otherwise. */
   threadLooks: ThreadLooks | null;
+  /**
+   * A file the operator sent, opened full screen from its chip in a conversation (mission-135 tray-phone), by the name the
+   * computer's Hide kept it under, and what the viewer draws of it; null while none is open.
+   */
+  sentLook: { name: string; stored: string; picture: boolean; content: LookContent } | null;
   /** The automation whose page is open on the 에이전트 tab. */
   automationOpen: string | null;
   /**
@@ -457,6 +462,7 @@ const initial: PhoneState = {
   notices: null,
   noticeStanding: null,
   threadLooks: null,
+  sentLook: null,
   automationOpen: null,
   bots: null,
   botOpen: null,
@@ -665,7 +671,9 @@ export function applyFrame(frame: ServerFrame): void {
       const looks = { rows: frame.views, omitted: frame.omitted };
       if ("thread" in frame) {
         const shown = state.threadLooks;
-        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true } });
+        // A View opened from the tray before its list came takes the list's own facts of it (its kind, when it was opened).
+        const listed = shown?.look ? frame.views.find((one) => one.id === shown.look!.row.id) : undefined;
+        if (shown?.thread === frame.thread) patch({ threadLooks: { ...shown, looks, refused: frame.refused === true, look: listed && shown.look ? { ...shown.look, row: listed } : shown.look } });
         return;
       }
       const detail = state.detail;

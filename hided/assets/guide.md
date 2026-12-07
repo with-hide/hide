@@ -26,6 +26,7 @@ A letter is stored delivery from your pane to another agent's, with an answer, a
 ```
 hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]
 hide letter reply <id> --intent <key> --body <text>
+hide letter ack|cancel|show <id>
 hide inbox
 ```
 
@@ -40,7 +41,7 @@ hide inbox
 - Once you send your parent a `report`, Hide puts you to sleep at your next rest off the operator's screen, after your pull request's running checks end, ending your process and keeping your conversation; send `progress` instead while you still have work to do; a letter that would wake you (a `request` or `block`, or the operator's Done on your person's turn) keeps you awake when it comes first, and wakes you when it comes after.
 - An agent Hide put to sleep still takes letters: a `request` or `block` wakes it, resuming its conversation, and is handed over once it is awake; a `report` or `progress` waits for its next wake, and the hour a letter waits does not run while it sleeps. Each `request` or `block` wakes it once: one that already rang or already woke it does not wake it again, and its hour runs while it sleeps.
   When it cannot be woken, the letter ends undelivered and Hide's own letter tells you whom and why; send again to try once more.
-- When Hide cannot bring a letter of yours to its recipient, after its wake failed or its three bells were spent, the letter ends undelivered at once and Hide's own letter tells you whom, in which pane, why and what to do now; `hide inbox` lists your letters that came back under `returned`, apart from the letters you received.
+- When a letter of yours comes back undelivered (`no_recipient`, or `expired` from an earlier build), `hide inbox` lists it under `returned`, apart from the letters you received; clear it with `hide letter ack <id>`, which takes it off `returned` while keeping its returned state (unlike `hide letter cancel <id>`, which rewrites it to `cancelled`).
 
 ## Agents
 

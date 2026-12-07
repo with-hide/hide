@@ -208,6 +208,12 @@ pub struct Letter {
     /// build drops the field at its next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_id: Option<String>,
+    /// When the sender acknowledged a letter that came back undelivered
+    /// (`no_recipient` or `expired`), taking it off `returned` in `hide inbox`
+    /// while keeping its returned state (`docs/delivery/letters-while-working.md`).
+    /// Absent until acknowledged; an older build drops the field at its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_acknowledged_at_unix_ms: Option<u64>,
 }
 
 /// A start an agent of this core asked of another machine's core with no
@@ -688,6 +694,8 @@ impl Ledger {
                     letter.state,
                     State::Cancelled | State::Superseded | State::NoRecipient | State::Expired
                 ) && letter.waiting_answer)
+                || (letter.return_acknowledged_at_unix_ms.is_some()
+                    && letter.state == State::Pending)
             {
                 return Err("ledger_unavailable".into());
             }
@@ -1717,6 +1725,12 @@ mod tests {
             invalid["letters"][0]["hook_confirmed"] = receipt;
             assert!(serde_json::from_value::<Ledger>(invalid).is_err());
         }
+        let mut pending_return_ack = letter();
+        pending_return_ack.letters[0].return_acknowledged_at_unix_ms = Some(2);
+        assert_eq!(
+            pending_return_ack.validate().unwrap_err(),
+            "ledger_unavailable"
+        );
     }
 
     #[test]
