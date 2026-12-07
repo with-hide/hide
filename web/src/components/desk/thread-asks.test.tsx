@@ -164,3 +164,20 @@ it("folds the unfolded 볼 것 line on Esc before Esc reaches what is under it",
     pop();
   }
 });
+
+// Operator 2026-12-07: `×`, `⌄` and `↗` stand in one end column, the same box at the same right edge on every line, so
+// the times just left of it line up too.
+it("stands every line's ×, chevron or ↗ in one end column at one right edge, a line with none holding it empty", async () => {
+  const { element, root } = host();
+  const work: RunningWork = { sessions: 0, subagents: 0, background: 1, since: 600, items: [background("w1", "pnpm test --watch")] };
+  const draw = (views: DeskOutput[]) => root.render(<TooltipProvider><ThreadAsks asks={[ASK]} onGo={vi.fn()} onSet={vi.fn()} views={outputTrayViews(views, vi.fn())} running={{ ...RUNNING, work }} /></TooltipProvider>);
+  const ends = () => Array.from(element.querySelectorAll<HTMLElement>("[data-tray-end]"), (end) => ({ kind: end.dataset.trayEnd, look: end.className.split(" ").filter((one) => ["flex", "shrink-0", "p-xxs"].includes(one)).sort().join(" "), row: end.closest("[data-desk-thread-ask-row], [data-tray-head]")!.className.split(" ").filter((one) => /^pr-/.test(one)).join(" ") }));
+  await act(async () => draw([output("a", false), output("b", false)]));
+  expect(ends()).toEqual([
+    { kind: "dismiss", look: "flex p-xxs shrink-0", row: "pr-xs" },
+    { kind: "chevron", look: "flex p-xxs shrink-0", row: "pr-xs" },
+    { kind: "empty", look: "flex p-xxs shrink-0", row: "pr-xs" },
+  ]);
+  await act(async () => draw([output("a", false)]));
+  expect(ends().map((end) => end.kind)).toEqual(["dismiss", "end", "empty"]);
+});

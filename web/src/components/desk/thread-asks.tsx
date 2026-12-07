@@ -32,6 +32,13 @@ const LIST_HEIGHT = "max-h-[calc((2lh+var(--spacing-xs)*2)*3)]";
  * head unfolds start there, so they read as that head's group (one-regular.html ③, operator 2026-12-07).
  */
 const WORDS_START = "pl-[calc(var(--spacing-md)+var(--size-agent-mark)+var(--spacing-xs))]";
+/**
+ * The end of every line of the tray, a question's `×` (`Button size="icon-xs"`: an `--size-icon-sm` icon inside
+ * `p-xxs`) and a head row's `⌄`, `⌃` or `↗` alike, or held empty, so they stand in one column at one right edge with
+ * the time just left of it on every line (operator 2026-12-07). `TRAY_END_ROW` is the row's right padding before it.
+ */
+const TRAY_END = "flex shrink-0 p-xxs";
+const TRAY_END_ROW = "pr-xs";
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
 const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
 
@@ -175,7 +182,7 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
   const said = ask.text;
   const dim = away || gone;
   return (
-    <div className={cn("relative flex min-w-0 items-start gap-xs pr-xs", inList ? cn(WORDS_START, "py-xs") : "py-sm pl-md", lit && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
+    <div className={cn("relative flex min-w-0 items-start gap-xs", TRAY_END_ROW, inList ? cn(WORDS_START, "py-xs") : "py-sm pl-md", lit && "bg-accent")} data-desk-thread-ask-row={ask.id} data-dismissed={away ? "true" : undefined} data-lit={lit ? "true" : undefined}>
       {away || gone ? null : <RowOverlayButton className="rounded-none" aria-label={t("desk.asks.go", { question: said })} onClick={onGo} data-desk-thread-ask={ask.id} />}
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-start gap-xs">
         {inList ? (
@@ -200,7 +207,7 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
             {gone ? <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
             <AskedAgo at={ask.at_unix_ms} />
             <Hint label={t("sessionWork.dismiss")}>
-              <Button variant="row-action" size="icon-xs" aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id}>
+              <Button variant="row-action" size="icon-xs" className={TRAY_END} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
                 <XIcon aria-hidden="true" />
               </Button>
             </Hint>
@@ -237,11 +244,12 @@ function TrayLead({ mark, lead, then }: { mark: ReactNode; lead: ReactNode; then
  * One line of the tray, the same row folded and unfolded (Doop page `볼 것 더 잘 보이게 (12-07)`, candidate B, frame ⑤):
  * its mark in the mark column, its lead (`확인할 것 N`, `볼 것 n`, `도는 중`) in the body's regular weight, its colour
  * alone telling the kinds apart, `·` (or `wordsMark`) and the words after it, what stands at its right (`meta`) and the
- * chevron, which alone turns, ⌄ folded and ⌃ unfolded; a press anywhere on it folds and unfolds. `open` null is a
- * kind's one item as its own row (one-regular.html, operator 2026-12-07): no chevron, and a press (`onPress`) acts on
- * that item at once, or, with none, nothing; `under` is a second line under its words, still the row's.
+ * chevron, which alone turns, ⌄ folded and ⌃ unfolded, in the tray's end column (`TRAY_END`); a press anywhere on it
+ * folds and unfolds. `open` null is a kind's one item as its own row (one-regular.html, operator 2026-12-07): no
+ * chevron but `end` (a View's `↗`) or the column held empty, and a press (`onPress`) acts on that item at once, or,
+ * with none, nothing; `under` is a second line under its words, still the row's.
  */
-export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = null, meta = null, under = null, lit = false, label, ...rest }: {
+export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = null, meta = null, end = null, under = null, lit = false, label, ...rest }: {
   open: boolean | null;
   onPress: (() => void) | null;
   mark: ReactNode;
@@ -250,6 +258,8 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
   /** What leads the words in place of `·`, such as a session's agent logo. */
   wordsMark?: ReactNode;
   meta?: ReactNode;
+  /** What stands in the end column of a row with nothing to fold, such as a View's `↗`. */
+  end?: ReactNode;
   under?: ReactNode;
   lit?: boolean;
   /** The press's name, where the row's own words do not say what it does. */
@@ -261,7 +271,9 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
       <TrayLead mark={mark} lead={lead} then={wordsMark ?? words !== null} />
       {words === null ? <span className="flex-1" /> : <span className="min-w-0 flex-1 truncate" data-tray-head-words="true">{words}</span>}
       {meta}
-      {open === null ? null : <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
+      <span aria-hidden="true" className={TRAY_END} data-tray-end={open === null ? (end === null ? "empty" : "end") : "chevron"}>
+        {open === null ? end ?? <span className="size-(--size-icon-sm)" /> : <Chevron className="size-(--size-icon-sm) text-muted-foreground" />}
+      </span>
     </>
   );
   const marks = { "data-tray-head": open === null ? "fixed" : open ? "open" : "folded", "data-lit": lit ? "true" : undefined, ...rest };
@@ -271,7 +283,7 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
       <span className="flex min-w-0 pl-[calc(var(--size-agent-mark)+var(--spacing-xs))]">{under}</span>
     </span>
   );
-  const look = cn("gap-xs px-md py-sm", lit && "bg-accent");
+  const look = cn("gap-xs px-md py-sm", TRAY_END_ROW, lit && "bg-accent");
   if (!onPress) return <div className={cn("flex min-w-0 items-center", look)} {...marks}>{body}</div>;
   return (
     <RowButton className={cn("rounded-none", look)} aria-expanded={open ?? undefined} aria-label={label} onClick={onPress} {...marks}>
@@ -318,7 +330,7 @@ function ViewsTray({ toLook }: TrayViews) {
           mark={<StatusMark mark="look" />}
           lead={lead(t("desk.views.lead"))}
           words={newest.label}
-          meta={<ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />}
+          end={<ArrowUpRightIcon className="size-(--size-icon-sm) text-muted-foreground" />}
           data-tray-views-head="true"
           data-desk-view-row={newest.id}
         />
