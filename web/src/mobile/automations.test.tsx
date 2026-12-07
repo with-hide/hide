@@ -67,6 +67,7 @@ function automation(id: string, over: Partial<PhoneAutomation> = {}): PhoneAutom
 async function connect(automations: PhoneAutomation[] | null) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   FakeSocket.instances = [];
   pairingPage();

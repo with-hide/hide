@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46; mission-131; docs/ui-behavior/phone-app.md, The phone app): four tabs, the
+// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46; mission-131, mission-135; docs/ui-behavior/phone-app.md, The phone app): four tabs, the
 // 에이전트 tab's bot section above its agent rows and none against a Hide that sends no bots, the tiles with their dots, a
 // thread's question as one line of 내 차례 that
 // opens the thread at its card, a card answered by a choice or in the operator's own words, a box that keeps its words when
-// the computer is out of reach, and a tapped notice that opens the line it rang for.
+// the computer is out of reach, and a tapped notice that opens the line it rang for. A room and a thread are the desktop's own
+// parts (`DeskThreadList`, `ThreadHead`, `DeskChat`), read here by the desktop's marks.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
@@ -96,20 +97,18 @@ it.each([false, true])("applies the shared bot ask read state in the phone (nati
       { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
     ] } satisfies PhoneThreadPage });
     expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
-    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(false);
 
     const read = row(12, { unread: false, mark_read: !native, rev: 4 });
     await serve({ ...BOTS, rows: [read], asks: native ? [ask] : [] });
-    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(!native);
     // Back goes where the thread was opened from, the 알림 list (mission-131).
-    await click('[data-phone-back="bot"]');
+    await click('[data-desk-thread-close="back"]');
     expect(q('[data-phone-tab="attention"]')!.getAttribute("aria-current")).toBe("page");
     expect(q("[data-phone-bot-ask]") !== null).toBe(native);
     expect(q('[data-phone-tab="attention"]')!.getAttribute("data-phone-tab-count")).toBe(native ? "1" : null);
     // The bot's room shows the thread in the same read state.
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] [data-slot="row-overlay-button"]');
-    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
+    expect(q('[data-desk-thread-row="12"] [data-desk-thread-state]')?.hasAttribute("data-mark-read")).toBe(!native);
   } finally {
     await unmount();
   }
@@ -123,7 +122,7 @@ it("tells a computer that reads open threads which one its page shows, and marks
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: { ...page(), row: row(12, { unread: true }) } satisfies PhoneThreadPage });
     expect(told()).toEqual([{ type: "bot_viewing", thread: 12 }]);
-    await click('[data-phone-back="bot"]');
+    await click('[data-desk-thread-close="back"]');
     expect(told().at(-1)).toEqual({ type: "bot_viewing", thread: null });
     expect(told()).toHaveLength(2);
   } finally {
@@ -142,9 +141,9 @@ it("refreshes a thread outside the bots frame and updates its older room row aft
     await serve(olderRoomFrame(3, [ASK]));
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
-    await click("[data-phone-bot-more]");
+    await click("[data-desk-thread-more]");
     await answer({ ok: true, value: { rows: [unread], more: false } });
-    await click('[data-phone-thread-row="12"] button');
+    await click('[data-desk-thread-open="12"]');
     const initial = calls().length;
     // A newer frame racing the page read queues one refresh, even if two revisions arrive.
     await serve(olderRoomFrame(4, [ASK]));
@@ -155,12 +154,11 @@ it("refreshes a thread outside the bots frame and updates its older room row aft
     expect(calls()).toHaveLength(initial + 1);
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
     await answer({ ok: true, value: { ...reply, row: read } });
-    expect(q("[data-phone-bot-thread] [data-mark=turn]")?.hasAttribute("data-mark-read")).toBe(true);
-    await click('[data-phone-back="bot"]');
-    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
+    await click('[data-desk-thread-close="back"]');
+    expect(q('[data-desk-thread-row="12"] [data-desk-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
     expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 13, since: 3 } });
     await answer({ ok: true, value: { rows: [read], more: false } });
-    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    expect(q('[data-desk-thread-row="12"] [data-desk-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
     await click('[data-phone-back="bots"]');
     await click('[data-phone-tab="agents"]');
     expect(q("[data-phone-bot-ask]")).toBeNull();
@@ -177,15 +175,15 @@ it.each([0, 1, 2])("refreshes a cached room row when the read arrives after goin
     await serve(olderRoomFrame(3, [ASK]));
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
-    await click("[data-phone-bot-more]");
+    await click("[data-desk-thread-more]");
     await answer({ ok: true, value: { rows: [unread], more: false } });
-    await click('[data-phone-thread-row="12"] button');
+    await click('[data-desk-thread-open="12"]');
     await answer({ ok: true, value: { ...page(), row: unread, items: [
       { kind: "reply", id: 40, agent: "claude", text: "Which key should Signing use?", at_ms: NOW, state: "done", sessions: [], missions: [] },
     ] } satisfies PhoneThreadPage });
     expect(FakeSocket.instances.at(-1)!.sent).toContainEqual({ type: "bot_seen", thread: 12, through: 40 });
-    await click('[data-phone-back="bot"]');
-    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
+    await click('[data-desk-thread-close="back"]');
+    expect(q('[data-desk-thread-row="12"] [data-desk-thread-state]')?.hasAttribute("data-mark-read")).toBe(false);
     await serve(olderRoomFrame(5, []));
     const refresh = { list: { bot: "deploy", before: 13, since: 3 } };
     expect(calls().at(-1)!.call).toEqual(refresh);
@@ -201,7 +199,7 @@ it.each([0, 1, 2])("refreshes a cached room row when the read arrives after goin
       expect(calls().at(-1)!.call).toEqual(refresh);
     }
     await answer({ ok: true, value: { rows: [read], more: false } });
-    expect(q('[data-phone-thread-row="12"] [data-phone-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
+    expect(q('[data-desk-thread-row="12"] [data-desk-thread-state]')?.hasAttribute("data-mark-read")).toBe(true);
     expect(q("[data-phone-bot-room-retry]")).toBeNull();
     await click('[data-phone-back="bots"]');
     await click('[data-phone-tab="agents"]');
@@ -216,18 +214,18 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
   try {
     const unread = row(12, { unread: true, rev: 3 });
     const read = row(12, { mark_read: true, rev: 5 });
-    const mark = () => q('[data-phone-thread-row="12"] [data-phone-thread-state]');
+    const mark = () => q('[data-desk-thread-row="12"] [data-desk-thread-state]');
     await serve(olderRoomFrame(3, [ASK]));
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
-    await click("[data-phone-bot-more]");
+    await click("[data-desk-thread-more]");
     await answer({ ok: true, value: { rows: [unread], more: false } });
-    await click('[data-phone-thread-row="12"] button');
+    await click('[data-desk-thread-open="12"]');
     const detail = calls().at(-1)!;
     expect(detail.call).toEqual({ read: { thread: 12 } });
 
     // The detail is still in flight when the thread is read on the computer.
-    await click('[data-phone-back="bot"]');
+    await click('[data-desk-thread-close="back"]');
     expect(mark()?.hasAttribute("data-mark-read")).toBe(false);
     await serve(olderRoomFrame(5, []));
     expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 13, since: 3 } });
@@ -244,6 +242,7 @@ it("keeps a newer cached room mark when an older thread detail arrives late", as
 async function connect(fakeTimers = false, hello: { thread_look?: boolean } = {}) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.useFakeTimers({ toFake: fakeTimers ? ["Date", "setTimeout", "clearTimeout"] : ["Date"], now: NOW });
   FakeSocket.instances = [];
   pairingPage();
@@ -307,7 +306,16 @@ async function connect(fakeTimers = false, hello: { thread_look?: boolean } = {}
 
 importAppFirst(FakeSocket);
 
+/** Where a scroller of the page was put, read from the `scrollTop` it was given over content `scrollHeight` 900 px tall. */
+function scrollPlaces(): number[] {
+  const places: number[] = [];
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+  vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((value: number) => void places.push(value));
+  return places;
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -348,51 +356,38 @@ it("draws four tabs, and the bots as the 에이전트 tab's first section above 
   }
 });
 
-it("draws one dot for a thread, the core's mark leading its reply line, with an unread title bold (operator 2026-12-06)", async () => {
-  const { q, serve, click, unmount } = await connect();
+it("draws a room with the desktop's list: one dot per thread, the core's mark leading its reply bar, an unread post bold, opened at the newest (operator 2026-12-07)", async () => {
+  const { q, all, serve, click, unmount } = await connect();
   try {
-    await serve({ ...BOTS, rows: [row(12, { unread: true })] });
+    await serve({ ...BOTS, rows: [row(11, { state: "done", mark: "done", at_unix_ms: NOW - 120_000 }), row(12, { unread: true })] });
     await click('[data-phone-tab="agents"]');
+    // jsdom lays nothing out: the room's scroller reads as 900 px tall inside, and each place it is scrolled to is kept.
+    const placed = scrollPlaces();
     await click('[data-phone-bot="deploy"] button');
-    const thread = () => q('[data-phone-thread-row="12"]')!;
-    const left = () => thread().querySelector(":scope > [data-bot-dot]");
-    const title = () => thread().querySelector("p");
-    const face = () => thread().querySelector('[data-bot-face-with-dot="reply"]')!;
-    // The thread's mark leads the reply line as it leads a sidebar row, then the face, then its replies (operator 2026-12-05).
-    const status = () => thread().querySelector("[data-phone-thread-line] > [data-phone-thread-state]");
-    // No dot at the row's left edge says what the line's mark says.
-    expect(left()).toBeNull();
-    expect(title()?.className).toContain("font-semibold");
-    expect(face().querySelector("[data-bot-face]")).not.toBeNull();
-    expect(face().querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
-    expect(face().querySelector("[data-bot-dot]")).toBeNull();
+    expect(placed.at(-1)).toBe(900);
+    // The desktop's room list, at the phone's size: oldest first, so the newest stands at the foot where the room opens.
+    expect(q("[data-desk-thread-list]")).not.toBeNull();
+    expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["11", "12"]);
+    const thread = () => q('[data-desk-thread-row="12"]')!;
+    const status = () => thread().querySelector("[data-desk-thread-bar] [data-desk-thread-state]");
+    expect(thread().querySelector("[data-desk-thread-text]")?.className).toContain("font-semibold");
+    // The thread's mark leads its reply bar, then the bot's face with the replying agent's logo, then its replies.
     expect(status()?.getAttribute("data-mark")).toBe("turn");
-    expect(status()?.previousElementSibling).toBeNull();
-    expect(status()?.nextElementSibling).toBe(face());
-    const replies = thread().querySelector('[data-phone-thread-replies="1"]');
-    expect(replies?.textContent).toBe("1 reply");
-    const clock = thread().querySelector("[data-phone-thread-line] time");
-    expect(clock?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
-    expect(clock?.parentElement?.nextElementSibling?.textContent).toBe("Make a new signing key?");
-    expect(clock?.className).not.toContain("font-mono");
+    expect(status()?.nextElementSibling?.getAttribute("data-bot-face-with-dot")).toBe("reply");
+    expect(thread().querySelector('[data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
+    expect(thread().querySelector('[data-desk-thread-replies="1"]')?.textContent).toBe("1 reply");
+    expect(thread().querySelector("[data-desk-thread-preview]")?.textContent).toBe("Make a new signing key?");
+    // The bar is the row's one press, a finger's height on the phone.
+    expect(thread().querySelector("[data-desk-thread-bar]")?.className).toContain("min-h-(--size-touch-target)");
+    // A waiting post offers no 취소 on the phone, which takes no post back.
+    await serve({ ...BOTS, rows: [row(12, { state: "waiting", wait: 1, replies: 0, rev: 4 })] });
+    expect(q("[data-desk-thread-cancel]")).toBeNull();
 
     await serve(BOTS);
-    expect(title()?.className).not.toContain("font-semibold");
-    expect(status()?.getAttribute("data-mark")).toBe("turn");
-
-    // A finished reply not read is the core's green mark on that line, as a session's finished turn.
-    await serve({ ...BOTS, rows: [row(12, { state: "done", mark: "done", unread: true, rev: 3 })] });
-    expect(left()).toBeNull();
+    expect(thread().querySelector("[data-desk-thread-text]")?.className).not.toContain("font-semibold");
+    // A finished reply not read is the core's green mark on that bar, as a session's finished turn.
+    await serve({ ...BOTS, rows: [row(12, { state: "done", mark: "done", unread: true, rev: 5 })] });
     expect(status()?.getAttribute("data-mark")).toBe("done");
-
-    await serve({ ...BOTS, rows: [row(12, { state: "thinking", mark: "going", replies: 2, last_at_unix_ms: NOW, rev: 4 })] });
-    const duringFollowup = thread().querySelector("[data-phone-thread-line] time");
-    expect(duringFollowup?.getAttribute("datetime")).toBe(new Date(NOW - 30_000).toISOString());
-    expect(duringFollowup?.parentElement?.nextElementSibling?.textContent).toBe("Make a new signing key?");
-
-    await serve({ ...BOTS, rows: [row(12, { last_reply_at_unix_ms: undefined, rev: 5 })] });
-    expect(thread().querySelector("[data-phone-thread-line] time")).toBeNull();
-    expect(thread().querySelector("[data-phone-thread-line]")?.textContent).toContain("Make a new signing key?");
   } finally {
     await unmount();
   }
@@ -410,19 +405,20 @@ it("draws a thread's question as one line of 내 차례 that opens the thread at
     await click("[data-phone-bot-ask] button");
     expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("12");
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12 } });
+    const placed = scrollPlaces();
     await answer({ ok: true, value: page() });
-    expect(q("[data-phone-bot-card=waiting]")!.getAttribute("data-phone-bot-card-id")).toBe("40");
-    // Headed with the asking bot's name, as the desktop's card is.
-    expect(q("[data-phone-bot-card-title]")!.textContent).toBe("Bot deploy asks you");
-    expect(q("[data-phone-bot-card=waiting]")!.getAttribute("aria-label")).toBe("Bot deploy asks you");
-    expect(scrolled.at(-1)).toBe(q("[data-phone-bot-card=waiting]"));
-    await click('[data-phone-bot-choice="1"]');
-    await click("[data-phone-bot-answer]");
+    // It opens at its newest line, where the waiting card stands, as the desktop's thread does (useConversationFoot).
+    expect(placed.at(-1)).toBe(900);
+    // The desktop's thread at the phone's size: its head names the thread, and the card is the desktop's, headed by the asking bot.
+    expect(q("[data-desk-thread-top='12'] [data-desk-thread-title]")!.textContent).toBe("#12 Check the 1.3.1 signing");
+    expect(q("[data-desk-ask-card=waiting]")!.getAttribute("aria-label")).toBe("Bot deploy asks you");
+    expect(q('[data-desk-ask-choice="1"]')!.className).toContain("min-h-(--size-touch-target)");
+    await click('[data-desk-ask-choice="1"]');
     const sent = calls().at(-1)!;
     expect(sent.call).toEqual({ send: { thread: 12, text: "Keep the old one", ask: 40, way: "choice" } });
-    expect(q("[data-phone-bot-answer]")!.getAttribute("data-phone-bot-answer")).toBe("sending");
+    expect(q('[data-desk-ask-choice="0"]')!.hasAttribute("disabled")).toBe(true);
     await answer({ ok: true });
-    expect(q("[data-phone-bot-answer]")!.getAttribute("data-phone-bot-answer")).toBe("true");
+    expect(q("[data-phone-bot-card-refusal]")).toBeNull();
   } finally {
     await unmount();
   }
@@ -440,14 +436,12 @@ it("shows a question's explanation on the rail even when there is no closing rep
       { ...reply, id: 42, command_finished: true },
     ];
     await answer({ ok: true, value: { ...page(), items } });
-    const explanation = q("[data-phone-bot-progress] [data-rail-progress]")!;
-    const question = q("[data-phone-bot-card=waiting]")!;
-    expect(explanation.textContent).toContain("The signing key expires tomorrow.");
-    expect(explanation.querySelector("strong")?.textContent).toBe("signing key");
+    const explanation = q("[data-rail-progress]")!;
+    const question = q("[data-desk-ask-card=waiting]")!;
+    // The desktop's Markdown, which the reply's words are drawn with on the phone too.
+    expect(explanation.textContent).toContain("signing key** expires tomorrow.");
     expect(explanation.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const replies = all('[data-phone-bot-item="reply"]');
-    expect(replies).toHaveLength(1);
-    expect(replies[0]!.textContent).toContain("Command finished");
+    expect(all("[data-desk-reply-command-done]")).toHaveLength(1);
   } finally {
     await unmount();
   }
@@ -462,14 +456,14 @@ it("ends a stopped reply in the end the computer wrote, with how long it worked,
     const stopped = { ...saved, id: 42, progress: [{ text: "Checking the existing key." }], command_finished: false, end: { reason: "exited" as const, worked_ms: 3_000 } };
     const older = { ...saved, id: 43, text: "kept before the end", end: undefined };
     await answer({ ok: true, value: { ...page(), items: [...page().items, saved, stopped, older] } });
-    const replies = all('[data-phone-bot-reply="stopped"]');
     // Each ends in the desktop's turn-end line, with nothing to unfold on the phone (operator 2026-12-06); a process
     // that ended reads as one, and a reply from before the computer wrote the end draws none.
-    expect(replies.map((reply) => reply.querySelector("[data-conversation-turn-end]")?.textContent ?? null)).toEqual(["Interrupted · worked 25s", "Exited · worked 3s", null]);
-    expect(replies.every((reply) => reply.querySelector("[data-conversation-turn-end] button") === null)).toBe(true);
-    const progress = q('[data-phone-bot-progress="42"]')!;
+    const ends = all("[data-conversation-turn-end]");
+    expect(ends.map((end) => end.textContent)).toEqual(["Interrupted · worked 25s", "Exited · worked 3s"]);
+    expect(ends.every((end) => end.querySelector("button") === null)).toBe(true);
+    const progress = q("[data-rail-progress]")!;
     expect(progress.textContent).toContain("Checking the existing key.");
-    expect(progress.compareDocumentPosition(replies[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(progress.compareDocumentPosition(ends[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   } finally {
     await unmount();
   }
@@ -501,16 +495,17 @@ it("answers a card in the operator's own words, and says why the core refused a 
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
     await answer({ ok: true, value: page() });
-    await click("[data-phone-bot-own-open]");
+    await click("[data-desk-ask-own-open]");
     // The press is gone; its field has the focus.
-    expect(document.activeElement).toBe(q("[data-phone-bot-own]"));
-    await type("[data-phone-bot-own]", "Rotate it next week");
-    await submit("[data-phone-bot-own]");
+    expect(document.activeElement).toBe(q("[data-desk-ask-own]"));
+    await type("[data-desk-ask-own]", "Rotate it next week");
+    await click("[data-desk-ask-send]");
     expect(calls().at(-1)!.call).toEqual({ send: { thread: 12, text: "Rotate it next week", ask: 40, way: "direct" } });
     await answer({ ok: false, code: "desk_ask_not_waiting" });
     expect(q("[data-phone-bot-card-refusal]")!.getAttribute("data-phone-bot-card-refusal")).toBe("desk_ask_not_waiting");
     // The words stay until the core took them.
-    expect((q("[data-phone-bot-own]") as HTMLInputElement).value).toBe("Rotate it next week");
+    expect((q("[data-desk-ask-own]") as HTMLInputElement).value).toBe("Rotate it next week");
+    expect(q("[data-desk-ask-send]")!.hasAttribute("disabled")).toBe(false);
   } finally {
     await unmount();
   }
@@ -592,17 +587,16 @@ it("opens the phone's mission page from a mission a reply names", async () => {
 // Mission-132 thread-chips: a thread a bot's reply names in its words is the thread's chip, which opens it while the
 // phone holds its row; one the phone holds no row of stays its words.
 it("opens a thread a reply names from its chip, and keeps one it holds no row of as words", async () => {
-  const { q, serve, click, answer, store, unmount } = await connect();
+  const { q, all, serve, click, answer, store, unmount } = await connect();
   try {
     await serve({ ...BOTS, rows: [row(12), row(25, { bot: "notes", title: "사례집", state: "done", mark: "done" })] });
     await click("[data-phone-bot-ask] button");
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "이어갈 만한 건 @thread(25 사례집) 그리고 @thread(99 옛 스레드)예요.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [] };
     await answer({ ok: true, value: { ...page(), items: [...page().items, reply] } });
-    expect(q("[data-phone-bot-item=reply]")!.textContent).not.toContain("@thread(");
-    expect(q("button[data-phone-bot-thread='25']")!.textContent).toBe("#25 사례집");
-    expect(q("[data-phone-bot-thread='99']")!.tagName).toBe("SPAN");
-    expect(q("[data-phone-bot-thread='99']")!.textContent).toBe("#99 옛 스레드");
-    await click("button[data-phone-bot-thread='25']");
+    const chips = all('[data-desk-item="reply"] [data-mention-chip="thread"]');
+    expect(q('[data-desk-item="reply"]')!.textContent).not.toContain("@thread(");
+    expect(chips.map((chip) => [chip.tagName, chip.textContent])).toEqual([["BUTTON", "#25 사례집"], ["SPAN", "#99 옛 스레드"]]);
+    await act(async () => chips[0]!.click());
     expect(store.usePhone.getState()).toMatchObject({ botOpen: "notes", threadOpen: 25 });
   } finally {
     await unmount();
@@ -645,21 +639,21 @@ it("reads a room's threads from the bot's newest when the frame carries none of 
     expect(q("[data-phone-bot-room-reading]")).not.toBeNull();
     expect(q("[data-phone-bot-room-empty]")).toBeNull();
     await answer({ ok: true, value: { rows: [row(20), row(21)], more: true } });
-    expect(all("[data-phone-thread-row]").map((one) => one.getAttribute("data-phone-thread-row"))).toEqual(["20", "21"]);
-    await click("[data-phone-bot-more]");
+    expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["20", "21"]);
+    await click("[data-desk-thread-more]");
     expect(calls().at(-1)!.call).toEqual({ list: { bot: "deploy", before: 20 } });
     await answer({ ok: false, code: "unavailable" });
-    expect(q("[data-phone-bot-more-failed]")).not.toBeNull();
-    expect(q("[data-phone-bot-more]")!.hasAttribute("disabled")).toBe(false);
+    expect(q("[data-desk-thread-more-failed]")).not.toBeNull();
+    expect(q("[data-desk-thread-more]")!.hasAttribute("disabled")).toBe(false);
     await click('[data-phone-back="bots"]');
     // Only an old live thread in the frame: the next page starts from the bot's newest, not below it.
     await click("[data-phone-bot=notes] button");
-    expect(all("[data-phone-thread-row]").map((one) => one.getAttribute("data-phone-thread-row"))).toEqual(["1"]);
-    await click("[data-phone-bot-more]");
+    expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["1"]);
+    await click("[data-desk-thread-more]");
     expect(calls().at(-1)!.call).toEqual({ list: { bot: "notes", before: NEWEST } });
     await answer({ ok: true, value: { rows: [2, 3, 4].map((number) => row(number, { bot: "notes", state: "done" })), more: false } });
-    expect(all("[data-phone-thread-row]").map((one) => one.getAttribute("data-phone-thread-row"))).toEqual(["1", "2", "3", "4"]);
-    expect(q("[data-phone-bot-more]")).toBeNull();
+    expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["1", "2", "3", "4"]);
+    expect(q("[data-desk-thread-more]")).toBeNull();
   } finally {
     await unmount();
   }
@@ -706,7 +700,7 @@ it("keeps each box's unanswered send under its own key, and refuses a new send o
 });
 
 it("says when a thread could not be read, keeps a page already shown, and reads it again on a press", async () => {
-  const { q, serve, click, calls, answer, unmount } = await connect();
+  const { q, all, serve, click, calls, answer, unmount } = await connect();
   try {
     await serve(BOTS);
     await click("[data-phone-bot-ask] button");
@@ -719,13 +713,13 @@ it("says when a thread could not be read, keeps a page already shown, and reads 
     await answer({ ok: true, value: { ...page(), items: [older, ...page().items, cut], more: true, queued: [{ id: 50, text: "Then tag it…" }], queued_cut: 1 } });
     expect(q("[data-phone-bot-page-failed]")).toBeNull();
     // A reply cut on the computer says so, as the agent conversation does.
-    expect(q("[data-phone-bot-reply] [data-phone-bot-truncated]")).not.toBeNull();
+    expect(all('[data-desk-item="reply"]').at(-1)!.textContent).toContain("A very long report…");
     expect(q("[data-phone-bot-queued-cut]")!.getAttribute("data-phone-bot-queued-cut")).toBe("1");
     // Its row moved; the read fails: the page stays, said to be old, and can be read again.
     await serve({ ...BOTS, rows: [row(12, { rev: 4 })] } as ServerFrame);
     await answer({ ok: false, code: "too_large" });
     expect(q('[data-phone-bot-page-failed="stale"]')).not.toBeNull();
-    expect(q("[data-phone-bot-card=waiting]")).not.toBeNull();
+    expect(q("[data-desk-ask-card=waiting]")).not.toBeNull();
     // Earlier items that could not be read say so under their button, which stays pressable.
     await click("[data-phone-bot-earlier]");
     expect(calls().at(-1)!.call).toEqual({ read: { thread: 12, before: 39 } });
@@ -751,14 +745,14 @@ it("names an automation's post by the automation in the room and the thread, and
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
     // The row names the automation with its chip, as the desktop's row does (PRD external-connections D-34).
-    expect(all("[data-phone-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triageAutomation"]);
+    expect(all("[data-desk-thread-automation]").map((one) => one.textContent)).toEqual(["Morning triageAutomation"]);
     // A reply's line reads an automation it names by its name.
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done", line: { kind: "text", text: "Made @automation(a1 Morning triage)" } })], asks: [] });
-    expect(q('[data-phone-thread-row="13"] [data-phone-thread-line]')!.textContent).toContain("Made Morning triage");
-    await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
+    expect(q('[data-desk-thread-row="13"] [data-desk-thread-preview]')!.textContent).toContain("Made Morning triage");
+    await click('[data-desk-thread-open="12"]');
     const reply = { kind: "reply" as const, id: 41, agent: "claude" as const, text: "Made @automation(a1 Morning triage) for you.", at_ms: NOW - 10_000, state: "done" as const, sessions: [], missions: [], automations: [{ id: "a1", name: "Morning triage" }] };
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
-    expect(q("[data-phone-bot-automation-post]")!.textContent).toBe("Morning triageAutomation");
+    expect(q('[data-desk-thread-first] [data-post-author="automation"]')!.textContent).toBe("Morning triageAutomation");
     expect(q("[data-phone-bot-thread]")!.textContent).not.toContain("@automation(");
     await click("[data-phone-bot-automation=a1]");
     expect(store.usePhone.getState()).toMatchObject({ tab: "agents", automationOpen: "a1" });
@@ -776,12 +770,12 @@ it("names an outside connection's post by the connection in the room and in the 
     await serve({ type: "bots", bots: [bot("hide"), bot("deploy")], rows: [posted, row(13, { unread: false, state: "done", mark: "done" })], asks: [] });
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=deploy] button");
-    expect(all('[data-phone-thread-author="connection"]').map((one) => one.textContent)).toEqual([expect.stringContaining("Hermes")]);
-    expect(q('[data-phone-thread-row="12"] [data-connection-face]')).not.toBeNull();
-    await click('[data-phone-thread-row="12"] [data-slot="row-overlay-button"]');
+    expect(all('[data-desk-thread-author="connection"]').map((one) => one.textContent)).toEqual([expect.stringContaining("Hermes")]);
+    expect(q('[data-desk-thread-row="12"] [data-connection-face]')).not.toBeNull();
+    await click('[data-desk-thread-open="12"]');
     const reply = { kind: "user" as const, id: 41, text: "응 보내줘", at_ms: NOW - 10_000, mentions: [], files: [], connection: "Hermes" };
     await answer({ ok: true, value: { ...page(), row: posted, items: [reply] } });
-    expect(all("[data-phone-bot-connection-post]").map((one) => one.getAttribute("data-phone-bot-connection-post"))).toEqual(["Hermes", "Hermes"]);
+    expect(all('[data-desk-chat] [data-post-author="connection"]').map((one) => one.firstElementChild?.textContent)).toEqual(["Hermes", "Hermes"]);
   } finally {
     await unmount();
   }

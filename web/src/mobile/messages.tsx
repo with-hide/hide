@@ -29,9 +29,6 @@ import type { NamedFile } from "./sentReplies";
 import type { SentFile } from "./uploads";
 import { MarkedWords } from "../components/desk/desk-chat";
 
-/** The operator's words on the phone, standing right in a rounded bubble (Doop 02): a bot's thread. */
-export const OPERATOR_BUBBLE = "max-w-5/6 whitespace-pre-wrap break-keep rounded-xl bg-secondary px-lg py-sm text-body leading-normal text-foreground wrap-anywhere";
-
 /**
  * What the phone draws of a conversation (mockup v3 sections 1, 2, 4, 5): the lines the desktop's reader makes of the same
  * updates (`threadLines`) with each `hide` call as its part (`hidePart`), and the session a letter names placed among this

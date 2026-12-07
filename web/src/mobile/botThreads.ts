@@ -175,6 +175,24 @@ export function sendBot(box: BotBox, text: string): boolean {
   return sent;
 }
 
+/**
+ * Answers the bot's question card `ask` of `thread` (B46), as the desktop's card does: true once the core took the answer,
+ * false when it refused it or the send could not go, so the card can be answered again; why stays under the thread
+ * (`botRefusal`, the card's box).
+ */
+export function answerBot(thread: number, ask: number, text: string, way: "choice" | "direct"): Promise<boolean> {
+  const box: BotBox = { kind: "answer", thread, ask, way };
+  if (!sendBot(box, text)) return Promise.resolve(false);
+  const id = usePhone.getState().botSending?.requestId;
+  return new Promise((resolve) => {
+    const stop = usePhone.subscribe((state) => {
+      if (state.botSending?.requestId === id) return;
+      stop();
+      resolve(state.botRefusal?.box !== boxKey(box));
+    });
+  });
+}
+
 /** The thread whose page this phone shows, or none: the computer reads it while it is open. */
 export function viewThread(thread: number | null): void {
   sendMessage({ type: "bot_viewing", thread });

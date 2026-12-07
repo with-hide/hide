@@ -17,10 +17,10 @@ import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
-import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
+import { useConversationFoot } from "./useConversationFoot";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, deskTakesMessage, holdsFoot, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, deskTakesMessage, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, openSession, outputNamed, rightSide, showDesk, takeAnswer, takeReply } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -109,9 +109,6 @@ export function DeskSettingsPage({ actions }: { actions: Actions }) {
   return <DeskSettingsTab settings={desk.settings} onChange={(settings) => actions.deskSettings(settings)} />;
 }
 
-/** A conversation this close to its end follows what arrives. */
-const STICK_PX = 48;
-
 /**
  * Reads the job cards the operator can see (a card read is its row read, as
  * the sidebar reads it): cards in the conversation's view while this window
@@ -174,53 +171,6 @@ function useAnswerEndsWithItsPane() {
   useLayoutEffect(() => {
     if (gone && answer !== null) useUiStore.getState().setDeskRoom((room) => takeAnswer(room, answer));
   }, [gone, answer]);
-}
-
-/**
- * Keeps a conversation's foot in view while the operator reads there, and
- * where they scrolled otherwise (`holdsFoot`): it follows sizes, not events,
- * since a reply's text fills its editor after this pass, a card grows and the
- * box under it gains a line. Left above its foot, it comes back to the item
- * the operator was reading (`keptScroll`) until they scroll.
- */
-function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: unknown): RefObject<boolean> {
-  const stick = useRef(true);
-  // The conversation the effect last followed: one that changed while the room stayed open never comes back, so its
-  // place is let go, never read from the new conversation's lines.
-  const followed = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const box = scroller.current;
-    if (!box) return;
-    if (followed.current !== null && followed.current !== scrollKey) keepScroll(followed.current, null);
-    followed.current = scrollKey;
-    let anchor = keptScroll(scrollKey);
-    stick.current = anchor === null;
-    const pin = () => {
-      if (stick.current) box.scrollTop = box.scrollHeight;
-      else if (anchor) placeAt(box, anchor);
-    };
-    let last = box.scrollTop;
-    const follow = () => {
-      if (anchor && stillAt(box, anchor)) {
-        last = box.scrollTop;
-        return;
-      }
-      anchor = null;
-      stick.current = holdsFoot(stick.current, last, box.scrollTop, box.scrollHeight - box.scrollTop - box.clientHeight, STICK_PX);
-      last = box.scrollTop;
-    };
-    pin();
-    box.addEventListener("scroll", follow, { passive: true });
-    const resized = new ResizeObserver(pin);
-    resized.observe(box);
-    for (const child of box.children) resized.observe(child);
-    return () => {
-      keepScroll(scrollKey, stick.current ? null : (anchor ?? scrollPlace(box)));
-      box.removeEventListener("scroll", follow);
-      resized.disconnect();
-    };
-  }, [scroller, scrollKey, drawn]);
-  return stick;
 }
 
 const PROFILE_REFUSED_HINT = {

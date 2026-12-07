@@ -10,7 +10,7 @@
 import type { TFunction } from "i18next";
 import { goBack, openAddress } from "./connection";
 import { mentionWords } from "../desk";
-import { Fragment, useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AgentMark } from "../AgentMark";
 import { agentProductName } from "../agentAdapters";
 import { useElapsed } from "../components/elapsed";
@@ -18,18 +18,16 @@ import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { BotFaceWithDot } from "../components/bot-mark";
-import { AuthorFace, AuthorName, namedAuthor } from "../components/desk/post-author";
-import { AgoWords } from "../components/desk/thread-clock";
+import { DeskThreadList } from "../components/desk/desk-thread-list";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
-import { THREAD_STATE, sameDay, threadStateWord } from "../deskThreads";
-import { formatDateTime } from "../i18n/format";
-import { requireInterfaceLanguage } from "../i18n/locale";
+import { useConversationFoot } from "../useConversationFoot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskAskLine } from "../ownAsks";
 import { BotFace } from "./BotFace";
 import { BotBoxComposer } from "./BotBox";
+import { deskRowOf } from "./botDesk";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag } from "./parts";
 import { readOlderRows, refreshRoomRows } from "./botThreads";
@@ -116,15 +114,18 @@ function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly 
 
 const ROOM_REFRESH_RETRY_MS = 350;
 
-/** A bot's room (Doop P2, P4): its face, name and counts at the top, its threads oldest first, and a box for a new post. */
+/** A bot's room (Doop P2, P4; operator 2026-12-07): its face, name and counts at the top, then the desktop's own list of its
+ * threads (`DeskThreadList`) at the phone's size, oldest first and opened at the newest (`useConversationFoot`), and a box
+ * for a new post. */
 export function BotRoom({ bot }: { bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
   const frameRows = usePhone((s) => s.bots?.rows);
   const older = usePhone((s) => (s.botRoomOlder?.bot === bot.id ? s.botRoomOlder : null));
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
+  const room = usePhone((s) => s.room);
   const dim = unreachable && !connected;
-  const rows = roomRows(bot.id, frameRows ?? [], older?.rows ?? []);
+  const rows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []).map(deskRowOf), [bot.id, frameRows, older?.rows]);
   const more = older ? older.more : bot.more;
   // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
   const unread = rows.length === 0 && more && !older && connected;
@@ -151,43 +152,51 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
     }, ROOM_REFRESH_RETRY_MS);
     return () => window.clearTimeout(timer);
   }, [connected, bot.id, rev, cachedRev, cacheCursor, cacheReading, refreshFailed]);
+  const scroller = useRef<HTMLDivElement>(null);
+  // The desktop room's foot: the newest thread in sight when the room opens, and the place kept when it is left.
+  useConversationFoot(scroller, `phone:${room ?? ""}:threads:${bot.id}`, rows.length === 0);
+  const face = useMemo(() => ({ default: bot.default, name: bot.name, look: bot.look, photo: null }), [bot.default, bot.name, bot.look]);
   const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
   return (
     <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
       <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
       <ConnectionLine dim={dim} waiting={false} />
-      <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain pb-md", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
+      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {refreshFailed && rev !== undefined ? (
           <div className="flex items-center gap-sm px-xl pt-lg" role="status">
             <span className="text-caption text-warning">{t("desk.list.readFailed")}</span>
-            <Button variant="outline" size="sm" disabled={!connected} data-phone-bot-room-retry onClick={() => refreshRoomRows(bot.id, rev)}>{t("common.retry")}</Button>
+            <Button variant="outline" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} data-phone-bot-room-retry onClick={() => refreshRoomRows(bot.id, rev)}>{t("common.retry")}</Button>
           </div>
         ) : null}
         {rows.length === 0 && older?.reading ? (
           <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
-        ) : more ? (
-          <div className="flex flex-col items-center gap-xs px-xl pt-lg">
-            <Button variant="outline" size="sm" className="min-h-(--size-touch-target) rounded-full" disabled={older?.reading === true || !connected} data-phone-bot-more="true" onClick={() => readOlderRows(bot.id)}>{t("desk.list.more")}</Button>
-            {older?.failed ? <p className="text-caption text-warning" data-phone-bot-more-failed="true">{t("desk.list.readFailed")}</p> : null}
-          </div>
-        ) : null}
-        {rows.length === 0 && !more ? (
-          <div className="flex flex-col gap-xs px-xl py-xxl text-center" data-phone-bot-room-empty="true">
-            <p className="text-title text-muted-foreground">{t("mobile.bots.empty")}</p>
-            <p className="text-body text-subtle-foreground">{t("mobile.bots.emptyHint", { name: bot.name })}</p>
-          </div>
-        ) : null}
-        {rows.map((row, index) => (
-          <Fragment key={row.number}>
-            {index === 0 || !sameDay(rows[index - 1]!.at_unix_ms, row.at_unix_ms) ? <DayCaption at={row.at_unix_ms} /> : null}
-            <ThreadRow bot={bot} row={row} onOpen={() => openThread(bot.id, row.number)} />
-          </Fragment>
-        ))}
+        ) : (
+          <DeskThreadList
+            size="phone"
+            rows={rows}
+            more={more}
+            loading={older?.reading === true || !connected}
+            failure={older?.failed ? { kind: "read" } : null}
+            open={null}
+            jobs={NO_JOBS}
+            bot={face}
+            empty={(
+              <div className="flex flex-col gap-xs px-xl py-xxl text-center" data-phone-bot-room-empty="true">
+                <p className="text-title text-muted-foreground">{t("mobile.bots.empty")}</p>
+                <p className="text-body text-subtle-foreground">{t("mobile.bots.emptyHint", { name: bot.name })}</p>
+              </div>
+            )}
+            onMore={() => readOlderRows(bot.id)}
+            onOpen={(thread) => openThread(bot.id, thread)}
+          />
+        )}
       </div>
       <BotBoxComposer box={{ kind: "post", bot: bot.id }} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} chip={<ModelChip bot={bot} />} />
     </main>
   );
 }
+
+const NO_JOBS: Readonly<Record<string, never>> = {};
 
 /** The agent and model the bot's next post goes on (Doop P4), read only: they are changed on the desktop. */
 function ModelChip({ bot }: { bot: PhoneBot }) {
@@ -206,65 +215,6 @@ function ModelChip({ bot }: { bot: PhoneBot }) {
 function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | null {
   if (!row.line) return null;
   return row.line.kind === "text" ? mentionWords(row.line.text) : t("desk.list.handed", { name: row.line.name, line: row.line.line });
-}
-
-/** One day's caption over its first thread, the newest day `오늘`. */
-function DayCaption({ at }: { at: number }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const today = sameDay(at, Date.now());
-  return (
-    <div className="flex items-center gap-md px-xl pt-md pb-xs text-micro text-muted-foreground" data-phone-bot-day="true">
-      <span className="shrink-0">{today ? t("desk.list.today") : formatDateTime(requireInterfaceLanguage(i18n.language), at, { month: "long", day: "numeric" })}</span>
-      <span aria-hidden="true" className="h-px flex-1 bg-border" />
-    </div>
-  );
-}
-
-/**
- * One thread (Doop P2), as the desktop's center list draws it: who wrote it and when, its first post (bold while a reply is
- * unread), the thread's one status mark, the core's (green while a finished reply is unread, orange while it asks), the
- * bot's face with its agent badge, the reply count and time, and its preview or the state's word.
- */
-function ThreadRow({ bot, row, onOpen }: { bot: PhoneBot; row: PhoneThreadRow; onOpen: () => void }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const hasReplies = row.replies > 0;
-  const showReplyDetails = hasReplies && row.state !== "waiting";
-  const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
-  const stopped = row.state === "stopped";
-  const line = threadLine(row, t) ?? (row.state === "done" || stopped ? null : threadStateWord(row.state, row.wait, t));
-  return (
-    <div className="relative grid grid-cols-[var(--size-icon-button-standard)_1fr] gap-md px-xl py-md" data-phone-thread-row={row.number}>
-      <RowOverlayButton aria-label={row.title} hover={false} className="active:bg-accent" onClick={onOpen} />
-      <AuthorFace author={namedAuthor(row)} size="tile" className="pointer-events-none relative" />
-      <div className="pointer-events-none relative flex min-w-0 flex-col">
-        <div className="flex items-baseline gap-sm">
-          <b className="min-w-0 truncate text-micro font-semibold text-foreground" data-phone-thread-author={namedAuthor(row)?.kind ?? "operator"} data-phone-thread-automation={row.automation !== undefined ? "true" : undefined}><AuthorName author={namedAuthor(row)} /></b>
-          <span className="shrink-0 text-micro text-muted-foreground">{formatDateTime(requireInterfaceLanguage(i18n.language), row.at_unix_ms, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
-        </div>
-        <p className={cn("mt-xxs line-clamp-2 min-w-0 break-keep text-body text-foreground wrap-anywhere", row.unread && "font-semibold")}>{row.title}</p>
-        {row.files > 0 ? <p className="mt-xxs text-micro text-muted-foreground">{t("desk.list.files", { count: row.files })}</p> : null}
-        {line || hasReplies ? (
-          <p className="mt-xs flex min-w-0 items-center gap-xs text-micro text-muted-foreground" data-phone-thread-line={row.line?.kind ?? "state"}>
-            <StatusMark mark={row.mark} read={row.mark_read} data-phone-thread-state={row.state} />
-            <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
-            {hasReplies ? (
-              <span className="flex shrink-0 items-center gap-xxs">
-                <span className="font-semibold text-subtle-foreground" data-phone-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
-                {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
-              </span>
-            ) : null}
-            {line ? <span className="min-w-0 truncate">{line}</span> : null}
-          </p>
-        ) : null}
-        {stopped || row.sessions > 0 ? (
-          <div className="mt-sm flex min-w-0 items-center gap-md text-micro text-muted-foreground">
-            {stopped ? <span className={cn("font-medium", THREAD_STATE.stopped.tone)}>{threadStateWord("stopped", null, t)}</span> : null}
-            {row.sessions > 0 ? <span data-phone-thread-sessions={row.sessions}>{t("desk.list.sessions", { count: row.sessions })}</span> : null}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
 }
 
 /**
