@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bots::PhoneThreadRow;
+use super::bots::{PhoneBotAskKind, PhoneThreadRow, cut};
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
@@ -56,6 +56,57 @@ pub struct PhoneThreadPage {
     /// desktop's agent bar, its agent fixed (D-10, mission-135). An
     /// addition an older phone page reads past.
     pub selection: DeskSelection,
+    /// The thread's question, read or not, until it is answered or folded
+    /// (`DeskThreadPage::question`): the 확인할 것 of the tray over its box,
+    /// as the desktop's tray reads it; the pane of a session it names stays
+    /// on the Mac. Absent while none stands, so an older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<PhoneThreadQuestion>,
+}
+
+/// A thread's question as the phone is sent it: its id, since when it
+/// asks and its words (`PhoneBotAskKind`, as the bot's 내 차례 line).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneThreadQuestion {
+    pub id: String,
+    pub since_unix_ms: u64,
+    pub ask: PhoneBotAskKind,
+}
+
+/// The page's question as the core writes it, read only as far as the
+/// phone shows it.
+#[derive(Deserialize)]
+struct QuestionIn {
+    id: String,
+    since_unix_ms: u64,
+    ask: AskIn,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum AskIn {
+    Approval { card: DeskCardKind },
+    Question { line: String },
+    Bot { line: String },
+    Session { name: String, line: String },
+}
+
+impl From<QuestionIn> for PhoneThreadQuestion {
+    fn from(question: QuestionIn) -> Self {
+        Self {
+            id: question.id,
+            since_unix_ms: question.since_unix_ms,
+            ask: match question.ask {
+                AskIn::Approval { card } => PhoneBotAskKind::Approval { card },
+                AskIn::Question { line } => PhoneBotAskKind::Question { line: cut(&line) },
+                AskIn::Bot { line } => PhoneBotAskKind::Bot { line: cut(&line) },
+                AskIn::Session { name, line } => PhoneBotAskKind::Session {
+                    name,
+                    line: cut(&line),
+                },
+            },
+        }
+    }
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -289,6 +340,8 @@ struct PageIn {
     effort: Option<String>,
     #[serde(default)]
     profile: Option<String>,
+    #[serde(default)]
+    question: Option<QuestionIn>,
 }
 
 #[derive(Deserialize)]
@@ -500,6 +553,7 @@ impl PhoneThreadPage {
                 effort: page.effort,
                 profile: page.profile,
             },
+            question: page.question.map(PhoneThreadQuestion::from),
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
@@ -1062,6 +1116,27 @@ mod tests {
             files("/secret/notes/화면.png"),
             json!([{"name": "화면.png"}])
         );
+    }
+
+    /// mission-135 tray-phone: the page carries the thread's question as
+    /// the desktop's tray reads it, its words cut to one line and the pane of
+    /// a session it names left on the Mac; a page with none carries none.
+    #[test]
+    fn a_page_carries_its_question_for_the_tray_without_a_pane() {
+        let mut wire = page(json!([]));
+        wire["question"] = json!({"id": "desk:4:9", "thread": 4, "bot": "b", "title": "t", "since_unix_ms": 9,
+            "ask": {"kind": "session", "name": "release-check", "pane_id": "secret-pane-1", "line": "키를 바꿀까요?\n둘째 줄"},
+            "menu": {"replies": 1, "unread": false, "running": 0}});
+        let sent = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(
+            sent["question"],
+            json!({"id": "desk:4:9", "since_unix_ms": 9,
+                "ask": {"kind": "session", "name": "release-check", "line": "키를 바꿀까요?"}})
+        );
+        assert!(!sent.to_string().contains("secret-pane"), "{sent}");
+        let none =
+            serde_json::to_value(PhoneThreadPage::of_wire(page(json!([]))).unwrap()).unwrap();
+        assert!(none.get("question").is_none());
     }
 
     /// B36, B46, B49: the thread's words, its letters, what the bot

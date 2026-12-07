@@ -18,7 +18,7 @@
 import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
 import type { SentPictureReader } from "../sentPictures";
-import { addChunk, assemblyPicture, beginAssembly, type Assembly } from "./lookContent";
+import { addChunk, assemblyPicture, beginAssembly, finishAssembly, resultContent, type Assembly, type LookContent } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { lookOn, usePhone } from "./store";
 
@@ -35,10 +35,13 @@ export function bindStills(send: Send, newRequestId: () => string): void {
 
 /** A picture read whole: its bytes and the image type their signature says. */
 type Picture = { bytes: Uint8Array; mime: string };
-type Settle = { resolve: (picture: Picture) => void; reject: (error: Error) => void };
+/** What a read gives its asker: a picture's bytes, or, for a sent file opened in the viewer, what the viewer draws. */
+type Settle =
+  | { wants: "picture"; resolve: (picture: Picture) => void; reject: (error: Error) => void }
+  | { wants: "content"; resolve: (content: LookContent) => void; reject: (error: Error) => void };
 /** What a `still_open` names: a kept picture or a sent one, by its name alone. */
 type Named = { still: string } | { sent: string };
-/** A picture asked for: `name` is what it is known by in line, one asker each. */
+/** A picture or a sent file asked for: `name` is what it is known by in line, one asker each. */
 type Asked = { name: string; named: Named; settle: Settle };
 type Reading = Asked & { requestId: string; assembly: Assembly | null };
 type Unsent = "not_connected" | "socket_closed" | "dropped" | "replaced";
@@ -55,27 +58,33 @@ let reading: Reading | null = null;
 
 /** Reads the kept picture `still` from the computer; rejects when the computer has no picture by that name or sends something else. */
 export function readPhoneStill(still: string): Promise<Blob> {
-  return readNamed(`still\n${still}`, { still }).then(({ bytes, mime }) => new Blob([bytes as BlobPart], { type: mime }));
+  return new Promise<Picture>((resolve, reject) => readNamed(`still\n${still}`, { still }, { wants: "picture", resolve, reject })).then(({ bytes, mime }) => new Blob([bytes as BlobPart], { type: mime }));
 }
 
 /** Reads the picture the operator sent that the computer's Hide kept as `name`; rejects as `readPhoneStill` does. */
 export function readPhoneSent(name: string): Promise<Picture> {
-  return readNamed(`sent\n${name}`, { sent: name });
+  return new Promise((resolve, reject) => readNamed(`sent\n${name}`, { sent: name }, { wants: "picture", resolve, reject }));
 }
 
-function readNamed(name: string, named: Named): Promise<Picture> {
-  return new Promise((resolve, reject) => {
-    const settle = { resolve, reject };
-    if (reading?.name === name) {
-      unsent(reading.settle, "replaced");
-      reading.settle = settle;
-      return;
-    }
-    const at = waiting.findIndex((asked) => asked.name === name);
-    if (at >= 0) unsent(waiting.splice(at, 1)[0]!.settle, "replaced");
-    queue({ name, named, settle });
-    pumpStills();
-  });
+/**
+ * Reads a file the operator sent, by the name the computer's Hide kept it under, as the full-screen viewer draws it (mission-135
+ * tray-phone): a picture, a document's text or Markdown, or the state that says why there is nothing to draw (`other` for a file
+ * that is not text, `not_found` once it is not kept). Rejects with `BytesUnsent` as a picture's read does.
+ */
+export function readPhoneSentFile(name: string): Promise<LookContent> {
+  return new Promise((resolve, reject) => readNamed(`file\n${name}`, { sent: name }, { wants: "content", resolve, reject }));
+}
+
+function readNamed(name: string, named: Named, settle: Settle): void {
+  if (reading?.name === name) {
+    unsent(reading.settle, "replaced");
+    reading.settle = settle;
+    return;
+  }
+  const at = waiting.findIndex((asked) => asked.name === name);
+  if (at >= 0) unsent(waiting.splice(at, 1)[0]!.settle, "replaced");
+  queue({ name, named, settle });
+  pumpStills();
 }
 
 /** Puts a picture last in line, read next; past the cap the oldest in line is let go. */
@@ -145,9 +154,18 @@ function settle(picture: Picture | null): void {
   const done = reading;
   reading = null;
   if (done) {
-    if (picture) done.settle.resolve(picture);
+    if (picture && done.settle.wants === "picture") done.settle.resolve(picture);
     else done.settle.reject(new Error("still_unreadable"));
   }
+  pumpStills();
+}
+
+/** The sent file being read was answered with no content: what the viewer draws, a short or wrong read being a failed one. */
+function settleContent(content: LookContent): void {
+  const done = reading;
+  reading = null;
+  if (done?.settle.wants === "content") done.settle.resolve(content);
+  else if (done) done.settle.reject(new Error("still_unreadable"));
   pumpStills();
 }
 
@@ -160,14 +178,20 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
   switch (frame.type) {
     case "look_head": {
       if (frame.request_id !== reading.requestId) return false;
-      const assembly = frame.mode === "image" ? beginAssembly(frame) : null;
-      if (!assembly) settle(null);
+      const content = reading.settle.wants === "content";
+      const assembly = frame.mode === "image" || content ? beginAssembly(frame) : null;
+      if (!assembly && content) settleContent({ state: "failed" });
+      else if (!assembly) settle(null);
       else reading.assembly = assembly;
       return true;
     }
     case "look_chunk": {
       if (frame.request_id !== reading.requestId) return false;
       const next = reading.assembly ? addChunk(reading.assembly, frame.seq, frame.data) : null;
+      if (!next && reading.settle.wants === "content") {
+        settleContent({ state: "failed" });
+        return true;
+      }
       if (!next) {
         settle(null);
         return true;
@@ -178,12 +202,14 @@ export function onStillFrame(frame: ServerFrame, confirm: (requestId: string, se
     }
     case "look_end": {
       if (frame.request_id !== reading.requestId) return false;
-      settle(reading.assembly ? assemblyPicture(reading.assembly) : null);
+      if (reading.settle.wants === "content") settleContent((reading.assembly ? finishAssembly(reading.assembly) : null) ?? { state: "failed" });
+      else settle(reading.assembly ? assemblyPicture(reading.assembly) : null);
       return true;
     }
     case "look_result": {
       if (frame.request_id !== reading.requestId) return false;
-      settle(null);
+      if (reading.settle.wants === "content") settleContent(resultContent(frame.state, frame.url, frame.reason));
+      else settle(null);
       return true;
     }
     default:
@@ -212,3 +238,27 @@ export const phoneSentPictures: SentPictureReader = (name, device) =>
       throw error instanceof BytesUnsent ? error : new Error("not_found");
     },
   );
+
+/**
+ * Opens a file the operator sent full screen (mission-135 tray-phone): the viewer stands at once on its loading state, then draws
+ * what the computer answered by the name Hide kept it under (`readPhoneSentFile`); a read the connection never carried is a failed
+ * one, which the viewer's retry asks again. Only the file still on screen takes the answer.
+ */
+export function openSentFile(file: { name: string; stored: string | null }): void {
+  const stored = file.stored;
+  if (!stored) throw new Error(`sent file ${file.name} has no stored name to read it by`);
+  usePhone.setState({ sentLook: { name: file.name, stored, picture: PICTURE.test(file.name), content: { state: "loading" } } });
+  const shown = (content: LookContent) => {
+    const now = usePhone.getState().sentLook;
+    if (now?.stored === stored) usePhone.setState({ sentLook: { ...now, content } });
+  };
+  readPhoneSentFile(stored).then(shown, () => shown({ state: "failed" }));
+}
+
+/** Closes the sent file on screen. */
+export function closeSentFile(): void {
+  usePhone.setState({ sentLook: null });
+}
+
+/** A name the computer reads back as a picture (`hide_node_link::attachments::PICTURE_EXTENSIONS`), which the viewer's head says. */
+const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;

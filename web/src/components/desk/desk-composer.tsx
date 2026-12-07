@@ -1,5 +1,5 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, HandIcon, LoaderCircleIcon, PaperclipIcon, ShieldIcon, SquareIcon, XIcon, type LucideIcon } from "lucide-react";
-import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
+import { useContext, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
@@ -9,6 +9,7 @@ import type { DeskProfileRefusal } from "../../snapshot";
 import { AgentItemLabel, agentItemName, itemLeftWord } from "../agent-picker";
 import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
+import { SentFileOpenerContext } from "../../sentPictures";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { formatBytes } from "../../i18n/format";
@@ -108,8 +109,8 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
   );
   return (
     <li className="relative shrink-0" data-desk-attachment={state} data-desk-attachment-kind={preview ? "image" : "file"}>
-      {(wrap ?? keep)(preview && onOpen ? (
-        <Button variant="text" size="inline" className="cursor-zoom-in rounded-md" aria-label={t("desk.thread.imageOpen", { name })} onClick={onOpen} data-desk-attachment-open={name}>{face}</Button>
+      {(wrap ?? keep)(onOpen ? (
+        <Button variant="text" size="inline" className={cn("rounded-md", preview && "cursor-zoom-in")} aria-label={t(preview ? "desk.thread.imageOpen" : "desk.thread.fileOpen", { name })} onClick={onOpen} data-desk-attachment-open={name}>{face}</Button>
       ) : <span role="img" aria-label={why ? `${name} · ${why}` : name}>{face}</span>)}
       {onRemove ? (
         <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border" aria-label={t("desk.composer.removeAttachment", { name })} onClick={onRemove} data-desk-attachment-remove={name}><XIcon /></Button>
@@ -126,11 +127,14 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
  */
 export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's: from the left at the phone's size, under the operator's words. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
+  // A sent file this page draws no picture of opens where the page can show it (the phone's full-screen viewer), by the name Hide kept it under.
+  const openFile = useContext(SentFileOpenerContext);
   if (files.length === 0 && more === 0) return null;
   const phone = size === "phone";
+  const opens = (file: SentAttachment, index: number) => (file.preview ? (onOpen ? () => onOpen(index) : undefined) : openFile && file.stored ? () => openFile(file) : undefined);
   return (
     <ul className={cn("flex flex-wrap", phone ? "max-w-full justify-start gap-sm self-start" : small ? "justify-start gap-xs self-start" : "max-w-(--size-pr-popover) justify-end gap-xs self-end")} data-desk-sent-attachments={files.length}>
-      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} phone={phone} onOpen={onOpen && file.preview ? () => onOpen(index) : undefined} wrap={menu ? (face) => menu(index, face) : undefined} />)}
+      {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} phone={phone} onOpen={opens(file, index)} wrap={menu ? (face) => menu(index, face) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
   );

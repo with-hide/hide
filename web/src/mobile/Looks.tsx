@@ -17,6 +17,7 @@ import { PageHead } from "./layout";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookFile, type LookKind, type LookRow } from "./protocol";
 import { usePhone, type Looks } from "./store";
+import { closeSentFile, openSentFile } from "./stills";
 
 const KIND_ICON: Record<LookKind, typeof FileIcon> = { changes: FileDiffIcon, doc: FileTextIcon, image: ImageIcon, page: GlobeIcon, html: AppWindowIcon, other: FileIcon };
 /** Why a View cannot be read, under its icon, with nothing to retry: a checkout file gone or outside every project folder, an outside file the desktop app no longer holds an opening for, that became a link or a folder, or that no open desktop app can read, and a computer that turned the read away. */
@@ -37,13 +38,16 @@ export function useKindWord() {
   return (kind: LookKind) => t(`mobile.look.kind.${kind}`);
 }
 
-/** The head of a View on screen (Doop 11): back to 볼 것, its name, then its kind, the agent that opened it and how long ago (B13). */
-export function ViewingHead({ row, opener }: { row: { name: string; kind: LookKind; at: number }; opener: string }) {
+/**
+ * The head of a View on screen (Doop 11): back to 볼 것, its name, then its kind, the agent that opened it and how long ago (B13).
+ * A file the operator sent (`back` given) goes back to the conversation it was pressed in, and has no opener and no time.
+ */
+export function ViewingHead({ row, opener, back }: { row: { name: string; kind: LookKind; at: number | null }; opener: string; back?: { label: string; onClick: () => void } }) {
   const { t } = useInterfaceTranslation();
   const word = useKindWord()(row.kind);
   return (
     <PageHead
-      back={{ label: t("mobile.tab.looks"), onClick: closeLook, tag: "looks" }}
+      back={back ? { ...back, tag: "sent" } : { label: t("mobile.tab.looks"), onClick: closeLook, tag: "looks" }}
       title={<span className="break-all">{row.name}</span>}
       line={
         <>
@@ -56,8 +60,12 @@ export function ViewingHead({ row, opener }: { row: { name: string; kind: LookKi
               <span aria-hidden="true" className="min-w-0 break-keep wrap-anywhere" data-phone-viewing-opener="true">{opener}</span>
             </>
           ) : null}
-          <span aria-hidden="true">·</span>
-          <Elapsed since={row.at} className="font-mono" />
+          {row.at === null ? null : (
+            <>
+              <span aria-hidden="true">·</span>
+              <Elapsed since={row.at} className="font-mono" />
+            </>
+          )}
         </>
       }
       data-phone-viewing={row.name}
@@ -136,8 +144,11 @@ function Tile({ row }: { row: LookRow }) {
   );
 }
 
-/** The viewer's body for the View on screen (B14-B23, B26, B27); `refreshing` is a page's screen being taken again. */
-export function LookViewer({ row, content, refreshing }: { row: LookRow; content: LookContent; refreshing: boolean }) {
+/**
+ * The viewer's body for the View on screen (B14-B23, B26, B27); `refreshing` is a page's screen being taken again. `onRetry` is
+ * what 다시 asks again, the View's own read when not given (a sent file's is its own, `openSentFile`).
+ */
+export function LookViewer({ row, content, refreshing, onRetry = retryLook }: { row: Pick<LookRow, "name" | "kind" | "url">; content: LookContent; refreshing: boolean; onRetry?: () => void }) {
   const { t } = useInterfaceTranslation();
   const word = useKindWord()(row.kind);
   const connected = usePhone((s) => s.connected);
@@ -233,7 +244,7 @@ export function LookViewer({ row, content, refreshing }: { row: LookRow; content
           <p role="alert" className="text-title text-foreground">
             {t("mobile.look.failed")}
           </p>
-          <Button variant="secondary" className="h-(--size-touch-target) px-lg text-title" data-phone-look-retry="true" disabled={!connected} onClick={retryLook}>
+          <Button variant="secondary" className="h-(--size-touch-target) px-lg text-title" data-phone-look-retry="true" disabled={!connected} onClick={onRetry}>
             {t("mobile.look.retry")}
           </Button>
         </Centered>
@@ -493,5 +504,22 @@ function ImageBody({ name, content }: { name: string; content: Extract<LookConte
         <span>{t("mobile.look.zoomHint")}</span>
       </p>
     </div>
+  );
+}
+
+/**
+ * A file the operator sent, opened full screen from its chip in a conversation (mission-135 tray-phone): the same head and viewer as
+ * a View, its back to the conversation; a picture is its picture, a document its text or Markdown, anything else its name and why.
+ */
+export function SentFileViewer() {
+  const { t } = useInterfaceTranslation();
+  const shown = usePhone((s) => s.sentLook);
+  if (!shown) return null;
+  const row = { name: shown.name, kind: shown.picture ? ("image" as const) : ("doc" as const), at: null };
+  return (
+    <main className="fixed inset-0 z-50 flex flex-col bg-background" data-phone-sent-file={shown.stored}>
+      <ViewingHead row={row} opener="" back={{ label: t("mobile.tab.conversation"), onClick: closeSentFile }} />
+      <LookViewer row={row} content={shown.content} refreshing={false} onRetry={() => openSentFile(shown)} />
+    </main>
   );
 }

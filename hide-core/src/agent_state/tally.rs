@@ -310,7 +310,7 @@ pub mod phone {
     };
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
-        rows_of_wire,
+        PhoneThreadQuestion, rows_of_wire,
     };
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
@@ -475,6 +475,19 @@ pub mod phone {
         /// that predates it reads nothing new.
         #[serde(skip_serializing_if = "is_zero")]
         pub asks_behind: u64,
+        /// The questions its session put to the operator that still wait
+        /// (`SidebarAgentSnapshot::open_asks`), oldest first: the 확인할 것 of
+        /// the tray over its conversation's box, the desktop's own list
+        /// (docs/ui-behavior/session-thread/thread.md). Empty while none
+        /// waits, so a phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub open_asks: Vec<PhoneOpenAsk>,
+        /// How many of its direct children have a turn that has not
+        /// finished (`direct_child_counts.working`), which the tray's 도는 중
+        /// counts as sessions and names from `children`; 0 otherwise, so a
+        /// phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "is_zero")]
+        pub children_working: u64,
         /// How many subagents its agent runs inside its own session
         /// (`SidebarAgentSnapshot::subagents`), which its children toggle
         /// counts beside its children; 0 for none and for a count Hide cannot
@@ -615,6 +628,19 @@ pub mod phone {
         /// Where the row stands among its siblings (`RowState::tree_rank`).
         #[serde(skip)]
         tree_rank: u8,
+    }
+
+    /// One question a session put to the operator that still waits, as the
+    /// row carries it (`OpenAskSnapshot`): the record's id, Hide AI's one
+    /// sentence for it, when it was asked and the agent's own sentence that
+    /// asks it, which the conversation lights when the tray's row is pressed.
+    #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+    pub struct PhoneOpenAsk {
+        pub id: String,
+        pub text: String,
+        pub at_unix_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub quote: Option<String>,
     }
 
     /// What a parent's descendants are doing, counted as its pills draw them.
@@ -1231,6 +1257,14 @@ pub mod phone {
                     .unwrap_or(0),
                 asks_behind: agent
                     .get("asks_behind")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                open_asks: agent
+                    .pointer("/open_asks/items")
+                    .and_then(|items| Vec::<PhoneOpenAsk>::deserialize(items).ok())
+                    .unwrap_or_default(),
+                children_working: agent
+                    .pointer("/direct_child_counts/working")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
                 subagents: agent.get("subagents").and_then(Value::as_u64).unwrap_or(0),

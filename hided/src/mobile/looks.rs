@@ -300,8 +300,9 @@ pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
 /// What a `still_open` for a sent picture may carry, and nothing else.
 const SENT_FIELDS: [&str; 3] = ["type", "request_id", "sent"];
 
-/// A request for a picture the operator sent (mission-135 phone-files), by
-/// the name Hide kept it under on this computer. A device's pane has no
+/// A request for a file the operator sent (mission-135 phone-files, a
+/// picture; tray-phone, any other file), by the name Hide kept it under on
+/// this computer. A device's pane has no
 /// conversation on the phone and Hide Bot's files are the core's, so a
 /// phone never names another machine's.
 #[derive(Debug, Eq, PartialEq)]
@@ -310,10 +311,10 @@ pub struct SentRequest<'a> {
     pub name: &'a str,
 }
 
-/// Reads a `still_open` that names `sent`: a request id and a picture's name
+/// Reads a `still_open` that names `sent`: a request id and a file's name
 /// in the shape Hide gives a sent file (`sent_name`), never a path.
 pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
-    use hide_node_link::attachments::{picture_name, sent_name};
+    use hide_node_link::attachments::sent_name;
     let Some(fields) = message.as_object() else {
         return Err(Malformed::Invalid);
     };
@@ -326,7 +327,7 @@ pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
     let name = message
         .get("sent")
         .and_then(Value::as_str)
-        .filter(|name| picture_name(name) && sent_name(name))
+        .filter(|name| sent_name(name))
         .ok_or(Malformed::Invalid)?;
     let request_id = message
         .get("request_id")
@@ -574,11 +575,13 @@ pub fn open_still(
     Transfer { task }
 }
 
-/// Starts sending a picture the operator sent, as [`open_still`] sends a
-/// kept one, under the name it asked by, from Hide's own folders of sent
-/// files (`Attachments::open_sent`), the desktop's reader of a sent picture;
-/// nothing else is read. A picture not kept any more is a `look_result`
-/// `not_found`.
+/// Starts sending a file the operator sent, under the name it asked by, from
+/// Hide's own folders of sent files and nothing else: a picture as
+/// [`open_still`] sends a kept one (`Attachments::open_sent`, the desktop's
+/// reader of a sent picture), any other file as a View of a document is
+/// sent (`Attachments::open_sent_file`), its text or Markdown under the text
+/// cap, or a `look_result` `other` when it is not text, as a PDF View is
+/// named. A file not kept any more is a `look_result` `not_found`.
 pub fn open_sent(
     mobile: &Arc<Mobile>,
     pace: &Arc<Pace>,
@@ -589,9 +592,18 @@ pub fn open_sent(
     let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
     let (id, name) = (request.request_id.to_owned(), request.name.to_owned());
     let task = tokio::spawn(async move {
-        let opened = mobile.attachments().open_sent(&name);
-        match read_still(&id, &name, "sent", opened, IMAGE_CAP).await {
-            Ok(read) => send_read(&id, &name, "image", read, &frames, &pace).await,
+        let picture = hide_node_link::attachments::picture_name(&name);
+        let (opened, cap) = if picture {
+            (mobile.attachments().open_sent(&name), IMAGE_CAP)
+        } else {
+            (mobile.attachments().open_sent_file(&name), TEXT_CAP)
+        };
+        match read_still(&id, &name, "sent", opened, cap).await {
+            Ok(read) if picture => send_read(&id, &name, "image", read, &frames, &pace).await,
+            Ok(read) if !is_text(&read.bytes) => {
+                let _ = frames.send(result(&id, &name, "other")).await;
+            }
+            Ok(read) => send_read(&id, &name, text_mode(&name), read, &frames, &pace).await,
             Err(state) => {
                 let _ = frames.send(result(&id, &name, state)).await;
             }
@@ -1129,16 +1141,20 @@ async fn chunks(
         Shown::Image => "image",
         Shown::Page => "page",
         Shown::Html => "html",
-        // The desktop's own rule for what a Markdown file is, so the two draw alike.
-        _ if hide_host::document::language_for(std::path::Path::new(file_name(view)))
-            .as_deref()
-            == Some("markdown") =>
-        {
-            "markdown"
-        }
-        _ => "text",
+        _ => text_mode(file_name(view)),
     };
     send_read(request_id, id, mode, read, frames, pace).await;
+}
+
+/// How a document named `name` is drawn: Markdown by the desktop's own rule
+/// for what a Markdown file is, so the two draw alike, else plain text.
+fn text_mode(name: &str) -> &'static str {
+    if hide_host::document::language_for(std::path::Path::new(name)).as_deref() == Some("markdown")
+    {
+        "markdown"
+    } else {
+        "text"
+    }
 }
 
 /// Sends the head of mode `mode`, the chunks and the end of one read of
@@ -1952,11 +1968,14 @@ mod tests {
     /// gives a sent file on this computer, and nothing else rides along: no
     /// device, no path, no other kind of name.
     #[test]
-    fn a_sent_request_names_a_picture_in_the_shape_hide_keeps_it_under() {
+    fn a_sent_request_names_a_file_in_the_shape_hide_keeps_it_under() {
         let stored = "01234567-0123-4123-8123-0123456789ab-0-shot.png";
         let ask = |sent: &str| json!({"type": "still_open", "request_id": "s-1", "sent": sent});
         let read = |message: &Value| sent_request(message).map(|request| request.name.to_owned());
         assert_eq!(read(&ask(stored)), Ok(stored.to_owned()));
+        // tray-phone: a sent file that is not a picture is named the same way.
+        let notes = "01234567-0123-4123-8123-0123456789ab-notes.md";
+        assert_eq!(read(&ask(notes)), Ok(notes.to_owned()));
         let mut on_device = ask(stored);
         on_device["device_id"] = json!("studio");
         assert_eq!(
@@ -1965,7 +1984,6 @@ mod tests {
         );
         for refused in [
             "hide-01234567-0123-4123-8123-0123456789ab-0.png",
-            "01234567-0123-4123-8123-0123456789ab-notes.md",
             "/etc/01234567-0123-4123-8123-0123456789ab-0-shot.png",
             "01234567-0123-4123-8123-0123456789ab-0-../shot.png",
             "shot.png",

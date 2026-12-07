@@ -36,6 +36,13 @@ export type SentPictureReader = (name: string, device: string | null, cap: numbe
 /** The pages' own reader: the `file_bytes` read with `sent` on the shell's socket. */
 export const shellSentPictures: SentPictureReader = requestSentFileBytes;
 
+/**
+ * Opens a sent file no picture of which the page draws, by the name Hide kept it under (`SentAttachment.stored`): the phone's
+ * full-screen viewer, where a document's text, a picture or why it cannot be shown is drawn (mission-135 tray-phone). Null where
+ * a page has no such viewer, and the file stays its name.
+ */
+export const SentFileOpenerContext = createContext<((file: SentAttachment) => void) | null>(null);
+
 /** The reader below; null where no sent picture can be read back now, and each stays its name. */
 export const SentPictureReaderContext = createContext<SentPictureReader | null>(shellSentPictures);
 

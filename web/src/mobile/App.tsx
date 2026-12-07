@@ -46,10 +46,11 @@ import { hintedMachine, markHinted, readHinted } from "./addHint";
 import { DemoBar } from "./Demo";
 import { GatheredList, TurnBeyondLine, useDeviceLine, type GatheredStage } from "./Gathered";
 import { StillReaderContext } from "../pageStills";
-import { SentPictureReaderContext } from "../sentPictures";
+import { SentFileOpenerContext, SentPictureReaderContext } from "../sentPictures";
 import { PicturePreview } from "../components/conversation/image-preview";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { phoneSentPictures, phoneStillSource } from "./stills";
+import { openSentFile, phoneSentPictures, phoneStillSource } from "./stills";
+import { SentFileViewer } from "./Looks";
 
 export function App() {
   const demo = usePhone((s) => s.demo);
@@ -79,7 +80,11 @@ function Shared({ children }: { children: ReactNode }) {
     <TooltipProvider>
       <StillReaderContext.Provider value={phoneStillSource}>
         <SentPictureReaderContext.Provider value={sends ? phoneSentPictures : null}>
-          <PicturePreview>{children}</PicturePreview>
+          {/* A sent file the conversation draws no picture of opens full screen over the screen it was pressed on (mission-135 tray-phone). */}
+          <SentFileOpenerContext.Provider value={sends ? openSentFile : null}>
+            <PicturePreview>{children}</PicturePreview>
+            <SentFileViewer />
+          </SentFileOpenerContext.Provider>
         </SentPictureReaderContext.Provider>
       </StillReaderContext.Provider>
     </TooltipProvider>

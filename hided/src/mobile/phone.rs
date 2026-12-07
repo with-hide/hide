@@ -5458,11 +5458,12 @@ mod tests {
 
     /// mission-135 phone-files: a picture the operator sent is read by the
     /// name Hide kept it under, from Hide's own folders of sent files and
-    /// nothing else: a name of another shape, a file that is not a picture,
-    /// a path or a field beyond the request is refused with no byte read, and
-    /// a picture no longer kept is not found.
+    /// nothing else: a name of another shape, a path or a field beyond the
+    /// request is refused with no byte read, and a picture no longer kept is
+    /// not found. tray-phone: a sent file that is not a picture is read the
+    /// same way, its text as Markdown or text and anything else named.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_sent_picture_is_read_by_its_stored_name_from_hides_folders_only() {
+    async fn a_sent_file_is_read_by_its_stored_name_from_hides_folders_only() {
         let directory = tempfile::tempdir().unwrap();
         let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
         let mobile = super::super::test_mobile(directory.path(), &gate);
@@ -5488,7 +5489,6 @@ mod tests {
             ask
         };
         for (request, fields) in [
-            ("s-1", json!({"sent": format!("{stage}-holder.log")})),
             ("s-2", json!({"sent": format!("../{stage}-화면.png")})),
             ("s-3", json!({"sent": kept[0].path.clone()})),
             (
@@ -5586,6 +5586,51 @@ mod tests {
         assert_eq!(
             (&result["type"], &result["state"]),
             (&json!("look_result"), &json!("not_found"))
+        );
+
+        let notes_stage = "22222222-2222-4222-8222-222222222222";
+        let binary_stage = "33333333-3333-4333-8333-333333333333";
+        upload(&mobile, 7, notes_stage, "notes.md", "# 메모".as_bytes());
+        upload(&mobile, 7, binary_stage, "data.bin", &[0, 1, 2, 0xff]);
+        mobile
+            .attachments()
+            .commit_named(&[notes_stage.to_owned(), binary_stage.to_owned()], &[])
+            .unwrap();
+        let mut answer_to = async |request: &str, name: String| {
+            let message = ask(request, json!({"sent": name}));
+            assert_eq!(
+                handle(
+                    &mobile,
+                    1,
+                    &phone_id,
+                    &message,
+                    &mut open,
+                    &frames,
+                    &projection
+                )
+                .await,
+                None
+            );
+            loop {
+                let frame = next().await;
+                if frame["request_id"] == json!(request) {
+                    break frame;
+                }
+            }
+        };
+        let head = answer_to("s-9", format!("{notes_stage}-notes.md")).await;
+        assert_eq!(
+            (&head["type"], &head["mode"], &head["size"]),
+            (
+                &json!("look_head"),
+                &json!("markdown"),
+                &json!("# 메모".len())
+            )
+        );
+        let named = answer_to("s-10", format!("{binary_stage}-data.bin")).await;
+        assert_eq!(
+            (&named["type"], &named["state"]),
+            (&json!("look_result"), &json!("other"))
         );
         mobile.shutdown().await;
     }
