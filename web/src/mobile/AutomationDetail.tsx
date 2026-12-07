@@ -158,11 +158,11 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
             {at !== null ? <span className="shrink-0 text-title text-foreground">{whenText(at, now, zone, language, t)}</span> : null}
             {unseen ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-primary" /> : null}
             {tag ? <span className="shrink-0 rounded-sm bg-secondary px-xs text-caption text-subtle-foreground" data-phone-automation-tag={record.kind === "run" ? record.trigger : undefined}>{tag}</span> : null}
-            {at === null ? <span className="min-w-0 break-keep text-title text-foreground wrap-anywhere" data-phone-automation-result="true">{line.text}</span> : null}
+            {at === null ? <span className="min-w-0 break-keep text-title text-foreground" data-phone-automation-result="true">{line.text}</span> : null}
           </>
         }
         line={at !== null ? (
-          <span className={cn("min-w-0 break-keep wrap-anywhere", line.tone === "failed" ? "text-destructive" : "text-subtle-foreground")}>
+          <span className={cn("min-w-0 break-keep", line.tone === "failed" ? "text-destructive" : "text-subtle-foreground")}>
             <span data-phone-automation-result="true">{line.text}</span>
             {spend ? <> · <span className="tabular-nums" data-phone-automation-spend="true">{spend}</span></> : null}
           </span>

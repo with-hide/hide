@@ -113,7 +113,7 @@ export function BotTileBody({ face, name, dot, children }: { face: ReactNode; na
   return (
     <>
       <BotFaceWithDot face={face} badge={dot ? { dot } : null} />
-      <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{name}</span>
+      <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight" data-sidebar-bot-name="true">{name}</span>
       {children}
     </>
   );

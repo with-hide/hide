@@ -127,7 +127,7 @@ export function phoneMessages(rows: readonly ConversationRow[], files: ShownFile
 /** The agent's words in the phone's Markdown, at the desktop conversation's reading size unless a rail step sets its own. */
 function PhoneWords({ text, rail = false }: { text: string; rail?: boolean }) {
   const body = useMemo(() => renderMarkdown(text), [text]);
-  return <div className={rail ? "min-w-0 space-y-sm break-keep wrap-anywhere" : "min-w-0 space-y-sm break-keep text-subhead leading-relaxed wrap-anywhere text-foreground"} data-phone-message="agent">{body}</div>;
+  return <div className={rail ? "min-w-0 space-y-sm break-keep" : "min-w-0 space-y-sm break-keep text-subhead leading-relaxed text-foreground"} data-phone-message="agent">{body}</div>;
 }
 
 /**
@@ -147,7 +147,7 @@ function PhoneRowBody({ row, place, open, onToggle, onSession, files, foot }: Om
       if (!shown) return null;
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-phone-message="you">
-          {shown.message.text.trim() ? <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground wrap-anywhere"><MarkedWords words={shown.message.text} /></p> : null}
+          {shown.message.text.trim() ? <p className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground"><MarkedWords words={shown.message.text} /></p> : null}
           {shown.files ? <SentFileList files={shown.files} device={null} size="phone" /> : null}
         </div>
       );

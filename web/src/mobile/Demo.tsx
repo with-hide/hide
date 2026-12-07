@@ -23,7 +23,7 @@ export function DemoBar() {
   const { t } = useInterfaceTranslation();
   return (
     <div role="status" className="phone-demo-bar flex shrink-0 items-center justify-between gap-md border-b border-border bg-secondary px-xl" data-phone-demo-bar="true">
-      <span className="min-w-0 break-keep text-body text-subtle-foreground wrap-anywhere">{t("mobile.demo.bar")}</span>
+      <span className="min-w-0 break-keep text-body text-subtle-foreground">{t("mobile.demo.bar")}</span>
       <Button variant="text" className="min-h-(--size-touch-target) shrink-0 px-none text-body" data-phone-demo-exit="true" onClick={() => leaveDemo()}>
         {t("mobile.demo.exit")}
       </Button>
@@ -37,7 +37,7 @@ export function DemoHostPanel() {
   return (
     <div className="flex flex-col gap-md" data-phone-demo-panel="true">
       <DemoHost className="px-sm" />
-      <p className="break-keep px-sm text-body text-muted-foreground wrap-anywhere">{t("mobile.demo.panelNote")}</p>
+      <p className="break-keep px-sm text-body text-muted-foreground">{t("mobile.demo.panelNote")}</p>
       <Button variant="secondary" className="min-h-(--size-touch-target) px-xl text-subhead" data-phone-demo-connect="true" onClick={() => leaveDemo(true)}>
         {t("mobile.demo.connectReal")}
       </Button>
@@ -54,7 +54,7 @@ function DemoHost({ className }: { className: string }) {
       <LaptopIcon aria-hidden="true" className="mt-xs size-(--size-icon-lg) shrink-0 text-muted-foreground" />
       <span className="flex min-w-0 flex-1 flex-col gap-xs">
         <span className="flex min-w-0 items-center gap-sm">
-          <span className="min-w-0 whitespace-normal break-keep text-subhead font-medium wrap-anywhere">{t("mobile.demo.host")}</span>
+          <span className="min-w-0 whitespace-normal break-keep text-subhead font-medium">{t("mobile.demo.host")}</span>
           <SamplePill />
         </span>
         <span className="flex items-center gap-xs text-body text-muted-foreground">
@@ -77,11 +77,11 @@ export function DemoHostRows() {
     <>
       <DemoHost className="px-md" />
       <RowButton className={row} data-phone-demo-connect="true" onClick={() => leaveDemo(true)}>
-        <span className="min-w-0 flex-1 break-keep wrap-anywhere">{t("mobile.demo.connectReal")}</span>
+        <span className="min-w-0 flex-1 break-keep">{t("mobile.demo.connectReal")}</span>
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
       </RowButton>
       <RowButton className={row} data-phone-demo-leave="true" onClick={() => leaveDemo()}>
-        <span className="min-w-0 flex-1 break-keep wrap-anywhere">{t("mobile.demo.exit")}</span>
+        <span className="min-w-0 flex-1 break-keep">{t("mobile.demo.exit")}</span>
       </RowButton>
     </>
   );

@@ -121,7 +121,7 @@ export function FileNoticeLine({ notice }: { notice: FileNotice | null }) {
           ? t("mobile.attach.photoFailed", { name: notice.name })
         : t(`mobile.attach.${notice.kind === "too_many" ? "tooMany" : notice.kind === "too_much" ? "tooMuch" : notice.kind === "daily_limit" ? "dailyLimit" : "failed"}`);
   return (
-    <p className={cn("pb-xs break-keep text-body wrap-anywhere", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
+    <p className={cn("pb-xs break-keep text-body", notice.kind === "daily_limit" || notice.kind === "failed" ? "text-destructive" : "text-muted-foreground")} role="status" data-phone-attach-notice={notice.kind}>
       {text}
     </p>
   );

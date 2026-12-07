@@ -190,7 +190,7 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {shown ? (
-        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
+        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
       <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}

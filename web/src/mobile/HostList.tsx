@@ -149,7 +149,7 @@ function ReachedDevices({ t, devices }: { t: TFunction; devices: readonly PhoneD
           counts={device.connected ? <Counts t={t} needs={device.needs_you} working={device.working} /> : null} />
       </div>;
     })}
-    <p className="whitespace-normal break-keep text-caption text-muted-foreground wrap-anywhere">{t("mobile.devices.mixed")}</p>
+    <p className="whitespace-normal break-keep text-caption text-muted-foreground">{t("mobile.devices.mixed")}</p>
   </div>;
 }
 
@@ -169,7 +169,7 @@ export function DeviceConnecting({ t, name, error, onChoose }: { t: TFunction; n
 export function VersionScreen({ t, name, protocol, app, appBehind = false }: { t: TFunction; name: string; protocol: number | null; app: string; appBehind?: boolean }) {
   return <Landing>
     <DeviceIdentity name={name} />
-    <h1 className="max-w-(--size-mobile-copy) whitespace-normal break-keep text-headline font-semibold leading-relaxed wrap-anywhere">{t(appBehind ? "mobile.relay.updateAppTitle" : "mobile.relay.updateTitle")}</h1>
+    <h1 className="max-w-(--size-mobile-copy) whitespace-normal break-keep text-headline font-semibold leading-relaxed">{t(appBehind ? "mobile.relay.updateAppTitle" : "mobile.relay.updateTitle")}</h1>
     <dl className="flex gap-xxl text-body text-muted-foreground" aria-label={t("mobile.relay.versions", { app, device: protocol ?? "?" })}>
       <div className="flex flex-col gap-xs"><dt>{t("mobile.relay.phoneVersion")}</dt><dd className="font-mono text-subtle-foreground">{app}</dd></div>
       <div className="flex flex-col gap-xs"><dt>{t("mobile.relay.deviceVersion")}</dt><dd className="font-mono text-subtle-foreground">{protocol ?? "?"}</dd></div>

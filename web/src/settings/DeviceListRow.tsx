@@ -54,7 +54,7 @@ export function DeviceListRow({
               {badge}
             </span>
             {say.line ? (
-              <span className={cn("break-words break-keep text-body", say.warn ? "text-warning" : "text-muted-foreground")} data-device-line={say.warn ? "warn" : "muted"}>
+              <span className={cn("break-keep text-body", say.warn ? "text-warning" : "text-muted-foreground")} data-device-line={say.warn ? "warn" : "muted"}>
                 {say.line}
               </span>
             ) : null}

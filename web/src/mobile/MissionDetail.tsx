@@ -116,9 +116,9 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
     <section className="mt-lg flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/40 bg-card px-md py-md" data-phone-safety-net={net.conductor_present ? "present" : "absent"}>
       <p className="flex min-w-0 items-center gap-sm text-body font-semibold text-mission-hold">
         <StatusMark mark="turn" />
-        <span className="min-w-0 break-keep wrap-anywhere" data-phone-safety-net-head="true">{head}</span>
+        <span className="min-w-0 break-keep" data-phone-safety-net-head="true">{head}</span>
       </p>
-      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground wrap-anywhere" data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
+      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground" data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
       <ul className="flex min-w-0 flex-col gap-xs">
         {net.nodes.map((held) => <HeldStep key={held.key} mission={mission} held={held} />)}
       </ul>
@@ -136,8 +136,8 @@ function HeldStep({ mission, held }: { mission: PhoneMission; held: MissionHeldN
   const age = useElapsed(mission.stale ? null : held.since_unix_ms);
   return (
     <li className="flex min-w-0 flex-col" data-phone-held-step={held.key}>
-      <span className="break-keep text-body text-foreground wrap-anywhere">{held.title}</span>
-      <span className="break-keep text-caption text-muted-foreground wrap-anywhere">
+      <span className="break-keep text-body text-foreground">{held.title}</span>
+      <span className="break-keep text-caption text-muted-foreground">
         {attentionReasonText(held.reason, held.pr, t, 0, phonePulls(mission, held))}
         {age ? ` · ${t("mission.net.age", { age })}` : null}
       </span>
@@ -174,8 +174,8 @@ function SkipStep({ skip }: { skip: MissionSkip }) {
   const ago = useElapsed(skip.at_unix_ms);
   return (
     <li className="flex min-w-0 flex-col gap-xxs py-sm" data-phone-skip={`${skip.node}:${skip.line}`}>
-      <span className="break-keep text-body text-foreground wrap-anywhere">{skip.title}</span>
-      <span className="break-keep text-caption text-muted-foreground wrap-anywhere">{skipWords(skip, t)} · {skip.reason}</span>
+      <span className="break-keep text-body text-foreground">{skip.title}</span>
+      <span className="break-keep text-caption text-muted-foreground">{skipWords(skip, t)} · {skip.reason}</span>
       <span className="text-caption text-subtle-foreground">{[skip.by, ago].filter(Boolean).join(" · ")}</span>
     </li>
   );
@@ -215,16 +215,16 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
     >
       <p className={cn("flex min-w-0 items-center gap-sm text-body font-semibold", answered ? "text-muted-foreground" : "text-mission-hold")}>
         <StatusMark mark={answered ? "waiting" : "turn"} />
-        <span className="min-w-0 break-keep wrap-anywhere">{stopped ? t("mobile.mission.decisionAt", { node: stopped.title }) : t("mobile.mission.decision")}</span>
+        <span className="min-w-0 break-keep">{stopped ? t("mobile.mission.decisionAt", { node: stopped.title }) : t("mobile.mission.decision")}</span>
       </p>
-      <p className="break-keep text-title leading-normal text-foreground wrap-anywhere" data-phone-question="true">{mission.decision}</p>
-      {question?.why ? <p className="break-keep text-body text-muted-foreground wrap-anywhere">{question.why}</p> : null}
+      <p className="break-keep text-title leading-normal text-foreground" data-phone-question="true">{mission.decision}</p>
+      {question?.why ? <p className="break-keep text-body text-muted-foreground">{question.why}</p> : null}
       {mission.decision_views?.length ? <DecisionViews mission={mission} views={mission.decision_views} connected={connected} /> : null}
       {view.sent?.line === "unconfirmed" ? (
         <div className="flex min-w-0 flex-col gap-xs" data-phone-answer-sent="unconfirmed">
           <p className="flex min-w-0 items-start gap-xs text-body">
             <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-hold" />
-            <span className="min-w-0 break-keep font-semibold wrap-anywhere">{view.sent.text}</span>
+            <span className="min-w-0 break-keep font-semibold">{view.sent.text}</span>
           </p>
           <p className="text-body text-mission-hold">{t(view.sent.word)}</p>
           <Button variant="secondary" className="min-h-(--size-touch-target) self-start" disabled={view.unreachable || !connected || sent !== null} data-phone-resend="true" onClick={resend}>
@@ -235,12 +235,12 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
         // The answer waits on a Conductor session Hide cannot read: it is not delivered until a read lands.
         <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent="waiting">
           <CircleAlertIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-failed" />
-          <span className="min-w-0 break-keep wrap-anywhere"><span className="font-semibold">{view.sent.text}</span> <span className="text-mission-failed">· {t(view.sent.word)}</span></span>
+          <span className="min-w-0 break-keep"><span className="font-semibold">{view.sent.text}</span> <span className="text-mission-failed">· {t(view.sent.word)}</span></span>
         </p>
       ) : view.sent ? (
         <p className="flex min-w-0 items-start gap-xs text-body" data-phone-answer-sent={view.sent.state}>
           <CheckIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0 text-mission-done" />
-          <span className="min-w-0 break-keep wrap-anywhere"><span className="font-semibold text-mission-done">{view.sent.text}</span> <span className="text-muted-foreground">· {t(view.sent.word)}</span></span>
+          <span className="min-w-0 break-keep"><span className="font-semibold text-mission-done">{view.sent.text}</span> <span className="text-muted-foreground">· {t(view.sent.word)}</span></span>
         </p>
       ) : (
         <div className="flex min-w-0 flex-col gap-sm">
@@ -264,7 +264,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
                   {t("mission.banner.ask")}
                 </Button>
                 {/* The phone has no hover, so why to ask is read out, not hinted. */}
-                <span className="break-keep text-caption text-muted-foreground wrap-anywhere">{t("mission.banner.askHint")}</span>
+                <span className="break-keep text-caption text-muted-foreground">{t("mission.banner.askHint")}</span>
               </div>
             )
           ) : null}
@@ -286,7 +286,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
                   )}
                 >
                   <RadioGroupItem value={String(index)} className="mt-xxs shrink-0" data-phone-option={index + 1} data-phone-recommended={recommended || undefined} />
-                  <span className={cn("min-w-0 flex-1 break-keep wrap-anywhere", recommended && "font-semibold")}>{option}</span>
+                  <span className={cn("min-w-0 flex-1 break-keep", recommended && "font-semibold")}>{option}</span>
                   {recommended ? (
                     <span className="flex shrink-0 items-center gap-xxs rounded-full bg-mission-hold/20 px-sm text-caption font-semibold text-mission-hold" data-phone-recommended-tag="true">
                       <ThumbsUpIcon aria-hidden="true" className="size-(--size-icon-sm)" />
@@ -299,7 +299,7 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
           </RadioGroup>
           {view.options.length ? (
             <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-              {marked != null && !view.closed ? <span className="break-keep text-caption text-muted-foreground wrap-anywhere" data-phone-answer-hint="true">{t("mission.banner.marked")}</span> : null}
+              {marked != null && !view.closed ? <span className="break-keep text-caption text-muted-foreground" data-phone-answer-hint="true">{t("mission.banner.marked")}</span> : null}
               <Button
                 variant={marked != null && !view.closed ? "default" : "secondary"}
                 className="min-h-(--size-touch-target)"
@@ -315,13 +315,13 @@ function DecisionCard({ mission, connected }: { mission: PhoneMission; connected
       )}
       {view.reason ? (
         <p
-          className={cn("break-keep text-body wrap-anywhere", view.refused ? "text-mission-failed" : "text-muted-foreground")}
+          className={cn("break-keep text-body", view.refused ? "text-mission-failed" : "text-muted-foreground")}
           data-phone-answer-reason={view.reason.kind === "failed" ? view.reason.failure : view.reason.kind}
         >
           {t(reasonKey(view.reason), { device: mission.device_label ?? "" })}
         </p>
       ) : null}
-      {error ? <p role="alert" className="break-keep text-body text-destructive wrap-anywhere" data-phone-answer-error="true">{noticeText(t, error)}</p> : null}
+      {error ? <p role="alert" className="break-keep text-body text-destructive" data-phone-answer-error="true">{noticeText(t, error)}</p> : null}
     </section>
   );
 }
@@ -379,7 +379,7 @@ function DecisionViews({ mission, views, connected }: { mission: PhoneMission; v
           const waiting = reopening === view.view;
           const words = (
             <>
-              <span className="min-w-0 flex-1 break-keep text-body wrap-anywhere">{view.label}</span>
+              <span className="min-w-0 flex-1 break-keep text-body">{view.label}</span>
               {/* The phone has no hover, so the mark's words are read out, not hinted. */}
               {waiting ? (
                 <span className="shrink-0 text-body text-muted-foreground" data-phone-decision-view-opening="true">{t("mobile.mission.reopen.opening")}</span>

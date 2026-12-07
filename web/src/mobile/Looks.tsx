@@ -354,7 +354,7 @@ function ChangesBody({ content }: { content: Extract<LookContent, { state: "chan
           ) : null}
           <p className="mt-lg flex items-start gap-sm rounded-md bg-card px-md py-md text-body leading-relaxed text-subtle-foreground">
             <LaptopIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0" />
-            <span className="min-w-0 break-keep wrap-anywhere">{t("mobile.look.codeOnMac")}</span>
+            <span className="min-w-0 break-keep">{t("mobile.look.codeOnMac")}</span>
           </p>
         </>
       )}

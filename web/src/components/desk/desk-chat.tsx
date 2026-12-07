@@ -290,7 +290,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
   const { t } = useInterfaceTranslation();
   const { quote, words } = splitQuote(text);
   const body = text ? (
-    <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]" data-desk-user-words="true">
+    <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground" data-desk-user-words="true">
       {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote) : undefined} /> : null}
       {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} found={found} /> : null}
     </div>
@@ -620,7 +620,7 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = fa
           <span className="min-w-0 truncate font-mono text-subtle-foreground" title={item.folder}>{item.folder}</span>
         </p>
       ) : null}
-      {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground [overflow-wrap:anywhere]">{item.reason}</p> : null}
+      {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground">{item.reason}</p> : null}
       {hideOnly ? (
         <p className="flex min-w-0 items-start gap-xs text-caption text-warning" data-desk-approval-hide-only="true">
           <LockIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" />

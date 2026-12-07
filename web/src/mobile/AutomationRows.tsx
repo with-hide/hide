@@ -48,7 +48,7 @@ export function ScheduleLine({ automation, page = false, className }: { automati
         : page && next.kind === "at" ? t("mobile.automations.nextAt", { when }) : when;
   const tone = next.kind === "running" ? "working" : paused && paused.reason !== "operator" ? "warning" : "quiet";
   return (
-    <span className={cn("break-keep text-body wrap-anywhere", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
+    <span className={cn("break-keep text-body", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
       {automation.bot !== undefined ? <AutomationBot bot={automation.bot} /> : null}
       {once ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : null}
       <span>
@@ -161,7 +161,7 @@ export function AutomationAskBody({ name, once, reason, computer }: { name: stri
       mark={<><StatusMark mark="turn" /><AutomationMark kind={once ? "once" : "repeat"} /></>}
       head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
       detail={
-        <span className="min-w-0 break-keep wrap-anywhere">
+        <span className="min-w-0 break-keep">
           <span className="text-muted-foreground">{t("mobile.automations.title")} </span>
           {/* `<why> · 고치고` wraps as one piece, so 고치고 never stands alone on a line. */}
           <span className="inline-block text-warning" data-phone-automation-ask-line={reason}>{t("mobile.automations.ask", { reason: pauseReasonText(reason, t) })}</span>

@@ -411,7 +411,7 @@ function HostLineRow({ name, line, room }: { name: string; line: HostLine; room:
       {/* Every line keeps the spinner's place, so the names stand in one column. */}
       <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{line === "connecting" ? <Loader2Icon aria-hidden="true" className="size-(--size-icon) animate-spin text-muted-foreground" /> : null}</span>
       {line === "update" ? (
-        <span className="min-w-0 flex-1 break-keep wrap-anywhere">{t("mobile.gather.update", { name })}</span>
+        <span className="min-w-0 flex-1 break-keep">{t("mobile.gather.update", { name })}</span>
       ) : (
         <>
           <span className="min-w-0 flex-1 truncate">{name}</span>

@@ -161,7 +161,7 @@ function Guidance({ refused }: { refused: boolean }) {
   const text = noticeText(t, refused && refusal ? REFUSAL_NOTICE[refusal] : REFUSAL_NOTICE.no_credential);
   return (
     <Landing>
-      <p role={refused ? "alert" : undefined} className="max-w-(--size-mobile-copy) break-keep text-title leading-relaxed text-foreground wrap-anywhere" data-phone-guidance={refused ? (refusal ?? "revoked") : "unpaired"}>
+      <p role={refused ? "alert" : undefined} className="max-w-(--size-mobile-copy) break-keep text-title leading-relaxed text-foreground" data-phone-guidance={refused ? (refusal ?? "revoked") : "unpaired"}>
         {relayError ? t(`mobile.relay.${relayError}`) : text}
       </p>
       {refused && refusal !== "phone_limit" && refusal !== "no_credential" ? <p className="text-subhead text-muted-foreground">{noticeText(t, REFUSAL_NOTICE.no_credential)}</p> : null}
@@ -295,7 +295,7 @@ function AddMachineHint({ hosts }: { hosts: readonly PairedHost[] }) {
   };
   return (
     <div className="mx-xl mt-md flex items-center gap-sm text-body leading-relaxed text-subtle-foreground" data-phone-add-hint={machine.machine}>
-      <span className="min-w-0 flex-1 break-keep wrap-anywhere">{t("mobile.addHint", { name: machine.name })}</span>
+      <span className="min-w-0 flex-1 break-keep">{t("mobile.addHint", { name: machine.name })}</span>
       <Button variant="text" className="min-h-(--size-touch-target) shrink-0 px-none text-body" data-phone-add-hint-add="true" onClick={() => { if (done()) window.location.assign(ADD_DEVICE_LINK); }}>
         {t("mobile.addHintAdd")}
       </Button>
@@ -310,7 +310,7 @@ function InstallHint() {
   const { t } = useInterfaceTranslation();
   return (
     <div className="mx-xl mt-lg flex items-start gap-sm text-body leading-relaxed text-subtle-foreground" data-phone-install-hint="true">
-      <span className="min-w-0 flex-1 break-keep wrap-anywhere">{t("mobile.installHint")}</span>
+      <span className="min-w-0 flex-1 break-keep">{t("mobile.installHint")}</span>
       <Button variant="ghost" size="icon" aria-label={t("common.close")} className="size-(--size-touch-target) text-muted-foreground" onClick={() => {
         patch({ installHint: false });
         if (hostedPhone()) { try { localStorage.setItem("hide.phone.installed-hint", "seen"); } catch { patch({ relayError: "storage" }); } }

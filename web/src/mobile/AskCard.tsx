@@ -93,12 +93,12 @@ export function AskCardView({ ask, disabled, waited, picked, answer, error, inTe
         </span>
       </p>
       {ask.kind === "question" ? (
-        <p className="whitespace-pre-wrap break-keep text-headline font-semibold wrap-anywhere" data-phone-ask-text="true">{ask.text}</p>
+        <p className="whitespace-pre-wrap break-keep text-headline font-semibold" data-phone-ask-text="true">{ask.text}</p>
       ) : head.title ? (
-        <p className="break-keep text-headline font-semibold wrap-anywhere">{t(head.title)}</p>
+        <p className="break-keep text-headline font-semibold">{t(head.title)}</p>
       ) : null}
       {plan ? (
-        <div className="max-h-(--size-mobile-ask-plan) space-y-sm overflow-auto rounded-md bg-background px-md py-sm text-body break-keep wrap-anywhere" data-phone-ask-text="true">
+        <div className="max-h-(--size-mobile-ask-plan) space-y-sm overflow-auto rounded-md bg-background px-md py-sm text-body break-keep" data-phone-ask-text="true">
           {plan}
         </div>
       ) : null}
@@ -128,8 +128,8 @@ export function AskCardView({ ask, disabled, waited, picked, answer, error, inTe
             >
               <RadioGroupItem value={shown.id} className="mt-xxs shrink-0" data-phone-ask-choice={shown.id} />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="break-keep wrap-anywhere">{shown.label}</span>
-                {shown.note ? <span className="break-keep text-subhead text-muted-foreground wrap-anywhere">{shown.note}</span> : null}
+                <span className="break-keep">{shown.label}</span>
+                {shown.note ? <span className="break-keep text-subhead text-muted-foreground">{shown.note}</span> : null}
               </span>
               {shown.recommended ? (
                 <span className="shrink-0 rounded-full bg-secondary px-sm text-caption font-semibold text-subtle-foreground" data-phone-ask-recommended="true">
@@ -144,7 +144,7 @@ export function AskCardView({ ask, disabled, waited, picked, answer, error, inTe
         // Hide has no keys for this agent's screen, or the card cannot show the command whole on one line (`hided/src/mobile/ask.rs`), so
         // the choice is the operator's to make in its terminal.
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-          <span className="break-keep text-caption text-muted-foreground wrap-anywhere" data-phone-ask-terminal-hint="true">
+          <span className="break-keep text-caption text-muted-foreground" data-phone-ask-terminal-hint="true">
             {t(ask.command !== undefined && (ask.command_truncated || ask.command.includes("\n")) ? "mobile.ask.longCommandHint" : "mobile.ask.inTerminalHint")}
           </span>
           <Button variant="secondary" className="min-h-(--size-touch-target)" data-phone-ask-terminal="true" onClick={onTerminal}>
@@ -165,7 +165,7 @@ export function AskCardView({ ask, disabled, waited, picked, answer, error, inTe
         </p>
       ) : (
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-sm">
-          {picked !== null ? <span className="break-keep text-caption text-muted-foreground wrap-anywhere" data-phone-ask-hint="true">{t("mobile.ask.marked")}</span> : null}
+          {picked !== null ? <span className="break-keep text-caption text-muted-foreground" data-phone-ask-hint="true">{t("mobile.ask.marked")}</span> : null}
           <Button
             variant={picked !== null ? "default" : "secondary"}
             className="min-h-(--size-touch-target)"
@@ -178,7 +178,7 @@ export function AskCardView({ ask, disabled, waited, picked, answer, error, inTe
         </div>
       )}
       {error ? (
-        <p role="alert" className="break-keep text-body text-destructive wrap-anywhere" data-phone-ask-error="true">
+        <p role="alert" className="break-keep text-body text-destructive" data-phone-ask-error="true">
           {error}
         </p>
       ) : null}

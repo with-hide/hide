@@ -396,6 +396,17 @@ html[data-view-drag="row-resize"] * {
   scroll-padding-top: var(--size-sidebar-section-header);
 }
 
+/* Keeping Korean words whole is one rule (DESIGN_GUIDE.md, Screen rules):
+   Tailwind's `break-keep` (word-break: keep-all) alone turns a Japanese or
+   Chinese sentence, which has no spaces, into one word that widens its box,
+   so here it also breaks a run that would overflow anywhere. Tailwind emits
+   its own keep-all beside this; the two agree. No line pairs `break-keep`
+   with another wrap class (`check-web-tokens.mjs`). */
+@utility break-keep {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* A container tinted with a status colour: the secondary and outline buttons
    inside it take a fill of that colour instead of grey, and lose their
    stroke, so the container's own edge is the only line (DESIGN_GUIDE.md,

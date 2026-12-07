@@ -299,7 +299,7 @@ export function HostRow({ choice, disabled, onShow }: { choice: HostChoice; disa
       </span>
       {reason ? (
         <span className="flex max-w-1/2 shrink-0 flex-col items-end gap-xxs text-right text-body text-muted-foreground">
-          <span id={note} className="break-words break-keep" data-ssh-host-note={choice.alias}>
+          <span id={note} className="break-keep" data-ssh-host-note={choice.alias}>
             {reason}
           </span>
           <AddedWay onShow={onShow} data-ssh-host-server={choice.alias} />
@@ -343,7 +343,7 @@ function WslRow({ choice, disabled, onShow }: { choice: WslChoice; disabled: boo
       {reason ? (
         <span className="flex max-w-1/2 shrink-0 flex-col items-end gap-xxs text-right text-body text-muted-foreground">
           <span id={note} className="flex flex-col gap-xxs">
-            <span className="break-words break-keep" data-wsl-distro-note={choice.distro}>{reason}</span>
+            <span className="break-keep" data-wsl-distro-note={choice.distro}>{reason}</span>
             {/* The command the reason ends on, under it, wrapping only between its words. */}
             {command ? <span className="break-words font-mono text-subtle-foreground" data-wsl-command={choice.distro}>{command}</span> : null}
           </span>
