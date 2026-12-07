@@ -72,7 +72,10 @@ pub const RECONCILE_ROUNDS: usize = 8;
 /// The panes this node opens through their holders, by pane id: those it
 /// started or adopted and has not ended, and those whose holder it is
 /// starting. Looked up under the service's lock, where it does nothing but
-/// look up a name; only an open, on its own worker, waits on it.
+/// look up a name; only an open, on its own worker, waits on it. It is the
+/// one record of which panes run on this node: a running pane's entry also
+/// carries whether its end was told ([`EndState`]), so [`Ends`] tells every
+/// pane registered here, attached or not, and nothing else.
 #[derive(Default)]
 struct Known {
     panes: Mutex<BTreeMap<String, Holder>>,
@@ -89,11 +92,34 @@ struct Known {
 /// What is done with the pane of a holder an open could not reach.
 type Unreachable = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Whether a running pane's exit has been told to [`Ends`].
+#[derive(Clone, Debug)]
+enum EndState {
+    /// Live on this node: a `ProgramExited` tells the watch once and flips to
+    /// [`Self::Told`]; removing the pane from [`Known`] forgets it without
+    /// telling.
+    Live,
+    /// Being ended by `claims` [`Holders::end_for_host`] calls at once (two
+    /// host closes of one pane can both pass its record check before either
+    /// `terminate` lands; `terminate` then serializes them on the pane's
+    /// turn). The shared flag, held by every claim, coordinates them with a
+    /// racing `ProgramExited` so whichever fires first tells the watch once,
+    /// even after `terminate` removes the pane from [`Known`]; the count lets
+    /// a refused claim restore [`Self::Live`] only when it was the last, so a
+    /// later claim whose `terminate` succeeds still tells.
+    HostEnding { told: Arc<AtomicBool>, claims: usize },
+    /// Already told to [`Ends`].
+    Told,
+}
+
 /// A pane's holder as the node knows it.
 enum Holder {
     /// Being started: its socket may not listen yet.
     Starting,
-    Running(PathBuf),
+    Running {
+        socket: PathBuf,
+        end: EndState,
+    },
 }
 
 impl Known {
@@ -112,7 +138,7 @@ impl Known {
         let mut panes = self.lock();
         loop {
             match panes.get(pane) {
-                Some(Holder::Running(socket)) => return Ok(Some(socket.clone())),
+                Some(Holder::Running { socket, .. }) => return Ok(Some(socket.clone())),
                 None if !self.owns_every_pane.load(Ordering::Acquire) => return Ok(None),
                 None => {}
                 Some(Holder::Starting) => {}
@@ -161,7 +187,16 @@ impl Known {
     }
 
     fn insert(&self, pane: &str, socket: PathBuf) {
-        self.lock().insert(pane.to_owned(), Holder::Running(socket));
+        let mut panes = self.lock();
+        let end = match panes.get(pane) {
+            Some(Holder::Running {
+                end: existing @ EndState::HostEnding { .. },
+                ..
+            }) => existing.clone(),
+            _ => EndState::Live,
+        };
+        panes.insert(pane.to_owned(), Holder::Running { socket, end });
+        drop(panes);
         self.settled.notify_all();
     }
 
@@ -194,94 +229,103 @@ impl Known {
     }
 }
 
-/// How a tracked pane stands with respect to [`Ends`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EndSlot {
-    /// Live on this node: a `ProgramExited` tells the watch once and clears the
-    /// slot; a node-initiated `forget` clears the slot without telling.
-    Running,
-    /// Being ended by one or more [`Holders::end_for_host`] calls: a
-    /// node-initiated `forget` from its own `terminate` leaves this slot so
-    /// `end_for_host` still tells once after `terminate` succeeds, while a
-    /// racing `ProgramExited` tells once and clears the slot so `end_for_host`
-    /// does not tell a second time.
-    HostEnding(usize),
-}
-
-#[derive(Default)]
-struct EndsState {
-    watch: Option<hide_node_link::holders::PaneEnded>,
-    /// Live panes whose end has not yet been told (bounded by the holders this
-    /// node runs).
-    panes: BTreeMap<String, EndSlot>,
-}
-
 /// Who is told when a holder pane's program exits on its own, or when the node
-/// ended it for a close its engine did not ask for. Each pane is told once even
-/// when both its screen connection and its facts watch hear `ProgramExited`, or
+/// ended it for a close its engine did not ask for. Deduplicates against
+/// [`Known`]'s single running-pane map so each pane is told once even when
+/// both its screen connection and its facts watch hear `ProgramExited`, or
 /// when [`Holders::end_for_host`] races an exit.
-#[derive(Default)]
-pub(super) struct Ends(Mutex<EndsState>);
+pub(super) struct Ends {
+    known: Arc<Known>,
+    watch: Mutex<Option<hide_node_link::holders::PaneEnded>>,
+}
+
+#[cfg(test)]
+impl Default for Ends {
+    fn default() -> Self {
+        Self::new(Arc::default())
+    }
+}
 
 impl Ends {
-    pub(super) fn set(&self, ended: hide_node_link::holders::PaneEnded) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).watch = Some(ended);
-    }
-
-    /// Records `pane` as live on this node so a future exit of it is told once.
-    pub(super) fn track(&self, pane: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .panes
-            .entry(pane.to_owned())
-            .or_insert(EndSlot::Running);
-    }
-
-    /// Drops `pane` without telling the watch (a close the engine asked for, a
-    /// cancelled start, or a failed renewal). Leaves a slot claimed by
-    /// [`Self::claim_host_end`] intact so [`HostEndClaim::tell`] can still tell
-    /// once after its `terminate` succeeds.
-    fn forget(&self, pane: &str) {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(state.panes.get(pane), Some(EndSlot::Running)) {
-            state.panes.remove(pane);
+    fn new(known: Arc<Known>) -> Self {
+        Self {
+            known,
+            watch: Mutex::default(),
         }
+    }
+
+    pub(super) fn set(&self, ended: hide_node_link::holders::PaneEnded) {
+        *self.watch.lock().unwrap_or_else(PoisonError::into_inner) = Some(ended);
+    }
+
+    #[cfg(test)]
+    pub(super) fn track(&self, pane: &str) {
+        self.known.insert(pane, PathBuf::new());
     }
 
     /// Claims `pane` for [`Holders::end_for_host`] before it calls `terminate`.
     /// Dropping the claim without calling [`HostEndClaim::tell`] (because
-    /// `terminate` was refused) restores [`EndSlot::Running`].
+    /// `terminate` was refused) restores [`EndState::Live`].
     fn claim_host_end(self: &Arc<Self>, pane: &str) -> HostEndClaim {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let claimed = match state.panes.get_mut(pane) {
-            Some(slot @ EndSlot::Running) => {
-                *slot = EndSlot::HostEnding(1);
-                true
-            }
-            Some(EndSlot::HostEnding(count)) => {
-                *count += 1;
-                true
-            }
-            None => false,
+        let mut panes = self.known.lock();
+        let flag = match panes.get_mut(pane) {
+            Some(Holder::Running { end, .. }) => match end {
+                EndState::Live => {
+                    let told = Arc::new(AtomicBool::new(false));
+                    *end = EndState::HostEnding {
+                        told: Arc::clone(&told),
+                        claims: 1,
+                    };
+                    Some(told)
+                }
+                EndState::HostEnding { told, claims } => {
+                    *claims += 1;
+                    Some(Arc::clone(told))
+                }
+                EndState::Told => None,
+            },
+            _ => None,
         };
+        drop(panes);
         HostEndClaim {
             ends: Arc::clone(self),
             pane: pane.to_owned(),
-            claimed,
+            flag,
         }
     }
 
-    /// Tells the watch once that `pane` ended, if `pane` has not already been
-    /// told or forgotten.
+    /// Tells the watch once that `pane` ended, if `pane` is still live in
+    /// [`Known`] and has not already been told.
     pub(super) fn tell(&self, pane: &str) {
-        let watch = {
-            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.panes.remove(pane).is_none() {
-                return;
+        let should_tell = {
+            let mut panes = self.known.lock();
+            match panes.get_mut(pane) {
+                Some(Holder::Running { end, .. }) => match end {
+                    EndState::Live => {
+                        *end = EndState::Told;
+                        true
+                    }
+                    EndState::HostEnding { told, .. } => {
+                        let first = !told.swap(true, Ordering::AcqRel);
+                        *end = EndState::Told;
+                        first
+                    }
+                    EndState::Told => false,
+                },
+                _ => false,
             }
-            state.watch.clone()
         };
+        if should_tell {
+            self.notify(pane);
+        }
+    }
+
+    fn notify(&self, pane: &str) {
+        let watch = self
+            .watch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         if let Some(watch) = watch {
             watch(pane);
         }
@@ -289,38 +333,39 @@ impl Ends {
 }
 
 /// Guards a pane across [`Holders::end_for_host`]'s `terminate` call so a
-/// refused `terminate` restores its live slot and a successful one tells once
-/// unless a racing `ProgramExited` already did.
+/// refused `terminate` restores [`EndState::Live`] and a successful one tells
+/// once unless a racing `ProgramExited` already did.
 struct HostEndClaim {
     ends: Arc<Ends>,
     pane: String,
-    claimed: bool,
+    flag: Option<Arc<AtomicBool>>,
 }
 
 impl HostEndClaim {
     fn tell(mut self) {
-        if !self.claimed {
+        let Some(flag) = self.flag.take() else {
             return;
+        };
+        if !flag.swap(true, Ordering::AcqRel) {
+            self.ends.notify(&self.pane);
         }
-        self.claimed = false;
-        self.ends.tell(&self.pane);
     }
 }
 
 impl Drop for HostEndClaim {
     fn drop(&mut self) {
-        if !self.claimed {
+        let Some(flag) = self.flag.take() else {
             return;
-        }
-        let mut state = self.ends.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match state.panes.get_mut(&self.pane) {
-            Some(EndSlot::HostEnding(1)) => {
-                state.panes.insert(self.pane.clone(), EndSlot::Running);
+        };
+        let mut panes = self.ends.known.lock();
+        if let Some(Holder::Running { end, .. }) = panes.get_mut(&self.pane)
+            && let EndState::HostEnding { told, claims } = end
+            && Arc::ptr_eq(told, &flag)
+        {
+            *claims -= 1;
+            if *claims == 0 {
+                *end = EndState::Live;
             }
-            Some(EndSlot::HostEnding(count)) => {
-                *count -= 1;
-            }
-            _ => {}
         }
     }
 }
@@ -827,14 +872,15 @@ impl Holders {
         reports: Arc<dyn ReportSink>,
     ) -> Result<Self, String> {
         let panes = Panes::open(folders.home, folders.state_dir, crate::diagnostics::emit)?;
-        let ends = Arc::new(Ends::default());
+        let known = Arc::new(Known::default());
+        let ends = Arc::new(Ends::new(Arc::clone(&known)));
         let watches = Arc::new(Watches::new(Arc::clone(&ends)));
         Ok(Self {
             panes,
             source,
             home: folders.home.to_owned(),
             state_dir: folders.state_dir.to_owned(),
-            known: Arc::default(),
+            known,
             ends,
             watches,
             turns: Turns::default(),
@@ -1243,9 +1289,7 @@ impl Holders {
                         message: format!("pane {pane}'s holder was not asked to end: {error}"),
                     };
                 }
-                self.known.remove(pane);
-                self.watches.forget(pane);
-                self.ends.forget(pane);
+                self.forget_pane(pane);
                 return Renewal::Unsettled(format!(
                     "pane {pane}'s earlier holder was asked to end and its close did not finish: {error}"
                 ));
@@ -1271,9 +1315,7 @@ impl Holders {
                 record
             }
             failed => {
-                self.known.not_started(pane);
-                self.watches.forget(pane);
-                self.ends.forget(pane);
+                self.forget_pane(pane);
                 return match failed {
                     Err(StartRefusal::Uncertain(why)) => Renewal::Unsettled(why),
                     Ok(Started::Started(record) | Started::Existing(record)) => {
@@ -1283,9 +1325,7 @@ impl Holders {
                 };
             }
         };
-        self.ends.track(pane);
-        self.known.insert(pane, socket.clone());
-        self.watches.watch(pane, socket);
+        self.register_running(pane, socket);
         Renewal::Renewed {
             from: ended.version_folder,
             to: renewed.version_folder,
@@ -1298,14 +1338,28 @@ impl Holders {
         self.turns.taken(pane)
     }
 
+    /// Registers `pane` as running at `socket` on this node and starts its
+    /// facts watch. Every running pane enters here so [`Known`] and [`Watches`]
+    /// stay in lockstep; [`Known`]'s entry is what lets [`Ends`] tell its
+    /// `ProgramExited` once, from its screen or its watch.
+    fn register_running(&self, pane: &str, socket: PathBuf) {
+        self.known.insert(pane, socket.clone());
+        self.watches.watch(pane, socket);
+    }
+
+    /// Drops `pane` from this node's running set and ends its facts watch
+    /// without telling [`Ends`].
+    fn forget_pane(&self, pane: &str) {
+        self.known.remove(pane);
+        self.watches.forget(pane);
+    }
+
     fn forget_screen(&self, service: &Service, pane: &str) {
         service.control(TerminalControl::Closing {
             pane: pane.to_owned(),
             closing: true,
         });
-        self.known.remove(pane);
-        self.watches.forget(pane);
-        self.ends.forget(pane);
+        self.forget_pane(pane);
         service.control(TerminalControl::Forget {
             pane: pane.to_owned(),
         });
@@ -1331,9 +1385,7 @@ impl Holders {
             return Ok(started);
         }
         let socket = hide_kit::layout::holder_socket(&self.state_dir, &holder_pane(pane));
-        self.ends.track(pane);
-        self.known.insert(pane, socket.clone());
-        self.watches.watch(pane, socket);
+        self.register_running(pane, socket);
         // No size: the start's is the holder's own, not a decision, and it
         // must not replace a size the core already named for the pane (a
         // daemon that starts again names the one it saved).
@@ -1638,10 +1690,8 @@ impl Holders {
         }
         for (pane, holder) in alive {
             let socket = hide_kit::layout::holder_socket(&self.state_dir, &holder);
-            self.ends.track(&pane);
-            self.known.insert(&pane, socket.clone());
-            // Every pane that runs is followed, attached or not.
-            self.watches.watch(&pane, socket);
+            // Every pane that runs is registered and followed, attached or not.
+            self.register_running(&pane, socket);
             service.holder_found(&pane);
             recovered.running.push(pane);
         }
@@ -2076,55 +2126,83 @@ mod tests {
 
     #[test]
     fn ends_tells_each_tracked_pane_once_across_concurrent_paths_and_respects_host_end() {
-        let ends = Arc::new(Ends::default());
+        let known = Arc::new(Known::default());
+        let ends = Arc::new(Ends::new(Arc::clone(&known)));
         let told = Arc::new(Mutex::new(Vec::<String>::new()));
         ends.set(Arc::new({
             let told = Arc::clone(&told);
             move |pane: &str| told.lock().unwrap().push(pane.to_owned())
         }));
+        let sock = PathBuf::from("pane.sock");
 
         // Screen and watch both hear ProgramExited: told once.
-        ends.track("w1:p1");
+        known.insert("w1:p1", sock.clone());
         ends.tell("w1:p1");
         ends.tell("w1:p1");
         assert_eq!(*told.lock().unwrap(), ["w1:p1"]);
 
         // A pane forgotten on an engine close is not told even if a late exit arrives.
-        ends.track("w1:p2");
-        ends.forget("w1:p2");
+        known.insert("w1:p2", sock.clone());
+        known.remove("w1:p2");
         ends.tell("w1:p2");
         assert_eq!(*told.lock().unwrap(), ["w1:p1"]);
 
-        // Host end claims the pane across terminate's forget and tells once.
-        ends.track("w1:p3");
+        // Host end claims the pane across terminate's remove and tells once.
+        known.insert("w1:p3", sock.clone());
         let claim = ends.claim_host_end("w1:p3");
-        ends.forget("w1:p3");
+        known.remove("w1:p3");
         claim.tell();
         ends.tell("w1:p3");
         assert_eq!(*told.lock().unwrap(), ["w1:p1", "w1:p3"]);
 
         // Host end racing ProgramExited: whichever finishes first tells once.
-        ends.track("w1:p4");
+        known.insert("w1:p4", sock.clone());
         let claim = ends.claim_host_end("w1:p4");
         ends.tell("w1:p4");
         claim.tell();
         assert_eq!(*told.lock().unwrap(), ["w1:p1", "w1:p3", "w1:p4"]);
 
         // A refused host end (claim dropped without tell) restores live tracking.
-        ends.track("w1:p5");
+        known.insert("w1:p5", sock.clone());
         let claim = ends.claim_host_end("w1:p5");
         drop(claim);
         ends.tell("w1:p5");
         ends.tell("w1:p5");
         assert_eq!(*told.lock().unwrap(), ["w1:p1", "w1:p3", "w1:p4", "w1:p5"]);
 
-        // Re-tracking a renewed pane lets a future exit tell once again.
-        ends.track("w1:p1");
+        // Two host ends at once, the first refused: the second still tells once.
+        known.insert("w1:p6", sock.clone());
+        let refused = ends.claim_host_end("w1:p6");
+        let succeeds = ends.claim_host_end("w1:p6");
+        drop(refused);
+        known.remove("w1:p6");
+        succeeds.tell();
+        ends.tell("w1:p6");
+        assert_eq!(
+            *told.lock().unwrap(),
+            ["w1:p1", "w1:p3", "w1:p4", "w1:p5", "w1:p6"]
+        );
+
+        // Two host ends at once, the first refused, then the program exits:
+        // the exit tells once and the second claim tells nothing more.
+        known.insert("w1:p7", sock.clone());
+        let refused = ends.claim_host_end("w1:p7");
+        let later = ends.claim_host_end("w1:p7");
+        drop(refused);
+        ends.tell("w1:p7");
+        later.tell();
+        assert_eq!(
+            *told.lock().unwrap(),
+            ["w1:p1", "w1:p3", "w1:p4", "w1:p5", "w1:p6", "w1:p7"]
+        );
+
+        // Re-inserting a renewed pane lets a future exit tell once again.
+        known.insert("w1:p1", sock);
         ends.tell("w1:p1");
         ends.tell("w1:p1");
         assert_eq!(
             *told.lock().unwrap(),
-            ["w1:p1", "w1:p3", "w1:p4", "w1:p5", "w1:p1"]
+            ["w1:p1", "w1:p3", "w1:p4", "w1:p5", "w1:p6", "w1:p7", "w1:p1"]
         );
     }
 
