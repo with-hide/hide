@@ -181,3 +181,36 @@ it("stands every line's ×, chevron or ↗ in one end column at one right edge, 
   await act(async () => draw([output("a", false)]));
   expect(ends().map((end) => end.kind)).toEqual(["dismiss", "end", "empty"]);
 });
+
+// Review round 1, S1: a kind unfolded that drops to one item reads as that item's row and holds no Esc layer, so the
+// next Esc reaches what is under the tray (in a Hide Bot thread, ■'s stop); 도는 중, 볼 것 and 확인할 것 alike.
+it("lets Esc through once an unfolded kind drops to one item", async () => {
+  const under = vi.fn();
+  const pop = useUiStore.getState().pushEscape(under);
+  try {
+    const { element, root } = host();
+    const two: RunningWork = { sessions: 0, subagents: 0, background: 2, since: 600, items: [background("w1", "pnpm test --watch"), background("w2", "cargo watch")] };
+    const asks: AskLine[] = [ASK, { id: "missed-1-1", text: "다크 모드도 찍을지", at_unix_ms: 2_000 }];
+    const draw = (one: boolean) => root.render(<TooltipProvider><ThreadAsks asks={one ? [ASK] : asks} onGo={vi.fn()} onSet={vi.fn()} views={outputTrayViews(one ? [output("a", false)] : [output("a", false), output("b", false)], vi.fn())} running={{ ...RUNNING, work: one ? { ...two, background: 1, items: [two.items[0]!] } : two }} /></TooltipProvider>);
+    await act(async () => draw(false));
+    for (const head of Array.from(element.querySelectorAll<HTMLElement>('[data-tray-head="folded"]'))) await act(async () => head.click());
+    expect(useUiStore.getState().escapeLayers).toHaveLength(4);
+    await act(async () => draw(true));
+    expect(element.querySelectorAll('[data-tray-head="open"], [data-tray-head="folded"]')).toHaveLength(0);
+    expect(useUiStore.getState().escapeLayers).toHaveLength(1);
+    await act(async () => useUiStore.getState().escapeLayers.at(-1)!());
+    expect(under).toHaveBeenCalledTimes(1);
+  } finally {
+    pop();
+  }
+});
+
+// Review round 1, M3: one piece of work the core counts but does not name is its count alone, with nothing to unfold.
+it("draws one counted and unnamed piece of work as its count with nothing to unfold", async () => {
+  const { element, root } = host();
+  await act(async () => root.render(<TooltipProvider><ThreadAsks asks={[]} onGo={vi.fn()} onSet={vi.fn()} views={null} running={{ ...RUNNING, work: { sessions: 0, subagents: 1, background: 0, since: 600, items: [] } }} /></TooltipProvider>));
+  const one = element.querySelector<HTMLElement>('[data-running-tray="one"]')!;
+  expect(one.querySelector("[data-running-counts]")?.textContent).toBe("Subagents 1");
+  expect(one.tagName).not.toBe("BUTTON");
+  expect(one.querySelector("[data-tray-end]")?.getAttribute("data-tray-end")).toBe("empty");
+});

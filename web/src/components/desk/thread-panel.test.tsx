@@ -2692,6 +2692,8 @@ describe("the running tray over the input box (Doop page 입력칸 위 · 도는
     const one = container.querySelector<HTMLElement>('button[data-running-tray="one"]')!;
     expect(one.dataset.runningRow).toBe("session:w1:p7");
     expect(one.querySelector("[data-tray-head-words]")?.textContent).toBe("결제 테스트 정리");
+    // Agent logos hidden, as by default: `·` leads its words, as on the lines above (review round 1, M1).
+    expect(one.textContent).toContain("Running·결제 테스트 정리");
     expect(one.querySelector("[data-running-now]")?.textContent).toBe("명령 실행 중");
     await act(async () => one.click());
     expect(onSession).toHaveBeenCalledWith({ name: "결제 테스트 정리", mark: "going", agent_kind: "codex", pane_id: "w1:p7" });

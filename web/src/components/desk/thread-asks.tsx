@@ -1,5 +1,6 @@
 import { ArrowUpRightIcon, ChevronDownIcon, ChevronUpIcon, TerminalIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useAgentLogosShown } from "../../agentLogoMode";
 import { AgentRowMark } from "../../AgentRowMark";
 import { QUIET_LINE_TONE, detailLine, lineParts, lineTone, markTone, ownSentence, sidebarLine } from "../../agentRow";
 import { botStarter } from "../../bots";
@@ -39,6 +40,17 @@ const WORDS_START = "pl-[calc(var(--spacing-md)+var(--size-agent-mark)+var(--spa
  */
 const TRAY_END = "flex shrink-0 p-xxs";
 const TRAY_END_ROW = "pr-xs";
+/**
+ * One kind's fold, the same rule for 확인할 것, 볼 것 and 도는 중: only several fold, so a kind that drops to one item
+ * reads folded and holds no Esc layer, which would otherwise swallow the next Esc; unfolded, Esc folds it first.
+ */
+function useTrayFold(several: boolean): [boolean, () => void] {
+  const [unfolded, setUnfolded] = useState(false);
+  const open = several && unfolded;
+  useEscapeLayer(open, () => setUnfolded(false));
+  return [open, () => setUnfolded(!open)];
+}
+
 /** A row under a head: from the head's words, closer together than the heads (`py-xs`, a head's `py-sm`). */
 const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
 
@@ -92,9 +104,8 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, view
 }) {
   const { t } = useInterfaceTranslation();
   const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
-  const [listOpen, setListOpen] = useState(false);
   // While the list is unfolded, Esc folds it first, before it reaches what is under it (■'s stop beside Hide Bot).
-  useEscapeLayer(listOpen && lines.length > 1, () => setListOpen(false));
+  const [listOpen, toggleList] = useTrayFold(lines.length > 1);
   const first = lines[0];
   const toLook = views && views.toLook.length > 0 ? views : null;
   if (!first && !toLook && !running) return null;
@@ -117,7 +128,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, view
       <div
         className="flex min-w-0 flex-col overflow-hidden rounded-t-lg border border-b-0 border-hairline bg-code-block pb-md text-body"
         data-desk-thread-asks={open.length}
-        data-desk-thread-asks-open={several ? (listOpen ? "true" : "false") : undefined}
+        data-desk-thread-asks-open={several ? String(listOpen) : undefined}
       >
         {!first ? null : !several ? (
           row(first, false)
@@ -125,7 +136,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, view
           <>
             <TrayHead
               open={listOpen}
-              onPress={() => setListOpen(!listOpen)}
+              onPress={toggleList}
               mark={<StatusMark mark="turn" read={open.length === 0} />}
               lead={<span className={open.length > 0 ? "text-open-ask" : "text-muted-foreground"} data-desk-thread-ask-lead="true">{open.length > 0 ? t("desk.asks.count", { count: open.length }) : t("desk.ask.question")}</span>}
               words={<span className={cn((isAway(first.id) || gone.has(first.id)) && "text-muted-foreground", isAway(first.id) && "line-through")} title={asked(first)}>{first.text}</span>}
@@ -280,7 +291,7 @@ export function TrayHead({ open, onPress, mark, lead, words = null, wordsMark = 
   const body = under === null ? line : (
     <span className="flex min-w-0 flex-1 flex-col">
       <span className="flex min-w-0 items-center gap-xs">{line}</span>
-      <span className="flex min-w-0 pl-[calc(var(--size-agent-mark)+var(--spacing-xs))]">{under}</span>
+      <span className="flex min-w-0 gap-xs"><span aria-hidden="true" className="w-(--size-agent-mark) shrink-0" />{under}</span>
     </span>
   );
   const look = cn("gap-xs px-md py-sm", TRAY_END_ROW, lit && "bg-accent");
@@ -304,12 +315,10 @@ const VIEWS_HEIGHT = "max-h-[calc((1lh+var(--spacing-xs)*2)*4)]";
  */
 function ViewsTray({ toLook }: TrayViews) {
   const { t } = useInterfaceTranslation();
-  const [unfolded, setOpen] = useState(false);
+  const several = toLook.length > 1;
+  const [open, toggle] = useTrayFold(several);
   const newest = toLook[0];
   if (!newest) throw new Error("ViewsTray drawn with no View to look at");
-  const several = toLook.length > 1;
-  const open = several && unfolded;
-  useEscapeLayer(open, () => setOpen(false));
   const columns = viewColumns(toLook);
   const lead = (words: string) => <span className="text-foreground">{words}</span>;
   return (
@@ -317,7 +326,7 @@ function ViewsTray({ toLook }: TrayViews) {
       {several ? (
         <TrayHead
           open={open}
-          onPress={() => setOpen(!open)}
+          onPress={toggle}
           mark={<StatusMark mark="look" />}
           lead={lead(t("desk.views.toLook", { count: toLook.length }))}
           words={`${newest.label} ${t("agents.line.lookOthers", { count: toLook.length - 1 })}`}
@@ -328,7 +337,7 @@ function ViewsTray({ toLook }: TrayViews) {
           open={null}
           onPress={newest.open}
           mark={<StatusMark mark="look" />}
-          lead={lead(t("desk.views.lead"))}
+          lead={lead(t("agents.mark.look"))}
           words={newest.label}
           end={<ArrowUpRightIcon className="size-(--size-icon-sm) text-muted-foreground" />}
           data-tray-views-head="true"
@@ -373,8 +382,8 @@ const RUNNING_HEIGHT = "max-h-[calc(var(--size-sidebar-line)*7)]";
  */
 function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
   const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  useEscapeLayer(open, () => setOpen(false));
+  const several = work.sessions + work.subagents + work.background > 1;
+  const [open, toggle] = useTrayFold(several);
   const counts = [
     work.sessions > 0 ? t("desk.running.sessions", { count: work.sessions }) : null,
     work.subagents > 0 ? t("desk.running.subagents", { count: work.subagents }) : null,
@@ -382,13 +391,14 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
   ].filter((part): part is string => part !== null).join(" · ");
   const named = (kind: RunningItem["kind"]) => work.items.filter((item) => item.kind === kind).length;
   const unnamed = { session: Math.max(0, work.sessions - named("session")), subagent: Math.max(0, work.subagents - named("subagent")), background: Math.max(0, work.background - named("background")) };
-  const marks = { "data-running-tray": open ? "open" : "folded", "data-running-sessions": work.sessions, "data-running-subagents": work.subagents, "data-running-background": work.background };
-  const only = work.sessions + work.subagents + work.background === 1 ? work.items[0] : undefined;
+  const marks = { "data-running-tray": !several ? "one" : open ? "open" : "folded", "data-running-sessions": work.sessions, "data-running-subagents": work.subagents, "data-running-background": work.background };
+  // One piece of work is its own row; one the core counts and does not name is its count alone, with nothing to unfold.
+  const only = several ? undefined : work.items[0];
   if (only) return <RunningOne item={only} since={work.since} lit={lit === only.id} onPress={runningPress(only, { onGo, onOpen, canGo })} />;
   const head = (folded: boolean) => (
     <TrayHead
-      open={open}
-      onPress={() => setOpen(!open)}
+      open={several ? open : null}
+      onPress={several ? toggle : null}
       mark={<StatusMark mark="going" />}
       lead={<span className="text-muted-foreground">{t("desk.running.lead")}</span>}
       words={<span className="text-muted-foreground" data-running-counts="true">{counts}</span>}
@@ -429,6 +439,12 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
   );
 }
 
+/** What a running row says, and the name of its press: a session opens, the rest are gone to. */
+function runningWords(t: ReturnType<typeof useInterfaceTranslation>["t"], item: RunningItem): { said: string; label: string } {
+  const said = item.kind === "session" ? item.child.identity_label : subagentWords(t, item.subagent);
+  return { said, label: t(item.kind === "session" ? "desk.running.open" : "desk.running.go", { work: said }) };
+}
+
 /** What a press on a running row does: a session opens, the rest go to where they started, when that can be found. */
 function runningPress(item: RunningItem, { onGo, onOpen, canGo }: Pick<TrayRunning, "onGo" | "onOpen" | "canGo">): (() => void) | null {
   return item.kind === "session" ? () => onOpen(item) : canGo(item) ? () => onGo(item) : null;
@@ -441,17 +457,18 @@ function runningPress(item: RunningItem, { onGo, onOpen, canGo }: Pick<TrayRunni
  */
 function RunningOne({ item, since, lit, onPress }: { item: RunningItem; since: number | null; lit: boolean; onPress: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
+  const logos = useAgentLogosShown();
   const session = item.kind === "session" ? item.child : null;
-  const said = item.kind === "session" ? item.child.identity_label : subagentWords(t, item.subagent);
+  const { said, label } = runningWords(t, item);
   return (
     <TrayHead
       open={null}
       onPress={onPress}
       lit={lit}
-      label={t(session ? "desk.running.open" : "desk.running.go", { work: said })}
+      label={label}
       mark={<StatusMark mark="going" />}
       lead={<span className="text-muted-foreground">{t("desk.running.lead")}</span>}
-      wordsMark={session ? <AgentRowMark kind={session.agent_kind} bot={botStarter(session)} profile={session.profile} /> : null}
+      wordsMark={session && logos ? <AgentRowMark kind={session.agent_kind} bot={botStarter(session)} profile={session.profile} /> : null}
       words={<span className={cn(session ? "text-foreground" : "text-muted-foreground", item.kind === "background" && "font-mono")} title={said}>{said}</span>}
       meta={<RunFor since={since} />}
       under={session ? sessionDetail(t, session) : null}
@@ -483,10 +500,10 @@ function RunningRow({ item, lit, onPress }: { item: RunningItem; lit: boolean; o
   const { t } = useInterfaceTranslation();
   const body = item.kind === "session" ? <SessionLine child={item.child} />
     : <SubagentLine row={item.subagent} mark={item.kind === "background" ? <BackgroundMark /> : undefined} code={item.kind === "background"} className="min-w-0 flex-1 opacity-100" />;
-  const said = item.kind === "session" ? item.child.identity_label : subagentWords(t, item.subagent);
+  const { label } = runningWords(t, item);
   const marks = { "data-running-row": item.id, "data-running-kind": item.kind, "data-lit": lit ? "true" : undefined };
   return onPress ? (
-    <RowButton className={cn("rounded-none py-0", WORDS_START, "pr-md", lit && "bg-accent")} aria-label={t(item.kind === "session" ? "desk.running.open" : "desk.running.go", { work: said })} onClick={onPress} {...marks}>
+    <RowButton className={cn("rounded-none py-0", WORDS_START, "pr-md", lit && "bg-accent")} aria-label={label} onClick={onPress} {...marks}>
       {body}
     </RowButton>
   ) : (
