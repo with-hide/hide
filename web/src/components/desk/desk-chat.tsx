@@ -137,7 +137,7 @@ export function LitStretch({ text, mark }: { text: string; mark: MarkdownMark | 
   return (
     <>
       {text.slice(0, start)}
-      <mark className="rounded-xs bg-open-ask/30 text-inherit" data-markdown-lit="true">{text.slice(start, end)}</mark>
+      <mark className="rounded-xs bg-open-ask/25 text-inherit" data-markdown-lit="true">{text.slice(start, end)}</mark>
       {text.slice(end)}
     </>
   );

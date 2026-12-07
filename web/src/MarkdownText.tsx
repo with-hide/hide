@@ -232,7 +232,7 @@ const NO_CHIPS: readonly MarkdownChip[] = [];
 /** A stretch of the text lit for a moment: the sentence a question line pressed (Doop N3 가). */
 export type MarkdownMark = { from: number; to: number };
 
-const LIT = Decoration.mark({ class: "rounded-xs bg-open-ask/30", attributes: { "data-markdown-lit": "true" } });
+const LIT = Decoration.mark({ class: "rounded-xs bg-open-ask/25", attributes: { "data-markdown-lit": "true" } });
 
 /** The lit stretch, moved with the words an edit adds before it. */
 function markDecorations(mark: MarkdownMark | null, length: number): Extension {

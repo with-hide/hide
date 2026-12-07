@@ -94,8 +94,10 @@
 }
 
 /*
- * A reply's quote pressed (PRD Hide Bot 2 B14): the quoted post's row lights with the selected fill and fades back
- * over --motion-quote-found seconds, once, at the moment it is found (`FoundWash`); at rest it is drawn as any other row.
+ * A reply's quote pressed (PRD Hide Bot 2 B14), or a tray's question: the message gone to lights with the accent at
+ * --opacity-subtle-fill, lighter than a selection since it covers a whole message (operator 2026-12-07), and fades
+ * back over --motion-quote-found seconds, once, at the moment it is found (`FoundWash`); at rest it is drawn as any
+ * other row.
  */
 @theme inline {
   --animate-quote-found: quote-found calc(var(--motion-quote-found) * 1s) ease-out 1;
@@ -103,7 +105,7 @@
 @keyframes quote-found {
   0%,
   40% {
-    background-color: var(--color-selected);
+    background-color: color-mix(in oklab, var(--primary) calc(var(--opacity-subtle-fill) * 100%), transparent);
   }
   100% {
     background-color: transparent;
