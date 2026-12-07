@@ -1102,7 +1102,7 @@ fn a_publish_lays_the_notice_list_once_and_the_tiles_count_what_the_scopes_count
 /// that is not connected adds nothing to it.
 #[test]
 fn each_tile_counts_its_device_as_the_rail_says() {
-    use crate::agent_state::tally::scope::{GroupRows, RowRef};
+    use crate::agent_state::tally::scope::{Raised, RowRef};
     let key = "ab".repeat(32);
     let mut runtime = runtime();
     let here = local(&runtime);
@@ -1111,12 +1111,13 @@ fn each_tile_counts_its_device_as_the_rail_says() {
     mini.kind = "remote".into();
     mini.peer_key = Some(key.clone());
     // This computer's work that runs on the paired machine.
-    mini.agent_scope.group_rows = vec![GroupRows {
+    mini.agent_scope.raised = vec![Raised {
         group: "needs_you".into(),
-        rows: vec![RowRef {
+        shown: vec![RowRef {
             pane_id: "remote:mini:pane:1".into(),
             occurrence: 0,
         }],
+        more: Vec::new(),
     }];
     runtime.snapshot.navigator.devices.push(mini);
     runtime.snapshot.navigator.peer_work = vec![crate::peer_work::PeerWork {

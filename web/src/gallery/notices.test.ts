@@ -37,6 +37,14 @@ describe("the gallery's stand-in notice list (mission-135)", () => {
     expect(notices.tiles).toEqual([{ device: "local", needs_you: 2, done: 1 }, { device: "box", needs_you: 1, done: 0 }]);
   });
 
+  it("lays the list on a scene that seeds a device without its scope, or without its scope's groups, which counts none (mission-135 verify round 2)", () => {
+    stop = layGalleryNotices();
+    useShellStore.setState({ rest: { navigator: { devices: [{ id: "local", kind: "local", label: "This Mac" }, { id: "box", kind: "remote", agent_scope: {} }] }, missions: { items: [mission("asks", { decision: "Which base?" })] } } as unknown as SnapshotRest });
+    const notices = noticesOf(useShellStore.getState().rest);
+    expect(missionListed(notices, "asks")).toBe(true);
+    expect(notices.tiles).toEqual([{ device: "local", needs_you: 0, done: 0 }, { device: "box", needs_you: 0, done: 0 }]);
+  });
+
   it("lists no Hide Bot line while Hide Bot is off, and lays the list again when the scene changes", () => {
     stop = layGalleryNotices();
     seed(false);
