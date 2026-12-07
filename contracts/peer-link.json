@@ -52,7 +52,8 @@
       "pane",
       "settings",
       "store",
-      "usage"
+      "usage",
+      "catalog"
     ],
     "items": [
       "agent",
@@ -435,7 +436,8 @@
       "settings_copy",
       "usage_days",
       "notice_lines",
-      "notice_state"
+      "notice_state",
+      "agent_catalog"
     ],
     "fields": [
       "build",

@@ -10,6 +10,10 @@ use std::thread::{self, JoinHandle};
 const CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often the catalog asks the core again while a read is on its way.
 const CATALOG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long the one ask of a paired machine's own catalog waits for its
+/// answer: that machine's own `CATALOG_WAIT` and the trip both ways, under
+/// the 20 s the command waits for the daemon (`workspace_cli`).
+const CATALOG_ASK_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long `hide <path>` waits for its registration: a device's helper
 /// judges the folder within 15 s (`REGISTRABLE_TIMEOUT`), and this machine's
 /// opens a workspace in the engine, which answers in seconds.
@@ -170,7 +174,7 @@ enum Command {
         machine: Option<String>,
         /// The caller's wait for a model-list read is over.
         timed_out: bool,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::core_calls::Catalog, String>>,
     },
     Ps {
         device_id: String,
@@ -941,7 +945,33 @@ impl CoreHandle {
         let deadline = std::time::Instant::now() + CATALOG_WAIT;
         loop {
             let timed_out = std::time::Instant::now() >= deadline;
-            let answer = self.agent_catalog_once(device, machine.clone(), timed_out)?;
+            let answer = match self.agent_catalog_once(device, machine.clone(), timed_out)? {
+                hide_core::core_calls::Catalog::Answer(answer) => answer,
+                // A paired machine's catalog is its own core's, asked once,
+                // here, off the owner thread and the runtime lock; that
+                // machine waits for its own model read (with-hide/hide#3747).
+                hide_core::core_calls::Catalog::Asked(ask) => return ask.run(CATALOG_ASK_WITHIN),
+            };
+            if timed_out || answer["models_read_pending"] != true {
+                return Ok(answer);
+            }
+            std::thread::sleep(
+                CATALOG_POLL.min(deadline.saturating_duration_since(std::time::Instant::now())),
+            );
+        }
+    }
+
+    /// This machine's own agent catalog, for the paired machine `key` that
+    /// opens it (`hide agent catalog --device` there, with-hide/hide#3747),
+    /// waited for as [`Self::agent_catalog`] waits for its own caller.
+    #[allow(clippy::disallowed_methods)] // a production wait for the core's read, bounded by CATALOG_WAIT
+    pub fn core_catalog(&self, key: &str) -> Result<serde_json::Value, String> {
+        self.read_agent_definitions();
+        let deadline = std::time::Instant::now() + CATALOG_WAIT;
+        loop {
+            let timed_out = std::time::Instant::now() >= deadline;
+            let asked = key.to_owned();
+            let answer = self.on_owner(move |core| core.core_catalog(&asked, timed_out))??;
             if timed_out || answer["models_read_pending"] != true {
                 return Ok(answer);
             }
@@ -967,7 +997,7 @@ impl CoreHandle {
         device: &str,
         machine: Option<String>,
         timed_out: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<hide_core::core_calls::Catalog, String> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::AgentCatalog {

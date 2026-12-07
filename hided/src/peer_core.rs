@@ -176,6 +176,9 @@ pub trait Cores: Send + Sync + 'static {
     /// machine `key` to count beside its own: the core hands them only to a
     /// machine that holds an active grant to open this one.
     fn usage(&self, key: &str, ask: Value) -> Result<Value, String>;
+    /// This machine's own agent catalog, for machine `key` that opens it
+    /// (with-hide/hide#3747), once its own wait for a model read is over.
+    fn catalog(&self, key: &str) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -216,6 +219,10 @@ impl Cores for CoreHandle {
 
     fn usage(&self, key: &str, ask: Value) -> Result<Value, String> {
         self.core_usage(key, ask)
+    }
+
+    fn catalog(&self, key: &str) -> Result<Value, String> {
+        self.core_catalog(key)
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -1096,6 +1103,8 @@ impl PeerCore {
                             (Ask::Settings, _) => return core.settings(&hex),
                             // No agent asks it; its command names a day.
                             (Ask::Usage, _) => return core.usage(&hex, command),
+                            // No agent asks it, and it takes no command.
+                            (Ask::Catalog, _) => return core.catalog(&hex),
                             // Answered on a stream of its own, above.
                             (Ask::Store, _) => return Err("invalid_request".to_owned()),
                             // An agent's command names who asks it.
@@ -1593,6 +1602,12 @@ impl CoreLink for PeerCore {
         self.ask(key, None, Ask::Usage, ask, within)?.value()
     }
 
+    fn catalog(&self, key: &str, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Catalog, json!({}), within)?
+            .value()
+    }
+
     fn outbox_moved(&self) {
         self.moved.notify_one();
     }
@@ -1676,6 +1691,8 @@ mod tests {
         /// What this core hands as its store to the next asks, by key.
         stores: Mutex<VecDeque<Result<Vec<u8>, String>>>,
         stores_asked: Mutex<Vec<String>>,
+        /// The machines that asked for this core's agent catalog, by key.
+        catalogs_asked: Mutex<Vec<String>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
         calls: Mutex<VecDeque<Result<Value, String>>>,
@@ -1763,6 +1780,12 @@ mod tests {
             lock(&self.settings_asked).push(key.to_owned());
             self.moved();
             let _ = ask;
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn catalog(&self, key: &str) -> Result<Value, String> {
+            lock(&self.catalogs_asked).push(key.to_owned());
+            self.moved();
             lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
 
@@ -2828,6 +2851,36 @@ mod tests {
         // no agent of either core is named.
         assert_eq!(
             *lock(&pair.pc_core.settings_asked),
+            std::slice::from_ref(&pair.mac_key)
+        );
+        assert!(lock(&pair.pc_core.asked).is_empty());
+        assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
+    }
+
+    /// A paired machine's catalog is asked of its own core by the asking
+    /// machine's key, names no agent, and brings the answer or the refusal
+    /// back (with-hide/hide#3747).
+    #[tokio::test]
+    async fn a_catalog_ask_reaches_the_other_core_and_brings_its_answer() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        lock(&pair.pc_core.calls).extend([
+            Ok(json!({"items": []})),
+            Err("machine_not_permitted".to_owned()),
+        ]);
+        let ask = || {
+            let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
+            tokio::task::spawn_blocking(move || service.catalog(&to, Duration::from_secs(30)))
+        };
+        assert_eq!(ask().await.unwrap(), Ok(json!({"items": []})));
+        assert_eq!(
+            *lock(&pair.pc_core.catalogs_asked),
             std::slice::from_ref(&pair.mac_key)
         );
         assert!(lock(&pair.pc_core.asked).is_empty());

@@ -54,6 +54,13 @@ pub struct PeerMachine {
     /// daemon from the connection's hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub usage_days: bool,
+    /// Connected, and both builds named `agent_catalog`: this machine, when
+    /// it opens that one, asks it for its own agent catalog, which it keeps
+    /// as a Hide of its own (with-hide/hide#3747), and answers a machine
+    /// that opens it with its own. Told by the daemon from the connection's
+    /// hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_catalog: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
@@ -254,6 +261,7 @@ mod tests {
             connected: true,
             settings_copy: false,
             usage_days: false,
+            agent_catalog: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,

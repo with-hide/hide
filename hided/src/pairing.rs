@@ -2955,6 +2955,7 @@ fn rows(
                 connected: link.is_some(),
                 settings_copy: link.as_ref().is_some_and(copies_settings),
                 usage_days: link.as_ref().is_some_and(counts_usage),
+                agent_catalog: link.as_ref().is_some_and(answers_catalog),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -3007,6 +3008,7 @@ fn rows(
                 connected: link.is_some(),
                 settings_copy: link.as_ref().is_some_and(copies_settings),
                 usage_days: link.as_ref().is_some_and(counts_usage),
+                agent_catalog: link.as_ref().is_some_and(answers_catalog),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3092,6 +3094,12 @@ fn counts_usage(link: &Link) -> bool {
     link.agreed().has(hide_peer::protocol::hello::USAGE_DAYS)
 }
 
+/// Whether both builds of a connection named `agent_catalog`: only then may
+/// one ask the other for its own agent catalog (with-hide/hide#3747).
+fn answers_catalog(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::AGENT_CATALOG)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3135,6 +3143,7 @@ mod tests {
             connected: false,
             settings_copy: false,
             usage_days: false,
+            agent_catalog: false,
             path: None,
             reason: None,
             update: None,

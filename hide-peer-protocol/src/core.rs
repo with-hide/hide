@@ -66,6 +66,12 @@ pub struct Agent {
 ///
 /// `usage` is sent only to a machine whose hello named
 /// [`crate::hello::USAGE_DAYS`]: a build before it cannot read the kind.
+///
+/// `catalog` asks the answering machine for its own agent catalog, which
+/// it keeps since it runs a Hide of its own (with-hide/hide#3747), answered
+/// once that machine's own wait for a model read is over; it names no one
+/// and takes no command. It is sent only to a machine whose hello named
+/// [`crate::hello::AGENT_CATALOG`]: a build before it cannot read the kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
@@ -74,6 +80,7 @@ pub enum Ask {
     Settings,
     Store,
     Usage,
+    Catalog,
 }
 
 /// The first message of a [`crate::StreamKind::Store`] stream: the
@@ -780,6 +787,17 @@ mod tests {
         .unwrap();
         assert!(serde_json::from_slice::<Earlier>(&usage).is_err());
         assert!(crate::hello::CAPABILITIES.contains(&crate::hello::USAGE_DAYS));
+        // And the catalog ask, which goes only to a machine whose hello
+        // named `agent_catalog` (`hello::AGENT_CATALOG`).
+        let catalog = serde_json::to_vec(&CoreMessage::Call {
+            call: 11,
+            from: None,
+            ask: Ask::Catalog,
+            command: serde_json::json!({}),
+        })
+        .unwrap();
+        assert!(serde_json::from_slice::<Earlier>(&catalog).is_err());
+        assert!(crate::hello::CAPABILITIES.contains(&crate::hello::AGENT_CATALOG));
     }
 
     #[test]
