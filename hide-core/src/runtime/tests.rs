@@ -13,6 +13,8 @@ mod access_letters;
 mod account_reports;
 #[path = "tests/add_project.rs"]
 mod add_project;
+#[path = "tests/agent_adopt.rs"]
+mod agent_adopt;
 mod agent_areas;
 #[path = "tests/agent_asks.rs"]
 mod agent_asks;

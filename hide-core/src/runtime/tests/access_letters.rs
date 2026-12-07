@@ -420,6 +420,9 @@ fn a_tool_is_refused_what_needs_an_agent_a_parent_or_a_pane_hint() {
     );
     for command in [
         crate::coordination::Command::AskHumanClear,
+        crate::coordination::Command::Adopt {
+            id: "agent-1".into(),
+        },
         crate::coordination::Command::Show {
             id: crate::coordination::HERE.into(),
         },

@@ -233,6 +233,11 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         keep_pane: bool,
     },
+    /// Takes over a live agent whose parent existed and has ended with no
+    /// agent after it (`hide agent adopt <id>`).
+    Adopt {
+        id: String,
+    },
     Spawn {
         parent: Option<String>,
         /// The device the child is created on; absent means the caller's own.
@@ -1258,6 +1263,16 @@ pub(crate) enum Mutation {
         mission: String,
         heir: Box<AgentRecord>,
         former: String,
+    },
+    /// Takes over orphan registration `id` for `caller`, registering `heir`
+    /// in the same transaction when the caller has no live registration yet.
+    /// `mission_role` and `same_project` are read from the runtime under its
+    /// lock before the store transaction runs.
+    Adopt {
+        id: String,
+        heir: Option<Box<AgentRecord>>,
+        mission_role: bool,
+        same_project: bool,
     },
 }
 
@@ -2783,7 +2798,184 @@ pub(crate) fn apply_with(
                 }));
             })
         }
+        Mutation::Adopt {
+            id,
+            heir,
+            mission_role,
+            same_project,
+        } => {
+            let existing_caller = {
+                let mut own = live_self(ledger, caller);
+                match (own.next(), own.next()) {
+                    (Some(_), Some(_)) => return Err("ambiguous_participant".into()),
+                    (Some(record), None) => Some(record.id.clone()),
+                    (None, _) => None,
+                }
+            };
+            let former = check_adopt(ledger, caller, id, *mission_role, *same_project)?;
+            let parent = match existing_caller {
+                Some(id) => id,
+                None => {
+                    let heir = heir.as_deref().ok_or("participant_unavailable")?;
+                    if heir.parent.is_some()
+                        || heir.origin.is_some()
+                        || heir.forked
+                        || !heir.actor.same_identity(caller)
+                    {
+                        return Err("invalid_registration".into());
+                    }
+                    kept_session(&heir.session)?;
+                    validate_registration_name(caller, heir)?;
+                    insert_record(ledger, heir, false, holds)?["id"]
+                        .as_str()
+                        .ok_or("agent_unavailable")?
+                        .to_owned()
+                }
+            };
+            adopt_child(ledger, id, &former, &parent)?;
+            crate::diagnostic!(json!({
+                "component": "coordination",
+                "kind": "agent.adopted",
+                "agent_id": id,
+                "former_parent": former,
+                "parent": parent,
+            }));
+            Ok(view(
+                ledger
+                    .agents
+                    .iter()
+                    .find(|record| &record.id == id)
+                    .ok_or("agent_unavailable")?,
+                ledger,
+                &RegistrationFacts::NONE,
+                caller.pane_reader(),
+            ))
+        }
     }
+}
+
+/// Every registration above `start` along `parent` (and optionally `origin`),
+/// including `start` itself, bounded by the ledger's size so a damaged chain
+/// cannot loop.
+fn ancestors_of(
+    ledger: &Ledger,
+    start: &str,
+    follow_origin: bool,
+) -> std::collections::HashSet<String> {
+    let mut lineage = std::collections::HashSet::from([start.to_owned()]);
+    let mut at = start.to_owned();
+    for _ in 0..ledger.agents.len() {
+        let Some(parent) = ledger
+            .agents
+            .iter()
+            .find(|record| record.id == at)
+            .and_then(|record| {
+                if follow_origin {
+                    record.parent.clone().or_else(|| record.origin.clone())
+                } else {
+                    record.parent.clone()
+                }
+            })
+        else {
+            break;
+        };
+        if !lineage.insert(parent.clone()) {
+            break;
+        }
+        at = parent;
+    }
+    lineage
+}
+
+/// Whether `caller` may adopt registration `id`: only a live agent whose
+/// parent existed and has ended with no agent after it, that is neither the
+/// caller itself nor one of its ancestors, holds no open mission node role,
+/// and belongs to the caller's project. Returns the ended parent's id on
+/// success.
+pub(super) fn check_adopt(
+    ledger: &Ledger,
+    caller: &Actor,
+    id: &str,
+    mission_role: bool,
+    same_project: bool,
+) -> Result<String, &'static str> {
+    let target = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or("agent_unavailable")?;
+    if target.ended {
+        return Err("agent_ended");
+    }
+    if target.actor.same_identity(caller) {
+        return Err("adopt_self_or_ancestor");
+    }
+    if let Some(caller_record) = live_self(ledger, caller).next()
+        && ancestors_of(ledger, &caller_record.id, false).contains(id)
+    {
+        return Err("adopt_self_or_ancestor");
+    }
+    let former = target.parent.as_deref().ok_or("adopt_no_parent")?;
+    match live_successor(ledger, former) {
+        Some(Err(last)) if last.successor.is_none() => {}
+        _ => return Err("adopt_parent_alive"),
+    }
+    if mission_role {
+        return Err("adopt_mission_role");
+    }
+    if !same_project {
+        return Err("adopt_other_project");
+    }
+    Ok(former.to_owned())
+}
+
+/// Moves one adopted child `child` from its ended parent `former` to
+/// `new_parent`, keeping its spawn receipt and watches with it through the
+/// shared [`hand_child`] handover helper and refreshing its turn-end word
+/// (`turn_end::said_from_letters`).
+fn adopt_child(
+    ledger: &mut Ledger,
+    child: &str,
+    former: &str,
+    new_parent: &str,
+) -> Result<(), String> {
+    let (heir_actor, heir_machine) = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == new_parent && !record.ended)
+        .map(|record| (record.actor.clone(), record.machine.clone()))
+        .ok_or("agent_unavailable")?;
+    let heir = named(ledger, &heir_actor);
+    let child_machine = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == child)
+        .map(|record| record.machine.clone())
+        .ok_or("agent_unavailable")?;
+    let mut auto_watch = None;
+    for spawn in &mut ledger.spawns {
+        if spawn.child.as_deref() == Some(child) && spawn.parent == former {
+            if spawn.machine.is_none() && heir_machine != child_machine {
+                spawn.machine = Some(child_machine.clone());
+            }
+            spawn.parent = new_parent.to_owned();
+            if auto_watch.is_none() {
+                auto_watch = spawn.auto_watch_id.clone();
+            }
+        }
+    }
+    if hand_child(
+        ledger,
+        child,
+        former,
+        new_parent,
+        &heir,
+        auto_watch.as_deref(),
+    ) {
+        let adopted = std::collections::BTreeSet::from([child.to_owned()]);
+        turn_end::said_from_letters(ledger, &adopted);
+    }
+    Ok(())
 }
 
 /// Makes the registration `conductor`, which conducts `mission` now, the
@@ -2810,24 +3002,7 @@ fn adopt_mission_workers(
         .clone();
     let heir = named(ledger, &heir);
     let former = former.filter(|former| *former != conductor);
-    // The new Conductor and the registrations above it, bounded by the
-    // ledger's own size so a damaged chain cannot loop.
-    let mut lineage = std::collections::HashSet::from([conductor.to_owned()]);
-    let mut at = conductor.to_owned();
-    for _ in 0..ledger.agents.len() {
-        let Some(parent) = ledger
-            .agents
-            .iter()
-            .find(|record| record.id == at)
-            .and_then(|record| record.parent.clone().or_else(|| record.origin.clone()))
-        else {
-            break;
-        };
-        if !lineage.insert(parent.clone()) {
-            break;
-        }
-        at = parent;
-    }
+    let lineage = ancestors_of(ledger, conductor, true);
     let mut moved = 0;
     for index in 0..ledger.spawns.len() {
         let spawn = &ledger.spawns[index];
@@ -2898,8 +3073,10 @@ fn adopt_mission_workers(
 }
 
 /// Moves the record of `child`, whose parent or origin is `former`, to
-/// `conductor`, and the watches `former` kept on it (its spawn's
-/// `auto_watch`, or any `former` started on it) to `heir`.
+/// `conductor`, clears its pending rest-report checkpoint when its parent
+/// moved, and moves the watches `former` kept on it (its spawn's
+/// `auto_watch`, or any `former` started on it) to `heir`. Returns whether
+/// `child`'s parent moved.
 fn hand_child(
     ledger: &mut Ledger,
     child: &str,
@@ -2907,16 +3084,21 @@ fn hand_child(
     conductor: &str,
     heir: &Actor,
     auto_watch: Option<&str>,
-) {
+) -> bool {
     let former_actor = ledger
         .agents
         .iter()
         .find(|record| record.id == former)
         .map(|record| record.actor.clone());
     let mut child_actor = None;
+    let mut parent_moved = false;
     if let Some(record) = ledger.agents.iter_mut().find(|record| record.id == child) {
         if record.parent.as_deref() == Some(former) {
             record.parent = Some(conductor.to_owned());
+            if let Some(turn) = &mut record.child_turn {
+                turn.report_at_rest = None;
+            }
+            parent_moved = true;
         }
         if record.origin.as_deref() == Some(former) {
             record.origin = Some(conductor.to_owned());
@@ -2936,6 +3118,7 @@ fn hand_child(
             watch.parent = heir.clone();
         }
     }
+    parent_moved
 }
 
 /// The device a spawn's child lives on: the one the caller named, else the
@@ -3611,20 +3794,20 @@ fn hand_over(ledger: &mut Ledger, old: &AgentRecord, successor: &str, now: u64) 
     // The report of a start the old agent asked another machine for is the
     // successor's to take.
     ledger.hand_core_starts(&old.id, successor);
+    let children: Vec<String> = ledger
+        .agents
+        .iter()
+        .filter(|record| {
+            record.id != successor
+                && (record.parent.as_deref() == Some(old.id.as_str())
+                    || record.origin.as_deref() == Some(old.id.as_str()))
+        })
+        .map(|record| record.id.clone())
+        .collect();
     let mut adopted = std::collections::BTreeSet::new();
-    for record in &mut ledger.agents {
-        if record.id == successor {
-            continue;
-        }
-        if record.parent.as_deref() == Some(old.id.as_str()) {
-            record.parent = Some(successor.to_owned());
-            if let Some(turn) = &mut record.child_turn {
-                turn.report_at_rest = None;
-            }
-            adopted.insert(record.id.clone());
-        }
-        if record.origin.as_deref() == Some(old.id.as_str()) {
-            record.origin = Some(successor.to_owned());
+    for child in children {
+        if hand_child(ledger, &child, &old.id, successor, &heir, None) {
+            adopted.insert(child);
         }
     }
     // A child's word to its old parent was not said to this one, unless
@@ -7711,5 +7894,296 @@ mod tests {
             assert!(letter.to.is_some());
         }
         assert_eq!(ledger.agents.len(), 2);
+    }
+
+    #[test]
+    fn adopting_an_orphan_moves_parent_spawn_watch_and_grants_end_authority() {
+        let mut ledger = Ledger::default();
+        let old_lead = record("lead-old", "lead-old-session", None);
+        let old_lead_id = register(&mut ledger, old_lead.clone(), &old_lead.actor);
+        let child = record("child", "child-session", Some(old_lead_id.clone()));
+        let child_id = register(&mut ledger, child.clone(), &old_lead.actor);
+        let watch = watch::start(&mut ledger, &old_lead.actor, &child.actor, 2).unwrap();
+        ledger.spawns.push(SpawnRecord {
+            seed_tab: None,
+            names: None,
+            id: "spawn-99".into(),
+            parent: old_lead_id.clone(),
+            mode: SpawnMode::Delegation,
+            machine: None,
+            intent: "child-task".into(),
+            name: "child-agent".into(),
+            kind: "codex".into(),
+            repo: "/repo".into(),
+            branch: "feat/child".into(),
+            folder: false,
+            requested_path: None,
+            args: Vec::new(),
+            launch: Default::default(),
+            path: Some("/repo-wt".into()),
+            made: true,
+            pane: Some("child".into()),
+            terminal: None,
+            typed: 1,
+            shell: None,
+            child: Some(child_id.clone()),
+            completed: true,
+            auto_watch_id: Some(watch.id.clone()),
+            task: None,
+            mission: None,
+            plan: None,
+            brief: None,
+            brief_sha256: None,
+            briefed: false,
+            brief_input: None,
+            launch_words: Vec::new(),
+            beside: false,
+            reserved_at_unix_ms: 1,
+            profile: None,
+            started_profile: None,
+        });
+        // Mark the child as having reported to its old parent before the old parent ended.
+        ledger
+            .agents
+            .iter_mut()
+            .find(|r| r.id == child_id)
+            .unwrap()
+            .said_at = Some(10);
+        // End the old lead with no successor.
+        apply(
+            &mut ledger,
+            &old_lead.actor,
+            &Mutation::End {
+                id: old_lead_id.clone(),
+                actor: None,
+            },
+            3,
+        )
+        .unwrap();
+        let new_lead = record("lead-new", "lead-new-session", None);
+        // Before adoption, another agent cannot end the orphan.
+        assert_eq!(
+            apply(
+                &mut ledger,
+                &new_lead.actor,
+                &Mutation::End {
+                    id: child_id.clone(),
+                    actor: None,
+                },
+                4,
+            )
+            .unwrap_err(),
+            "parent_authority_required"
+        );
+        // An unregistered new lead adopts the orphan: registered in the same transaction.
+        let adopted = apply(
+            &mut ledger,
+            &new_lead.actor,
+            &Mutation::Adopt {
+                id: child_id.clone(),
+                heir: Some(Box::new(new_lead.clone())),
+                mission_role: false,
+                same_project: true,
+            },
+            5,
+        )
+        .unwrap();
+        validate_records(&ledger).unwrap();
+        let new_lead_id = registered_id(&ledger, &new_lead.actor).unwrap();
+        assert_eq!(adopted["parent"].as_str(), Some(new_lead_id.as_str()));
+        let child_rec = ledger.agents.iter().find(|r| r.id == child_id).unwrap();
+        assert_eq!(child_rec.parent.as_deref(), Some(new_lead_id.as_str()));
+        assert_eq!(child_rec.said_at, None);
+        assert_eq!(ledger.spawns[0].parent, new_lead_id);
+        let moved_watch = ledger.watches.iter().find(|w| w.id == watch.id).unwrap();
+        assert!(moved_watch.parent.same_identity(&new_lead.actor));
+        assert!(moved_watch.generation > watch.generation);
+        // Now the new lead can end the child.
+        let ended = apply(
+            &mut ledger,
+            &new_lead.actor,
+            &Mutation::End {
+                id: child_id.clone(),
+                actor: None,
+            },
+            6,
+        )
+        .unwrap();
+        assert_eq!(ended["runtime"], "ended");
+    }
+
+    #[test]
+    fn adopt_refuses_each_ineligible_agent_with_its_own_reason_without_registering_caller() {
+        let mut ledger = Ledger::default();
+        let root_a = record("root-a", "root-a-session", None);
+        let root_a_id = register(&mut ledger, root_a.clone(), &root_a.actor);
+        let child_alive_parent = record("child-a", "child-a-session", Some(root_a_id.clone()));
+        let child_alive_id = register(&mut ledger, child_alive_parent, &root_a.actor);
+
+        let dead_parent = record("dead-p", "dead-p-session", None);
+        let dead_parent_id = register(&mut ledger, dead_parent.clone(), &dead_parent.actor);
+        let orphan = record("orphan", "orphan-session", Some(dead_parent_id.clone()));
+        let orphan_id = register(&mut ledger, orphan.clone(), &dead_parent.actor);
+        let grandchild = record("grand", "grand-session", Some(orphan_id.clone()));
+        let grandchild_id = register(&mut ledger, grandchild.clone(), &orphan.actor);
+        let ended_agent = record("gone", "gone-session", Some(dead_parent_id.clone()));
+        let ended_id = register(&mut ledger, ended_agent.clone(), &dead_parent.actor);
+        apply(
+            &mut ledger,
+            &dead_parent.actor,
+            &Mutation::End {
+                id: dead_parent_id,
+                actor: None,
+            },
+            2,
+        )
+        .unwrap();
+        apply(
+            &mut ledger,
+            &ended_agent.actor,
+            &Mutation::End {
+                id: ended_id.clone(),
+                actor: None,
+            },
+            3,
+        )
+        .unwrap();
+
+        // A parent that ended WITH a live successor is still alive.
+        let replaced_parent = record("rep-p", "rep-p-session", None);
+        let replaced_parent_id =
+            register(&mut ledger, replaced_parent.clone(), &replaced_parent.actor);
+        let succeeded_child = record("rep-c", "rep-c-session", Some(replaced_parent_id.clone()));
+        let succeeded_child_id = register(&mut ledger, succeeded_child, &replaced_parent.actor);
+        let succ = record("rep-p", "rep-p-session-2", None);
+        let successions = std::collections::BTreeMap::from([(
+            replaced_parent_id,
+            Succession { successor: succ },
+        )]);
+        assert_eq!(
+            succeed(&mut ledger, &successions, 4, &Held::default()).len(),
+            1
+        );
+
+        let caller = record("caller", "caller-session", None);
+        let agents_before = ledger.agents.len();
+        let ask = |ledger: &mut Ledger,
+                   who: &Actor,
+                   heir: Option<&AgentRecord>,
+                   id: &str,
+                   mission_role: bool,
+                   same_project: bool| {
+            apply(
+                ledger,
+                who,
+                &Mutation::Adopt {
+                    id: id.into(),
+                    heir: heir.cloned().map(Box::new),
+                    mission_role,
+                    same_project,
+                },
+                5,
+            )
+            .unwrap_err()
+        };
+
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                "agent-999",
+                false,
+                true
+            ),
+            "agent_unavailable"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &ended_id,
+                false,
+                true
+            ),
+            "agent_ended"
+        );
+        assert_eq!(
+            ask(&mut ledger, &orphan.actor, None, &orphan_id, false, true),
+            "adopt_self_or_ancestor"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &grandchild.actor,
+                None,
+                &orphan_id,
+                false,
+                true
+            ),
+            "adopt_self_or_ancestor"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &root_a_id,
+                false,
+                true
+            ),
+            "adopt_no_parent"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &child_alive_id,
+                false,
+                true
+            ),
+            "adopt_parent_alive"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &succeeded_child_id,
+                false,
+                true
+            ),
+            "adopt_parent_alive"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &orphan_id,
+                true,
+                true
+            ),
+            "adopt_mission_role"
+        );
+        assert_eq!(
+            ask(
+                &mut ledger,
+                &caller.actor,
+                Some(&caller),
+                &orphan_id,
+                false,
+                false
+            ),
+            "adopt_other_project"
+        );
+        // None of the refusals registered the unregistered caller.
+        assert_eq!(ledger.agents.len(), agents_before);
+        assert_eq!(
+            grandchild_id,
+            registered_id(&ledger, &grandchild.actor).unwrap()
+        );
     }
 }

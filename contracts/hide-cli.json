@@ -6641,6 +6641,41 @@
         },
         {
             "answers": [
+                "agent"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "agent adopt",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "agent_pane_required",
+                "agent_unavailable",
+                "agent_ended",
+                "adopt_self_or_ancestor",
+                "adopt_no_parent",
+                "adopt_parent_alive",
+                "adopt_mission_role",
+                "adopt_other_project",
+                "mission_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
                 "agent_end",
                 "spawn_end"
             ],
@@ -13435,7 +13470,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:396ebcba611888d32bacfd15941ab2bd5925318ff1bc8fb5cf859175e0c02674",
+    "digest": "sha256:99dcc1237b8f01754b7d9cd3d5a547d3ee602c80aaeec39e2b1438ba5863b481",
     "envelopes": {
         "access": {
             "answer": "value",

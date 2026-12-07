@@ -1746,6 +1746,23 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "agent_unavailable" => {
             "Hide knows no agent by that: take its id from hide agent list (agent-N); hide agent show also takes a spawn's id (spawn-N), the agent's name or its pane"
         }
+        "agent_ended" => "The registration has ended; check live agents with hide agent list",
+        "adopt_self_or_ancestor" => "You cannot adopt yourself or one of your own ancestors",
+        "adopt_no_parent" => {
+            "That agent never had a parent and belongs to the operator; only an agent whose parent existed and has ended can be adopted"
+        }
+        "adopt_parent_alive" => {
+            "That agent's parent is still alive (an asleep agent counts as alive); ask its parent, or wait until its parent has ended"
+        }
+        "adopt_mission_role" => {
+            "That agent works or checks a node of an open mission; take the mission over with hide mission take <mission> instead"
+        }
+        "adopt_other_project" => {
+            "That agent belongs to another project; only an agent of the same project can adopt it"
+        }
+        "mission_unavailable" => {
+            "Hide could not read its mission records, so it cannot verify whether that agent holds an open mission role; fix the mission store and retry"
+        }
         "target_unavailable" => {
             "No agent answers to that; a bare pane ID names a pane on your own machine. Find the recipient in hide agent list and send to its name or registration ID"
         }

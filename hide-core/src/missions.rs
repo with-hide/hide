@@ -2804,6 +2804,30 @@ impl MissionBook {
         })
     }
 
+    /// Whether registration `agent` works or checks a node of an open mission
+    /// (`hide agent adopt`: those belong to `hide mission take`, not to
+    /// orphan adoption). Follows successors in `ledger` so a role whose
+    /// `follow_successors` pass has not landed yet still counts.
+    pub(crate) fn open_node_role_in(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        agent: &str,
+    ) -> bool {
+        self.missions
+            .iter()
+            .filter(|mission| mission.status.open())
+            .any(|mission| {
+                mission.nodes().any(|node| {
+                    node.state.bound_agents().any(|bound| {
+                        bound == agent
+                            || crate::coordination::live_successor(ledger, bound)
+                                .and_then(Result::ok)
+                                .is_some_and(|live| live.id == agent)
+                    })
+                })
+            })
+    }
+
     /// The worker registered as `worker` sent its `report` letter `body`
     /// to `recipient`: a node it works whose mission `recipient` conducts
     /// keeps the letter's first line that says anything, at most

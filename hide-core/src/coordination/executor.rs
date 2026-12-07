@@ -954,6 +954,7 @@ pub(crate) fn run(
             actor: asserted,
             keep_pane,
         } => super::end::end(&client, &authority, &actor, id, asserted, keep_pane),
+        Command::Adopt { id } => adopt(&client, &authority, &actor, id),
         Command::Register {
             check,
             machine,
@@ -1069,6 +1070,104 @@ pub(super) fn publish_tokens(client: &Client, engine: &dyn Engine, id: &str) -> 
     }
     Ok(())
 }
+/// `hide agent adopt <id>`: adopts a live agent whose parent existed and has
+/// ended with no agent after it, reusing the shared handover helper, then
+/// refreshes lineage tokens and asks the child's machine to read again.
+fn adopt(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+    id: String,
+) -> Result<Value, String> {
+    let facts = {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        runtime.adopt_facts(actor, &authority.context, &id)?
+    };
+    let heir = if facts.already_registered {
+        None
+    } else if let Some(record) = facts.caller_record {
+        Some(Box::new(record))
+    } else {
+        // Avoid querying the engine on clear eligibility refusals.
+        let ledger = state(client)?;
+        super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
+        Some(Box::new(build_own_record(
+            client,
+            actor,
+            facts.caller_project,
+        )?))
+    };
+    mutate(
+        client,
+        authority,
+        actor,
+        Mutation::Adopt {
+            id: id.clone(),
+            heir,
+            mission_role: facts.mission_role,
+            same_project: facts.same_project,
+        },
+    )?;
+    let (ledger, sleeping) = registrations(client)?;
+    let record = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or("agent_unavailable")?;
+    if !sleeping.asleep.contains(&record.id)
+        && !sleeping.closed.contains(&record.id)
+        && let Ok(ctx) = context(client, &record.machine)
+    {
+        let _ = publish_tokens(client, ctx.engine.as_ref(), &id);
+    }
+    if let Some(runtime) = client.runtime.upgrade()
+        && let Ok(mut runtime) = runtime.lock()
+    {
+        runtime.read_machine_again(&record.machine);
+    }
+    Ok(view(record, &ledger, &sleeping, actor.pane_reader()))
+}
+
+/// Builds the caller's own registration record from what the engine reports of
+/// its pane (`own_registration`, `adopt`).
+fn build_own_record(
+    client: &Client,
+    actor: &Actor,
+    project: Option<String>,
+) -> Result<AgentRecord, String> {
+    let CoordinationContext {
+        engine,
+        host_scope,
+        machine: native_machine,
+        on_node,
+        ..
+    } = context(client, &actor.device_id)?;
+    let observed = agents(engine.as_ref())?;
+    let native = observed
+        .iter()
+        .find(|agent| {
+            actor_for(agent, &actor.device_id, on_node)
+                .is_ok_and(|current| current.same_identity(actor))
+        })
+        .ok_or("parent_unavailable")?;
+    record(
+        native,
+        HostIdentity {
+            machine: &actor.device_id,
+            scope: &host_scope,
+            native_machine: &native_machine,
+            on_node,
+        },
+        native.pane_id.clone(),
+        // The engine's name for the caller while it has one; a caller the engine never
+        // named stays unnamed instead of taking its pane id for a name.
+        native.name.clone(),
+        None,
+        project,
+    )
+}
+
 /// The caller's own live registration, made from what the engine reports of its
 /// pane when it has none yet: a spawn's parent, and the session that takes a
 /// mission over (`Command::RegisterSelf`). Converges on the existing record.
@@ -1087,36 +1186,7 @@ fn own_registration(
         // report: its record is the origin it registers here, once.
         return register_code_owned(client, authority, actor);
     }
-    let CoordinationContext {
-        engine,
-        host_scope,
-        machine: native_machine,
-        on_node,
-        ..
-    } = context(client, &actor.device_id)?;
-    let observed = agents(engine.as_ref())?;
-    let native = observed
-        .iter()
-        .find(|agent| {
-            actor_for(agent, &actor.device_id, on_node)
-                .is_ok_and(|current| current.same_identity(actor))
-        })
-        .ok_or("parent_unavailable")?;
-    let record = record(
-        native,
-        HostIdentity {
-            machine: &actor.device_id,
-            scope: &host_scope,
-            native_machine: &native_machine,
-            on_node,
-        },
-        native.pane_id.clone(),
-        // The engine's name for the caller while it has one; a caller the engine never
-        // named stays unnamed instead of taking its pane id for a name.
-        native.name.clone(),
-        None,
-        project,
-    )?;
+    let record = build_own_record(client, actor, project)?;
     mutate(
         client,
         authority,

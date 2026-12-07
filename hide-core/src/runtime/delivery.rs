@@ -294,6 +294,16 @@ impl Observation {
     }
 }
 
+/// Runtime-owned facts read under the runtime lock before `hide agent adopt`
+/// commits in the delivery store (`coordination::executor::adopt`).
+pub(crate) struct AdoptFacts {
+    pub(crate) mission_role: bool,
+    pub(crate) same_project: bool,
+    pub(crate) caller_project: Option<String>,
+    pub(crate) caller_record: Option<crate::coordination::AgentRecord>,
+    pub(crate) already_registered: bool,
+}
+
 impl Runtime {
     /// `labels` is the device's label overlay, whose session reads say what
     /// an agent waits for; without one, an agent whose read reports turns is
@@ -989,7 +999,7 @@ impl Runtime {
 
     /// Asks the coordinator of `machine`, this one's or a connected
     /// device's, to read its session again and publish it.
-    pub(super) fn read_machine_again(&mut self, machine: &str) {
+    pub(crate) fn read_machine_again(&mut self, machine: &str) {
         if machine == self.node.as_str() {
             self.request_republish();
         } else if let Some(sync) = self
@@ -1083,6 +1093,139 @@ impl Runtime {
             None,
             project,
         ))
+    }
+
+    /// The project `(device_id, root_path)` that owns `checkout` on `device`:
+    /// the worktree catalog's repository root, else the workspace in the
+    /// catalog holding that checkout, else the checkout itself when it is a
+    /// plain-folder project.
+    fn project_of_checkout(&self, device: &str, checkout: &str) -> Option<(String, String)> {
+        if let Some(project) = self.catalog_project_of(device, checkout) {
+            return Some((device.to_owned(), project.root_path.clone()));
+        }
+        if let Some(workspace) = self.catalog_workspaces().find(|workspace| {
+            workspace.device_id == device
+                && (workspace.path == checkout
+                    || workspace
+                        .checkouts
+                        .iter()
+                        .any(|listed| listed.path == checkout))
+        }) {
+            return Some((workspace.device_id.clone(), workspace.path.clone()));
+        }
+        (self.checkout_kind(device, checkout) == Some(super::projects::CheckoutKind::Folder))
+            .then(|| (device.to_owned(), checkout.to_owned()))
+    }
+
+    /// The project `(device_id, root_path)` that `record` belongs to: the
+    /// workspace holding its live pane, else its dormant sleeping or
+    /// Reopen-closed record's checkout, else its spawn's repository or its
+    /// recorded checkout path.
+    fn agent_project(
+        &self,
+        ledger: &Ledger,
+        record: &crate::coordination::AgentRecord,
+    ) -> Option<(String, String)> {
+        let node = self.node.as_str();
+        let pane = record.pane_on(node);
+        if let Some(workspace) = self.catalog_workspaces().find(|workspace| {
+            workspace.device_id == record.machine
+                && workspace.checkouts.iter().any(|checkout| {
+                    checkout.tabs.iter().any(|tab| {
+                        tab.panes.iter().any(|listed| {
+                            crate::address::same_pane(node, &record.machine, &listed.id, &pane)
+                        })
+                    })
+                })
+        }) {
+            return Some((workspace.device_id.clone(), workspace.path.clone()));
+        }
+        if let Some(dormant) = self
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .dormant
+            .values()
+            .find(|dormant| {
+                dormant
+                    .registration
+                    .as_ref()
+                    .is_some_and(|held| held.actor.same_identity(&record.actor))
+            })
+            && let Some(project) =
+                self.project_of_checkout(&record.machine, &dormant.context.checkout_path)
+        {
+            return Some(project);
+        }
+        if let Some(path) = self
+            .recent_closed
+            .iter()
+            .find_map(|item| item.registration_checkout_path(&record.id))
+            && let Some(project) = self.project_of_checkout(&record.machine, path)
+        {
+            return Some(project);
+        }
+        if let Some(spawn) = ledger
+            .spawns
+            .iter()
+            .find(|spawn| spawn.child.as_deref() == Some(record.id.as_str()))
+        {
+            return self
+                .project_of_checkout(&record.machine, &spawn.repo)
+                .or_else(|| Some((record.machine.clone(), spawn.repo.clone())));
+        }
+        record.project.as_deref().map(|path| {
+            self.project_of_checkout(&record.machine, path)
+                .unwrap_or_else(|| (record.machine.clone(), path.to_owned()))
+        })
+    }
+
+    /// Runtime-owned admission facts for `hide agent adopt <target_id>`:
+    /// whether the target works or checks a node of an open mission, whether
+    /// it belongs to the caller's project, and the caller's registration
+    /// record when it has none yet.
+    pub(crate) fn adopt_facts(
+        &self,
+        actor: &Actor,
+        context: &Context,
+        target_id: &str,
+    ) -> Result<AdoptFacts, String> {
+        if self.missions.unreadable.is_some() {
+            return Err("mission_unavailable".into());
+        }
+        let ledger = self.delivery_state()?;
+        let caller_project = self
+            .catalog_checkout(&context.workspace_id, &context.checkout_id)
+            .map(|(workspace, _)| (workspace.device_id.clone(), workspace.path.clone()))
+            .or_else(|| self.project_of_checkout(&context.device_id, &context.checkout_path));
+        let same_project = match (
+            caller_project.as_ref(),
+            ledger.agents.iter().find(|record| record.id == target_id),
+        ) {
+            (Some(caller_proj), Some(target)) => {
+                self.agent_project(&ledger, target).as_ref() == Some(caller_proj)
+            }
+            _ => false,
+        };
+        let mission_role = self.missions.book.open_node_role_in(&ledger, target_id);
+        let already_registered = crate::coordination::registered_id(&ledger, actor).is_some();
+        let mut caller_record = if already_registered {
+            None
+        } else {
+            self.party_registration(&ledger, actor)
+        };
+        if let Some(record) = caller_record.as_mut()
+            && record.project.is_none()
+        {
+            record.project = caller_project.as_ref().map(|(_, path)| path.clone());
+        }
+        Ok(AdoptFacts {
+            mission_role,
+            same_project,
+            caller_project: caller_project.map(|(_, path)| path),
+            caller_record,
+            already_registered,
+        })
     }
 
     /// Puts the registrations of the agents a restore did not resume on the
