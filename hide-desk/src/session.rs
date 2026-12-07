@@ -783,9 +783,14 @@ mod tests {
         let mut turn = TurnReader::new(None, None).own_turns(claude, 4);
         let update = |value: Value| read_update(&json!({"update": value}));
         let replayed = update(said("지난 답"));
-        assert!(!turn.begins_own(2, &replayed), "a load's replay is no work of now");
-        let late = update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "old",
-            "status": "completed"}));
+        assert!(
+            !turn.begins_own(2, &replayed),
+            "a load's replay is no work of now"
+        );
+        let late = update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "old",
+            "status": "completed"}),
+        );
         assert!(!turn.begins_own(5, &late), "a late status is no new work");
         let usage = json!({"sessionUpdate": "usage_update", "used": 48023, "size": 1_000_000});
         assert!(!turn.begins_own(6, &update(usage.clone())));
@@ -796,13 +801,19 @@ mod tests {
         assert_eq!(turn.read(7, &read), None);
         assert!(turn.made("x4Tx"));
         assert_eq!(
-            turn.read(8, &update(said("백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다."))),
+            turn.read(
+                8,
+                &update(said("백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다."))
+            ),
             Some((
                 9,
                 "백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다.".to_owned()
             ))
         );
-        assert_eq!(turn.ends_own("session/update", &json!({"update": usage})), None);
+        assert_eq!(
+            turn.ends_own("session/update", &json!({"update": usage})),
+            None
+        );
         let result = json!({"update": {"sessionUpdate": "usage_update", "used": 48247,
             "size": 1_000_000, "cost": {"amount": 0.43, "currency": "USD"},
             "_meta": {"_claude/origin": {"kind": "task-notification"}}}});
@@ -827,7 +838,10 @@ mod tests {
         let completed = json!({"sessionId": "s", "update": {"sessionUpdate": "turn_completed",
             "prompt_id": "task-completed-299e", "stop_reason": "end_turn"}});
         assert_eq!(grok.ends_own("_x.ai/queue/changed", &completed), None);
-        assert_eq!(grok.ends_own("_x.ai/session_notification", &completed), Some(3));
+        assert_eq!(
+            grok.ends_own("_x.ai/session_notification", &completed),
+            Some(3)
+        );
         for adapter in [
             AdapterId::CODEX,
             AdapterId::OMP,
@@ -841,7 +855,10 @@ mod tests {
         let pi = TurnReader::new(Some("pi v1 started".into()), None)
             .own_turns(AdapterId::CLAUDE.own_turn_end(), 0);
         let prelude = read_update(&json!({"update": said("pi v1 started")}));
-        assert!(!pi.unprompted(0, &prelude), "an adapter's startup text is no work");
+        assert!(
+            !pi.unprompted(0, &prelude),
+            "an adapter's startup text is no work"
+        );
     }
 
     /// letter-48464 (omp's `/context`, frames from the audit): a command's

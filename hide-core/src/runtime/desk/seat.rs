@@ -2001,9 +2001,11 @@ pub(super) mod tests {
                 "content": {"type": "text", "text": text}}))
         };
         let result = || {
-            update(json!({"sessionUpdate": "usage_update", "used": 48247, "size": 1_000_000,
+            update(
+                json!({"sessionUpdate": "usage_update", "used": 48247, "size": 1_000_000,
                 "cost": {"amount": 0.43, "currency": "USD"},
-                "_meta": {"_claude/origin": {"kind": "task-notification"}}}))
+                "_meta": {"_claude/origin": {"kind": "task-notification"}}}),
+            )
         };
         let replies = |runtime: &Arc<Mutex<Runtime>>| -> Vec<String> {
             items(&runtime.lock().unwrap())
@@ -2027,8 +2029,10 @@ pub(super) mod tests {
         // A background command's late status is no work of a new turn.
         worker.incoming(
             103,
-            update(json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg1",
-                "status": "completed"})),
+            update(
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg1",
+                "status": "completed"}),
+            ),
         );
         assert_eq!(after(&runtime), (false, 0, Some(DeskHostState::Ready)));
 
@@ -2039,8 +2043,15 @@ pub(super) mod tests {
                 "status": "pending", "title": "Read File", "kind": "read"})),
         );
         assert_eq!(after(&runtime), (true, 0, Some(DeskHostState::Thinking)));
-        assert!(say(&mut runtime.lock().unwrap(), json!({"text": "어케 됏어"})));
-        assert_eq!(sends(&received), Vec::<String>::new(), "it waits for the turn");
+        assert!(say(
+            &mut runtime.lock().unwrap(),
+            json!({"text": "어케 됏어"})
+        ));
+        assert_eq!(
+            sends(&received),
+            Vec::<String>::new(),
+            "it waits for the turn"
+        );
         worker.incoming(105, said("2024년 사업소득은 아직 확인하지 못했습니다."));
         worker.incoming(106, result());
         assert_eq!(
@@ -2066,7 +2077,10 @@ pub(super) mod tests {
         assert_eq!(stop(&mut runtime.lock().unwrap(), Some(1)), json!(null));
         worker.handle(SeatOrder::Cancel);
         assert!(!after(&runtime).0, "■ ended the agent's own turn");
-        assert_eq!(replies(&runtime).last().map(String::as_str), Some("다시 찾아볼게요."));
+        assert_eq!(
+            replies(&runtime).last().map(String::as_str),
+            Some("다시 찾아볼게요.")
+        );
         worker.end_process();
     }
 
