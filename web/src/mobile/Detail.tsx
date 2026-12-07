@@ -385,10 +385,10 @@ function Scrollback({ text, more, lines, loading, alternateScreen, conversation 
       {more ? <p className="pb-sm text-center text-body text-muted-foreground">{t("mobile.pullOlder")}</p> : null}
       {alternateScreen && !more ? (
         conversation ? (
-          <Button variant="text" size="inline" className="mb-sm min-h-(--size-touch-target) w-full whitespace-normal break-keep wrap-anywhere text-left text-body text-muted-foreground" data-phone-screen-history onClick={() => setTab("conversation")}>
+          <Button variant="text" size="inline" className="mb-sm min-h-(--size-touch-target) w-full whitespace-normal break-keep text-left text-body text-muted-foreground" data-phone-screen-history onClick={() => setTab("conversation")}>
             {t("mobile.screenHistory")}
           </Button>
-        ) : <p className="pb-sm break-keep wrap-anywhere text-body text-muted-foreground" data-phone-screen-history>{t("mobile.screenHistory")}</p>
+        ) : <p className="pb-sm break-keep text-body text-muted-foreground" data-phone-screen-history>{t("mobile.screenHistory")}</p>
       ) : null}
       {loading ? <p className="text-body text-muted-foreground">{t("mobile.loading")}</p> : null}
       <pre aria-label={t("mobile.recentOutput")} className="phone-ansi m-none font-mono text-caption leading-normal text-foreground">

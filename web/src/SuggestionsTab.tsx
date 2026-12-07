@@ -155,7 +155,7 @@ function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSu
         <SuggestionMarkIcon mark={mark} />
         <div className={cn("flex min-w-0 items-start gap-xs", working && "opacity-(--opacity-dimmed)")}>
           {row.source === "memory" ? <span className="mt-xxs shrink-0 font-mono text-caption text-subtle-foreground" data-suggestion-memory={row.id}>{row.id}</span> : null}
-          <span className={cn("min-w-0 flex-1 break-words break-keep text-body", row.group === "applied" ? "text-subtle-foreground" : "text-foreground", !open && "line-clamp-2")} title={title}>{title}</span>
+          <span className={cn("min-w-0 flex-1 break-keep text-body", row.group === "applied" ? "text-subtle-foreground" : "text-foreground", !open && "line-clamp-2")} title={title}>{title}</span>
           {row.auto ? <span className="mt-xxs shrink-0 rounded-sm bg-secondary px-xs text-micro font-medium text-subtle-foreground" data-suggestion-auto="true">{t("suggestions.auto")}</span> : null}
         </div>
         <Lines row={row} open={open} project={project} actions={actions} />
@@ -320,7 +320,7 @@ function Fix({ row, open }: { row: SuggestionRow; open: boolean }) {
   return (
     <div className="col-start-2 flex min-w-0 flex-col gap-xxs" data-suggestion-fix={row.id}>
       <span className="text-micro text-muted-foreground">{t("suggestions.fix")}</span>
-      <p className={cn("whitespace-pre-wrap break-words break-keep text-caption text-foreground", !open && "line-clamp-2")}>{text}</p>
+      <p className={cn("whitespace-pre-wrap break-keep text-caption text-foreground", !open && "line-clamp-2")}>{text}</p>
     </div>
   );
 }
@@ -358,7 +358,7 @@ function MemoryFix({ row, open }: { row: SuggestionRow; open: boolean }) {
       {open && memory.body ? (
         <>
           <span className="text-micro text-muted-foreground">{t("suggestions.memory.body")}</span>
-          <p className="whitespace-pre-wrap break-words break-keep rounded-xs bg-secondary px-xs py-xxs text-foreground" data-suggestion-memory-body="true">{memory.body}</p>
+          <p className="whitespace-pre-wrap break-keep rounded-xs bg-secondary px-xs py-xxs text-foreground" data-suggestion-memory-body="true">{memory.body}</p>
         </>
       ) : null}
       {open ? <span className="text-muted-foreground" data-suggestion-memory-where="true">{t("suggestions.memory.where")}</span> : null}
@@ -388,7 +388,7 @@ function Detail({ row, project, actions }: { row: SuggestionRow; project: Projec
       {row.fix && !row.local && !row.plan && !offered(row) ? (
         <div className="flex flex-col gap-xxs">
           <span className="text-micro text-muted-foreground">{t("suggestions.fix")}</span>
-          <p className="whitespace-pre-wrap break-words break-keep text-caption text-foreground">{row.fix}</p>
+          <p className="whitespace-pre-wrap break-keep text-caption text-foreground">{row.fix}</p>
         </div>
       ) : null}
       {row.evidence.length > 0 ? <EvidenceList row={row} project={project} actions={actions} /> : null}

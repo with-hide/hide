@@ -173,7 +173,7 @@ export function MissionPopover({ paneId, mission, onOpen, onConversation }: { pa
   const device = useShellStore((s) => (mission.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
   const ended = mission.status === "done" || mission.status === "cancelled";
   return (
-    <div className="flex min-w-0 flex-col [word-break:keep-all]" data-mission-popover={paneId} data-mission-popover-state={ended ? mission.status : "open"}>
+    <div className="flex min-w-0 flex-col break-keep" data-mission-popover={paneId} data-mission-popover-state={ended ? mission.status : "open"}>
       <div className="flex min-w-0 flex-col gap-xs px-sm pb-xs pt-sm">
         <div className="flex min-w-0 items-baseline gap-xs">
           <MissionNumber mission={mission} />

@@ -27,7 +27,7 @@ export function ScreenHead({ title, line, action, ...data }: { title: ReactNode;
   return (
     <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
       <div className="flex min-w-0 items-start gap-md">
-        <h1 className="min-w-0 flex-1 break-keep pt-lg text-headline font-semibold text-foreground wrap-anywhere">{title}</h1>
+        <h1 className="min-w-0 flex-1 break-keep pt-lg text-headline font-semibold text-foreground">{title}</h1>
         {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
       </div>
       {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}

@@ -70,7 +70,7 @@ These already draw a thing Hide shows in several places; use them instead of dra
 | An agent's runtime logo | `agent-logo.tsx` |
 | Time since something | `Elapsed`, `useElapsed` (`elapsed.tsx`) |
 | A row's second line that must keep its leading word | `RowLineText` |
-| A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` tone `live` is a connection that is up (`● 연결됨`), `ok` a check that passed; a `Group`'s note keeps Korean words whole (`break-keep`) and breaks a run with no spaces, Japanese or Chinese, anywhere (`break-words`) rather than widening its page |
+| A settings form | `Group`, `Row`, `Disclosure`, `Value`, `Status`, `Note` (`settings-rows.tsx`); `Status` tone `live` is a connection that is up (`● 연결됨`), `ok` a check that passed |
 | A pull request's mark or card | `pr-mark.tsx`, `pr-card.tsx` |
 | A file or folder mark | `FileMark` |
 | A device | `DeviceChip`, `device-rail.tsx`; the chip's `variant="inline"` puts its icon and name in a caption line without a border or padding, and `variant="remote"` fills it in the other-device colour (`--device-remote`) for the mission map's card and panel |
@@ -135,6 +135,7 @@ The phone app (`web/src/mobile`) builds its screens from the same parts and toke
 - Encode state with marks, color and position before sentences; a box or border has to carry information spacing cannot.
 - Draw every state the screen can be in (empty, loading, failed, stale) in its smallest form, a mark or a dimmed row before a banner.
 - Check long Korean text, a narrow width, Light and Dark, and the largest text size.
+- Words that wrap keep Korean words whole with `break-keep` alone: Hide's `break-keep` (`web/src/index.css`) also breaks a run that would overflow anywhere, so a Japanese or Chinese sentence, which has no spaces, wraps inside its box instead of widening it. `check-web-tokens.mjs` refuses a wrap class beside it and `[word-break:keep-all]` written by hand; a markdown table column is the one exception, since it scrolls the table sideways rather than break a word.
 - Copy uses plain words the operator already knows, in Korean and English (`web/src/i18n`).
 
 ## Before delivery

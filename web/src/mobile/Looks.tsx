@@ -53,7 +53,7 @@ export function ViewingHead({ row, opener }: { row: { name: string; kind: LookKi
             <>
               <span aria-hidden="true">·</span>
               <span className="sr-only">{t("mobile.look.openedBy", { name: opener })}</span>
-              <span aria-hidden="true" className="min-w-0 break-keep wrap-anywhere" data-phone-viewing-opener="true">{opener}</span>
+              <span aria-hidden="true" className="min-w-0 break-keep" data-phone-viewing-opener="true">{opener}</span>
             </>
           ) : null}
           <span aria-hidden="true">·</span>
@@ -383,7 +383,7 @@ function ChangesBody({ content }: { content: Extract<LookContent, { state: "chan
           ) : null}
           <p className="mt-lg flex items-start gap-sm rounded-md bg-card px-md py-md text-body leading-relaxed text-subtle-foreground">
             <LaptopIcon aria-hidden="true" className="mt-xxs size-(--size-icon) shrink-0" />
-            <span className="min-w-0 break-keep wrap-anywhere">{t("mobile.look.codeOnMac")}</span>
+            <span className="min-w-0 break-keep">{t("mobile.look.codeOnMac")}</span>
           </p>
         </>
       )}

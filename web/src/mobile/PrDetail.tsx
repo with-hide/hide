@@ -76,7 +76,7 @@ function Page({ pr }: { pr: PhonePr }) {
         </div>
       ) : null}
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        <h2 className="pt-lg break-keep text-headline font-semibold text-foreground wrap-anywhere" data-phone-pr-title="true">{pr.title}</h2>
+        <h2 className="pt-lg break-keep text-headline font-semibold text-foreground" data-phone-pr-title="true">{pr.title}</h2>
         <StatePill pr={pr} />
         {project && (project.device_label || projects.length > 1) ? (
           <p className="mt-xs text-body text-muted-foreground">{project.device_label ? `${project.device_label} · ${project.label}` : project.label}</p>
@@ -113,8 +113,8 @@ function StatePill({ pr }: { pr: PhonePr }) {
 function TableRow({ name, value, mark, className }: { name: ReactNode; value: ReactNode; mark?: Record<string, string | number>; className?: string }) {
   return (
     <div className={cn("flex min-h-(--size-touch-target) items-center justify-between gap-md border-b border-border px-lg py-sm text-body", className)} {...mark}>
-      <span className="min-w-0 break-keep text-muted-foreground wrap-anywhere">{name}</span>
-      <span className="min-w-0 break-keep text-right wrap-anywhere">{value}</span>
+      <span className="min-w-0 break-keep text-muted-foreground">{name}</span>
+      <span className="min-w-0 break-keep text-right">{value}</span>
     </div>
   );
 }
@@ -319,7 +319,7 @@ function WriteLine({ pr, connected }: { pr: PhonePr; connected: boolean }) {
   const reason = write.reason ?? "failed";
   return (
     <p role="alert" className="flex flex-wrap items-center gap-sm text-body text-warning" data-phone-pr-write="failed" data-phone-pr-write-reason={reason}>
-      <span className="min-w-0 break-keep wrap-anywhere">{t(`work.card.fail.${reason}`, { base: pr.base_branch ?? "", host: pullHost(pr).name })}</span>
+      <span className="min-w-0 break-keep">{t(`work.card.fail.${reason}`, { base: pr.base_branch ?? "", host: pullHost(pr).name })}</span>
       <Button size="sm" variant="secondary" className="min-h-(--size-touch-target)" disabled={!connected || pr.card?.reading === true} onClick={lookAgainPr} data-phone-pr-look-again="true">
         {t("work.card.lookAgain")}
       </Button>
@@ -351,7 +351,7 @@ function MergeSheet() {
         data-phone-pr-confirm={confirm?.queue ? "queue" : "merge"}
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <SheetTitle className="break-keep text-headline wrap-anywhere">{t(confirm?.queue ? "mobile.prs.confirm.queue" : "mobile.prs.confirm.merge", { ...words, base })}</SheetTitle>
+        <SheetTitle className="break-keep text-headline">{t(confirm?.queue ? "mobile.prs.confirm.queue" : "mobile.prs.confirm.merge", { ...words, base })}</SheetTitle>
         <SheetDescription className="font-mono text-body text-muted-foreground">{detail}</SheetDescription>
         <div className="flex flex-col gap-sm">
           <Button disabled={!connected} onClick={confirmMerge} className="h-(--size-touch-target) w-full rounded-lg text-title font-semibold" data-phone-pr-confirm-yes="true">

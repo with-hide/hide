@@ -51,6 +51,16 @@ const FILL_MIX = FILLS.length ? new RegExp(`(?:color-mix\\([^;{}]*?|rgba?\\(from
 // Tailwind drops the whole rule, so the class silently never applies.
 const VAR_BREAKPOINT = /(?<![\w-])@?(?:min|max)-(?:\[(?:var|calc)\(|\(--)[^\s"'`]*/;
 
+// `break-keep` carries its own overflow wrap (`web/src/index.css`), so keeping
+// Korean words whole has one spelling: a wrap class beside it, or keep-all
+// written by hand, is a second decision of the same thing. A markdown table
+// column alone keeps words whole without the wrap, since it scrolls instead.
+const KEEP_LITERAL = /"[^"\n]*"|'[^'\n]*'|`[^`\n]*`/g;
+const KEEP = /(?:^|\s)break-keep(?=\s|$)/;
+const KEEP_WRAP = /(?:^|\s)(?:break-words|wrap-anywhere|wrap-break-word|\[overflow-wrap:[^\]\s]+\])(?=\s|$)/;
+const KEEP_BY_HAND = /\[word-break:keep-all\]|(?<![\w-]):break-keep(?![\w-])/;
+const KEEP_BY_HAND_ALLOWED = new Set(['web/src/mobile/markdown.tsx']);
+
 const files = walk(path.join(root, 'web/src'));
 for (const file of files) {
   const source = fs.readFileSync(file, 'utf8');
@@ -74,6 +84,10 @@ for (const file of files) {
   if (/role="dialog"/.test(source) && /(?<![\w-])bg-dialog(?![\w-])/.test(source) && !(/<ModalSurface>/.test(source) && /data-modal-surface/.test(source))) {
     failures.push(`${rel}: a modal on bg-dialog outside ModalSurface; wrap it in <ModalSurface> and mark it data-modal-surface, or build it from Dialog`);
   }
+  const paired = source.match(KEEP_LITERAL)?.find((literal) => KEEP.test(literal.slice(1, -1)) && KEEP_WRAP.test(literal.slice(1, -1)));
+  if (paired) failures.push(`${rel}: a wrap class beside break-keep \`${paired}\`; break-keep already breaks a run that would overflow (index.css)`);
+  const byHand = KEEP_BY_HAND.exec(source);
+  if (byHand && !KEEP_BY_HAND_ALLOWED.has(rel.split(path.sep).join('/'))) failures.push(`${rel}: \`${byHand[0]}\`; write break-keep, the one spelling of keeping Korean words whole`);
   const breakpoint = VAR_BREAKPOINT.exec(source);
   if (breakpoint) failures.push(`${rel}: query variant on a custom property \`${breakpoint[0]}\` never applies; add a variant to scripts/gen-tokens.mjs, as pane-wide is`);
 }

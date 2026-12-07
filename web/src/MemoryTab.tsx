@@ -178,7 +178,7 @@ function MemoryBody({ project, actions }: { project: ProjectMemory; actions: Act
         ) : null}
         {project.enabled ? null : (
           <div className="flex flex-col items-start gap-sm">
-            <p className="break-keep [overflow-wrap:anywhere] text-caption text-subtle-foreground">{t("memory.disclosure")}</p>
+            <p className="break-keep text-caption text-subtle-foreground">{t("memory.disclosure")}</p>
             {project.consent_required ? <p className="break-keep text-caption text-subtle-foreground" data-memory-consent="required">{t("memory.reconsent")}</p> : null}
             {/* Memory alone is off while Hide AI is on: it turns on here or in ⚙ (PRD hide-ai-suggestions D-26). */}
             <Button size="sm" variant="outline" disabled={busy || project.unavailable !== null} onClick={() => actions.memoryAction(id, "enable")} data-memory-switch="off">
@@ -550,7 +550,7 @@ function CardRow({ row, project, actions, busy }: { row: MemoryRow; project: Pro
       <CardToggle number={row.number} project={project} actions={actions} />
       <span className="font-mono text-caption text-muted-foreground">{cardName(row.number)}</span>
       <div className="flex min-w-0 flex-col gap-xs">
-        <button type="button" className="line-clamp-2 break-words break-keep text-left text-body text-foreground" onClick={() => actions.memoryExpand(project.workspace_id, open ? null : row.number)}>
+        <button type="button" className="line-clamp-2 break-keep text-left text-body text-foreground" onClick={() => actions.memoryExpand(project.workspace_id, open ? null : row.number)}>
           {row.title}
         </button>
         <span className="flex flex-wrap items-center gap-x-sm gap-y-xxs text-caption text-muted-foreground">
@@ -666,7 +666,7 @@ function CardDetail({ card, project, actions, busy }: { card: MemoryCard; projec
           ) : null}
         </div>
       ) : null}
-      <p className="whitespace-pre-wrap break-words break-keep text-body text-foreground">{card.body}</p>
+      <p className="whitespace-pre-wrap break-keep text-body text-foreground">{card.body}</p>
       {card.document_comparison ? <DocumentCompare comparison={card.document_comparison} /> : null}
       {card.cited_paths.length > 0 ? (
         <div className="flex flex-col gap-xxs">
@@ -725,7 +725,7 @@ function History({ card, project, actions, busy }: { card: MemoryCard; project: 
       <span className="text-caption text-muted-foreground">{t("memory.history")}</span>
       {(card.changes ?? []).map((change) => (
         <span key={change.id} className={cn("grid grid-cols-[1fr_auto_auto] items-baseline gap-x-sm text-caption", change.undone && "opacity-(--opacity-dimmed)")} data-memory-change={change.kind}>
-          <span className="min-w-0 break-words break-keep text-subtle-foreground">
+          <span className="min-w-0 break-keep text-subtle-foreground">
             {changeText(change, t)}
             {change.kind === "recheck" && change.letters ? <span className="block text-muted-foreground">{t("memory.change.letters", { count: change.letters })}</span> : null}
             {change.kind === "recheck" && change.unreadable ? <span className="block text-muted-foreground" data-memory-unreadable={change.unreadable}>{t("memory.change.unreadable", { count: change.unreadable })}</span> : null}

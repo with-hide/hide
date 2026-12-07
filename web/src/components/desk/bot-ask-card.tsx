@@ -96,7 +96,7 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
         <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
       </p>
-      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground [overflow-wrap:anywhere]" data-desk-ask-question="true">{item.question}</p>
+      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{item.question}</p>
       {item.choices.length > 0 ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (

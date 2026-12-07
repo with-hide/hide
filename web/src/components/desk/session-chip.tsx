@@ -181,7 +181,7 @@ export function SessionCard({ job, run, since, parent, onOpen, onParent }: { job
           <span className="truncate">{place}</span>
         </span>
       ) : null}
-      {job.now ? <span className="line-clamp-2 break-keep text-foreground [overflow-wrap:anywhere]" data-desk-session-card-now="true">{job.now}</span> : null}
+      {job.now ? <span className="line-clamp-2 break-keep text-foreground" data-desk-session-card-now="true">{job.now}</span> : null}
       {facts ? (
         <span className="flex min-w-0 flex-wrap items-center gap-xxs">
           {job.plan ? <DeskPlanChip plan={job.plan} review={job.ask === "plan_review"} /> : null}

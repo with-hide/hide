@@ -250,8 +250,9 @@ function MarkdownTable({ table, source }: { table: SyntaxNode; source: Source })
     return Array.from({ length: columns }, (_, index) => {
       const cell = cells[index] ?? null;
       const align = ALIGN_CLASS[aligns[index] ?? "left"];
+      // Not `break-keep`: a column scrolls the table sideways rather than break a word of prose, so only code, links and addresses break anywhere.
       return (
-        <Cell key={index} className={`px-sm py-xs align-top break-words break-keep [&_a]:wrap-anywhere [&_code]:wrap-anywhere [&_[data-markdown-url]]:wrap-anywhere ${align} ${Cell === "th" ? "font-medium text-subtle-foreground" : ""}`}>
+        <Cell key={index} className={`px-sm py-xs align-top break-words [word-break:keep-all] [&_a]:wrap-anywhere [&_code]:wrap-anywhere [&_[data-markdown-url]]:wrap-anywhere ${align} ${Cell === "th" ? "font-medium text-subtle-foreground" : ""}`}>
           {cell ? inline(cell, cellSource) : null}
         </Cell>
       );
