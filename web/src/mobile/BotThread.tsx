@@ -298,7 +298,7 @@ function ThreadChat({ bot, thread, page, items, olderMore, olderReading, olderFa
           ))}
         </ol>
       ) : null}
-      {page.queued_cut ? <p className="pb-sm text-caption text-muted-foreground" data-phone-bot-queued-cut={page.queued_cut}>{t("mobile.bots.queuedCut", { count: page.queued_cut })}</p> : null}
+      {page.queued_cut ? <p className="px-lg pb-sm text-caption text-muted-foreground" data-phone-bot-queued-cut={page.queued_cut}>{t("mobile.bots.queuedCut", { count: page.queued_cut })}</p> : null}
     </>
   );
 }

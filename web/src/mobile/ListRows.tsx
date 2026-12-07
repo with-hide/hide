@@ -25,7 +25,7 @@ import { SessionRowBody } from "../components/session-row";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
 import { actOnSleepingSession, openAddress, openDetail } from "./connection";
-import { groupLines, ownRunKey, type GatheredRow, type KindRows } from "./gather";
+import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } from "./gather";
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
@@ -44,7 +44,7 @@ export function GroupRows({ group, own = [] }: { group: AgentGroup; own?: readon
   const key = foldKey.group(group.group);
   const opened = usePhone((s) => s.foldsOpen[key] === true);
   const more = group.more ?? [];
-  const { runs, folded } = groupLines(group.group, [...group.rows, ...more], own.map((rows) => ({ own: rows })), (row) => row, opened ? undefined : group.rows.length);
+  const { runs, folded } = groupLines(group.group, [...group.rows, ...more], own.map((rows) => ({ own: rows })), (row) => row, !opened && groupFolds(group.group, more) ? group.rows.length : undefined);
   return (
     <>
       {runs.map((run) => ("rows" in run ? (

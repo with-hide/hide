@@ -216,18 +216,20 @@ export type LineRun<R, O> = { rows: R[] } | { own: O };
 /**
  * A group's rows with its own lines stood among them by the desktop 태스크 list's rule (`standItems`, operator decision 2026-12-07),
  * cut into runs so each run draws with its own part: the rows keep the core's order, and own lines that stand next to each other and
- * come from one source (`owns`, a kind of one computer) stay one run. `shown` of the rows are open and the rest folded, as the core
- * folds them (`more`, 쉬는 중's every row); what stands after the last open row folds with them, an own line too, as the desktop's
- * 쉬는 중 folds its items with its tasks, and `folded` counts it all for `더 보기 N`.
+ * come from one source (`owns`, a kind of one computer) stay one run. `shown`, given only while a folding group (`groupFolds`) is
+ * closed, says how many rows are open, the rest folded as the core folds them (`more`, 쉬는 중's every row); what stands after the
+ * last open row folds with them, an own line too, and with no row open everything folds, as the desktop's 쉬는 중 folds its items
+ * with its tasks; `folded` counts it all for `더 보기 N`.
  */
-export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows: readonly R[], owns: readonly O[], rowOf: (row: R) => GroupRow, shown = rows.length): { runs: LineRun<R, O>[]; folded: number } {
+export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows: readonly R[], owns: readonly O[], rowOf: (row: R) => GroupRow, shown?: number): { runs: LineRun<R, O>[]; folded: number } {
   const units = owns.flatMap(({ own }, source) => ownRowTimes(own).map((since, index) => ({ source, index, since })));
   const lines = standItems(group === "seen" ? "resting" : group, rows, units, (row) => rowStandsBy(group, rowOf(row)), (unit) => unit.since);
   // With every row open nothing folds; else the lines up to the last open row stay, none at all with no row open.
   let open = lines.length;
-  if (shown < rows.length) {
+  if (shown === 0) open = 0;
+  else if (shown !== undefined && shown < rows.length) {
     let seen = 0;
-    open = shown === 0 ? 0 : lines.findIndex((line) => "row" in line && ++seen === shown) + 1;
+    open = lines.findIndex((line) => "row" in line && ++seen === shown) + 1;
   }
   const runs: LineRun<R, O>[] = [];
   const picked: number[][] = [];
@@ -254,6 +256,14 @@ export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows:
     }),
     folded: lines.length - open,
   };
+}
+
+/**
+ * Whether a group folds behind `더 보기`: one whose rows the core folded (`more`), and 쉬는 중 always, which the desktop folds whole,
+ * so a line resting there with no agent row folds as one beside a resting agent does.
+ */
+export function groupFolds(group: GroupId, more: readonly unknown[]): boolean {
+  return more.length > 0 || group === "seen";
 }
 
 /** A run of own lines' key in its list: its kind and its first row's id, which no other run of the list starts with. */

@@ -106,9 +106,17 @@ export function ownAskDevice(own: OwnAsk): string {
  * own key. The rows keep their own order.
  */
 export function standOwnAsks<T>(rows: readonly T[], asks: readonly OwnAsk[], frontId: string, deviceOf: (row: T) => string, waitSince: (row: T) => number | null): Array<{ own: OwnAsk } | { row: T }> {
+  return standByDevice(rows, asks, frontId, deviceOf, (mine, held) => standByTime(mine, held, waitSince, ownAskSince));
+}
+
+/**
+ * `standOwnAsks`' device cut with the stand inside a device given (`stand`): device by device, `frontId`'s first, each device's
+ * rows and own asks stood by `stand`, which the 태스크 list's bands give as `standItems`.
+ */
+export function standByDevice<T>(rows: readonly T[], asks: readonly OwnAsk[], frontId: string, deviceOf: (row: T) => string, stand: (rows: readonly T[], asks: readonly OwnAsk[]) => Array<{ item: OwnAsk } | { row: T }>): Array<{ own: OwnAsk } | { row: T }> {
   const devices = [...new Set([frontId, ...rows.map(deviceOf), ...asks.map(ownAskDevice)])];
   return devices.flatMap((device) =>
-    standByTime(rows.filter((row) => deviceOf(row) === device), asks.filter((own) => ownAskDevice(own) === device), waitSince, ownAskSince)
+    stand(rows.filter((row) => deviceOf(row) === device), asks.filter((own) => ownAskDevice(own) === device))
       .map((line) => ("item" in line ? { own: line.item } : line)),
   );
 }

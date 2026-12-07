@@ -158,6 +158,24 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("offline");
 });
 
+// Operator decision 2026-12-07: every computer's own lines stand among the gathered rows by the desktop's rule (`groupLines`).
+it("stands each computer's own line among 모든 기기's rows by when it began to wait, as the desktop's 태스크 list does", async () => {
+  pair(MAC, MINI);
+  const ask = (device: string, pane: string, since: number) => agent(device, pane, since, { request_since_unix_ms: since });
+  const mine = stopped({ id: "mac-auto", name: "아침 리포트", once: false });
+  const macAuto = { ...mine.frames!.automations![0]!, paused: { reason: "login_expired", at_unix_ms: 200 } } as PhoneAutomation;
+  patch({ groups: [{ group: "needs_you", count: 1, rows: [ask("mac", "mac-ask", 100)] }], automations: [macAuto], notices: { ...mine.notices!, needs_you: 2 } });
+  const { watch, tell } = watcher();
+  await render(watch);
+  // The other computer's automation stopped at 1, before every row.
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [ask("mini", "mini-ask", 300)] }], ...stopped({ id: "mini-auto", name: "빌드 확인", once: false }) });
+  const needs = container.querySelector('[data-phone-group="needs_you"]')!;
+  const order = [...needs.querySelectorAll<HTMLElement>("[data-phone-agent], [data-phone-automation-ask], [data-phone-gathered-ask]")]
+    .map((row) => row.getAttribute("data-phone-agent") ?? row.getAttribute("data-phone-automation-ask") ?? row.getAttribute("data-phone-gathered-ask"));
+  expect(order).toEqual(["mini|mini-ask", "mac-auto", "mac|mac-ask", `${MINI.room}|mini-auto`]);
+  expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("4");
+});
+
 it("shows working and seen agents in 모두 even when no computer has 내 차례 or 읽을 것", async () => {
   pair(MAC, MINI);
   patch({ groups: [{ group: "working", count: 1, rows: [agent("mac", "mac-work", 300, { group: "working", mark: "quiet" })] }] });

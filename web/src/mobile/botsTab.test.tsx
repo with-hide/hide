@@ -995,6 +995,10 @@ it("says when a thread could not be read, keeps a page already shown, and reads 
     // A reply cut on the computer says so, as the agent conversation does.
     expect(all('[data-desk-item="reply"]').at(-1)!.textContent).toContain("A very long report…");
     expect(q("[data-phone-bot-queued-cut]")!.getAttribute("data-phone-bot-queued-cut")).toBe("1");
+    // The scroller pads nothing (option B): every line under it keeps the messages' own inset, so none touches the screen's edge.
+    const scroller = q("[data-phone-bot-page]")!.parentElement!;
+    expect(scroller.className).not.toMatch(/\bpx-/);
+    expect(q("[data-phone-bot-queued-cut]")!.className).toContain("px-lg");
     // Its row moved; the read fails: the page stays, said to be old, and can be read again.
     await serve({ ...BOTS, rows: [row(12, { rev: 4 })] } as ServerFrame);
     await answer({ ok: false, code: "too_large" });

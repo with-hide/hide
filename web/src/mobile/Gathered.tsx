@@ -20,7 +20,7 @@ import { AutomationAskBody, AutomationLookBody } from "./AutomationRows";
 import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { OtherMissionAskRow } from "./MissionsScreen";
 import { OwnRows } from "./OwnRows";
-import { computerChip, drawnGroups, gatherGroups, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
+import { computerChip, drawnGroups, gatherGroups, groupFolds, groupLines, hereLine, hostLine, ownLinesOf, ownRowsOf, ownRunKey, turnBeyond, type GatheredGroup, type GatheredHost, type GatheredRow, type HostLine, type KindRows } from "./gather";
 import { openAddress } from "./connection";
 import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostStore, missionLink, onHostsChanged, type PairedHost } from "./hosts";
 import { FoldButton, GatheredRowItem, OtherRowMissions } from "./ListRows";
@@ -360,7 +360,7 @@ function GatheredSection({ group, own, owns, dim, chip, beyond }: { group: Gathe
   const [opened, setOpened] = useState(false);
   const id = group.group;
   const rowKey = (item: GatheredRow) => `${item.host.room}|${item.row.kind === "agent" ? `${item.row.device_id}|${item.row.pane_id}` : item.row.sleep_id}`;
-  const { runs, folded } = groupLines(id, [...group.rows, ...group.more], owns, (item) => item.row, opened ? undefined : group.rows.length);
+  const { runs, folded } = groupLines(id, [...group.rows, ...group.more], owns, (item) => item.row, !opened && groupFolds(id, group.more) ? group.rows.length : undefined);
   return (
     <section className="px-xl pt-lg" data-phone-group={id}>
       <GatheredHead group={id} count={group.count + own} />
