@@ -107,7 +107,10 @@ enum EndState {
     /// even after `terminate` removes the pane from [`Known`]; the count lets
     /// a refused claim restore [`Self::Live`] only when it was the last, so a
     /// later claim whose `terminate` succeeds still tells.
-    HostEnding { told: Arc<AtomicBool>, claims: usize },
+    HostEnding {
+        told: Arc<AtomicBool>,
+        claims: usize,
+    },
     /// Already told to [`Ends`].
     Told,
 }
@@ -239,7 +242,6 @@ pub(super) struct Ends {
     watch: Mutex<Option<hide_node_link::holders::PaneEnded>>,
 }
 
-#[cfg(test)]
 impl Default for Ends {
     fn default() -> Self {
         Self::new(Arc::default())
@@ -2202,7 +2204,9 @@ mod tests {
         ends.tell("w1:p1");
         assert_eq!(
             *told.lock().unwrap(),
-            ["w1:p1", "w1:p3", "w1:p4", "w1:p5", "w1:p6", "w1:p7", "w1:p1"]
+            [
+                "w1:p1", "w1:p3", "w1:p4", "w1:p5", "w1:p6", "w1:p7", "w1:p1"
+            ]
         );
     }
 
