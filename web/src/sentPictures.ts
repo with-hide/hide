@@ -72,6 +72,11 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** Whether a sent file is a picture a page draws, by its name's extension: one the daemon reads back as a picture. */
+export function sentPicture(name: string): boolean {
+  return pictureType(name) !== null;
+}
+
 function pictureType(name: string): string | null {
   const dot = name.lastIndexOf(".");
   return dot < 0 ? null : (PICTURES[name.slice(dot + 1).toLowerCase()] ?? null);

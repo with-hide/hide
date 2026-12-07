@@ -67,7 +67,7 @@ import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
-import { ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
+import { ROW_FACE, ThreadAsks, type TrayRunning } from "./components/desk/thread-asks";
 import { threadRunningWork, threadWorkItem } from "./components/desk/running-work";
 import type { AskLine } from "./components/open-asks";
 import { deskAskItem, deskAskLine } from "./ownAsks";
@@ -1157,6 +1157,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
     onOpen: (item) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); },
     canGo: (item) => item.since !== null,
     lit: seekLit,
+    face: ROW_FACE,
   } : null), [work, actions, thread, open, seekLit]);
   const seekHeld = seek !== null && holds(seek.item);
   useEffect(() => {

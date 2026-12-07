@@ -22,6 +22,7 @@ import { agentProductName } from "../agentAdapters";
 import { QUIET_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
 import { SessionRowBody } from "../components/session-row";
+import type { SessionFace } from "../components/desk/thread-asks";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
 import { actOnSleepingSession, openAddress, openDetail } from "./connection";
@@ -318,6 +319,26 @@ function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent
       {children}
     </SessionRowBody>
   );
+}
+
+/**
+ * How the tray over a conversation's box draws a running child on the phone (mission-135 tray-phone): the phone's own agent row
+ * (`AgentRowBody`), its name, logo and line two, a press opening that agent's detail.
+ */
+export const PHONE_FACE: SessionFace<PhoneAgent> = {
+  name: (agent) => agent.title,
+  logo: (agent) => <AgentMark kind={agent.agent_kind} />,
+  detail: agentDetail,
+  row: (agent) => <RunningAgentRow agent={agent} />,
+  ref: (agent) => ({ name: agent.title, mark: agent.mark, agent_kind: agent.agent_kind, pane_id: agent.pane_id }),
+};
+
+/** A running child as the tray's unfolded list draws it: the phone's agent row, with its marks, title, time and line two. */
+function RunningAgentRow({ agent }: { agent: PhoneAgent }) {
+  const { t } = useInterfaceTranslation();
+  const elapsed = useElapsed(agentSince(agent));
+  const links = useRowLinks(agent);
+  return <AgentRowBody agent={agent} links={links} elapsed={elapsed} detail={agentDetail(t, agent)} foot={null} />;
 }
 
 /**

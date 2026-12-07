@@ -8,7 +8,7 @@ import type { AskLine } from "../open-asks";
 import { TooltipProvider } from "../ui/tooltip";
 import { OutputShelf, outputTrayViews } from "./output-shelf";
 import type { RunningWork } from "./running-work";
-import { ThreadAsks, type TrayRunning } from "./thread-asks";
+import { ROW_FACE, ThreadAsks, type TrayRunning } from "./thread-asks";
 
 // The tray's rows reach the terminal's modules, whose colours read a canvas a test window has none of.
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -20,7 +20,7 @@ vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 const output = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/tax/2026/${id}.md`, url: null });
 const ASK: AskLine = { id: "missed-1-0", text: "이 브랜치를 지금 머지할지", at_unix_ms: 1_000 };
 const WORK: RunningWork = { sessions: 1, subagents: 0, background: 0, since: 500, items: [] };
-const RUNNING: TrayRunning = { work: WORK, onGo: () => undefined, onOpen: () => undefined, canGo: () => false };
+const RUNNING: TrayRunning = { work: WORK, onGo: () => undefined, onOpen: () => undefined, canGo: () => false, face: ROW_FACE };
 // Where a head's words start, which the rows it unfolds start at: the row's edge, the mark column and the gap after it.
 const WORDS_START = "pl-[calc(var(--spacing-md)+var(--size-agent-mark)+var(--spacing-xs))]";
 const background = (id: string, task: string) => ({ id, kind: "background" as const, since: 600, subagent: { id, task, started_unix_ms: 600 } });

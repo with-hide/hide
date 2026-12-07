@@ -17,7 +17,7 @@
 
 import { BytesUnsent } from "../fileBytes";
 import type { StillSource } from "../pageStills";
-import type { SentPictureReader } from "../sentPictures";
+import { sentPicture, type SentPictureReader } from "../sentPictures";
 import { addChunk, assemblyPicture, beginAssembly, finishAssembly, resultContent, type Assembly, type LookContent } from "./lookContent";
 import type { PhoneMessage, ServerFrame } from "./protocol";
 import { lookOn, usePhone } from "./store";
@@ -247,7 +247,7 @@ export const phoneSentPictures: SentPictureReader = (name, device) =>
 export function openSentFile(file: { name: string; stored: string | null }): void {
   const stored = file.stored;
   if (!stored) throw new Error(`sent file ${file.name} has no stored name to read it by`);
-  usePhone.setState({ sentLook: { name: file.name, stored, picture: PICTURE.test(file.name), content: { state: "loading" } } });
+  usePhone.setState({ sentLook: { name: file.name, stored, picture: sentPicture(file.name), content: { state: "loading" } } });
   const shown = (content: LookContent) => {
     const now = usePhone.getState().sentLook;
     if (now?.stored === stored) usePhone.setState({ sentLook: { ...now, content } });
@@ -259,6 +259,3 @@ export function openSentFile(file: { name: string; stored: string | null }): voi
 export function closeSentFile(): void {
   usePhone.setState({ sentLook: null });
 }
-
-/** A name the computer reads back as a picture (`hide_node_link::attachments::PICTURE_EXTENSIONS`), which the viewer's head says. */
-const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;

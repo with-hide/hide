@@ -20,9 +20,12 @@ import { useEscapeLayer } from "../ui/layer";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
 import { ViewRow, viewColumns, type TrayViews } from "./output-shelf";
-import type { RunningItem, RunningWork } from "./running-work";
+import type { RunningChild, RunningItem, RunningWork } from "./running-work";
+import type { DeskSessionRef } from "../../desk";
 
 const NO_GONE: ReadonlySet<string> = new Set();
+/** The questions of a tray that puts none away, which never calls it. */
+const keepAsk = () => undefined;
 
 // One row is two lines of the question at most, with room above and below;
 // the list is three rows tall and scrolls past that.
@@ -83,10 +86,11 @@ const GROUP_ROW = cn(WORDS_START, "pr-md py-xs");
  * shares the tray: under the questions past a hairline (frame ⑥ of the page `입력칸 위 · 도는 서브에이전트·백그라운드`),
  * or alone, the tray standing while either has something to say.
  */
-export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, views, running }: {
+export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSet, lit = null, gone = NO_GONE, views, running }: {
   asks: readonly AskLine[];
   onGo: (ask: AskLine) => void;
-  onSet: (id: string, status: "open" | "dismissed") => void;
+  /** 무시하기 and 되돌리기, as 내 차례 does it; without it (the phone, which puts no question away) a question has no `×`. */
+  onSet?: (id: string, status: "open" | "dismissed") => void;
   lit?: string | null;
   /** The questions whose message the conversation no longer holds (`askPlace`). */
   gone?: ReadonlySet<string>;
@@ -94,7 +98,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, view
    * What the session still runs, drawn under the questions in the same tray (`RunningTray`): every screen with a tray
    * hands it, null where nothing runs or the screen has no list of it yet, so none can leave it out.
    */
-  running: TrayRunning | null;
+  running: TrayRunning<C> | null;
   /**
    * The Views the session, or the thread's sessions, opened that the operator has not looked at (`ViewsTray`), between
    * the questions and the running work: every screen with a tray hands the list its head's `뷰 N` chip draws, null where
@@ -103,7 +107,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, view
   views: TrayViews | null;
 }) {
   const { t } = useInterfaceTranslation();
-  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet);
+  const { lines, isAway, putAway, bringBack } = useAwayAsks(asks, onSet ?? keepAsk);
   // While the list is unfolded, Esc folds it first, before it reaches what is under it (■'s stop beside Hide Bot).
   const [listOpen, toggleList] = useTrayFold(lines.length > 1);
   const first = lines[0];
@@ -119,7 +123,7 @@ export function ThreadAsks({ asks, onGo, onSet, lit = null, gone = NO_GONE, view
       lit={lit === ask.id}
       gone={gone.has(ask.id)}
       onGo={() => onGo(ask)}
-      onAway={() => putAway(ask)}
+      onAway={onSet ? () => putAway(ask) : null}
       onBack={() => bringBack(ask.id)}
     />
   );
@@ -186,7 +190,8 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
   lit: boolean;
   gone: boolean;
   onGo: () => void;
-  onAway: () => void;
+  /** 무시하기; null where a question cannot be put away here, its end column held empty. */
+  onAway: (() => void) | null;
   onBack: () => void;
 }) {
   const { t } = useInterfaceTranslation();
@@ -217,11 +222,13 @@ function AskRow({ ask, inList, away, lit, gone, onGo, onAway, onBack }: {
           <>
             {gone ? <span className="px-xxs text-caption text-muted-foreground" data-desk-thread-ask-gone={ask.id}>{t("desk.asks.gone")}</span> : null}
             <AskedAgo at={ask.at_unix_ms} />
-            <Hint label={t("sessionWork.dismiss")}>
-              <Button variant="row-action" size="icon-xs" className={TRAY_END} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
-                <XIcon aria-hidden="true" />
-              </Button>
-            </Hint>
+            {onAway ? (
+              <Hint label={t("sessionWork.dismiss")}>
+                <Button variant="row-action" size="icon-xs" className={TRAY_END} aria-label={t("sessionWork.dismiss")} onClick={onAway} data-desk-thread-ask-dismiss={ask.id} data-tray-end="dismiss">
+                  <XIcon aria-hidden="true" />
+                </Button>
+              </Hint>
+            ) : <span aria-hidden="true" className={TRAY_END} data-tray-end="empty"><span className="size-(--size-icon-sm)" /></span>}
           </>
         )}
       </span>
@@ -358,13 +365,27 @@ function ViewsTray({ toLook }: TrayViews) {
  * (`RunningWork`, `runningWork` makes it from a session's row), a press on a session's row (`onOpen`, opening it as
  * its chip does) and on any other (`onGo`, to where it started, when `canGo` lets it), and the row gone to now.
  */
-export type TrayRunning = {
-  work: RunningWork;
-  onGo: (item: RunningItem) => void;
-  onOpen: (item: RunningItem) => void;
+export type TrayRunning<C extends RunningChild = AgentRow> = {
+  work: RunningWork<C>;
+  onGo: (item: RunningItem<C>) => void;
+  onOpen: (item: RunningItem<C>) => void;
   /** Whether a row's start can be gone to (its place found, or not known until the pages before are read). */
-  canGo: (item: RunningItem) => boolean;
+  canGo: (item: RunningItem<C>) => boolean;
   lit?: string | null;
+  /** How the screen draws a running session it names: Desk's and a pane's from the snapshot's row (`ROW_FACE`), the phone's from its own. */
+  face: SessionFace<C>;
+};
+
+/**
+ * How a screen draws a session the tray names as running, with its own row part: its name, its agent's mark, the grey line of
+ * what it does now (`detail`, null for none), its whole row in the unfolded list (`row`), and the session a press opens (`ref`).
+ */
+export type SessionFace<C> = {
+  name: (child: C) => string;
+  logo: (child: C) => ReactNode;
+  detail: (t: ReturnType<typeof useInterfaceTranslation>["t"], child: C) => ReactNode;
+  row: (child: C) => ReactNode;
+  ref: (child: C) => DeskSessionRef;
 };
 
 // A session's row stands about two of the sidebar's lines tall, a subagent's one; the list is about four rows tall and scrolls past that.
@@ -380,7 +401,7 @@ const RUNNING_HEIGHT = "max-h-[calc(var(--size-sidebar-line)*7)]";
  * about four rows tall that scrolls inside, so the box below never moves; Esc folds it. The ones the core counts but
  * does not name close the list as `외 N개`.
  */
-function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
+function RunningTray<C extends RunningChild>({ work, onGo, onOpen, canGo, lit = null, face }: TrayRunning<C>) {
   const { t } = useInterfaceTranslation();
   const several = work.sessions + work.subagents + work.background > 1;
   const [open, toggle] = useTrayFold(several);
@@ -389,12 +410,12 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
     work.subagents > 0 ? t("desk.running.subagents", { count: work.subagents }) : null,
     work.background > 0 ? t("desk.running.background", { count: work.background }) : null,
   ].filter((part): part is string => part !== null).join(" · ");
-  const named = (kind: RunningItem["kind"]) => work.items.filter((item) => item.kind === kind).length;
+  const named = (kind: RunningItem<C>["kind"]) => work.items.filter((item) => item.kind === kind).length;
   const unnamed = { session: Math.max(0, work.sessions - named("session")), subagent: Math.max(0, work.subagents - named("subagent")), background: Math.max(0, work.background - named("background")) };
   const marks = { "data-running-tray": !several ? "one" : open ? "open" : "folded", "data-running-sessions": work.sessions, "data-running-subagents": work.subagents, "data-running-background": work.background };
   // One piece of work is its own row; one the core counts and does not name is its count alone, with nothing to unfold.
   const only = several ? undefined : work.items[0];
-  if (only) return <RunningOne item={only} since={work.since} lit={lit === only.id} onPress={runningPress(only, { onGo, onOpen, canGo })} />;
+  if (only) return <RunningOne item={only} face={face} since={work.since} lit={lit === only.id} onPress={runningPress(only, { onGo, onOpen, canGo })} />;
   const head = (folded: boolean) => (
     <TrayHead
       open={several ? open : null}
@@ -408,10 +429,10 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
     />
   );
   if (!open) return head(true);
-  const row = (item: RunningItem) => <RunningRow item={item} lit={lit === item.id} onPress={runningPress(item, { onGo, onOpen, canGo })} />;
+  const row = (item: RunningItem<C>) => <RunningRow item={item} face={face} lit={lit === item.id} onPress={runningPress(item, { onGo, onOpen, canGo })} />;
   // Each kind's rows, then the line for the ones it counts but does not name, so `외 N개` stays with its own kind.
-  const kindRows = (kind: RunningItem["kind"]) => work.items.filter((item) => item.kind === kind).map((item) => ({ key: item.id, more: null, node: row(item) }));
-  const moreRow = (kind: RunningItem["kind"], node: ReactNode) => (unnamed[kind] > 0 ? [{ key: `more:${kind}`, more: kind, node }] : []);
+  const kindRows = (kind: RunningItem<C>["kind"]) => work.items.filter((item) => item.kind === kind).map((item) => ({ key: item.id, more: null, node: row(item) }));
+  const moreRow = (kind: RunningItem<C>["kind"], node: ReactNode) => (unnamed[kind] > 0 ? [{ key: `more:${kind}`, more: kind, node }] : []);
   const sessions = [
     ...kindRows("session"),
     ...moreRow("session", <SubagentLine row={{ id: "more:session", task: t("desk.running.more", { count: unnamed.session }) }} mark={<StatusMark mark="going" />} className={GROUP_ROW} />),
@@ -440,13 +461,13 @@ function RunningTray({ work, onGo, onOpen, canGo, lit = null }: TrayRunning) {
 }
 
 /** What a running row says, and the name of its press: a session opens, the rest are gone to. */
-function runningWords(t: ReturnType<typeof useInterfaceTranslation>["t"], item: RunningItem): { said: string; label: string } {
-  const said = item.kind === "session" ? item.child.identity_label : subagentWords(t, item.subagent);
+function runningWords<C extends RunningChild>(t: ReturnType<typeof useInterfaceTranslation>["t"], item: RunningItem<C>, face: SessionFace<C>): { said: string; label: string } {
+  const said = item.kind === "session" ? face.name(item.child) : subagentWords(t, item.subagent);
   return { said, label: t(item.kind === "session" ? "desk.running.open" : "desk.running.go", { work: said }) };
 }
 
 /** What a press on a running row does: a session opens, the rest go to where they started, when that can be found. */
-function runningPress(item: RunningItem, { onGo, onOpen, canGo }: Pick<TrayRunning, "onGo" | "onOpen" | "canGo">): (() => void) | null {
+function runningPress<C extends RunningChild>(item: RunningItem<C>, { onGo, onOpen, canGo }: Pick<TrayRunning<C>, "onGo" | "onOpen" | "canGo">): (() => void) | null {
   return item.kind === "session" ? () => onOpen(item) : canGo(item) ? () => onGo(item) : null;
 }
 
@@ -455,11 +476,11 @@ function runningPress(item: RunningItem, { onGo, onOpen, canGo }: Pick<TrayRunni
  * `도는 중`, a session's agent logo and title with the grey line of what it does now under it (`sessionDetail`), or a
  * subagent's or background job's words, and how long it has run; a press does what its row's press does in the list.
  */
-function RunningOne({ item, since, lit, onPress }: { item: RunningItem; since: number | null; lit: boolean; onPress: (() => void) | null }) {
+function RunningOne<C extends RunningChild>({ item, face, since, lit, onPress }: { item: RunningItem<C>; face: SessionFace<C>; since: number | null; lit: boolean; onPress: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const logos = useAgentLogosShown();
   const session = item.kind === "session" ? item.child : null;
-  const { said, label } = runningWords(t, item);
+  const { said, label } = runningWords(t, item, face);
   return (
     <TrayHead
       open={null}
@@ -468,10 +489,10 @@ function RunningOne({ item, since, lit, onPress }: { item: RunningItem; since: n
       label={label}
       mark={<StatusMark mark="going" />}
       lead={<span className="text-muted-foreground">{t("desk.running.lead")}</span>}
-      wordsMark={session && logos ? <AgentRowMark kind={session.agent_kind} bot={botStarter(session)} profile={session.profile} /> : null}
+      wordsMark={session && logos ? face.logo(session) : null}
       words={<span className={cn(session ? "text-foreground" : "text-muted-foreground", item.kind === "background" && "font-mono")} title={said}>{said}</span>}
       meta={<RunFor since={since} />}
-      under={session ? sessionDetail(t, session) : null}
+      under={session ? face.detail(t, session) : null}
       data-running-tray="one"
       data-running-head="true"
       data-running-row={item.id}
@@ -496,11 +517,11 @@ function BackgroundMark() {
  * line with its command as the task. A press opens a session, or goes to where the rest started, when it can; the
  * rows press, so a subagent's line is not dimmed here as it is under a sidebar row, where it has nothing to press.
  */
-function RunningRow({ item, lit, onPress }: { item: RunningItem; lit: boolean; onPress: (() => void) | null }) {
+function RunningRow<C extends RunningChild>({ item, face, lit, onPress }: { item: RunningItem<C>; face: SessionFace<C>; lit: boolean; onPress: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
-  const body = item.kind === "session" ? <SessionLine child={item.child} />
+  const body = item.kind === "session" ? face.row(item.child)
     : <SubagentLine row={item.subagent} mark={item.kind === "background" ? <BackgroundMark /> : undefined} code={item.kind === "background"} className="min-w-0 flex-1 opacity-100" />;
-  const { label } = runningWords(t, item);
+  const { label } = runningWords(t, item, face);
   const marks = { "data-running-row": item.id, "data-running-kind": item.kind, "data-lit": lit ? "true" : undefined };
   return onPress ? (
     <RowButton className={cn("rounded-none py-0", WORDS_START, "pr-md", lit && "bg-accent")} aria-label={label} onClick={onPress} {...marks}>
@@ -551,3 +572,12 @@ function RunFor({ since }: { since: number | null }) {
   const elapsed = useElapsed(since);
   return elapsed === null ? null : <span className="shrink-0 text-caption text-muted-foreground" data-running-for="true">{t("desk.running.for", { time: elapsed })}</span>;
 }
+
+/** How Desk and a pane's conversation draw a running session: from the snapshot's row, as the sidebar draws it. */
+export const ROW_FACE: SessionFace<AgentRow> = {
+  name: (child) => child.identity_label,
+  logo: (child) => <AgentRowMark kind={child.agent_kind} bot={botStarter(child)} profile={child.profile} />,
+  detail: sessionDetail,
+  row: (child) => <SessionLine child={child} />,
+  ref: (child) => ({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id }),
+};

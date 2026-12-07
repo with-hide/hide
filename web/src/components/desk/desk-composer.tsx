@@ -9,7 +9,7 @@ import type { DeskProfileRefusal } from "../../snapshot";
 import { AgentItemLabel, agentItemName, itemLeftWord } from "../agent-picker";
 import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
-import { SentFileOpenerContext } from "../../sentPictures";
+import { SentFileOpenerContext, sentPicture } from "../../sentPictures";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { MessageKey } from "../../i18n/catalogs";
 import { formatBytes } from "../../i18n/format";
@@ -127,11 +127,11 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
  */
 export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's: from the left at the phone's size, under the operator's words. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
-  // A sent file this page draws no picture of opens where the page can show it (the phone's full-screen viewer), by the name Hide kept it under.
+  // A sent file that is not a picture opens where the page can show it (the phone's full-screen viewer), by the name Hide kept it under.
   const openFile = useContext(SentFileOpenerContext);
   if (files.length === 0 && more === 0) return null;
   const phone = size === "phone";
-  const opens = (file: SentAttachment, index: number) => (file.preview ? (onOpen ? () => onOpen(index) : undefined) : openFile && file.stored ? () => openFile(file) : undefined);
+  const opens = (file: SentAttachment, index: number) => (file.preview ? (onOpen ? () => onOpen(index) : undefined) : openFile && file.stored && !sentPicture(file.name) ? () => openFile(file) : undefined);
   return (
     <ul className={cn("flex flex-wrap", phone ? "max-w-full justify-start gap-sm self-start" : small ? "justify-start gap-xs self-start" : "max-w-(--size-pr-popover) justify-end gap-xs self-end")} data-desk-sent-attachments={files.length}>
       {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} phone={phone} onOpen={opens(file, index)} wrap={menu ? (face) => menu(index, face) : undefined} />)}

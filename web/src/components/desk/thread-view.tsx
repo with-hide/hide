@@ -1,6 +1,6 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
-import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
+import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure, WorkingPhase } from "../../desk";
 import { askPlace, unquotedMentions } from "../../desk";
 import { letterPeerName } from "../letter-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -16,7 +16,7 @@ import { useOutsidePressSurface } from "../ui/layer";
 import { Hint } from "../ui/tooltip";
 import { DeskComposer, SentAttachments } from "./desk-composer";
 import type { ComposerMenus } from "./composer-menus";
-import { sentAttachment, sentWords, type ComposerTray, type SentAttachment } from "../../deskComposer";
+import { lineFiles, sentWords, type ComposerTray } from "../../deskComposer";
 import { sessionSent } from "./recall";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
@@ -25,10 +25,10 @@ import { foundMark, MarkedText, MarkedWords, useMentionChips, type MentionPress 
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
-import { ThreadAsks } from "./thread-asks";
+import { ROW_FACE, ThreadAsks, type SessionFace } from "./thread-asks";
 import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
-import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
+import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
@@ -296,18 +296,6 @@ function phoneSkips(row: ConversationRow): boolean {
   return row.kind === "views" || row.kind === "work" || (row.kind === "part" && row.line.part.kind !== "spawn");
 }
 
-/**
- * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
- * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
- * names none, one `photo` for each picture the record holds that this page was not sent the bytes of.
- */
-function lineFiles(line: Extract<ThreadLine, { kind: "user" }>, photo: string): { files: SentAttachment[]; words: string } {
-  const typed = sentWords(line.text);
-  const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
-  const files = [...typed.files, ...named];
-  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri ? [{ name: photo, size: null, preview: null, stored: null }] : []));
-  return { files: [...files, ...unsent], words: typed.words };
-}
 
 
 /** A session's message offers its words copied; its box takes no quote (operator 2026-12-03). */
@@ -651,7 +639,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, box, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, size = "desktop", ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -659,10 +647,14 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   running?: boolean;
   /** When the session's running turn started (its row's last prompt), for the working line's time. */
   workingSince?: number | null;
+  /** What the working line says the turn does, where the caller knows what the record does not show (a Mac before the turn names a running command); the record's last line decides otherwise. */
+  workingPhase?: WorkingPhase | null;
   /** The session's row, whose counts the `도는 중` tray over the input box reads (`runningWork`); none draws no tray. */
   row?: RunningRow | null;
   /** The rows the tray names the session's children from, by pane. */
-  childRows?: ReadonlyMap<string, RunningChild>;
+  childRows?: ReadonlyMap<string, C>;
+  /** How the tray draws a running child: from the snapshot's row when not given (`ROW_FACE`), the phone's from its own row. */
+  face?: SessionFace<C>;
   lines: readonly ThreadLine[];
   /** The record is still being read: `lines` is not the thread yet. */
   reading?: boolean;
@@ -680,7 +672,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
    * The input box of a screen that draws its own (the phone's reply bar), in `composer`'s place: handed the tray over the box,
    * which it stands directly over its field, so the tray reads as one with the box as Desk's does.
    */
-  box?: (tray: ReactNode) => ReactNode;
+  inputBox?: (tray: ReactNode) => ReactNode;
   /** What the agent's own screen asks, at the conversation's end, answered in place (the choice card, PRD desk-2-ui B14). */
   ask?: ReactNode;
   /** The questions Hide found that still wait on the operator, oldest first (`open_asks`, the list 내 차례 reads); a view with none (an ended session's record) draws no question line. */
@@ -776,18 +768,17 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
-  const goTo = ({ id }: AskLine | RunningItem) => {
+  const goTo = ({ id }: AskLine | RunningItem<C>) => {
     const place = places.get(id);
     if (!place || place.state === "gone") return;
     setSeek((now) => ({ id, press: Math.max(now?.press ?? 0, lit?.press ?? 0) + 1 }));
   };
   // A child session's row opens that session, as its chip does.
-  const openChild = (item: RunningItem) => {
+  const openChild = (item: RunningItem<C>) => {
     if (item.kind !== "session") return;
-    const { child } = item;
-    actions.onSession({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id });
+    actions.onSession(face.ref(item.child));
   };
-  const canGo = (item: RunningItem) => {
+  const canGo = (item: RunningItem<C>) => {
     const place = places.get(item.id);
     return place !== undefined && place.state !== "gone";
   };
@@ -830,21 +821,23 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     scroller.release();
     return bringToMiddle(() => litMessage(box, foundId));
   }, [foundAt, foundId]);
-  // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
-  // owl's time is the turn's, from the one start the core gave it, whatever call runs now.
+  // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now (not on the
+  // phone, which is sent no command or path, so the line would only repeat the owl's words); the owl's time is the
+  // turn's, from the one start the core gave it, whatever call runs now.
+  const phase = workingPhase ?? conversationPhase(turns.at(-1));
   const footNode = (live: ToolLine | null) => (
     <div className="flex min-w-0 flex-col gap-md">
       {working ? (
         <div className="flex min-w-0 flex-col" data-conversation-working="true">
-          <WorkingLine phase={conversationPhase(turns.at(-1))} since={workingSince} />
-          {live ? <LiveToolLine line={live} /> : null}
+          <WorkingLine phase={phase} since={workingSince} />
+          {live && size === "desktop" ? <LiveToolLine line={live} /> : null}
         </div>
       ) : null}
       {ask}
     </div>
   );
   // The one tray over the box (Doop B4, N 2): the questions, the Views to look at and what the session still runs.
-  const tray = <ThreadAsks asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null } : null} />;
+  const tray = <ThreadAsks asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
   return (
     <PicturePreview>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""} data-thread-size={size}>
@@ -898,7 +891,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
             ) : (
               <p className="text-caption text-muted-foreground" data-desk-thread-empty="true">{t("desk.thread.empty")}</p>
             )}
-            {working ? <WorkingLine phase={conversationPhase(turns.at(-1))} since={workingSince} /> : null}
+            {working ? <WorkingLine phase={phase} since={workingSince} /> : null}
             {ask}
           </div>
         )}
@@ -945,7 +938,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
             </div>
           </div>
         </div>
-      ) : box ? box(tray) : null)}
+      ) : inputBox ? inputBox(tray) : null)}
     </div>
     </PicturePreview>
   );

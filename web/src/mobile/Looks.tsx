@@ -17,6 +17,7 @@ import { PageHead } from "./layout";
 import { renderMarkdown } from "./markdown";
 import { deviceNameOf, splitLooks, type LookFile, type LookKind, type LookRow } from "./protocol";
 import { usePhone, type Looks } from "./store";
+import type { DeskOutput, DeskOutputKind } from "../snapshot";
 import { closeSentFile, openSentFile } from "./stills";
 
 const KIND_ICON: Record<LookKind, typeof FileIcon> = { changes: FileDiffIcon, doc: FileTextIcon, image: ImageIcon, page: GlobeIcon, html: AppWindowIcon, other: FileIcon };
@@ -522,4 +523,24 @@ export function SentFileViewer() {
       <LookViewer row={row} content={shown.content} refreshing={false} onRetry={() => openSentFile(shown)} />
     </main>
   );
+}
+
+/**
+ * The Views a list holds as the desktop's outputs, by id, name and whether they were looked at, so the tray over a conversation's
+ * box lists them as the desktop's does (`outputTrayViews`); the phone holds no path, page or device of one. An agent's (`LookRow`)
+ * and a Hide Bot thread's (`PhoneThreadMade`) alike.
+ */
+export function lookOutputs(rows: readonly { id: string; kind: LookKind | DeskOutputKind; name?: string; label?: string; unseen?: boolean; seen?: boolean }[]): DeskOutput[] {
+  return rows.map((row) => ({
+    id: row.id,
+    kind: row.kind === "image" ? "image" : row.kind === "page" || row.kind === "html" ? "page" : "doc",
+    label: row.name ?? row.label ?? "",
+    thumb: null,
+    seen: row.seen ?? !row.unseen,
+    pr_state: null,
+    device_id: null,
+    checkout: null,
+    path: null,
+    url: null,
+  }));
 }
