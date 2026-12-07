@@ -1995,7 +1995,11 @@ async fn look_target(
     let looks = match scope_looks(mobile, &scope).await {
         Ok(Some(looks)) => looks,
         Ok(None) => {
-            refusal_logged("scope.refused", Some(phone_id), "pane_not_readable");
+            let reason = match scope {
+                looks::Scope::Agent(_) => "pane_not_readable",
+                looks::Scope::Thread(_) => "thread_not_readable",
+            };
+            refusal_logged("scope.refused", Some(phone_id), reason);
             return Err(look_refused(message, ScopeAnswer::Refused));
         }
         Err(failure) => {

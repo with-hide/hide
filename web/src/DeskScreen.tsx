@@ -25,7 +25,7 @@ import { DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, 
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { roomSent, threadSent } from "./components/desk/recall";
-import { freshRows, leftLive, listRows, nextThread, threadRow } from "./deskThreads";
+import { freshRows, leftLive, listRows, madeView, nextThread, outputKey, threadRow } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
@@ -861,13 +861,13 @@ function ThreadMade({ made, projects, actions, deskActions, children }: { made: 
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   // A mission is drawn from the core's record of it, as its Conductor's pane head draws it, so no count is invented while the record cannot be read.
   const missions = (made?.missions ?? NO_MADE_MISSIONS).flatMap((id) => kept?.find((one) => one.id === id) ?? []);
-  const listed = made?.outputs ?? NO_MADE_OUTPUTS;
-  // The Views as the chips take them; each one's project is the one its session works in, which a press opens it in.
-  const outputs = useMemo(() => listed.map((one) => {
-    const output = { ...one };
-    delete output.project;
-    return output;
-  }), [listed]);
+  const outputs = made?.outputs ?? NO_MADE_OUTPUTS;
+  // A View opens in the project its session works in, as the core listed it.
+  const listedOf = (output: DeskOutput) => {
+    const listed = outputs.find((one) => outputKey(one) === outputKey(output));
+    if (!listed) throw new Error(`View ${output.id} is not one the thread's head listed`);
+    return madeView(listed);
+  };
   const pulls = made?.pulls ?? NO_MADE_PULLS;
   const snapshot = useShellStore((s) => s.rest);
   // A project the catalog no longer lists (removed, its machine away) has no folder to show, so it is left out.
@@ -887,7 +887,7 @@ function ThreadMade({ made, projects, actions, deskActions, children }: { made: 
       pulls={pulls}
       size="head"
       work={missions.map((mission) => <PaneMissionChip key={mission.id} paneId={mission.conductor.pane_id} mission={mission} actions={deskActions} />)}
-      onOpen={(output) => actions.deskOpen({ kind: "output", output, project: listed[outputs.indexOf(output)]?.project ?? null })}
+      onOpen={(output) => actions.deskOpen({ kind: "output", ...listedOf(output) })}
       onPull={(pull, external) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, shelfPlace(pulls.find((one) => one.url === pull.url)?.pane)))}
     />
   );

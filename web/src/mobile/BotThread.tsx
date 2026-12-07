@@ -14,10 +14,13 @@ import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type Reply
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { ViewsChipFace } from "../components/desk/output-shelf";
 import { MadeParts } from "../components/made-parts";
+import { MissionChipOf } from "../components/mission-chip";
+import { AgentPrMark } from "../components/pr-mark";
 import { AuthorFace, AuthorName } from "../components/desk/post-author";
 import { JOINED_ROOM, ThreadMessage } from "../components/conversation/thread-message";
 import { Button } from "../components/ui/button";
 import type { DeskMention } from "../desk";
+import type { SessionPull } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { missionListed } from "../notices";
@@ -28,10 +31,8 @@ import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { deskPageOf } from "./botDesk";
 import { answerBot, openThreadPage, pageItems, readThread, seeThread, viewThread } from "./botThreads";
-import { MissionLinkChip, LINK_PRESS, PrLinkChip } from "./LinkChips";
 import { LookViewer, LooksList, ViewingHead } from "./Looks";
 import { PageHead } from "./layout";
-import { missionEntries } from "./missionModel";
 import { ConnectionLine } from "./OfflineText";
 import { copyOnPhone, PhoneChip } from "./parts";
 import type { PhoneBot, PhoneThreadMade } from "./protocol";
@@ -73,7 +74,9 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const title = row?.title ?? page?.page?.row.title ?? "";
   const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null });
   const face = <BotFace bot={bot} size="line" />;
-  const made = listed?.made ?? older?.made;
+  // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
+  // opened by its address outside the latest rows), else the room's older rows.
+  const made = row?.made;
   const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
   // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
   // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
@@ -125,35 +128,40 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   );
 }
 
+/** `뷰 N` sits inside a press area of a touch target's height, as an agent's detail's chips do, so the row stays light. */
+const VIEWS_PRESS = "-my-sm h-auto min-h-(--size-touch-target) max-w-full px-none py-none font-normal hover:bg-transparent";
+
 /**
- * What the thread's sessions made, in the head's second row in the pane head's order (`MadeParts`): `뷰 N` with the 볼 것 mark,
- * the desktop's face in the phone's chip, opening the thread's 볼 것; each mission the phone holds and each pull request its PR
- * list holds, in an agent's detail's chips, opening their pages. What the phone does not hold is not drawn, as it opens nothing.
+ * What the thread's sessions made, as the core decided it, in the head's second row in the pane head's order (`MadeParts`): `뷰 N`
+ * with the 볼 것 mark, the desktop's face in the phone's chip, opening the thread's 볼 것; each mission the phone holds as the
+ * desktop's chip (`MissionChipOf`) and the pull requests its PR list holds as the desktop's PR mark (`AgentPrMark`), at the phone's
+ * size as the replies draw them, opening their pages. What the phone does not hold is not drawn, as it opens nothing.
  */
 function ThreadMadeChips({ thread, made }: { thread: number; made: PhoneThreadMade }) {
   const { t } = useInterfaceTranslation();
   const missions = usePhone((s) => s.missions);
-  const notices = usePhone((s) => s.notices);
+  const notices = usePhone((s) => s.notices ?? NO_NOTICES);
   const prs = usePhone((s) => s.prs?.items ?? null);
-  const views = (made.outputs ?? []).filter((output) => output.kind !== "pr");
+  const views = made.outputs ?? [];
   const unseen = views.some((output) => !output.seen);
-  const held = useMemo(() => missionEntries((made.missions ?? []).flatMap((id) => missions?.find((one) => one.id === id) ?? []), notices), [made.missions, missions, notices]);
-  // A pull request a View showed is one of them too, as the desktop's chips list it.
-  const pulls = useMemo(() => {
-    const urls = [...(made.pulls ?? []).map((pull) => pull.url), ...(made.outputs ?? []).flatMap((output) => (output.kind === "pr" && output.url ? [output.url] : []))];
-    return [...new Set(urls)].flatMap((url) => prs?.find((pr) => pr.url === url) ?? []);
-  }, [made.pulls, made.outputs, prs]);
+  const held = useMemo(() => (made.missions ?? []).flatMap((id) => missions?.find((one) => one.id === id) ?? []), [made.missions, missions]);
+  const pulls = useMemo(() => (made.pulls ?? []).filter((pull) => prs?.some((pr) => pr.url === pull.url)), [made.pulls, prs]);
+  const openPull = (pull: SessionPull) => {
+    const pr = prs?.find((one) => one.url === pull.url);
+    if (!pr) throw new Error(`pull request ${pull.url} is not one the phone holds`);
+    openPrPage(pr.key);
+  };
   return (
     <MadeParts
       views={views.length > 0 ? (
-        <Button variant="ghost" className={LINK_PRESS} aria-label={unseen ? `${t("desk.views.chip", { count: views.length })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count: views.length })} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} onClick={() => openThreadLooks(thread)}>
+        <Button variant="ghost" className={VIEWS_PRESS} aria-label={unseen ? `${t("desk.views.chip", { count: views.length })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count: views.length })} data-phone-thread-views={views.length} data-phone-thread-views-unseen={unseen ? "true" : undefined} onClick={() => openThreadLooks(thread)}>
           <PhoneChip className="text-subtle-foreground">
             <ViewsChipFace count={views.length} unseen={unseen} icon="size-(--size-icon) shrink-0" />
           </PhoneChip>
         </Button>
       ) : null}
-      work={held.map(({ mission, turn }) => <MissionLinkChip key={mission.id} mission={mission} turn={turn.length > 0} place="thread" onOpen={() => openMission(mission.id)} />)}
-      pr={pulls.map((pr) => <PrLinkChip key={pr.key} pr={pr} place="thread" onOpen={() => openPrPage(pr.key)} />)}
+      work={held.map((mission) => <MissionChipOf key={mission.id} mission={mission} listed={missionListed(notices, mission.id)} lines={1} size="phone" onOpen={openMission} />)}
+      pr={pulls.length > 0 ? <AgentPrMark agent={null} pulls={pulls} size="phone" onOpen={openPull} /> : null}
     />
   );
 }

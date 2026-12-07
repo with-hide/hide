@@ -705,24 +705,29 @@ it("opens the phone's mission page from a mission a reply names", async () => {
   }
 });
 
+/** A pull request as every PR list draws it (`SessionPull`), as the core sends it on a thread's `made`. */
+const madePull = (url: string, number: number, title: string) => ({ url, number, title, state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+
+/** The mission a thread's sessions lead in the tests below. */
+const MADE_MISSION: PhoneMission = {
+  id: "m7", title: "Ship 1.3.1", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
+  landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
+  conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
+};
+
 // mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `뷰 N` opens the
-// thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds open their pages; a
-// computer before it sends no `made`, and the head keeps its replies alone.
+// thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds, in the desktop's chip
+// and PR mark at the phone's size, open their pages; a computer before it sends no `made`, and the head keeps its replies alone.
 it("draws what a thread's sessions made in its head and opens its 볼 것 by the thread", async () => {
-  const { q, all, serve, click, answer, store, unmount, connection } = await connect();
+  const { q, serve, click, answer, store, unmount, connection } = await connect();
   const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
   try {
-    const mission: PhoneMission = {
-      id: "m7", title: "Ship 1.3.1", device_id: "local", device_label: null, status: "running", decision: null, question: null, answer: null, answer_failed: null,
-      landing_order: [], created_at_unix_ms: NOW - 60_000, started_at_unix_ms: NOW - 60_000, closed_at_unix_ms: null, stale: false,
-      conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
-    };
-    await serve({ type: "missions", items: [mission], failed: false });
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
     await serve({ type: "prs", projects: [project()], items: [pr(3733)], feedback: null });
     const made = {
       outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }, { id: "v2", kind: "page" as const, label: "Preview", seen: true }],
       missions: ["m7", "m-gone"],
-      pulls: [{ url: pr(3733).url, number: 3733, title: "Fix login", state: "pending" as const }, { url: "https://github.com/o/r/pull/9", number: 9, title: "Not listed", state: "pending" as const }],
+      pulls: [madePull(pr(3733).url, 3733, "Fix login"), madePull("https://github.com/o/r/pull/9", 9, "Not listed")],
     };
     await serve({ ...BOTS, rows: [row(12, { made })] } as ServerFrame);
     await click("[data-phone-bot-ask] button");
@@ -731,8 +736,11 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     // `뷰 2` with the 볼 것 mark, then the mission and the pull request the phone holds, then the replies; nothing it does not hold.
     expect(head.querySelector("[data-phone-thread-views]")!.textContent).toContain("2");
     expect(head.querySelector("[data-phone-thread-views]")!.hasAttribute("data-phone-thread-views-unseen")).toBe(true);
-    expect(all("[data-phone-thread-mission]").map((one) => one.getAttribute("data-phone-thread-mission"))).toEqual(["m7"]);
-    expect(all("[data-phone-thread-pr]").map((one) => one.getAttribute("data-phone-thread-pr"))).toEqual([pr(3733).key]);
+    // The core sends Views alone, so `뷰 N` counts every one it sent; a pull request is the PR mark's.
+    expect([...head.querySelectorAll("[data-mission-chip]")].map((one) => one.getAttribute("data-mission-chip"))).toEqual(["m7"]);
+    expect(head.querySelector('[data-mission-chip="m7"] [data-progress-cells]')).toBeNull();
+    expect(head.querySelectorAll("[data-agent-pr]")).toHaveLength(1);
+    expect(head.querySelector("[data-agent-pr]")!.textContent).toContain("3733");
     expect(head.querySelector("[data-workspace-chip], [data-desk-thread-files]")).toBeNull();
     // `뷰 2` asks hided for the thread's 볼 것 by the thread alone, and lists what it answers as an agent's 볼 것 lists it.
     await click("[data-phone-thread-views]");
@@ -757,15 +765,58 @@ it("draws what a thread's sessions made in its head and opens its 볼 것 by the
     expect(q("[data-phone-thread-looks]")).toBeNull();
     expect(q("[data-phone-bot-thread]")!.getAttribute("data-phone-bot-thread")).toBe("12");
     // The mission and the pull request open their phone pages.
-    await click('[data-phone-thread-mission="m7"]');
+    await click('[data-desk-thread-head-row="2"] [data-mission-chip="m7"]');
     expect(store.usePhone.getState()).toMatchObject({ tab: "missions", missionOpen: "m7" });
     await act(async () => connection.goBack(() => undefined));
-    await click(`[data-phone-thread-pr="${pr(3733).key}"]`);
+    await click('[data-desk-thread-head-row="2"] [data-agent-pr]');
     expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
     await act(async () => connection.goBack(() => undefined));
     // A computer that sends no `made` leaves the head with its replies alone.
     await serve({ ...BOTS, rows: [row(12)] } as ServerFrame);
     expect(q('[data-desk-thread-head-row="2"] [data-desk-shelf-made]')!.childElementCount).toBe(0);
+  } finally {
+    await unmount();
+  }
+});
+
+// Review round 1 of mission-135, S1: an agent's detail is drawn over a thread whose 볼 것 is up, and owns the 볼 것 on screen, so a
+// View pressed there is asked of the agent's pane, not of the thread.
+it("opens a View of an agent's detail by its pane while a thread's 볼 것 was up under it", async () => {
+  const { click, serve, answer, unmount, connection } = await connect();
+  const sent = () => (FakeSocket.instances.at(-1)!.sent as Record<string, unknown>[]);
+  try {
+    const working: PhoneAgent = { device_id: "local", pane_id: "w1:p1", root_pane_id: "w1:p1", group: "working", mark: "look", wait: null, descendants_working: 0, agent_kind: "claude", title: "Fix the login", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [{ kind: "agent", ...working }] }], devices: [], interface_language: "en", color_theme: null });
+    await serve({ ...BOTS, rows: [row(12, { made: { outputs: [{ id: "v1", kind: "doc", label: "plan.md", seen: false }] } })] } as ServerFrame);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: page() });
+    await click("[data-phone-thread-views]");
+    // A tapped notification opens the agent on its 볼 것, over the thread.
+    await act(async () => connection.openNoticed({ device_id: "local", pane_id: "w1:p1" }));
+    await serve({ type: "looks", device_id: "local", pane_id: "w1:p1", views: [{ id: "a1", kind: "doc", name: "notes.md", unseen: true, at: NOW - 5_000 }], omitted: 0 });
+    await click('[data-phone-look="a1"]');
+    const open = sent().filter((message) => message.type === "look_open").at(-1)!;
+    expect(open).toMatchObject({ device_id: "local", pane_id: "w1:p1", view_id: "a1" });
+    expect(open).not.toHaveProperty("thread");
+  } finally {
+    await unmount();
+  }
+});
+
+// Verify round 1 of mission-135, S1: a thread opened by its address outside the latest rows is drawn from its page's own row, its
+// head's second row included.
+it("draws what a thread's sessions made on a thread opened outside the listed rows", async () => {
+  const { q, serve, answer, unmount, store } = await connect();
+  try {
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
+    await serve(BOTS);
+    await act(async () => store.openThread("deploy", 30));
+    const made = { outputs: [{ id: "v1", kind: "doc" as const, label: "plan.md", seen: false }], missions: ["m7"] };
+    await answer({ ok: true, value: { ...page(), row: row(30, { title: "An older thread", made }) } });
+    expect(q("[data-desk-thread-title]")!.textContent).toContain("An older thread");
+    const head = q('[data-desk-thread-head-row="2"]')!;
+    expect(head.querySelector("[data-phone-thread-views]")!.getAttribute("data-phone-thread-views")).toBe("1");
+    expect(head.querySelector('[data-mission-chip="m7"]')).not.toBeNull();
   } finally {
     await unmount();
   }

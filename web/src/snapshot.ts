@@ -3993,17 +3993,17 @@ export type DeskGlance = {
   bot_files_more?: Record<string, number>;
 };
 /**
+ * What the sessions a Hide Bot thread started made (`DeskThreadMade`, PRD Hide Bot 2 D-43, B47; mission-135), decided once in
+ * the core: the Views they and its bot opened, no pull request among them, each file or page once, those not looked at first,
+ * then the newest, at most 12 (`more` says the rest were left out), each with the project of the session that opened it; the
+ * missions they lead, by id, open first; their pull requests with their descendants', each once, worst state first, with the
+ * pane of the session whose list holds it. `cut` says a missions or pull request list past its cap, which no screen shows.
+ */
+export type DeskThreadMade = { outputs?: (DeskOutput & { project?: string | null })[]; more?: boolean; missions?: string[]; pulls?: (SessionPull & { pane: string })[]; cut?: boolean };
+/**
  * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread
  * whose agent opened it and `bot` that thread's or that session's bot (PRD Hide Bot 2 B47, B51).
  */
-/**
- * What the sessions a Hide Bot thread started made (`DeskThreadMade`, PRD Hide Bot 2 D-43, B47; mission-135), decided once in
- * the core: the Views they and its bot opened, each file or page once, newest first, at most 12 (`more` says older ones were
- * left out), each with the project of the session that opened it; the missions they lead, by id; their pull requests with
- * their descendants', each once, with the pane of the session whose list holds it. `cut` says a list past its cap, which no
- * screen shows.
- */
-export type DeskThreadMade = { outputs?: (DeskOutput & { project?: string | null })[]; more?: boolean; missions?: string[]; pulls?: (SessionPull & { pane: string })[]; cut?: boolean };
 export type DeskGlanceFile = DeskOutput & { pane_id: string | null; thread?: number | null; bot?: string | null; /** When an agent last opened it (B51); absent from an older core and for a View stored before it was kept. */ opened_at_unix_ms?: number | null };
 /** A chip's gone pane and the pane its session runs in now (`desk_jobs.moved`). */
 export type DeskMoved = { pane_id: string; live_pane_id: string };

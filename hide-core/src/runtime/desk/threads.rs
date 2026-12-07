@@ -1117,6 +1117,31 @@ impl Runtime {
         let cards = self.desk_thread_cards(index, lines().flat_map(|line| &line.spawned));
         let mut facts: BTreeMap<u64, SpawnedFacts> = BTreeMap::new();
         let mut made: BTreeMap<u64, super::made::Gather> = BTreeMap::new();
+        let opened_at: HashMap<(&str, &str, &str), super::made::Opened> = index
+            .displays
+            .iter()
+            .map(|((device, checkout), display)| {
+                (
+                    (device.as_str(), checkout.as_str(), display.id.as_str()),
+                    (
+                        display.agent_opened_unix_ms.unwrap_or_default(),
+                        display.opened_stamp,
+                    ),
+                )
+            })
+            .collect();
+        // A View the index does not hold (none: the cards and the bot's files
+        // are read from it) would sort as the oldest.
+        let opened = |output: &crate::model::DeskJobOutput| {
+            output
+                .device_id
+                .as_deref()
+                .zip(output.checkout.as_deref())
+                .and_then(|(device, checkout)| {
+                    opened_at.get(&(device, checkout, output.id.as_str())).copied()
+                })
+                .unwrap_or_default()
+        };
         let mut seen = Vec::new();
         let mut placed = Vec::new();
         for line in lines() {
@@ -1126,7 +1151,7 @@ impl Runtime {
                 };
                 made.entry(line.number)
                     .or_default()
-                    .card(&found.card, found.row);
+                    .card(&found.card, found.row, &opened);
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
                 // that starts in no registered project names none, one
@@ -1202,7 +1227,9 @@ impl Runtime {
             if let Some(thread) = file.thread
                 && self.desk.threads.line(thread).is_some()
             {
-                made.entry(thread).or_default().file(file);
+                made.entry(thread)
+                    .or_default()
+                    .file(file, opened(&file.output));
             }
         }
         let made = made

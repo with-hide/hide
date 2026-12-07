@@ -127,13 +127,19 @@ export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {
  * card or 개요 lists, the project it opens in, and how many there are; none while every View was looked at.
  */
 export function threadToLook(made: DeskThreadMade | undefined): { output: DeskOutput; project: string | null; count: number } | null {
-  const toLook = (made?.outputs ?? []).filter((output) => output.kind !== "pr" && !output.seen);
+  const toLook = (made?.outputs ?? []).filter((output) => !output.seen);
   const first = toLook[0];
-  if (!first) return null;
-  const output = { ...first };
-  delete output.project;
-  return { output, project: first.project ?? null, count: toLook.length };
+  return first ? { ...madeView(first), count: toLook.length } : null;
 }
+
+/** One View of a thread's made as a View opens: the View alone, and the project of the session that opened it (none for the bot's). */
+export function madeView(listed: MadeView): { output: DeskOutput; project: string | null } {
+  const { project, ...output } = listed;
+  return { output, project: project ?? null };
+}
+
+/** One View of what a thread's sessions made (`DeskThreadMade.outputs`). */
+export type MadeView = NonNullable<DeskThreadMade["outputs"]>[number];
 
 /**
  * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`) and its mentions read as

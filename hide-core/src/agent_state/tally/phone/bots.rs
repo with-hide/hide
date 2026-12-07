@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
+use crate::agent_state::work::family::SessionPull;
 use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind, DeskSelection,
     DeskSnapshot, DeskThreadAsk, DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts,
@@ -139,18 +140,20 @@ pub struct PhoneThreadRow {
 }
 
 /// What a thread's sessions made as the phone is sent it: no View's file,
-/// checkout or device, which its 볼 것 list reads by the thread and the
-/// View's id (`thread_looks`); no project and no session's pane.
+/// page, checkout or device, which its 볼 것 list reads by the thread and the
+/// View's id (`thread_looks`); no project and no session's pane; each pull
+/// request as every PR list draws it, which the phone's PR list finds by its
+/// address.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PhoneThreadMade {
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<PhoneMadeOutput>,
+    pub outputs: Vec<PhoneMadeView>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pulls: Vec<PhoneMadePull>,
+    pub pulls: Vec<SessionPull>,
 }
 
 impl PhoneThreadMade {
@@ -163,57 +166,27 @@ impl PhoneThreadMade {
             outputs: made
                 .outputs
                 .iter()
-                .map(|one| {
-                    let output = &one.output;
-                    let pull = output.kind == DeskOutputKind::Pr;
-                    PhoneMadeOutput {
-                        id: output.id.clone(),
-                        kind: output.kind,
-                        label: output.label.clone(),
-                        seen: output.seen,
-                        pr_state: output.pr_state,
-                        // A pull request's address, which the phone's PR list
-                        // finds it by; a View's file or page is never named.
-                        url: output.url.clone().filter(|_| pull),
-                    }
+                .map(|one| PhoneMadeView {
+                    id: one.output.id.clone(),
+                    kind: one.output.kind,
+                    label: one.output.label.clone(),
+                    seen: one.output.seen,
                 })
                 .collect(),
             more: made.more,
             missions: made.missions.clone(),
-            pulls: made
-                .pulls
-                .iter()
-                .map(|one| PhoneMadePull {
-                    url: one.pull.url.clone(),
-                    number: one.pull.number,
-                    title: one.pull.title.clone(),
-                    state: one.pull.state,
-                })
-                .collect(),
+            pulls: made.pulls.iter().map(|one| one.pull.clone()).collect(),
         }
     }
 }
 
-/// A View a thread's sessions made, by its id, kind and name.
+/// A View a thread's sessions or its bot opened, by its id, kind and name.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PhoneMadeOutput {
+pub struct PhoneMadeView {
     pub id: String,
     pub kind: DeskOutputKind,
     pub label: String,
     pub seen: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pr_state: Option<crate::model::PrState>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-}
-
-/// A pull request a thread's sessions made, as the phone's PR list finds it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PhoneMadePull {
-    pub url: String,
-    pub number: u32,
-    pub title: String,
-    pub state: crate::model::PrState,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -578,11 +551,10 @@ mod tests {
     }
 
     /// mission-135: what a thread's sessions made reaches the phone without
-    /// a View's file, checkout or device, and with a pull request's address,
-    /// which its PR list finds it by.
+    /// a View's file, page, checkout or device, and with each pull request
+    /// as every PR list draws it.
     #[test]
     fn a_rows_made_reaches_the_phone_without_a_path() {
-        use crate::agent_state::work::family::SessionPull;
         use crate::model::{DeskJobOutput, DeskThreadOutput, DeskThreadPull, PrState};
         let mut thread = row(1, "hide");
         let view = |id: &str, kind: DeskOutputKind, url: Option<&str>| DeskThreadOutput {
@@ -592,7 +564,7 @@ mod tests {
                 label: format!("{id} label"),
                 thumb: None,
                 seen: false,
-                pr_state: (kind == DeskOutputKind::Pr).then_some(PrState::Pending),
+                pr_state: None,
                 device_id: Some("this".into()),
                 checkout: Some("/secret/work".into()),
                 path: (kind == DeskOutputKind::Doc).then(|| "/secret/work/a.md".into()),
@@ -607,11 +579,6 @@ mod tests {
                     "v2",
                     DeskOutputKind::Page,
                     Some("file:///secret/work/page.html"),
-                ),
-                view(
-                    "v3",
-                    DeskOutputKind::Pr,
-                    Some("https://example.com/o/r/pull/7"),
                 ),
             ],
             more: true,
@@ -639,11 +606,10 @@ mod tests {
                 "outputs": [
                     {"id": "v1", "kind": "doc", "label": "v1 label", "seen": false},
                     {"id": "v2", "kind": "page", "label": "v2 label", "seen": false},
-                    {"id": "v3", "kind": "pr", "label": "v3 label", "seen": false, "pr_state": "pending", "url": "https://example.com/o/r/pull/7"},
                 ],
                 "more": true,
                 "missions": ["mission-1"],
-                "pulls": [{"url": "https://example.com/o/r/pull/8", "number": 8, "title": "Fix login", "state": "pending"}],
+                "pulls": [{"url": "https://example.com/o/r/pull/8", "number": 8, "title": "Fix login", "state": "pending", "own": true, "holders": ["agent"], "stale": false, "last_read_at_unix_ms": null, "reference": null}],
             })
         );
         // A thread whose sessions made nothing sends no field, as a Mac before it.

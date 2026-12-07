@@ -2276,22 +2276,25 @@ pub struct DeskThreadRow {
     pub rev: u64,
 }
 
-/// The most Views a thread's row carries of what its sessions made; past it
-/// `more` says older ones were left out, and the phone's 볼 것 list of the
-/// thread reads them all (`Runtime::thread_looks`).
+/// The most Views a thread's row carries of what its sessions made, those
+/// not looked at first, then the newest; past it `more` says the rest were
+/// left out, and the phone's 볼 것 list of the thread reads them all
+/// (`Runtime::thread_looks`).
 pub const DESK_THREAD_MADE_OUTPUTS: usize = 12;
 /// The most missions and pull requests a thread's row carries of what its
-/// sessions made, each list cut to its first; a cut is said in `cut`.
+/// sessions made, the open ones first, then the newest; a cut is said in
+/// `cut`.
 pub const DESK_THREAD_MADE_MISSIONS: usize = 8;
 pub const DESK_THREAD_MADE_PULLS: usize = 12;
 
 /// What the sessions a Hide Bot thread started made (PRD Hide Bot 2 D-43,
 /// B47; mission-135), decided once in the core and read by the desktop's
 /// thread head and the phone's alike: the Views each session opened and the
-/// ones the thread's bot opened in it, each file or page once (newest
-/// first, as the cards list them), the missions they lead, each once, and
-/// their pull requests with their descendants', each once, with the pane of
-/// the session whose list holds it.
+/// ones the thread's bot opened in it, each file or page once, not a pull
+/// request; the missions they lead, each once; and their pull requests with
+/// their descendants', each once, with the pane of the session whose list
+/// holds it. Each list has what the operator would still act on first
+/// (`made.rs`, `Gather::done`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadMade {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

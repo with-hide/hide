@@ -17,7 +17,7 @@ import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { Notice as ListNotice } from "../notices";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
-import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -720,14 +720,15 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
 };
 
 /**
- * What a thread's sessions made, as the phone is sent it (`hide-core` phone `PhoneThreadMade`): no View's file, checkout or device,
- * which its 볼 것 reads by the thread and the View's id (`thread_looks`); a pull request's address, which the PR list finds it by.
+ * What a thread's sessions made, as the phone is sent it (`hide-core` phone `PhoneThreadMade`): its Views, no pull request among
+ * them, with no file, page, checkout or device, which its 볼 것 reads by the thread and the View's id (`thread_looks`); each pull
+ * request as every PR list draws it, which the phone's PR list finds by its address.
  */
 export type PhoneThreadMade = {
-  outputs?: { id: string; kind: DeskOutputKind; label: string; seen: boolean; pr_state?: PrState; url?: string }[];
+  outputs?: { id: string; kind: Exclude<DeskOutputKind, "pr">; label: string; seen: boolean }[];
   more?: boolean;
   missions?: string[];
-  pulls?: { url: string; number: number; title: string; state: PrState }[];
+  pulls?: SessionPull[];
 };
 
 /** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
