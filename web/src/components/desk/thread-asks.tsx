@@ -1,7 +1,7 @@
 import { ChevronDownIcon, ChevronUpIcon, TerminalIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AgentRowMark } from "../../AgentRowMark";
-import { QUIET_LINE_TONE, detailLine, lineParts, lineTone, markTone, sidebarLine } from "../../agentRow";
+import { QUIET_LINE_TONE, detailLine, lineParts, lineTone, markTone, ownSentence, sidebarLine } from "../../agentRow";
 import { botStarter } from "../../bots";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -416,7 +416,7 @@ function RunningRow({ item, lit, onPress }: { item: RunningItem; lit: boolean; o
 function SessionLine({ child }: { child: AgentRow }) {
   const { t } = useInterfaceTranslation();
   const line = detailLine(child, sidebarLine(child, { lookChip: true }));
-  const now = line ? null : child.detail?.trim() || null;
+  const now = line ? null : ownSentence(child);
   return (
     <SessionRowBody
       mark={<>
