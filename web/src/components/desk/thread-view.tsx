@@ -873,7 +873,8 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
                       timed={timed}
                       lit={hover.lit(head)}
                       onHover={(on) => hover.hover(head, on)}
-                      tools={copy ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
+                      // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
+                      tools={copy && size === "desktop" ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
                       data-desk-message={writer.sender.kind}
                     >
                       {body}

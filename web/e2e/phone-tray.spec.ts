@@ -56,6 +56,7 @@ test("a session's conversation draws the desktop's tray over its reply bar, and 
   await expect(page.locator("[data-phone-viewing]")).toHaveAttribute("data-phone-viewing", "release-notes.md");
   await expect(page.locator("[data-phone-detail]")).toContainText("새 단축키");
   await both(page, "phone-tray-view-open");
+  await page.locator('[data-phone-back="looks"]').tap();
   await page.locator('[data-phone-view="conversation"]').tap();
 
   // The note the operator sent opens in the same viewer, read by the name Hide kept it under, and back is the conversation.
