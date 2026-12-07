@@ -233,6 +233,7 @@ fn show_here(runtime: &mut Runtime, conversation: Option<&str>) {
                     kind: "id".into(),
                     value: conversation.into(),
                 });
+            agent.lineage_session = conversation.and_then(crate::engine::tokens::session_digest);
         }
     }
     runtime.ingest_session_with_catalog(Ok(payload.clone()), Some(tree_catalog()));
@@ -364,6 +365,7 @@ fn show_at(runtime: &mut Runtime, path: &str, conversation: Option<&str>) {
                 "id": PANE, "pane_id": PANE, "agent": "codex", "agent_status": "idle",
                 "state_change_seq": 1, "cwd": path,
                 "agent_session": {"kind": "id", "value": conversation},
+                "lineage_session": crate::engine::tokens::session_digest(conversation),
             }]}))
             .unwrap(),
         )
@@ -770,10 +772,12 @@ fn an_agent_ended_before_its_session_file_was_confirmed_keeps_its_conversation()
     let mut runtime = tree_runtime(&[]);
     let mut payload = tree_payload(&EVERY, &[]);
     for agent in &mut payload.agents {
+        let session = format!("s-{}", agent.pane_id.as_deref().unwrap().replace(':', "-"));
         agent.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
             kind: "id".into(),
-            value: format!("s-{}", agent.pane_id.as_deref().unwrap().replace(':', "-")),
+            value: session.clone(),
         });
+        agent.lineage_session = crate::engine::tokens::session_digest(&session);
     }
     runtime.ingest_session_with_catalog(Ok(payload), Some(tree_catalog()));
     let row = |pane: &str| {
@@ -1568,4 +1572,200 @@ fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known(
             crate::runtime::session_archive::EndPlan::Unknown
         ));
     }
+}
+
+/// A path-kind (`omp`) agent put to sleep keeps its engine-session digest on
+/// its sleep record so both `asleep_route` (letter wake / sleeping life) and
+/// `hide agent end` still recognize the sleeping pane as its own conversation.
+#[test]
+fn ending_and_routing_a_sleeping_omp_agent_recognizes_its_engine_session() {
+    let session_path = "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-sleep.jsonl";
+    let row = WorkerRow {
+        kind: "omp",
+        reported: Some(("path", session_path)),
+        proven: Some(("omp-sleep-uuid", ("path", session_path))),
+        telemetry_stale: false,
+    };
+    let ending = ending_here_kind("omp", session_path, &row);
+    {
+        let mut runtime = ending.runtime.lock().unwrap();
+        let live_row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|agent| agent.pane_id == HERE_PANE)
+            .cloned()
+            .expect("the live omp row");
+        assert_eq!(live_row.session_id.as_deref(), Some("omp-sleep-uuid"));
+        let mut slept =
+            crate::agent_sleep::SleepRecord::ending(&live_row, Some(WORKTREE.into()), 1_000)
+                .expect("proven omp row sleeps");
+        slept.server_mark = runtime.read_mark(runtime.node.as_str());
+        slept.ended_seq = live_row.state_change_seq;
+        slept.phase = crate::agent_sleep::SleepPhase::Sleeping;
+        runtime
+            .snapshot
+            .ui_state
+            .agent_sleep
+            .records
+            .insert(HERE_PANE.into(), slept);
+        // Re-ingest so the sleeping row is projected from `SleepRecord::payload`.
+        show_here_row(&mut runtime, Some(&row));
+        let sleeping_row = runtime
+            .snapshot
+            .navigator
+            .agents
+            .iter()
+            .find(|agent| agent.pane_id == HERE_PANE)
+            .expect("the sleeping omp row");
+        assert!(sleeping_row.sleep.is_some());
+
+        let worker_actor = Actor {
+            pane_id: HERE_PANE.into(),
+            name: "worker".into(),
+            kind: "omp".into(),
+            device_id: crate::node::TEST_NODE.into(),
+            session: crate::engine::tokens::session_digest(session_path),
+        };
+        assert_eq!(
+            runtime.asleep_route(&worker_actor),
+            Some((
+                crate::runtime::agent_sleep::letters::Route::Pane(HERE_PANE.into()),
+                crate::runtime::agent_sleep::letters::Stage::Sleeping,
+            )),
+            "asleep_route must match a sleeping path-kind agent by its engine session digest"
+        );
+    }
+
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["runtime"], "ended");
+    assert!(ending.open().is_empty(), "the sleeping omp pane closed");
+}
+
+/// An ended path-kind (`omp`) mission worker's archived record holds its
+/// label-proven header UUID in `native_session_id` and its engine file path in
+/// `source_reference`, while its ended ledger registration holds the digest of
+/// the file path. Archive eviction past the cap keeps that record pinned while
+/// the mission stays open.
+#[test]
+fn an_ended_omp_mission_workers_archive_record_stays_pinned_during_eviction() {
+    use crate::session_archive::{
+        ArchiveId, MAX_ARCHIVED_SESSIONS, fixture_member, fixture_record,
+    };
+    let ending = ending_here();
+    let client = crate::links::worker::LinkClient::full_mailbox_for_test();
+    let omp_path = "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-mission.jsonl";
+    let (pinned_id, unpinned_id) = (ArchiveId::new().unwrap(), ArchiveId::new().unwrap());
+    {
+        // Add an ended omp mission worker registration to the ledger whose
+        // `actor.session` is the digest of the file path.
+        let mut state = store::load(&ending.path).unwrap();
+        let omp_actor = Actor {
+            pane_id: "w1:p9".into(),
+            name: "mission-omp".into(),
+            kind: "omp".into(),
+            device_id: crate::node::TEST_NODE.into(),
+            session: crate::engine::tokens::session_digest(omp_path),
+        };
+        state.agents.push(AgentRecord {
+            id: "agent-99".into(),
+            name: Some("mission-omp".into()),
+            machine: crate::node::TEST_NODE.into(),
+            host_scope: crate::node::TEST_NODE.into(),
+            native_machine: format!("machine-{}", crate::node::TEST_NODE),
+            session: omp_path.into(),
+            instance: "w1:p9".into(),
+            pane: "w1:p9".into(),
+            terminal_id: Some("terminal-p9".into()),
+            parent: Some("agent-1".into()),
+            origin: None,
+            project: None,
+            actor: omp_actor,
+            ended: true,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        });
+        store::save(&ending.path, &state).unwrap();
+
+        let mut runtime = ending.runtime.lock().unwrap();
+        runtime.publish_delivery(Arc::new(store::load(&ending.path).unwrap()), false);
+        runtime.links_work.client = Some(client.clone());
+
+        // Open mission referencing `agent-99`.
+        let open_mission: crate::missions::Mission = serde_json::from_value(json!({
+            "id": "mission-omp-pin",
+            "title": "Keep omp worker pinned",
+            "project": super::tree_close::A,
+            "device_id": crate::node::TEST_NODE,
+            "conductor": {"actor": ending.actor, "agent_id": "agent-1"},
+            "status": "running",
+            "scope": "pr",
+            "cap": 4,
+            "created_at_unix_ms": 1,
+            "updated_at_unix_ms": 1,
+            "nodes": [{
+                "key": "fix",
+                "title": "Fix",
+                "kind": "change",
+                "status": "working",
+                "agent_id": "agent-99",
+                "criteria": []
+            }]
+        }))
+        .unwrap();
+        runtime.missions.book.missions.push(open_mission);
+
+        // Fill archive to capacity: oldest record (since=1) is the ended omp
+        // mission worker (registration: None, native_session_id: header UUID,
+        // source_reference: file path); newer record (since=2) is unpinned.
+        let mut pinned_member = fixture_member("omp-mission-header-uuid", None);
+        pinned_member.machine = crate::node::TEST_NODE.into();
+        pinned_member.agent_kind = "omp".into();
+        pinned_member.registration = None;
+        pinned_member.source_reference = Some(crate::sidebar::SessionAgentSessionPayload {
+            kind: "path".into(),
+            value: omp_path.into(),
+        });
+        let unpinned_members = (1..MAX_ARCHIVED_SESSIONS)
+            .map(|n| fixture_member(&format!("unpinned-{n}"), (n > 1).then_some("unpinned-1")))
+            .collect();
+        let archive = &mut runtime.snapshot.ui_state.session_archive;
+        archive
+            .admit(
+                pinned_id.clone(),
+                fixture_record(vec![pinned_member], 1),
+                &|_| false,
+                &|_| false,
+            )
+            .unwrap();
+        archive
+            .admit(
+                unpinned_id.clone(),
+                fixture_record(unpinned_members, 2),
+                &|_| false,
+                &|_| false,
+            )
+            .unwrap();
+        assert_eq!(archive.count(), MAX_ARCHIVED_SESSIONS);
+    }
+
+    let answer = ending.end(false).unwrap();
+    assert_eq!(answer["pane"], "closed");
+    assert_eq!(answer["conversation"], "archived");
+
+    let runtime = ending.runtime.lock().unwrap();
+    let records = &runtime.snapshot.ui_state.session_archive.records;
+    assert!(
+        records.contains_key(&pinned_id),
+        "ended omp mission worker record must remain pinned through eviction"
+    );
+    assert!(
+        !records.contains_key(&unpinned_id),
+        "newer unpinned record should be evicted in its place"
+    );
 }

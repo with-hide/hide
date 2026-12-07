@@ -19,10 +19,16 @@ fn session_of(pane: &str) -> String {
 fn ingest(runtime: &mut Runtime, present: &[&str], status: &[(&str, &str)]) {
     let mut payload = tree_payload(present, status);
     for agent in &mut payload.agents {
+        let session = session_of(agent.pane_id.as_deref().unwrap());
         agent.agent_session = Some(crate::sidebar::SessionAgentSessionPayload {
             kind: "id".into(),
-            value: session_of(agent.pane_id.as_deref().unwrap()),
+            value: session.clone(),
         });
+        agent.lineage_session = crate::engine::tokens::session_digest(&session);
+        agent.declared_parent_session = agent
+            .spawned_from_pane_id
+            .as_deref()
+            .and_then(|parent| crate::engine::tokens::session_digest(&session_of(parent)));
     }
     runtime.ingest_session_with_catalog(Ok(payload), Some(tree_catalog()));
     for row in &mut runtime.snapshot.navigator.agents {

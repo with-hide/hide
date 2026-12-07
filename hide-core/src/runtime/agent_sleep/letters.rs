@@ -216,11 +216,10 @@ impl Runtime {
         if let Some(record) = store.records.get(&actor.pane_id)
             && crate::address::pane_device(&actor.pane_id).unwrap_or(self.node.as_str())
                 == actor.device_id
-            && record
-                .session_id
-                .as_deref()
-                .and_then(crate::engine::tokens::session_digest)
-                == actor.session
+            && crate::engine::tokens::session_holds(
+                record.session_digest().as_deref(),
+                actor.session.as_deref(),
+            )
         {
             return Some((Route::Pane(actor.pane_id.clone()), Stage::of_pane(record)));
         }

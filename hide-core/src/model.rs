@@ -3577,11 +3577,8 @@ impl SidebarAgentSnapshot {
     /// keeps for every agent kind, whether the engine names its session by an
     /// id or by a file path. `None` when the engine has reported no session
     /// for this pane yet.
-    pub(crate) fn session_digest(&self) -> Option<String> {
-        self.close_session
-            .as_ref()
-            .and_then(|session| crate::engine::tokens::session_digest(&session.value))
-            .or_else(|| self.lineage_session.clone())
+    pub(crate) fn session_digest(&self) -> Option<&str> {
+        self.lineage_session.as_deref()
     }
 }
 

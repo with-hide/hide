@@ -101,10 +101,7 @@ impl Runtime {
             .find(|agent| agent.pane_id == pane)
             .ok_or("agent_unavailable")?;
         // The pane hosts another conversation than the registration's.
-        if !crate::engine::tokens::session_holds(
-            row.session_digest().as_deref(),
-            actor.session.as_deref(),
-        ) {
+        if !crate::engine::tokens::session_holds(row.session_digest(), actor.session.as_deref()) {
             return Err("agent_unavailable".into());
         }
         self.admit_archive(pane, confirmed).map_err(|(kind, _)| {
@@ -409,7 +406,7 @@ impl Runtime {
         if row.telemetry_stale {
             return EndPlan::Unknown;
         }
-        match (row.session_digest().as_deref(), session) {
+        match (row.session_digest(), session) {
             (Some(current), Some(expected)) if current == expected => {}
             (Some(_), Some(_)) => return EndPlan::OtherAgent,
             _ => return EndPlan::Unknown,

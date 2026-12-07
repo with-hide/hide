@@ -135,10 +135,7 @@ impl Runtime {
             .find(|agent| &agent.pane_id == target)
             .ok_or("agent_unavailable")?;
         // The pane hosts another conversation than the registration's.
-        if !crate::engine::tokens::session_holds(
-            row.session_digest().as_deref(),
-            actor.session.as_deref(),
-        ) {
+        if !crate::engine::tokens::session_holds(row.session_digest(), actor.session.as_deref()) {
             return Err("agent_unavailable".into());
         }
         if self.agent_sleep_on_screen(device).contains(target) {

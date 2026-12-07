@@ -142,7 +142,7 @@ impl PaneSessions {
     pub fn holds(&self, agent: &SidebarAgentSnapshot) -> bool {
         self.0
             .get(&agent.pane_id)
-            .is_some_and(|sessions| sessions.contains(&agent.session_digest()))
+            .is_some_and(|sessions| sessions.contains(&agent.session_digest().map(str::to_owned)))
     }
 }
 
@@ -395,6 +395,13 @@ pub struct SleepRecord {
     /// for the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<crate::launch::LaunchProfile>,
+    /// The digest of the engine's session this sleeping agent ran with
+    /// (`SidebarAgentSnapshot::session_digest`), matching `Actor::session`
+    /// across every agent kind (including path-kind agents whose `session_id`
+    /// is the label-proven header id). Older records on disk lack this field
+    /// and fall back to `session_digest(self.session_id)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_session: Option<String>,
     /// Why it was put to sleep, when its row says so; none for a sleep the
     /// hours, a finish, a report or a person asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -445,7 +452,19 @@ impl SleepRecord {
             pending_wake: None,
             launch: Default::default(),
             profile: None,
+            lineage_session: agent.session_digest().map(str::to_owned),
             cause: None,
+        })
+    }
+
+    /// The digest of the sleeping agent's engine session, matching
+    /// `Actor::session` for every agent kind. Older records on disk without
+    /// `lineage_session` fall back to the digest of `session_id`.
+    pub fn session_digest(&self) -> Option<String> {
+        self.lineage_session.clone().or_else(|| {
+            self.session_id
+                .as_deref()
+                .and_then(crate::engine::tokens::session_digest)
         })
     }
 
@@ -489,6 +508,7 @@ impl SleepRecord {
         let changed_at_unix_ms = (self.last_activity.len() == 13)
             .then(|| self.last_activity.parse().ok())
             .flatten();
+        let lineage_session = self.session_digest();
         SessionAgentPayload {
             record: None,
             hide_name: None,
@@ -525,10 +545,7 @@ impl SleepRecord {
                 .map(|parent| scope.session_id(parent).to_owned()),
             spawned_from_machine_id: None,
             declared_parent_session: self.parent_session.clone(),
-            lineage_session: self
-                .session_id
-                .as_deref()
-                .and_then(crate::engine::tokens::session_digest),
+            lineage_session: lineage_session.clone(),
             completion_seq: None,
             state_change_seq: self.state_change_seq,
             tokens: self
@@ -537,10 +554,7 @@ impl SleepRecord {
                 .map(|(source, source_session)| {
                     crate::engine::tokens::fork_tokens(
                         scope.session_id(source),
-                        self.session_id
-                            .as_deref()
-                            .and_then(crate::engine::tokens::session_digest)
-                            .as_deref(),
+                        lineage_session.as_deref(),
                         source_session.as_deref(),
                     )
                 })
