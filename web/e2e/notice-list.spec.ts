@@ -77,6 +77,13 @@ test("a mission put away leaves the Missions screen's 내 차례 and its pane ch
     await expect(row).toHaveAttribute("data-mission-row-group", "running");
     await expect(page.locator('[data-mission-group="turn"]')).toHaveCount(0);
     await screenshot(page, "notice-list-put-away-after");
+
+    // Its map keeps the decision to answer, under no 내 차례 head.
+    await row.click();
+    const detail = page.locator('[data-mission-screen-detail="mission-1"]');
+    await expect(detail.locator('[data-mission-banner="decision"]')).toBeVisible();
+    await screenshot(page, "notice-list-put-away-map");
+    await expect(detail.locator("[data-mission-turn-head]")).toHaveCount(0);
   } finally {
     try { daemon?.stop(); } finally { fixture.stop(); }
   }
@@ -110,6 +117,9 @@ test("a finished mission that still asks the operator stands in the Missions scr
     await expect(row).toHaveAttribute("data-mission-row-group", "turn");
     await expect(row.locator("[data-mission-row-mark]")).toHaveAttribute("data-mark", "turn");
     await screenshot(page, "notice-list-finished");
+    // Its map heads what it asks with 내 차례, as the sidebar's row stands there.
+    await row.click();
+    await expect(page.locator('[data-mission-screen-detail="mission-1"] [data-mission-turn-head]')).toBeVisible();
   } finally {
     try { daemon?.stop(); } finally { fixture.stop(); }
   }
@@ -180,11 +190,14 @@ test("with Hide Bot off, a bot question the operator read leaves the 태스크 l
     await expect(tasks.locator('[data-task-fold="rest"]')).toBeVisible();
     await openTaskFolds(page);
     await expect(tasks.locator('[data-desk-ask="2"]')).toHaveAttribute("data-desk-ask-rest", "true");
+    // The bot's tile wears the turn dot of the question no window read.
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveAttribute("data-sidebar-bot-dot", "turn");
     await screenshot(page, "notice-list-bot-on");
 
-    // Off, Hide Bot calls no one: neither question stands anywhere in the list.
+    // Off, Hide Bot calls no one: neither question stands anywhere in the list, and no bot tile is drawn.
     await withControl(daemon, async (control) => { control.send("desk_settings_set", { enabled: false }); });
     await expect(tasks.locator("[data-desk-ask]")).toHaveCount(0);
+    await expect(page.locator("[data-sidebar-bot]")).toHaveCount(0);
     await screenshot(page, "notice-list-bot-off");
   } finally {
     daemon.stop();
