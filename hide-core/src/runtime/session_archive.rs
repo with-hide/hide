@@ -2091,8 +2091,10 @@ pub(crate) enum EndPlan {
     OtherAgent,
     /// An agent shows in the pane, but Hide cannot tell whose conversation it
     /// runs (no session reported on the row yet, stale telemetry, or a
-    /// registration without a session): the pane stays open and `end` refuses
-    /// with `pane_close_failed` rather than answering `runtime: ended`.
+    /// registration without a session): the pane stays open, and `end`
+    /// refuses with `pane_close_failed` rather than answering `runtime:
+    /// ended`, or answers `"pane": "left"` for a registration that recorded
+    /// no session, which no retry can prove.
     Unknown,
 }
 
@@ -2432,10 +2434,15 @@ mod tests {
     /// it may.
     #[test]
     fn a_session_of_an_open_mission_or_a_waiting_plan_pins_its_archived_record() {
+        const OMP_FILE: &str = "/home/.omp/agent/sessions/--repo--/2026-12-07_omp.jsonl";
         let mut open = crate::missions::tests::mission();
         open.status = MissionStatus::Running;
         open.conductor.session = Some(identity("conductor"));
-        open.set_node_records(vec![worker("agent-held"), worker("agent-ended")]);
+        open.set_node_records(vec![
+            worker("agent-held"),
+            worker("agent-ended"),
+            worker("agent-omp"),
+        ]);
         open.nodes[0].criteria = serde_json::from_value(serde_json::json!([{
             "key": "review", "title": "Review", "kind": "review",
             "checkers": [{"agent_id": "agent-checker", "worker": {"agent": "claude"}}]
@@ -2464,6 +2471,9 @@ mod tests {
                 registration_of("agent-ended", "worker-ended"),
                 registration_of("agent-checker", "checker"),
                 registration_of("agent-of-done", "done-worker"),
+                // A path-kind agent (omp, Pi, Grok) registers the digest of
+                // its session file, not of the header id the label proves.
+                registration_of("agent-omp", OMP_FILE),
             ],
             ..Default::default()
         }));
@@ -2483,6 +2493,18 @@ mod tests {
         );
         assert!(pinned(&single("planning")), "a plan that waits");
         assert!(pinned(&single("checker")), "an open mission's checker");
+        // An ended path-kind worker is archived under its header id, with
+        // its session file as the reference; the file is what matches.
+        let mut omp = single("omp-header-id");
+        omp.members[0].source_reference = Some(crate::sidebar::SessionAgentSessionPayload {
+            kind: "path".into(),
+            value: OMP_FILE.into(),
+        });
+        assert!(pinned(&omp), "an open mission's path-kind worker, ended");
+        assert!(
+            !pinned(&single("omp-header-id")),
+            "the header id alone matches no registration"
+        );
         // A descendant pins its whole record.
         assert!(pinned(&fixture_record(
             vec![

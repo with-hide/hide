@@ -1497,10 +1497,10 @@ fn a_path_kind_pane_running_another_conversation_keeps_its_process() {
 }
 
 /// When an agent shows in the pane but Hide cannot tell whose conversation it
-/// runs (no session reported on the row yet, stale telemetry, or a registration
-/// without a session), `hide agent end` refuses with `pane_close_failed`
-/// instead of answering `runtime: ended`, leaves the pane running, and closes
-/// it when run again once the conversation is known.
+/// runs (no session reported on the row yet, or stale telemetry), `hide agent
+/// end` refuses with `pane_close_failed` instead of answering `runtime: ended`,
+/// leaves the pane running, and closes it when run again once the conversation
+/// is known; a registration with no session leaves the pane with `"left"`.
 #[test]
 fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known() {
     let session_path = "/srv/home/.omp/agent/sessions/--srv-repo--/2026-12-07_omp-u.jsonl";
@@ -1557,6 +1557,24 @@ fn an_undecidable_pane_refuses_instead_of_answering_ended_and_closes_once_known(
     assert_eq!(ending.end(false), Err("pane_close_failed".to_owned()));
     assert_eq!(ending.open(), [HERE_PANE]);
     assert_eq!(ending.closes(), 0);
+
+    // A registration that recorded no session can never be proven against
+    // the agent its pane shows: the pane is left, not refused for a retry.
+    drop(ending);
+    let ending = ending_here_kind("omp", "", &known_row);
+    let (answer, records) = crate::diagnostics::capture(|| ending.end(false));
+    let answer = answer.unwrap();
+    assert_eq!(answer["pane"], "left");
+    assert_eq!(ending.open(), [HERE_PANE]);
+    assert_eq!(ending.closes(), 0);
+    assert!(
+        records
+            .iter()
+            .any(|record| record["kind"] == "agent.end_pane"
+                && record["outcome"] == "left"
+                && record["reason"] == "session_unrecorded"),
+        "{records:?}"
+    );
 
     // A missing registration session never matches a missing or present row.
     {
@@ -1642,130 +1660,4 @@ fn ending_and_routing_a_sleeping_omp_agent_recognizes_its_engine_session() {
     assert_eq!(answer["pane"], "closed");
     assert_eq!(answer["runtime"], "ended");
     assert!(ending.open().is_empty(), "the sleeping omp pane closed");
-}
-
-/// An ended path-kind (`omp`) mission worker's archived record holds its
-/// label-proven header UUID in `native_session_id` and its engine file path in
-/// `source_reference`, while its ended ledger registration holds the digest of
-/// the file path. Archive eviction past the cap keeps that record pinned while
-/// the mission stays open.
-#[test]
-fn an_ended_omp_mission_workers_archive_record_stays_pinned_during_eviction() {
-    use crate::session_archive::{
-        ArchiveId, MAX_ARCHIVED_SESSIONS, fixture_member, fixture_record,
-    };
-    let ending = ending_here();
-    let client = crate::links::worker::LinkClient::full_mailbox_for_test();
-    let omp_path = "/tmp/home/.omp/agent/sessions/--repo--/2026-12-07_omp-mission.jsonl";
-    let (pinned_id, unpinned_id) = (ArchiveId::new().unwrap(), ArchiveId::new().unwrap());
-    {
-        // Add an ended omp mission worker registration to the ledger whose
-        // `actor.session` is the digest of the file path.
-        let mut state = store::load(&ending.path).unwrap();
-        let omp_actor = Actor {
-            pane_id: "w1:p9".into(),
-            name: "mission-omp".into(),
-            kind: "omp".into(),
-            device_id: crate::node::TEST_NODE.into(),
-            session: crate::engine::tokens::session_digest(omp_path),
-        };
-        state.agents.push(AgentRecord {
-            id: "agent-99".into(),
-            name: Some("mission-omp".into()),
-            machine: crate::node::TEST_NODE.into(),
-            host_scope: crate::node::TEST_NODE.into(),
-            native_machine: format!("machine-{}", crate::node::TEST_NODE),
-            session: omp_path.into(),
-            instance: "w1:p9".into(),
-            pane: "w1:p9".into(),
-            terminal_id: Some("terminal-p9".into()),
-            parent: Some("agent-1".into()),
-            origin: None,
-            project: None,
-            actor: omp_actor,
-            ended: true,
-            forked: false,
-            successor: None,
-            end: None,
-            said_at: None,
-            child_turn: None,
-        });
-        store::save(&ending.path, &state).unwrap();
-
-        let mut runtime = ending.runtime.lock().unwrap();
-        runtime.publish_delivery(Arc::new(store::load(&ending.path).unwrap()), false);
-        runtime.links_work.client = Some(client.clone());
-
-        // Open mission referencing `agent-99`.
-        let open_mission: crate::missions::Mission = serde_json::from_value(json!({
-            "id": "mission-omp-pin",
-            "title": "Keep omp worker pinned",
-            "project": super::tree_close::A,
-            "device_id": crate::node::TEST_NODE,
-            "conductor": {"actor": ending.actor, "agent_id": "agent-1"},
-            "status": "running",
-            "scope": "pr",
-            "cap": 4,
-            "created_at_unix_ms": 1,
-            "updated_at_unix_ms": 1,
-            "nodes": [{
-                "key": "fix",
-                "title": "Fix",
-                "kind": "change",
-                "status": "working",
-                "agent_id": "agent-99",
-                "criteria": []
-            }]
-        }))
-        .unwrap();
-        runtime.missions.book.missions.push(open_mission);
-
-        // Fill archive to capacity: oldest record (since=1) is the ended omp
-        // mission worker (registration: None, native_session_id: header UUID,
-        // source_reference: file path); newer record (since=2) is unpinned.
-        let mut pinned_member = fixture_member("omp-mission-header-uuid", None);
-        pinned_member.machine = crate::node::TEST_NODE.into();
-        pinned_member.agent_kind = "omp".into();
-        pinned_member.registration = None;
-        pinned_member.source_reference = Some(crate::sidebar::SessionAgentSessionPayload {
-            kind: "path".into(),
-            value: omp_path.into(),
-        });
-        let unpinned_members = (1..MAX_ARCHIVED_SESSIONS)
-            .map(|n| fixture_member(&format!("unpinned-{n}"), (n > 1).then_some("unpinned-1")))
-            .collect();
-        let archive = &mut runtime.snapshot.ui_state.session_archive;
-        archive
-            .admit(
-                pinned_id.clone(),
-                fixture_record(vec![pinned_member], 1),
-                &|_| false,
-                &|_| false,
-            )
-            .unwrap();
-        archive
-            .admit(
-                unpinned_id.clone(),
-                fixture_record(unpinned_members, 2),
-                &|_| false,
-                &|_| false,
-            )
-            .unwrap();
-        assert_eq!(archive.count(), MAX_ARCHIVED_SESSIONS);
-    }
-
-    let answer = ending.end(false).unwrap();
-    assert_eq!(answer["pane"], "closed");
-    assert_eq!(answer["conversation"], "archived");
-
-    let runtime = ending.runtime.lock().unwrap();
-    let records = &runtime.snapshot.ui_state.session_archive.records;
-    assert!(
-        records.contains_key(&pinned_id),
-        "ended omp mission worker record must remain pinned through eviction"
-    );
-    assert!(
-        !records.contains_key(&unpinned_id),
-        "newer unpinned record should be evicted in its place"
-    );
 }
