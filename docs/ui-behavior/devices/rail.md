@@ -1,6 +1,6 @@
 # Device rail and another machine's work
 
-- Code: `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx`
+- Code: `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx`, `web/src/peerUpdate.ts`, `web/src/components/sidebar-peer-update-row.tsx`
 - Index: [devices.md](../devices.md)
 
 ## Device rail
