@@ -1252,9 +1252,12 @@ fn a_confirmation_knows_whether_its_launch_was_an_earlier_runs() {
     let same_run = confirm(&mut runtime, 72);
     assert!(same_run.recovery_only && !same_run.launched_earlier);
     runtime.group_start_failed(72, true);
-    // A restart: the receipt comes back from its saved form, no task runs.
-    let store = runtime.workspace_views.as_mut().unwrap();
-    store.views = serde_json::from_value(serde_json::to_value(&store.views).unwrap()).unwrap();
+    // A restart: the receipt comes back from its saved file, no task runs.
+    let store = runtime.workspace_views.as_ref().unwrap();
+    let file = store.path.clone();
+    crate::workspace_views::save(&file, &store.views).unwrap();
+    runtime.workspace_views =
+        Some(super::super::workspace_view::WorkspaceViewStore::open(file, Default::default()).0);
     runtime.group_start = None;
     let later_run = confirm(&mut runtime, 73);
     assert!(later_run.recovery_only && later_run.launched_earlier);
