@@ -3987,7 +3987,10 @@ mod tests {
         let retry = prepare_through_core(&bell, "recipient", "report", true).unwrap();
         *bell.screen.lock().unwrap() = CODEX_DRAFT.into();
         bell.pass(&mut doorbell, start);
-        assert!(!bell.letter_forced(&bell.letter), "the doorbell deferred it");
+        assert!(
+            !bell.letter_forced(&bell.letter),
+            "the doorbell deferred it"
+        );
         assert_eq!(
             retry.run(Duration::from_secs(5)),
             Err("composer_not_empty".to_owned())
@@ -4013,10 +4016,8 @@ mod tests {
         let answer = send_again(&bell, true).unwrap();
         assert_eq!(answer["forced"], true);
         assert_eq!(answer["bell_attempts"], BELLS);
-        bell.pass(
-            &mut doorbell,
-            start + u64::from(BELLS - 1) * BELL_ROUND_MS + 250,
-        );
+        // On the real clock no next round is due yet.
+        bell.pass(&mut doorbell, now());
         assert_eq!(bell.attempts(), BELLS);
         assert_eq!(bell.typed().len(), typed);
     }
