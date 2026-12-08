@@ -101,8 +101,8 @@ impl Panes {
             return Err(StartRefusal::Cap { count });
         }
         let reserved = self.new_reservation(request_guard, pane, request, cwd)?;
-        record::write(&path, &reserved)
-            .map_err(|error| StartRefusal::Uncertain(error.to_string()))?;
+        self.write_record(&reserved)
+            .map_err(StartRefusal::unwritten)?;
         Ok(reserved)
     }
 
@@ -155,7 +155,6 @@ impl Panes {
         let owner = request_guard.owner();
         self.check_owner(owner).map_err(StartRefusal::Failed)?;
         record::check_pane(pane).map_err(StartRefusal::InvalidPane)?;
-        let path = layout::pane_record(&self.state_dir, pane);
         let found = {
             let _lock = self.lock().map_err(StartRefusal::Failed)?;
             request_guard.cancel();
@@ -169,7 +168,9 @@ impl Panes {
                         }) =>
                 {
                     self.prepare_close(&mut current);
-                    record::write(&path, &current)
+                    // Not cancelled until it lands, whatever the write did:
+                    // the caller resolves the cancel again.
+                    self.write_record(&current)
                         .map_err(|error| StartRefusal::Uncertain(error.to_string()))?;
                     Ok(current)
                 }
@@ -221,7 +222,6 @@ impl Panes {
         let owner = request_guard.owner();
         self.check_owner(owner).map_err(StartRefusal::Failed)?;
         let begun = Instant::now();
-        let path = layout::pane_record(&self.state_dir, pane);
         let mut current = {
             let _lock = self.lock().map_err(StartRefusal::Failed)?;
             let mut current = self.exact_reservation(request_guard, pane, incarnation, digest)?;
@@ -236,8 +236,8 @@ impl Panes {
                 _ => return Err(StartRefusal::Conflict(Box::new(current))),
             }
             current.phase = Phase::Preparing;
-            record::write(&path, &current)
-                .map_err(|error| StartRefusal::Uncertain(error.to_string()))?;
+            self.write_record(&current)
+                .map_err(StartRefusal::unwritten)?;
             current
         };
         let prepared = (|| {
@@ -260,8 +260,8 @@ impl Panes {
                 .ok_or_else(|| StartRefusal::Failed("the holder version has no name".to_owned()))?
                 .to_string_lossy()
                 .into_owned();
-            record::write(&path, &current)
-                .map_err(|error| StartRefusal::Uncertain(error.to_string()))?;
+            self.write_record(&current)
+                .map_err(StartRefusal::unwritten)?;
             Ok((request, version))
         })();
         let (request, version) = match prepared {
@@ -395,6 +395,84 @@ mod tests {
         drop(first);
         assert!(owner.retire(owner.incarnation(), number).unwrap());
         earlier
+    }
+
+    thread_local! {
+        static EVENTS: std::cell::RefCell<Vec<serde_json::Value>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn remember(event: serde_json::Value) {
+        EVENTS.with(|events| events.borrow_mut().push(event));
+    }
+
+    /// with-hide/hide#3729: a pane record the system refused to write left
+    /// the record as it was, so the start failed, and it is logged where it
+    /// failed. Read as "outcome unknown", it left the new tab waiting for a
+    /// confirmation no terminal could give. Refused on macOS and Linux by a
+    /// records folder that cannot be written, on Windows by another program
+    /// holding the record open without delete sharing, past the write's
+    /// wait for it.
+    #[test]
+    fn a_record_write_refused_before_replacing_fails_the_start_and_is_logged() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let earlier = ended_start(&panes, &owner, &cwd);
+        let path = layout::pane_record(&panes.state_dir, "p1");
+        #[cfg(unix)]
+        let refuse = {
+            use std::os::unix::fs::PermissionsExt;
+            let records = layout::pane_records(&panes.state_dir);
+            std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o500)).unwrap();
+            struct Writable(std::path::PathBuf);
+            impl Drop for Writable {
+                fn drop(&mut self) {
+                    let _ = std::fs::set_permissions(
+                        &self.0,
+                        std::fs::Permissions::from_mode(0o700),
+                    );
+                }
+            }
+            // An account that writes past a folder's mode (root) refuses
+            // nothing here.
+            if std::fs::write(records.join("probe"), b"").is_ok() {
+                return;
+            }
+            Writable(records)
+        };
+        #[cfg(windows)]
+        let refuse = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::File::options()
+                .read(true)
+                .share_mode(0x1 | 0x2)
+                .open(&path)
+                .unwrap()
+        };
+        EVENTS.with(|events| events.borrow_mut().clear());
+
+        let request = owner.issue("p1", DIGEST).unwrap();
+        let refused = panes
+            .reserve(&request, "p1", DIGEST, &cwd, Some(earlier.incarnation))
+            .unwrap_err();
+        drop(refuse);
+
+        assert!(
+            matches!(&refused, StartRefusal::Failed(why) if why.contains("record could not be written")),
+            "{refused}"
+        );
+        assert_eq!(record::read(&path).unwrap(), Some(earlier.clone()));
+        let logged = EVENTS.with(|events| events.borrow().clone());
+        let unwritten = logged
+            .iter()
+            .find(|event| event["event"] == "pane_holder.record_unwritten")
+            .unwrap_or_else(|| panic!("no record_unwritten in {logged:?}"));
+        assert_eq!(unwritten["pane"], "p1");
+        assert_eq!(unwritten["file"], "pane_record");
+        assert_eq!(unwritten["phase"], "before_replace");
+        assert!(unwritten["error"].as_str().is_some_and(|error| !error.is_empty()));
     }
 
     /// with-hide/hide#3615: a holder whose process the system will not

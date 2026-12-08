@@ -1405,24 +1405,97 @@ fn a_durable_write_with_no_parent_fails_before_replacement_without_making_state(
     assert_eq!(names(outer.path()), ["kept"]);
 }
 
+/// A file cannot take a folder's name. macOS and Linux answer that with an
+/// error that is no refusal (`EISDIR`), so the outcome stays uncertain;
+/// Windows refuses it (access denied) before any name changes, and does not
+/// wait for the folder to be let go.
 #[test]
-fn a_real_failed_durable_replacement_reports_uncertainty_and_cleans_only_its_temp() {
+fn a_real_failed_durable_replacement_keeps_the_destination_and_cleans_only_its_temp() {
     let outer = folder();
     let target = outer.path().join("directory");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("keep"), b"existing child").unwrap();
 
+    let started = std::time::Instant::now();
     let error = atomic::write_file_durable(&target, b"new", DurableAccess::Private).unwrap_err();
 
     match error {
-        atomic::DurableWriteError::ReplacementUncertain { source, cleanup } => {
+        atomic::DurableWriteError::ReplacementUncertain { source, cleanup } if cfg!(unix) => {
             assert!(source.raw_os_error().is_some());
             assert!(cleanup.is_none());
         }
-        other => panic!("expected uncertain replacement: {other}"),
+        atomic::DurableWriteError::BeforeReplace { source, cleanup } if cfg!(windows) => {
+            assert_eq!(source.kind(), ErrorKind::PermissionDenied);
+            assert!(cleanup.is_none());
+            assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        }
+        other => panic!("unexpected phase: {other}"),
     }
     assert_eq!(read(&target.join("keep")), "existing child");
     assert_eq!(names(outer.path()), ["directory"]);
+}
+
+/// Another program that holds the file open without delete sharing (an
+/// antivirus, an indexer, a backup) makes Windows refuse its replacement for
+/// as long as it holds it. A write waits for it within its bound: it lands
+/// once the file is let go, and fails before replacing anything, with the
+/// old file kept and no temporary left, when it never is. Elsewhere a held
+/// file is replaced at once.
+#[test]
+fn a_write_waits_for_a_held_file_within_its_bound() {
+    let outer = folder();
+    let path = outer.path().join("p1.json");
+    fs::write(&path, b"old").unwrap();
+    // Read and write sharing, not delete: what a scanner that keeps the
+    // file open answers a rename with.
+    let hold = || {
+        let mut options = File::options();
+        options.read(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0x1 | 0x2);
+        options.open(&path).unwrap()
+    };
+    let write = |bytes: &[u8]| {
+        atomic::write_file_phased(&path, bytes, atomic::WriteOptions::UntilReboot(Access::Private))
+    };
+
+    // Let go 150 ms in: the write lands.
+    let held = hold();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(150));
+        drop(held);
+    });
+    let started = Instant::now();
+    let installed = write(b"after release").unwrap();
+    release.join().unwrap();
+    assert_eq!(read(&path), "after release");
+    assert_eq!(identity::file_id(&path).unwrap(), installed);
+    if cfg!(windows) {
+        assert!(started.elapsed() >= Duration::from_millis(100), "{:?}", started.elapsed());
+    }
+
+    // Held throughout: on Windows the write gives up within its bound.
+    let held = hold();
+    let started = Instant::now();
+    let answered = write(b"never");
+    let waited = started.elapsed();
+    drop(held);
+    if cfg!(windows) {
+        match answered.unwrap_err() {
+            atomic::DurableWriteError::BeforeReplace { source, cleanup } => {
+                assert!(matches!(source.raw_os_error(), Some(5 | 32)), "{source:?}");
+                assert!(cleanup.is_none());
+            }
+            other => panic!("expected failure before replacement: {other}"),
+        }
+        assert!(waited >= Duration::from_millis(500), "{waited:?}");
+        assert!(waited < Duration::from_secs(3), "{waited:?}");
+        assert_eq!(read(&path), "after release");
+    } else {
+        answered.unwrap();
+        assert_eq!(read(&path), "never");
+    }
+    assert_eq!(names(outer.path()), ["p1.json"]);
 }
 
 /// A durable write never keeps the access of the file it replaces: what it

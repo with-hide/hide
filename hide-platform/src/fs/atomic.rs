@@ -59,7 +59,8 @@ impl std::error::Error for TempCleanupError {
 /// it has validated the actual file and established durability again.
 #[derive(Debug)]
 pub enum DurableWriteError {
-    /// Replacement was not attempted, so the destination was not changed.
+    /// Replacement was not attempted, or the system refused it before it
+    /// changed any name, so the destination was not changed.
     BeforeReplace {
         source: io::Error,
         cleanup: Option<TempCleanupError>,
@@ -80,6 +81,16 @@ impl DurableWriteError {
         Self::BeforeReplace {
             source,
             cleanup: None,
+        }
+    }
+
+    /// The point it failed at, as a log names it: `before_replace`,
+    /// `replacement_uncertain` or `replaced_not_durable`.
+    pub fn phase(&self) -> &'static str {
+        match self {
+            Self::BeforeReplace { .. } => "before_replace",
+            Self::ReplacementUncertain { .. } => "replacement_uncertain",
+            Self::ReplacedNotDurable { .. } => "replaced_not_durable",
         }
     }
 
@@ -138,11 +149,23 @@ pub fn write_file(
     contents: &[u8],
     options: impl Into<WriteOptions>,
 ) -> io::Result<FileId> {
+    write_file_phased(path, contents, options).map_err(DurableWriteError::into_io_error)
+}
+
+/// [`write_file`], with a failure that says whether the destination is as it
+/// was ([`DurableWriteError::BeforeReplace`]) or may have been replaced
+/// ([`DurableWriteError::ReplacementUncertain`]). Its parent sync stays best
+/// effort, so it never answers [`DurableWriteError::ReplacedNotDurable`].
+pub fn write_file_phased(
+    path: &Path,
+    contents: &[u8],
+    options: impl Into<WriteOptions>,
+) -> Result<FileId, DurableWriteError> {
     let (access, mode) = match options.into() {
         WriteOptions::SyncAll(access) => (access, WriteMode::Visibility),
         WriteOptions::UntilReboot(access) => (access, WriteMode::UntilReboot),
     };
-    write(path, contents, access, mode).map_err(DurableWriteError::into_io_error)
+    write(path, contents, access, mode)
 }
 
 /// File access and the file barrier for [`write_file`]. Both choices keep
@@ -348,15 +371,19 @@ fn write_from(
             source,
             cleanup: temporary.cleanup(mode),
         })?;
-        let replaced = match mode {
+        let replaced = while_held(path, || match mode {
             WriteMode::Visibility | WriteMode::UntilReboot => {
                 sys::replace(&temporary.path, path, kept.is_some())
             }
             WriteMode::Durable => sys::replace_durable(&temporary.path, path),
-        };
-        replaced.map_err(|source| DurableWriteError::ReplacementUncertain {
-            source,
-            cleanup: temporary.cleanup(mode),
+        });
+        replaced.map_err(|source| {
+            let cleanup = temporary.cleanup(mode);
+            if refused(&source) {
+                DurableWriteError::BeforeReplace { source, cleanup }
+            } else {
+                DurableWriteError::ReplacementUncertain { source, cleanup }
+            }
         })?;
         temporary.disarm();
         match mode {
@@ -373,6 +400,72 @@ fn write_from(
         return Ok(id);
     }
     Err(DurableWriteError::before_replace(last))
+}
+
+/// How many times, and for how long in all, a replacement is tried while
+/// another program holds a file it renames ([`while_held`]). Git for Windows
+/// tries a refused rename for 71 ms before it gives up or asks a person, and
+/// pip every 0.25 s for 1 s; a holder that has not let go after a second is
+/// taken to keep the file, and the write fails. The first tries come within
+/// milliseconds, for the scan an antivirus makes of a file just closed. A
+/// pane record's writer holds the records' lock meanwhile, which others wait
+/// 5 s for (`hide_holder_protocol::record::LOCK_WAIT`), so the second keeps
+/// them waiting and never has them refused.
+const HELD_TRIES: u32 = 12;
+const HELD_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+const HELD_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Runs `rename`, which gives `to` another file, and runs it again while
+/// Windows refuses it because another program (an antivirus, a search
+/// indexer, a backup) holds `to` or the file taking its name open without
+/// delete sharing, within [`HELD_TRIES`] and [`HELD_WAIT`], pausing 1 ms and
+/// then twice as long each time, up to [`HELD_LONGEST_PAUSE`]. A reader that
+/// opened the file with `std::fs::File::open` shares delete and never causes
+/// this. A folder at `to` is never released, so it is not waited for, as Git
+/// for Windows does not. Elsewhere a held file never refuses a rename and
+/// this runs `rename` once.
+fn while_held(to: &Path, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let started = std::time::Instant::now();
+    let mut pause = std::time::Duration::from_millis(1);
+    let mut tries = 1;
+    loop {
+        let error = match rename() {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        if !held(&error)
+            || tries >= HELD_TRIES
+            || started.elapsed() + pause > HELD_WAIT
+            || to.is_dir()
+        {
+            return Err(error);
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(HELD_LONGEST_PAUSE);
+        tries += 1;
+    }
+}
+
+/// Whether Windows refused a rename for a file another process holds open:
+/// `ERROR_ACCESS_DENIED`, the answer while a holder did not share delete,
+/// and `ERROR_SHARING_VIOLATION`, the two Git for Windows waits on. Access
+/// denied also answers a refusing access list or a pending delete, which a
+/// wait does not change; those fail after [`HELD_WAIT`].
+fn held(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32))
+}
+
+/// Whether the system refused a replacement before it changed any name, so
+/// the destination is as it was: a refusal of access, a read-only volume,
+/// or on Windows a file another process holds. A POSIX `rename` leaves the
+/// destination unaffected on every failure but an I/O error; `ReplaceFileW`
+/// keeps both names on every failure but its three `ERROR_UNABLE_TO_*`
+/// ones; `MoveFileExW` checks access and sharing before it renames.
+fn refused(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    ) || (cfg!(windows) && error.raw_os_error() == Some(32))
 }
 
 /// Owns only the exclusively created temporary, never the destination.
@@ -439,7 +532,7 @@ fn sync_durable_parent(folder: &Path) -> io::Result<()> {
 pub fn replace_file(from: &Path, to: &Path) -> io::Result<FileId> {
     // The entry itself: a link moves as a link, and its id is its own.
     let id = identity::file_id_nofollow(from)?;
-    fs::rename(from, to)?;
+    while_held(to, || fs::rename(from, to))?;
     if let Some(folder) = to.parent().filter(|folder| !folder.as_os_str().is_empty()) {
         sync_path_parent(folder);
     }
@@ -586,6 +679,8 @@ mod sys {
     pub(super) fn replace_durable(from: &Path, to: &Path) -> io::Result<()> {
         #[cfg(test)]
         super::os_faults::fail(super::os_faults::Point::Replacement)?;
+        #[cfg(test)]
+        super::os_faults::fail(super::os_faults::Point::ReplacementRefused)?;
         fs::rename(from, to)?;
         #[cfg(test)]
         super::os_faults::fail(super::os_faults::Point::ReplacementAcknowledgement)?;
@@ -813,6 +908,8 @@ mod sys {
         let (from, to) = (wide(from)?, wide(to)?);
         #[cfg(test)]
         super::os_faults::fail(super::os_faults::Point::Replacement)?;
+        #[cfg(test)]
+        super::os_faults::fail(super::os_faults::Point::ReplacementRefused)?;
         // SAFETY: both paths are NUL-terminated and outlive this call. The
         // temporary is beside the destination; copying across volumes is not
         // enabled. Its private access list moves with it.
@@ -912,6 +1009,9 @@ mod os_faults {
         FileSync,
         FileFlush,
         Replacement,
+        /// The replacement refused with access denied, before any name
+        /// changed, as a held file or a refusing folder answers.
+        ReplacementRefused,
         ReplacementAcknowledgement,
         Cleanup,
         ParentOpen,
@@ -919,10 +1019,10 @@ mod os_faults {
     }
 
     thread_local! {
-        static FAULTS: Cell<u8> = const { Cell::new(0) };
+        static FAULTS: Cell<u16> = const { Cell::new(0) };
     }
 
-    pub(super) struct Scope(u8);
+    pub(super) struct Scope(u16);
 
     pub(super) fn install(points: &[Point]) -> Scope {
         let mask = points
@@ -942,17 +1042,20 @@ mod os_faults {
     #[cfg(windows)]
     pub(super) const IO_ERROR: i32 = windows_sys::Win32::Foundation::ERROR_WRITE_FAULT as i32;
     #[cfg(unix)]
-    const CLEANUP_ERROR: i32 = libc::EACCES;
+    pub(super) const ACCESS_DENIED: i32 = libc::EACCES;
     #[cfg(windows)]
-    const CLEANUP_ERROR: i32 = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
+    pub(super) const ACCESS_DENIED: i32 =
+        windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED as i32;
 
     pub(super) fn fail(point: Point) -> io::Result<()> {
         if FAULTS.with(|faults| faults.get() & (1 << point as u32) != 0) {
-            Err(io::Error::from_raw_os_error(if point == Point::Cleanup {
-                CLEANUP_ERROR
-            } else {
-                IO_ERROR
-            }))
+            Err(io::Error::from_raw_os_error(
+                if matches!(point, Point::Cleanup | Point::ReplacementRefused) {
+                    ACCESS_DENIED
+                } else {
+                    IO_ERROR
+                },
+            ))
         } else {
             Ok(())
         }
@@ -1052,6 +1155,81 @@ mod tests {
         }
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(names(folder.path()), [OsString::from("ledger.json")]);
+    }
+
+    /// A replacement the system refused changed no name: the write fails
+    /// as one before replacement, the old bytes stay, and its temporary is
+    /// gone. On Windows it was tried again within the bound first.
+    #[test]
+    fn a_refused_replacement_fails_before_replacement_with_the_old_file_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("ledger.json");
+        fs::write(&path, b"old").unwrap();
+        let _fault = os_faults::install(&[Point::ReplacementRefused]);
+
+        let started = std::time::Instant::now();
+        let error = write_file_durable(&path, b"new", DurableAccess::Private).unwrap_err();
+
+        match error {
+            DurableWriteError::BeforeReplace { source, cleanup } => {
+                assert_eq!(source.raw_os_error(), Some(os_faults::ACCESS_DENIED));
+                assert!(cleanup.is_none());
+            }
+            other => panic!("expected failure before replacement: {other}"),
+        }
+        assert!(started.elapsed() < HELD_WAIT * 2, "{:?}", started.elapsed());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(names(folder.path()), [OsString::from("ledger.json")]);
+    }
+
+    fn refusal(code: i32) -> io::Error {
+        io::Error::from_raw_os_error(code)
+    }
+
+    /// Windows: a rename refused while a file is held is tried again until
+    /// it is let go, and given up within the bound when it never is; a
+    /// folder in the way is not waited for. Elsewhere it is tried once.
+    #[test]
+    fn a_held_rename_is_tried_again_within_its_bound_and_only_on_windows() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION on Windows.
+        for code in [5, 32] {
+            let mut calls = 0;
+            let answer = while_held(&file, || {
+                calls += 1;
+                if calls < 3 { Err(refusal(code)) } else { Ok(()) }
+            });
+            if cfg!(windows) {
+                answer.unwrap();
+                assert_eq!(calls, 3);
+            } else {
+                assert_eq!(answer.unwrap_err().raw_os_error(), Some(code));
+                assert_eq!(calls, 1);
+            }
+        }
+
+        let mut calls = 0;
+        let started = std::time::Instant::now();
+        let error = while_held(&file, || {
+            calls += 1;
+            Err(refusal(5))
+        })
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(5));
+        assert!(calls <= HELD_TRIES);
+        assert!(started.elapsed() < HELD_WAIT * 2, "{:?}", started.elapsed());
+        assert_eq!(calls > 1, cfg!(windows), "{calls}");
+
+        // Any other error, and a folder at the destination, are not waited for.
+        for (to, code) in [(file.as_path(), 2), (folder.path(), 5)] {
+            let mut calls = 0;
+            let _ = while_held(to, || {
+                calls += 1;
+                Err(refusal(code))
+            });
+            assert_eq!(calls, 1);
+        }
     }
 
     #[test]
