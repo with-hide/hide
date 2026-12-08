@@ -405,12 +405,13 @@ fn a_start_no_node_can_confirm_fails_and_closes_the_tab_it_made() {
     assert!(state.layouts.contains_key("w1:t1"));
 }
 
-/// A launch that made no terminal stays unknown in the run that sent it, so
-/// a confirmation there never launches again; a confirmation in a later
-/// core run, after that launch's answer ended with its run, settles it as
-/// never created (with-hide/hide#3729).
+/// A claim no terminal carries stays unknown, in the run that launched it
+/// and in every later one: a crash can restore a live terminal without its
+/// claim (the engine's save is coalesced), so its absence never proves that
+/// nothing was made, and a confirmation never launches again
+/// (with-hide/hide#3729, review round 1).
 #[test]
-fn a_start_that_made_no_terminal_is_settled_only_by_a_later_run() {
+fn a_claim_no_terminal_carries_stays_unknown_even_in_a_later_run() {
     let fixture = Fixture::new();
     fixture.state.lock().unwrap().create_nothing = true;
     let request = fixture.request(false);
@@ -422,7 +423,7 @@ fn a_start_that_made_no_terminal_is_settled_only_by_a_later_run() {
     let mut later_run = same_run;
     later_run.start.as_mut().unwrap().launched_earlier = true;
     let error = fixture.run(&later_run, None, None).unwrap_err();
-    assert!(error.never_created(), "{error:?}");
+    assert!(error.is_ambiguous(), "{error:?}");
     assert_eq!(fixture.mutations(), ["launch_checkout_tab"]);
 }
 

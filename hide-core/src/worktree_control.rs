@@ -2001,8 +2001,8 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
         }
         if let Err(failure) = &result {
             // A confirmation's own failure says nothing of the original
-            // start, which stays pending, unless it proved no terminal was
-            // ever made for it.
+            // start, which stays pending, unless it proved nothing was ever
+            // launched for it.
             guard.group_start_failed(
                 request.id,
                 failure.is_ambiguous()

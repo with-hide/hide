@@ -79,19 +79,10 @@ fn verify_bound(control: &Control<'_>, bound: &BoundPane) -> Result<(), ControlF
     Ok(())
 }
 
-type Claimed = (ClosedLayout, String, Option<Vec<String>>);
-
-fn not_yet_confirmed() -> ControlFailure {
-    uncertain(
-        "The original start is not yet confirmed. Retry confirmation; no second process was started.",
-    )
-}
-
-/// The start was never made into a terminal: no saved proof, or no
-/// terminal carries its claim, while its only launch belonged to an
-/// earlier core run. That launch's answer ended with its run, and the
-/// engine places a claimed terminal before it answers, so none can still
-/// appear.
+/// The start's write-ahead terminal proof was never saved while its only
+/// launch belonged to an earlier core run: the proof is saved before any
+/// launch, so nothing was launched. A claim no terminal carries proves
+/// nothing, since a crash can leave a live terminal restored without it.
 fn never_created() -> ControlFailure {
     ControlFailure::NeverCreated(
         "The original start never made a terminal. Retry the start; no process was left running."
@@ -99,22 +90,13 @@ fn never_created() -> ControlFailure {
     )
 }
 
+/// Discovery never uses a cwd, human title, pane count or new ID as a claim.
+/// The physical bound includes staging alongside 64 admitted logical tabs.
 fn discover(
     control: &Control<'_>,
     marker: &str,
     effect: &Effect,
-) -> Result<Claimed, ControlFailure> {
-    discover_claim(control, marker, effect)?.ok_or_else(not_yet_confirmed)
-}
-
-/// Discovery never uses a cwd, human title, pane count or new ID as a claim.
-/// The physical bound includes staging alongside 64 admitted logical tabs.
-/// `None` when every tab of the owner was read and none carries the claim.
-fn discover_claim(
-    control: &Control<'_>,
-    marker: &str,
-    effect: &Effect,
-) -> Result<Option<Claimed>, ControlFailure> {
+) -> Result<(ClosedLayout, String, Option<Vec<String>>), ControlFailure> {
     (control.check)().map_err(ControlFailure::Ambiguous)?;
     let snapshot = fetch_session(control.engine).map_err(|_| {
         uncertain("The start's topology could not be checked. Reconnect and check its status.")
@@ -175,7 +157,7 @@ fn discover_claim(
             found = Some((layout, pane, command));
         }
     }
-    Ok(found)
+    found.ok_or_else(|| uncertain("The original start is not yet confirmed. Retry confirmation; no second process was started."))
 }
 
 fn validate_target(
@@ -218,8 +200,6 @@ pub(super) fn run(
     (control.check)().map_err(ControlFailure::Definite)?;
     let mut effect = match &start.effect {
         Some(effect) => effect.clone(),
-        // The proof is saved before any launch, so an earlier run that
-        // saved none launched nothing.
         None if start.recovery_only && start.launched_earlier => return Err(never_created()),
         None if start.recovery_only => {
             return Err(uncertain(
@@ -299,11 +279,7 @@ pub(super) fn run(
             }
         }
     }
-    let (mut layout, pane, _) = match discover_claim(control, &start.marker, &effect)? {
-        Some(claimed) => claimed,
-        None if start.recovery_only && start.launched_earlier => return Err(never_created()),
-        None => return Err(not_yet_confirmed()),
-    };
+    let (mut layout, pane, _) = discover(control, &start.marker, &effect)?;
     let identity = match inspect(control, &pane) {
         Ok(identity) => identity,
         // A terminal this start made and nothing will ever confirm goes with

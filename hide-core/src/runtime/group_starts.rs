@@ -47,9 +47,9 @@ pub(crate) struct StartIntent {
     /// is never launched again, so no second process can start for it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub abandoned: bool,
-    /// This core run may have launched the claim. A launch from an earlier
-    /// run ended with that run, so a later confirmation that finds no
-    /// terminal carrying the claim knows none can still appear.
+    /// This core run may have launched the claim. A later run's
+    /// confirmation that finds no saved terminal proof knows the earlier
+    /// run launched nothing, since the proof is saved before any launch.
     #[serde(skip)]
     pub launched_here: bool,
 }

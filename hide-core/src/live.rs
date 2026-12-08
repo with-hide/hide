@@ -258,9 +258,9 @@ pub enum RemoteControlOutcome {
 pub(crate) enum ControlFailure {
     Definite(String),
     Ambiguous(String),
-    /// A start's confirmation proved its claim was never made into a
-    /// terminal and none can still appear: the start failed for certain,
-    /// and a retry of it starts no second process.
+    /// A start's confirmation proved nothing was launched for it (no
+    /// write-ahead proof was saved before its run ended): the start failed
+    /// for certain, and a retry of it starts no second process.
     NeverCreated(String),
     /// The engine refused under its stable `code`; `message` says which
     /// operation and why.
