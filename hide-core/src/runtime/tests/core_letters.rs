@@ -78,6 +78,14 @@ impl CoreLink for Wire {
         there.lock().unwrap().core_catalog(&self.here, true)
     }
 
+    fn project(&self, _: &str, path: &str, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        there
+            .lock()
+            .unwrap()
+            .core_project(&self.here, &json!({ "path": path }))
+    }
+
     /// The other core's store, read by its kit worker, which the test
     /// stands in for with the export it set (`Wire::exports`).
     fn store(&self, _: &str, within: Duration) -> Result<Vec<u8>, String> {

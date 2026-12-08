@@ -7013,6 +7013,7 @@
                 "spawn_repo_required",
                 "spawn_project_loading",
                 "spawn_folder_unreadable",
+                "update_needed",
                 "agent_not_installed",
                 "agent_hook_off",
                 "agent_not_set_up",
@@ -13489,7 +13490,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:3d7f9c53d5d0e8f84070507e3d710a3b29e81ae88b9ad4010216c3c5bd9ad72e",
+    "digest": "sha256:63727dfd8a4a61d7d560d60fb0f905a5bbda8c523b43f63aa044c57eb214e894",
     "envelopes": {
         "access": {
             "answer": "value",

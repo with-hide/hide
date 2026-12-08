@@ -707,6 +707,9 @@ impl CoreLink for OtherCore {
     fn settings(&self, _: &str, _: Duration) -> Result<serde_json::Value, String> {
         unreachable!("the ledger asks for usage only")
     }
+    fn project(&self, _: &str, _: &str, _: Duration) -> Result<serde_json::Value, String> {
+        unreachable!("the ledger asks for usage only")
+    }
     fn store(&self, _: &str, _: Duration) -> Result<Vec<u8>, String> {
         unreachable!("the ledger asks for usage only")
     }

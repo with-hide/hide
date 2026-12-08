@@ -131,6 +131,12 @@ pub trait CoreLink: Send + Sync {
     /// the core's lock.
     fn catalog(&self, key: &str, within: Duration) -> Result<Value, String>;
 
+    /// Asks the core of machine `key` what `path` is among its own
+    /// projects, and waits for its answer at most `within`: `{"kind": …}`,
+    /// or the refusal's code. Asked only of a machine this one opens whose
+    /// hello named `project_kind`. Called off the core's lock.
+    fn project(&self, key: &str, path: &str, within: Duration) -> Result<Value, String>;
+
     /// The letters that wait to go to another core changed. Called under
     /// the core's lock: it only signals.
     fn outbox_moved(&self);
@@ -355,6 +361,48 @@ impl CatalogAsk {
         };
         fields.insert("machine".to_owned(), Value::String(self.device));
         Ok(answer)
+    }
+}
+
+/// What a paired machine's own core answers a project ask with: what the
+/// path is among its projects, or null where none of them holds it.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ProjectThere {
+    pub(crate) kind: Option<crate::runtime::CheckoutKind>,
+}
+
+/// A folder of a paired machine a start with no branch names, which this
+/// core lists no project for: that machine's own Hide keeps its projects,
+/// so it is asked before anything is reserved (with-hide/hide#3755).
+pub(crate) struct ProjectAsk {
+    pub(crate) link: std::sync::Arc<dyn CoreLink>,
+    /// The machine's connection id.
+    pub(crate) key: String,
+    pub(crate) folder: String,
+}
+
+impl ProjectAsk {
+    /// Refuses the start unless the folder is a plain-folder project there,
+    /// as a folder of this machine is judged; off the core's lock. No
+    /// answer in time, or none taken for the calls already waiting, is the
+    /// machine unavailable, as a device's other checks answer.
+    pub(crate) fn run(self, within: Duration) -> Result<(), String> {
+        let answer =
+            self.link
+                .project(&self.key, &self.folder, within)
+                .map_err(|code| match code.as_str() {
+                    "delivery_timeout" | "capacity" => {
+                        crate::diagnostic!(serde_json::json!({
+                            "component": "spawn", "kind": "project_ask_unanswered",
+                            "peer": self.key.get(..16).unwrap_or(&self.key), "cause": code,
+                        }));
+                        "machine_unavailable".to_owned()
+                    }
+                    _ => code,
+                })?;
+        let there: ProjectThere =
+            serde_json::from_value(answer).map_err(|_| "invalid_response".to_owned())?;
+        crate::runtime::CheckoutKind::admit_spawn(there.kind, &self.folder)
     }
 }
 
