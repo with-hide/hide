@@ -9534,6 +9534,7 @@ impl Snapshot {
                     None,
                 )],
                 peers: Vec::new(),
+                own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
                 workspaces: Vec::new(),
