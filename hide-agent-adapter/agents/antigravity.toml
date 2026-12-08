@@ -10,6 +10,7 @@
 # screen blocked, a start's first input waits: agy 1.5.19 runs an `-i` prompt
 # behind this question, so Hide types agy's first input once the question is
 # answered (docs/delivery/input-ladder.md, The input ladder).
+# Added by Hide: the `feedback_survey` rule below (with-hide/hide#3760).
 schema = 1
 id = "antigravity"
 name = "Antigravity"
@@ -42,9 +43,9 @@ usage = false
 mcp = "~/.gemini/config/mcp_config.json"
 mcp_format = "agy"
 [screen]
-version = "2026.10.05.1"
+version = "2026.12.08.1"
 min_engine_version = 1
-updated_at = "2026-10-05T00:00:00Z"
+updated_at = "2026-12-08T00:00:00Z"
 
 [[screen.rules]]
 id = "permission_prompt"
@@ -70,6 +71,25 @@ priority = 280
 region = "bottom_non_empty_lines(8)"
 visible_blocker = true
 contains = ["do you trust the contents of this project?", "yes, i trust this folder", "enter confirm"]
+
+# Added by Hide: agy's feedback survey, which it opens on its own after a
+# turn whose prompt read as unhappy ("wrong", "frustrating"), past a
+# session's first few turns, and draws in place of its composer, rules and
+# `>` line included, above its status line (agy 1.5.26, measured 2026-12-08).
+# It is a question to the person at the pane: 1, 2, 3 and 0 answer it, any
+# other key closes it and lands in the composer, Esc closes it, and a paste
+# is dropped while the Enter after it closes it, so a letter typed there is
+# lost. No hook reports it, so the screen says the agent asks
+# (with-hide/hide#3760). Read by its two rows directly above the status
+# line, however a narrow pane wraps them; the same words quoted in the
+# conversation have the composer under them and do not match.
+[[screen.rules]]
+id = "feedback_survey"
+state = "blocked"
+priority = 285
+region = "bottom_non_empty_lines(10)"
+visible_blocker = true
+regex = ['(?i)help\s+us\s+improve:\s+\[1\]\s*good\s+\[2\]\s*fine\s+\[3\]\s*bad\s+\[0\]\s*skip[ \t]*\n\s*[^\n]*\s*\z']
 
 # Pre-1.1.28 permission dialog.
 [[screen.rules]]
