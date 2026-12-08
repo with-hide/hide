@@ -234,7 +234,8 @@ function useGrowingField(value: string | null) {
     const content = field.scrollHeight - padding;
     field.style.height = `${Math.min(content, line * COMPOSER_LINES) + padding}px`;
     // Once the field has taken its own row it stays there until it is emptied: measured full-width, a line and a half may fit one line, and the field would flip between the two layouts.
+    // Measured again once the field has moved rows, so its height is that of its words at its new width.
     setGrown((was) => (value === "" ? false : was || (line > 0 && content > line * 1.5)));
-  }, [value]);
+  }, [value, grown]);
   return { ref, grown };
 }
