@@ -797,14 +797,19 @@ impl Runtime {
         Ok(Some((forward, start)))
     }
 
-    /// The ask about `folder` on `device`, when that is a paired machine,
-    /// whose own Hide lists its projects: refused at once where it cannot
-    /// be asked, `update_needed` for a build before the ask.
-    pub(super) fn project_ask(
+    /// The ask a spawn with no branch makes about `folder` on `device`:
+    /// one when that is a paired machine, whose own Hide lists its
+    /// projects, and this core lists none for the folder
+    /// (with-hide/hide#3755). Refused where it cannot be asked,
+    /// `update_needed` for a build before the ask.
+    pub(crate) fn project_ask(
         &self,
         device: &str,
         folder: &str,
     ) -> Result<Option<ProjectAsk>, String> {
+        if device == self.node.as_str() || self.checkout_kind(device, folder).is_some() {
+            return Ok(None);
+        }
         let Some(key) = self
             .device_registration(device)
             .and_then(|registration| registration.origin.peer_key())

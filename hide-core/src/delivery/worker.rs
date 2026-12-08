@@ -30,10 +30,6 @@ pub(crate) struct Client {
     pub(crate) runtime: Weak<Mutex<Runtime>>,
 }
 
-/// How long a paired machine's core has to say what a spawn's folder is,
-/// as long as each of a device spawn's other checks of it.
-const PROJECT_ASK_WAIT: Duration = Duration::from_secs(8);
-
 pub struct Prepared {
     client: Client,
     authority: Authority,
@@ -56,9 +52,6 @@ pub struct Prepared {
     /// Another core runs the command (PRD device-connect-iroh D-72): a
     /// read or a start with no parent that names another machine's core.
     forward: Option<Forwarded>,
-    /// A spawn's folder on a paired machine, asked of its core before the
-    /// spawn runs here (with-hide/hide#3755).
-    folder_ask: Option<crate::core_calls::ProjectAsk>,
 }
 
 /// A command another core runs, with what this core records before it
@@ -163,7 +156,6 @@ impl Prepared {
             then: None,
             forced: None,
             forward: None,
-            folder_ask: None,
         }
     }
 
@@ -175,12 +167,6 @@ impl Prepared {
         start: Option<Start>,
     ) -> Self {
         self.forward = Some(Forwarded { forward, start });
-        self
-    }
-
-    /// Asks `ask`'s machine about the spawn's folder before it runs.
-    pub(crate) fn judged_there(mut self, ask: Option<crate::core_calls::ProjectAsk>) -> Self {
-        self.folder_ask = ask;
         self
     }
 
@@ -299,11 +285,7 @@ impl Prepared {
                 None => forward.run(timeout),
             }
         } else if let Command::Agents { command } = self.command {
-            self.folder_ask
-                .map_or(Ok(()), |ask| ask.run(PROJECT_ASK_WAIT))
-                .and_then(|()| {
-                    crate::coordination::run(self.client, self.authority, self.actor, command)
-                })
+            crate::coordination::run(self.client, self.authority, self.actor, command)
         } else if let (Some(engine), Some(target)) = (&self.forced, &self.target)
             && let Err(code) = super::composer::forced_clear(
                 engine.as_ref(),

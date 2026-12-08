@@ -1311,6 +1311,56 @@ fn unheld(folder: &str) -> String {
     )
 }
 
+impl Spawner {
+    /// A start in `folder` of `machine` handed straight to the executor, as
+    /// a queued one is.
+    fn run_in_folder(&self, intent: &str, machine: &str, folder: &str) -> Result<Value, String> {
+        let context = self
+            .runtime
+            .lock()
+            .unwrap()
+            .workspace_control_query(
+                &self.actor.device_id,
+                &self.actor.pane_id,
+                crate::workspace_control::Query::Info,
+            )
+            .expect("the caller's checkout")
+            .context;
+        crate::coordination::run(
+            self.client.clone(),
+            crate::delivery::worker::Authority {
+                caller: self.actor.pane_id.clone(),
+                context,
+                also_reads: Vec::new(),
+                proven: crate::delivery::worker::Proven::Now,
+                registers: Vec::new(),
+                written: None,
+            },
+            self.actor.clone(),
+            Command::Spawn {
+                pick: None,
+                mission: None,
+                plan_node: None,
+                plan: None,
+                parent: Some("here".to_owned()),
+                machine: Some(machine.to_owned()),
+                name: "worker".into(),
+                intent: intent.into(),
+                kind: "codex".into(),
+                repo: Some(folder.to_owned()),
+                branch: None,
+                path: None,
+                args: Vec::new(),
+                launch: Default::default(),
+                task: None,
+                brief: None,
+                beside: false,
+                profile: None,
+            },
+        )
+    }
+}
+
 /// A device's projects arrive with its first session: until then a folder
 /// there is still loading, never refused as unheld; once they are listed, a
 /// folder no project of the device holds is refused as that.
@@ -1450,6 +1500,12 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
     assert_eq!(ask("there", LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
     assert_eq!(
         ask("there", "/somewhere/else"),
+        Err(unheld("/somewhere/else"))
+    );
+    // A start run without the core's preparation, as one that waited in a
+    // queue is, is judged by the paired machine all the same.
+    assert_eq!(
+        spawner.run_in_folder("queued", DEVICE, "/somewhere/else"),
         Err(unheld("/somewhere/else"))
     );
     assert!(spawner.ledger().spawns.is_empty());

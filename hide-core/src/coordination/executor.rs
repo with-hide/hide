@@ -1417,6 +1417,21 @@ fn check_target(
     }
 }
 
+/// Asks the paired machine `device`'s own core whether `folder` is a
+/// plain-folder project of it, where this core cannot tell
+/// (`Runtime::project_ask`). The ask is made under the runtime lock and sent
+/// after it is released.
+fn judge_there(client: &Client, device: &str, folder: &str) -> Result<(), String> {
+    let ask = client
+        .runtime
+        .upgrade()
+        .ok_or("delivery_unavailable")?
+        .lock()
+        .map_err(|_| "delivery_unavailable")?
+        .project_ask(device, folder)?;
+    ask.map_or(Ok(()), |ask| ask.run(TARGET_CHECK_TIMEOUT))
+}
+
 /// Judges whether `kind` on `machine` has Hide's hook in place, from that
 /// machine's kit report, before anything is made for the spawn
 /// (`runtime::start_hook`). Where a pass may put it in place, one runs on
@@ -1638,12 +1653,19 @@ fn spawn(
                 intent,
                 // A retry whose pane exists needs the device only to be
                 // reachable: the repository and the agent were already used.
-                // A plain folder is no repository; the core found it among
-                // the device's projects (`Runtime::spawn_place`).
+                // A plain folder is no repository; its project is judged
+                // below and by the core (`Runtime::spawn_place`).
                 (!started && branch.is_some()).then_some(repo.as_str()),
                 !started,
             )?;
         }
+    }
+    // A paired machine's plain folder this core lists no project for is that
+    // machine's own Hide's to judge, before anything is reserved. Asked here
+    // so a start that waited in a queue is judged too; a retry is judged by
+    // what it already did.
+    if branch.is_none() && earlier.is_none() {
+        judge_there(client, machine.as_deref().unwrap_or(&actor.device_id), repo)?;
     }
     // A mission's spawn that may still make its worktree is judged against
     // the mission's project before anything is reserved, so a refused one

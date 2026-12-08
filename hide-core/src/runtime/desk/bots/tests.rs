@@ -884,9 +884,7 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     let place = |runtime: &mut Runtime, thread: u64, branch: Option<&str>| {
         let asked =
             runtime.desk_bot_place(&crate::delivery::Actor::desk_thread(thread, node), None);
-        runtime
-            .spawn_place(&crate::desk::desk_context(node), None, asked, branch)
-            .map(|(place, _)| place)
+        runtime.spawn_place(&crate::desk::desk_context(node), None, asked, branch)
     };
 
     post(&mut runtime, Some("b1"), "deploy").unwrap();
