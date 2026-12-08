@@ -1033,7 +1033,12 @@ fn click_outside(
     runtime.sync_workspace_view();
     runtime
         .view_displays(&key())
-        .find(|display| display.external.as_ref().is_some_and(|file| file.grant == grant))
+        .find(|display| {
+            display
+                .external
+                .as_ref()
+                .is_some_and(|file| file.grant == grant)
+        })
         .expect("the clicked file's tab")
         .id
         .clone()
@@ -1106,14 +1111,30 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
         ExternalKind::Image,
         "after",
     );
-    assert_eq!(outside_source(&guard, &view), Some((grant.clone(), ExternalKind::Image)));
-    let again = click_outside(&mut guard, "recipient", &grant, "clicked.png", ExternalKind::Image);
+    assert_eq!(
+        outside_source(&guard, &view),
+        Some((grant.clone(), ExternalKind::Image))
+    );
+    let again = click_outside(
+        &mut guard,
+        "recipient",
+        &grant,
+        "clicked.png",
+        ExternalKind::Image,
+    );
     assert_eq!(again, view);
-    assert_eq!(outside_source(&guard, &view), Some((grant, ExternalKind::Image)));
+    assert_eq!(
+        outside_source(&guard, &view),
+        Some((grant, ExternalKind::Image))
+    );
 
     // A pane with no agent whose sessions the core reads opens as the
     // operator does.
-    guard.snapshot.navigator.agents.retain(|agent| agent.pane_id != "sender");
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "sender");
     let shell = open_outside_as(
         &mut guard,
         "sender",
@@ -1127,7 +1148,12 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
     // A closed tab names nothing.
     let notes = guard
         .view_displays(&key())
-        .find(|display| display.external.as_ref().is_some_and(|file| file.name == "notes.txt"))
+        .find(|display| {
+            display
+                .external
+                .as_ref()
+                .is_some_and(|file| file.name == "notes.txt")
+        })
         .unwrap()
         .id
         .clone();
@@ -1141,8 +1167,15 @@ fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
         .to_string()
         .as_bytes(),
     );
-    assert!(guard.view_display(&key(), &notes).is_none(), "{:?}", guard.snapshot.status.last_error);
-    assert_eq!(guard.browser_route_source(&node, &checkout, &notes, load), None);
+    assert!(
+        guard.view_display(&key(), &notes).is_none(),
+        "{:?}",
+        guard.snapshot.status.last_error
+    );
+    assert_eq!(
+        guard.browser_route_source(&node, &checkout, &notes, load),
+        None
+    );
 }
 
 /// A pane's `N views` lists its Views newest open first, whether or not the
