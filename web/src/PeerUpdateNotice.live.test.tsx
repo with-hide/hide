@@ -60,6 +60,18 @@ it("tells its daemon how its app updates, and follows an ask made while connecte
     await phase(status({ kind: "ready", version: "1.4.1" }));
     expect(bridge.restart).toHaveBeenCalledTimes(1);
     expect(notice()).toBeNull();
+
+    // Its installer failed before the app quit: the daemon hears it, which answers the ask, and nothing
+    // restarts again on its own while the ask still shows.
+    await phase(status({ kind: "ready", version: "1.4.1" }, { installFailed: "1.4.1" }));
+    expect(reports().at(-1)).toEqual({ phase: "install_failed", unattended: true });
+    expect(bridge.restart).toHaveBeenCalledTimes(1);
+    await show([peer()], 8);
+    // Asked again: one more restart, a new attempt that clears the failure.
+    await show([peer({ update: "here_asked" })], 8);
+    expect(bridge.restart).toHaveBeenCalledTimes(2);
+    await phase(status({ kind: "ready", version: "1.4.1" }, { installFailed: null }));
+    expect(reports().at(-1)).toEqual({ phase: "ready", unattended: true });
     await act(async () => app.unmount());
   } finally {
     delete window.hideHost;

@@ -1628,17 +1628,21 @@ fn peer_line(peer: &Value) -> String {
         Some("updating") => line.push_str("  its Hide is being updated\n"),
         // That machine's app did not update on this machine's ask
         // (with-hide/hide#3786).
-        Some(failed @ ("update_none_newer" | "update_check_failed" | "update_download_failed" | "update_not_installed")) => {
+        Some(failed @ ("update_none_newer" | "update_check_failed" | "update_download_failed" | "update_not_installed" | "update_install_failed")) => {
             line.push_str(&format!(
                 "  its Hide was not updated ({}); hide device update asks again\n",
                 match failed {
                     "update_none_newer" => "its app found no newer release",
                     "update_check_failed" => "its app could not read the release list",
                     "update_download_failed" => "its app could not download the release",
+                    "update_install_failed" => "its installer failed",
                     _ => "it came back on the version it ran",
                 }
             ))
         }
+        Some("update_unconfirmed") => line.push_str(
+            "  whether its Hide was updated is not known: it neither answered nor came back on another version in time; hide device update asks again\n",
+        ),
         Some(failed) if failed.starts_with("update_") => line.push_str(&format!(
             "  its Hide was not updated to this machine's build ({}); hide device retry asks again\n",
             match failed {
@@ -1795,6 +1799,7 @@ mod tests {
                 "its app could not download the release",
             ),
             ("update_not_installed", "it came back on the version it ran"),
+            ("update_install_failed", "its installer failed"),
         ] {
             assert!(
                 peer(auto.clone(), json!(update)).contains(&format!(
@@ -1803,6 +1808,11 @@ mod tests {
                 "{update}"
             );
         }
+        assert!(
+            peer(auto.clone(), json!("update_unconfirmed"))
+                .contains("  whether its Hide was updated is not known"),
+            "no claim that it did or did not update"
+        );
         let away = peer_line(&json!({"id": "m1", "name": "Mac mini", "connected": false}));
         assert!(
             !away.contains("Hide "),

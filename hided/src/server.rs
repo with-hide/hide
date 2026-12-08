@@ -1400,10 +1400,10 @@ async fn screen_loop(
                                 // Answered off this loop, which keeps the
                                 // terminals moving while a share waits for
                                 // the relay; the answer is this client's.
-                                let pairing = Arc::clone(&state.pairing);
+                                let answering = state.pairing.window_event(&event, own, connection);
                                 let answers = device_frames_tx.clone();
                                 tokio::spawn(async move {
-                                    let answer = pairing.window_event(&event, own).await;
+                                    let answer = answering.await;
                                     let _ = answers.send(answer.to_string()).await;
                                 });
                             }
@@ -6753,6 +6753,10 @@ const NO_SCREEN: &str =
 const NO_PAGE_RENDERER: &str = "Open the Hide desktop app here, or show this computer's screen in Hide on another computer, and retry";
 
 pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, desktop: bool) {
+    // A report of the app's updates lives as long as the window that sent it.
+    if desktop {
+        state.pairing.window_closed(connection);
+    }
     if renderer {
         renderer_count(state, false);
     }

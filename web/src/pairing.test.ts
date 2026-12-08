@@ -82,9 +82,12 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
       ["update_check_failed", "pairing.update.checkFailed"],
       ["update_download_failed", "pairing.update.downloadFailed"],
       ["update_not_installed", "pairing.update.notInstalled"],
+      ["update_install_failed", "pairing.update.installFailed"],
     ] as const) {
       expect(peerState(peer({ update }))).toEqual({ state: "update_failed", key: "pairing.state.updateFailed", tone: "warn", action: "update_there", reason });
     }
+    // No answer in its time: nothing says it was not updated, only that it is not known.
+    expect(peerState(peer({ update: "update_unconfirmed" }))).toEqual({ state: "update_failed", key: "pairing.state.updateUnconfirmed", tone: "warn", action: "update_there", reason: "pairing.update.unconfirmed" });
     expect(peerState(peer({ update: "update_none_newer", opens: null, opened_by: "active" })).action).toBeNull();
     expect(peerState(peer({ opens: "unpaired", connected: false }))).toMatchObject({ key: "pairing.state.unpaired", action: "remove_outgoing" });
     expect(peerState(peer({ opens: "removing", connected: false })).key).toBe("pairing.state.removing");

@@ -10,7 +10,7 @@ import type { Actions } from "../actions";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { pressOwnAsk, type PeerUpdateAsk } from "../ownAsks";
-import { appUpdateFailure } from "../pairing";
+import { appUpdateFailure, appUpdateUnconfirmed } from "../pairing";
 import type { Digit } from "../shortcuts";
 import { tileMonogram } from "../tileMonogram";
 import { Elapsed } from "./elapsed";
@@ -23,7 +23,7 @@ import { Hint } from "./ui/tooltip";
 
 export function SidebarPeerUpdateRow({ ask, inset, actions, motionKey, task = false, number = null, ...data }: { ask: PeerUpdateAsk; inset: string; actions: Actions; motionKey?: string; /** A 태스크 row's type. */ task?: boolean; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
-  const title = t("sidebar.peerUpdate.title", { name: ask.name });
+  const title = t(appUpdateUnconfirmed(ask.update) ? "sidebar.peerUpdate.unconfirmedTitle" : "sidebar.peerUpdate.title", { name: ask.name });
   const reason = appUpdateFailure(ask.update);
   const line = reason ? t(reason) : "";
   const name = [title, line].filter(Boolean).join(", ");

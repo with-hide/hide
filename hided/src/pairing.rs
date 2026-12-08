@@ -479,6 +479,14 @@ pub(crate) fn refused(code: &str) -> Value {
     json!({ "ok": false, "reason": code, "next_action": next_action(code) })
 }
 
+/// Waits until `due`, or for ever when nothing is due.
+async fn until(due: Option<std::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(Instant::from_std(due)).await,
+        None => std::future::pending().await,
+    }
+}
+
 fn lock<V>(mutex: &Mutex<V>) -> MutexGuard<'_, V> {
     // Small maps of plain values: whole whatever panicked beside them.
     mutex
@@ -1162,10 +1170,32 @@ impl Pairing {
                     *told = Some(machines);
                 }
             }
+            let due = lock(&self.peer_updates).next_due();
             tokio::select! {
                 () = self.shutdown.ended() => {
                     service.close();
                     return;
+                }
+                // An ask whose machine said nothing in its time, connected
+                // or not, could not be confirmed; the operator may ask
+                // again.
+                () = until(due) => {
+                    let over = lock(&self.peer_updates).overdue(std::time::Instant::now());
+                    let mut updates = lock(&self.updates);
+                    for key in over {
+                        if matches!(
+                            updates.get(&key),
+                            Some(PeerUpdate::ThereAsked | PeerUpdate::Updating)
+                        ) {
+                            hide_core::diagnostic!(json!({
+                                "component": "pairing",
+                                "kind": "peer.update_unanswered",
+                                "peer": key.short(),
+                                "line": updates.get(&key),
+                            }));
+                            updates.insert(key, PeerUpdate::UpdateUnconfirmed);
+                        }
+                    }
                 }
                 changed = view.changed() => if changed.is_err() { return },
                 changed = saved.changed() => if changed.is_err() { return },
@@ -1208,6 +1238,17 @@ impl Pairing {
                             self.asked_here(&link, "asked");
                         }
                     }
+                    Ok(PeerEvent::UpdateAnswered { key, started, reason })
+                        if lock(&self.peer_updates).late(&key) =>
+                    {
+                        hide_core::diagnostic!(json!({
+                            "component": "pairing",
+                            "kind": "peer.update_answer_late",
+                            "peer": key.short(),
+                            "started": started,
+                            "reason": reason,
+                        }));
+                    }
                     Ok(PeerEvent::UpdateAnswered { key, started, reason }) => {
                         let version = peers.link(&key).map(|link| link.their_hello().build.clone());
                         let line = lock(&self.peer_updates).answered(
@@ -1215,6 +1256,7 @@ impl Pairing {
                             started,
                             reason.as_deref(),
                             version.as_deref(),
+                            std::time::Instant::now(),
                         );
                         hide_core::diagnostic!(json!({
                             "component": "pairing",
@@ -1531,6 +1573,39 @@ impl Pairing {
         self.look.send_modify(|count| *count += 1);
     }
 
+    /// A window connection closed: when its app's report was the one this
+    /// machine holds, no app here updates from another machine any more
+    /// (`PeerUpdates::window_closed`).
+    pub fn window_closed(self: &Arc<Self>, window: u64) {
+        let Some(settled) = lock(&self.peer_updates).window_closed(window) else {
+            return;
+        };
+        hide_core::diagnostic!(json!({
+            "component": "pairing",
+            "kind": "peer.update_window_closed",
+            "answered": settled.0.len(),
+        }));
+        let this = Arc::clone(self);
+        tokio::spawn(async move { this.settled(settled).await });
+    }
+
+    /// Answers each ask `answers` names and, when what this machine tells
+    /// of its updates `changed`, tells its peers and its core.
+    async fn settled(&self, (answers, changed): (Vec<(PeerKey, crate::peer_updates::Answer)>, bool)) {
+        if let Some(peers) = self.service.get().and_then(|_| self.host.peers()) {
+            for (key, answer) in answers {
+                self.answer_ask(&peers, key, &answer);
+            }
+            if changed {
+                self.updates_changed(&peers);
+            }
+        }
+        if changed {
+            self.tell_core_updates().await;
+        }
+        self.look.send_modify(|count| *count += 1);
+    }
+
     /// Tells `key`'s machine how its ask of an update ended here.
     fn answer_ask(&self, peers: &HostPeers, key: PeerKey, answer: &crate::peer_updates::Answer) {
         hide_core::diagnostic!(json!({
@@ -1754,24 +1829,10 @@ impl Pairing {
                 .await?;
             return Ok(json!({ "distro": distro, "looked": looked }));
         }
-        // What this machine's app says of its updates is kept whether or not
-        // the endpoint is open, and settles the asks standing here.
-        if let Ask::AppUpdate { phase, unattended } = ask {
-            let (answers, changed) = lock(&self.peer_updates)
-                .app_reported(crate::peer_updates::AppReport { phase, unattended });
-            if let Some(peers) = self.service.get().and_then(|_| self.host.peers()) {
-                for (key, answer) in answers {
-                    self.answer_ask(&peers, key, &answer);
-                }
-                if changed {
-                    self.updates_changed(&peers);
-                }
-            }
-            if changed {
-                self.tell_core_updates().await;
-            }
-            self.look.send_modify(|count| *count += 1);
-            return Ok(json!({}));
+        // Only this machine's own window reports its app's updates
+        // (`Pairing::window_event`), as the window connection it is.
+        if let Ask::AppUpdate { .. } = ask {
+            return Err("invalid_request");
         }
         if let Ask::AutoMatchHere { on } = ask {
             let saved = lock(&self.peer_updates).set_auto_match(on);
@@ -2054,6 +2115,7 @@ impl Pairing {
                         "version": hide.version,
                     }));
                     lock(&self.updates).insert(paired.key, PeerUpdate::ThereAsked);
+                    lock(&self.peer_updates).asking(paired.key, std::time::Instant::now());
                     self.look.send_modify(|count| *count += 1);
                     return Ok(json!({ "device_id": paired.machine.device_id }));
                 }
@@ -3083,7 +3145,15 @@ impl Pairing {
 
     /// A `pairing_*` event of a window. `own` is whether the window is one
     /// of this machine's, not another machine's view of it.
-    pub async fn window_event(self: &Arc<Self>, event: &Value, own: bool) -> Value {
+    /// The report of this machine's app's updates is held at once, before
+    /// the answer is awaited, so the close of the window that sent it finds
+    /// it ([`Pairing::window_closed`]).
+    pub fn window_event(
+        self: &Arc<Self>,
+        event: &Value,
+        own: bool,
+        window: u64,
+    ) -> impl std::future::Future<Output = Value> + Send + 'static {
         let kind = event
             .get("kind")
             .and_then(Value::as_str)
@@ -3092,29 +3162,51 @@ impl Pairing {
         let request_id = payload
             .as_object_mut()
             .and_then(|payload| payload.remove("request_id"));
-        let verb = kind.strip_prefix("pairing_").unwrap_or_default();
+        let verb = kind.strip_prefix("pairing_").unwrap_or_default().to_owned();
         let ask = payload.as_object_mut().and_then(|payload| {
             payload.insert("verb".to_owned(), json!(verb));
             serde_json::from_value::<Ask>(Value::Object(payload.clone())).ok()
         });
-        let mut answer = match ask {
-            // A window never holds a share by asking, and never answers
-            // for a target of an SSH pairing.
-            Some(Ask::Status { .. } | Ask::AcceptSsh { .. } | Ask::ReleaseHelper) | None => {
-                refused("invalid_request")
-            }
-            Some(ask) => {
-                let caller = if own {
-                    Caller::Operator
-                } else {
-                    Caller::OtherScreen
-                };
-                self.ask(ask, caller).await
-            }
+        // This machine's own window says where its app's updates stand;
+        // the report lives as long as this window connection does.
+        let held = match &ask {
+            Some(Ask::AppUpdate { phase, unattended }) if own => Some(
+                lock(&self.peer_updates).app_reported(
+                    crate::peer_updates::AppReport {
+                        phase: *phase,
+                        unattended: *unattended,
+                    },
+                    window,
+                ),
+            ),
+            _ => None,
         };
-        answer["request_id"] = request_id.unwrap_or(Value::Null);
-        answer["verb"] = json!(verb);
-        json!({ "type": "pairing_result", "payload": answer })
+        let this = Arc::clone(self);
+        async move {
+            let mut answer = match (held, ask) {
+                (Some(settled), _) => {
+                    this.settled(settled).await;
+                    json!({ "ok": true })
+                }
+                // A window never holds a share by asking, and never answers
+                // for a target of an SSH pairing.
+                (
+                    None,
+                    Some(Ask::Status { .. } | Ask::AcceptSsh { .. } | Ask::ReleaseHelper) | None,
+                ) => refused("invalid_request"),
+                (None, Some(ask)) => {
+                    let caller = if own {
+                        Caller::Operator
+                    } else {
+                        Caller::OtherScreen
+                    };
+                    this.ask(ask, caller).await
+                }
+            };
+            answer["request_id"] = request_id.unwrap_or(Value::Null);
+            answer["verb"] = json!(verb);
+            json!({ "type": "pairing_result", "payload": answer })
+        }
     }
 }
 

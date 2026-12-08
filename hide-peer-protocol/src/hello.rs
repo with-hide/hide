@@ -117,10 +117,20 @@ pub mod not_started {
     pub const CHECK_FAILED: &str = "check_failed";
     /// The download, or its check, failed there.
     pub const DOWNLOAD_FAILED: &str = "download_failed";
-    /// Its Hide takes no update from another machine ([`super::Takes`]).
+    /// Its Hide takes no update from another machine ([`super::Takes`]),
+    /// or its app, which would have, closed before it began.
     pub const MANUAL: &str = "manual";
+    /// The app there said it restarts into the update, and its installer
+    /// failed before the app quit: it runs the version it ran.
+    pub const INSTALL_FAILED: &str = "install_failed";
 
-    pub const ALL: [&str; 4] = [NONE_NEWER, CHECK_FAILED, DOWNLOAD_FAILED, MANUAL];
+    pub const ALL: [&str; 5] = [
+        NONE_NEWER,
+        CHECK_FAILED,
+        DOWNLOAD_FAILED,
+        MANUAL,
+        INSTALL_FAILED,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

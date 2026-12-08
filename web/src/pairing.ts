@@ -153,7 +153,9 @@ export type PeerUpdateState =
   | "update_none_newer"
   | "update_check_failed"
   | "update_download_failed"
-  | "update_not_installed";
+  | "update_not_installed"
+  | "update_install_failed"
+  | "update_unconfirmed";
 
 /**
  * A connected computer's Hide (hide-core `PeerHide`): the version its hello
@@ -189,6 +191,15 @@ function updateFailure(update: Peer["update"]): MessageKey | null {
 }
 
 /**
+ * Whether this computer's ask of that computer's update ended with no
+ * answer in its time (issue 3786): whether it updated is not known, so
+ * nothing says it was not updated.
+ */
+export function appUpdateUnconfirmed(update: Peer["update"]): boolean {
+  return update === "update_unconfirmed";
+}
+
+/**
  * Why that computer's app did not update on this computer's ask
  * (issue 3786), or null when it was no such ask that failed. Its
  * Update asks again.
@@ -203,6 +214,10 @@ export function appUpdateFailure(update: Peer["update"]): MessageKey | null {
       return "pairing.update.downloadFailed";
     case "update_not_installed":
       return "pairing.update.notInstalled";
+    case "update_install_failed":
+      return "pairing.update.installFailed";
+    case "update_unconfirmed":
+      return "pairing.update.unconfirmed";
     default:
       return null;
   }
@@ -327,7 +342,7 @@ export function peerState(peer: Peer): { state: MachineState; key: MessageKey; t
   if (failed) return line("update_failed", "pairing.state.updateFailed", "warn", "retry", failed);
   // That computer's app did not update on this computer's ask: Update asks again.
   const appFailed = appUpdateFailure(peer.update);
-  if (appFailed) return line("update_failed", "pairing.state.updateFailed", "warn", peer.opens === "active" ? "update_there" : null, appFailed);
+  if (appFailed) return line("update_failed", appUpdateUnconfirmed(peer.update) ? "pairing.state.updateUnconfirmed" : "pairing.state.updateFailed", "warn", peer.opens === "active" ? "update_there" : null, appFailed);
   if (peer.opens === "unpaired") return line("unpaired", "pairing.state.unpaired", "warn", "remove_outgoing");
   if (peer.opens === "removing") return line("removing", "pairing.state.removing", "warn");
   // A pair with two directions says which one is paused: "paused" beside

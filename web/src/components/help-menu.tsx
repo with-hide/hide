@@ -15,7 +15,7 @@ import { useState } from "react";
 import type { Actions } from "../actions";
 import { computerName, shownComputer } from "../computers";
 import { hostBridge } from "../host";
-import type { Peer } from "../pairing";
+import { appUpdateUnconfirmed, type Peer } from "../pairing";
 import { behind, historyVersion, keptOverSsh, updateBox } from "../peerUpdate";
 import { useUiStore } from "../ui";
 import { useInterfaceTranslation } from "../i18n/client";
@@ -176,7 +176,7 @@ function PeerUpdateBox({ peer, kept, name, ours, actions }: { peer: Peer; kept: 
       : box.kind === "manual"
         ? t("sidebar.help.peerManual")
         : box.kind === "failed"
-          ? t("sidebar.help.peerFailed", { reason: t(box.reason) })
+          ? t(appUpdateUnconfirmed(peer.update) ? "sidebar.help.peerUnconfirmed" : "sidebar.help.peerFailed", { reason: t(box.reason) })
           : box.kind === "updating"
             ? `${t("sidebar.help.peerUpdating")} · ${t("sidebar.help.updateKeep")}`
             : t("sidebar.help.updateKeep");

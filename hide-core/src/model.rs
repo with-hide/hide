@@ -13223,6 +13223,8 @@ mod wire_enum_tests {
                 PeerUpdate::UpdateCheckFailed,
                 PeerUpdate::UpdateDownloadFailed,
                 PeerUpdate::UpdateNotInstalled,
+                PeerUpdate::UpdateInstallFailed,
+                PeerUpdate::UpdateUnconfirmed,
             ];
             for variant in updates {
                 match variant {
@@ -13238,7 +13240,9 @@ mod wire_enum_tests {
                     | PeerUpdate::UpdateNoneNewer
                     | PeerUpdate::UpdateCheckFailed
                     | PeerUpdate::UpdateDownloadFailed
-                    | PeerUpdate::UpdateNotInstalled => {}
+                    | PeerUpdate::UpdateNotInstalled
+                    | PeerUpdate::UpdateInstallFailed
+                    | PeerUpdate::UpdateUnconfirmed => {}
                 }
             }
             assert_wire(&contract, "peer_update", &updates);

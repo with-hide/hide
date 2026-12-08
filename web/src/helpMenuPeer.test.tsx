@@ -104,6 +104,13 @@ it("is that computer's Help while its screen shows, and its tile says it needs a
     expect(box()?.textContent).toContain("Not updated · the download failed");
     expect(document.querySelector("[data-help-peer-update-go]")?.textContent).toBe("Try again");
     await close();
+    // No answer in its time: it says only that the update is not confirmed.
+    await show(world({}, { update: "update_unconfirmed" }), "mini");
+    await open();
+    expect(box()?.textContent).toContain("Not confirmed · it did not answer in time");
+    expect(box()?.textContent).not.toContain("Not updated");
+    expect(document.querySelector("[data-help-peer-update-go]")?.textContent).toBe("Try again");
+    await close();
 
     // ③ A build from source: no button, only the line saying to install it there.
     await show(world({ takes: "source", version: "1.3.2-main.abc" }), "mini");

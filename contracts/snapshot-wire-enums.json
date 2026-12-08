@@ -186,7 +186,7 @@
   "peer_path": ["direct", "tailscale", "relay", "local", "ssh"],
   "peer_ssh_blocked": ["sign_in", "check_host_key", "reopen_hide", "update_there", "retry", "not_saved"],
   "peer_reason": ["relay_unreachable", "relay_monthly_limit"],
-  "peer_update": ["here", "there", "here_asked", "there_asked", "updating", "update_not_reached", "update_rolled_back", "update_busy", "update_failed", "update_none_newer", "update_check_failed", "update_download_failed", "update_not_installed"],
+  "peer_update": ["here", "there", "here_asked", "there_asked", "updating", "update_not_reached", "update_rolled_back", "update_busy", "update_failed", "update_none_newer", "update_check_failed", "update_download_failed", "update_not_installed", "update_install_failed", "update_unconfirmed"],
   "peer_takes": ["auto", "manual", "source"],
   "store_item_kind": ["skill", "mcp"],
   "store_cell_state": ["on", "off", "waiting", "hand_written", "failed", "unsupported", "agent_off"],

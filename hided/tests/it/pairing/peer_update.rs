@@ -119,6 +119,19 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
         .peer_becomes("the answer", |peer| peer["update"] == "update_none_newer")
         .await;
 
+    // An ask made while the app already looks joins that look and hears
+    // how it ended.
+    app_says(&mut app, "checking").await;
+    let asked = guest.run(&["device", "update", &host_id, "--json"]);
+    assert!(asked.ok, "{}", asked.text());
+    assert_eq!(host_row(&guest)["update"], "there_asked");
+    app_says(&mut app, "idle").await;
+    guest
+        .peer_becomes("the joined look's answer", |peer| {
+            peer["update"] == "update_none_newer"
+        })
+        .await;
+
     // Asked again, the app downloads it and restarts into it: the guest
     // reads that the host updates.
     let asked = guest.run(&["device", "update", &host_id, "--json"]);
@@ -128,6 +141,48 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
     guest
         .peer_becomes("the update under way", |peer| peer["update"] == "updating")
         .await;
+
+    // Its installer fails before the app quits: the guest hears that the
+    // update did not go in, which is a line of its 내 차례, and may ask
+    // again; the next restart is a new attempt, which can fail again.
+    let (guest_port, guest_token) = daemon_of(&guest);
+    let mut guest_own = Window::open_at(guest_port, &guest_token, "web").await;
+    for attempt in ["first", "again"] {
+        app_says(&mut app, "install_failed").await;
+        guest
+            .peer_becomes(attempt, |peer| peer["update"] == "update_not_installed")
+            .await;
+        if attempt == "first" {
+            guest_own
+            .frame("the failure among the guest's lines", |frame| {
+                frame["type"] == "snapshot"
+                    && frame["payload"]["rest"]["navigator"]["devices"]
+                        .as_array()
+                        .is_some_and(|devices| {
+                            devices.iter().any(|device| {
+                                device["agent_scope"]["peer_updates"]
+                                    .as_array()
+                                    .is_some_and(|lines| {
+                                        lines.iter().any(|line| {
+                                            line["update"] == "update_not_installed"
+                                        })
+                                    })
+                            })
+                        })
+            })
+            .await;
+        }
+        let asked = guest.run(&["device", "update", &host_id, "--json"]);
+        assert!(asked.ok, "{attempt}: {}", asked.text());
+        assert_eq!(host_row(&guest)["update"], "there_asked");
+        // The app's restart for the ask clears its failure.
+        app_says(&mut app, "ready").await;
+        guest
+            .peer_becomes("the new attempt under way", |peer| {
+                peer["update"] == "updating"
+            })
+            .await;
+    }
 
     // The guest asks the host to keep itself matched; the host keeps the
     // choice and tells it back.
@@ -191,4 +246,21 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
         frame["type"] == "refused" && frame["payload"]["kind"] == "pairing_auto_match"
     })
     .await;
+
+    // The report lives as long as the window that made it: a later window
+    // reports, the earlier one closing changes nothing, and the later one
+    // closing answers the ask its app had not begun and takes the update
+    // back to a person there.
+    let mut later = Window::open_at(port, &token, "desktop").await;
+    app_says(&mut later, "idle").await;
+    drop(app);
+    let asked = guest.run(&["device", "update", &host_id, "--json"]);
+    assert!(asked.ok, "{}", asked.text());
+    assert_eq!(host_row(&guest)["update"], "there_asked");
+    assert_eq!(host_row(&guest)["hide"]["takes"], "auto");
+    drop(later);
+    let row = guest
+        .peer_becomes("the window gone", |peer| peer["hide"]["takes"] == "manual")
+        .await;
+    assert_eq!(row["update"], Value::Null, "{row}");
 }

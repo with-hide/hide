@@ -4,7 +4,7 @@
 // so they read null and show none of it (B24).
 
 import { useEffect, useSyncExternalStore } from "react";
-import { hostBridge, type UpdatePhase, type UpdateStatus } from "./host";
+import { hostBridge, type UpdateStatus } from "./host";
 import { formatRelativeTime } from "./i18n/format";
 import type { InterfaceLanguage } from "./i18n/locale";
 
@@ -105,11 +105,13 @@ export function useAskedUpdate(asked: boolean): void {
 }
 
 /** Where this app's updates stand, as this computer's daemon is told it (`hided/src/peer_updates.rs`, `AppPhase`). */
-export type AppUpdatePhase = "off" | "idle" | "checking" | "downloading" | "ready" | "check_failed" | "download_failed";
+export type AppUpdatePhase = "off" | "idle" | "checking" | "downloading" | "ready" | "check_failed" | "download_failed" | "install_failed";
 
-/** The phase the daemon is told for `phase`: a failure by its stage. */
-export function appUpdatePhase(phase: UpdatePhase): AppUpdatePhase {
+/** The phase the daemon is told for `status`: a failure by its stage, and a ready update whose install failed after a restart began. */
+export function appUpdatePhase(status: UpdateStatus): AppUpdatePhase {
+  const { phase } = status;
   if (phase.kind === "failed") return phase.stage === "check" ? "check_failed" : "download_failed";
+  if (phase.kind === "ready" && status.installFailed === phase.version) return "install_failed";
   return phase.kind;
 }
 
@@ -125,7 +127,7 @@ export function appUpdatePhase(phase: UpdatePhase): AppUpdatePhase {
  */
 export function useReportAppUpdates(report: (phase: AppUpdatePhase, unattended: boolean) => void, own: boolean, daemon: number | null): void {
   const status = useUpdateStatus();
-  const phase = status === null ? null : appUpdatePhase(status.phase);
+  const phase = status === null ? null : appUpdatePhase(status);
   const unattended = status?.installOnQuit === true;
   useEffect(() => {
     if (!own || daemon === null || phase === null) return;

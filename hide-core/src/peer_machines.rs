@@ -255,9 +255,15 @@ pub enum PeerUpdate {
     UpdateCheckFailed,
     /// its download or the download's check failed,
     UpdateDownloadFailed,
-    /// or it said it restarts into the update and came back on the build
-    /// it ran.
+    /// it said it restarts into the update and came back on the build
+    /// it ran,
     UpdateNotInstalled,
+    /// it said it restarts into the update and its installer failed before
+    /// the app quit,
+    UpdateInstallFailed,
+    /// or it neither answered nor came back on another build in the time
+    /// this machine waits: whether it updated is not known.
+    UpdateUnconfirmed,
 }
 
 impl PeerUpdate {
@@ -270,6 +276,8 @@ impl PeerUpdate {
                 | Self::UpdateCheckFailed
                 | Self::UpdateDownloadFailed
                 | Self::UpdateNotInstalled
+                | Self::UpdateInstallFailed
+                | Self::UpdateUnconfirmed
         )
     }
 }

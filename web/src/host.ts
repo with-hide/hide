@@ -278,6 +278,8 @@ export type UpdateStatus = {
   dismissed: string | null;
   /** Whether a release names a minimum version above this app (`<!-- hide-min-version: X.Y.Z -->`): the card stays open with no close until the restart. */
   required: boolean;
+  /** The ready version whose install failed after a restart began, until another attempt begins or another version is ready; absent from an app before issue 3786. */
+  installFailed?: string | null;
 };
 
 export type UpdatesBridge = {
