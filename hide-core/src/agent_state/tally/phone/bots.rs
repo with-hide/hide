@@ -589,6 +589,7 @@ mod tests {
             made: DeskThreadMade::default(),
             asking_missions: Vec::new(),
             missions: Vec::new(),
+            mission_answers: Vec::new(),
             rev: number,
         }
     }

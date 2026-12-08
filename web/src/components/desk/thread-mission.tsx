@@ -10,7 +10,7 @@ import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { Mission } from "../../snapshot";
+import type { DeskThreadRow, Mission } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { MissionTakeOver } from "../../MissionTakeOver";
@@ -42,7 +42,7 @@ import { AuthorFace } from "./post-author";
  * as sent until the core's own answer stands for it (`usePressedAnswer`), as the mission's banner does, and only on the
  * mission it was made on.
  */
-export function useThreadMission(asking: readonly string[], recorded: readonly string[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
+export function useThreadMission(asking: readonly string[], recorded: readonly string[], answers: readonly ThreadAnswer[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
   const { t } = useInterfaceTranslation();
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   const { slot: mission, ended } = threadMissions(asking, recorded, kept);
@@ -59,7 +59,8 @@ export function useThreadMission(asking: readonly string[], recorded: readonly s
   // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
   usePressedAnswer(mission ?? NO_SOURCE, pressed, view, () => setPress(null));
   if (!mission && ended.length === 0) return { ask: null, foot: null };
-  const shown = mission ? threadMissionView(mission, view, turnItems(mission, escalationOf)) : null;
+  const answerOf = (id: string) => answers.find((one) => one.mission === id) ?? null;
+  const shown = mission ? threadMissionView(mission, view, turnItems(mission, escalationOf), answerOf(mission.id)) : null;
   const open = (id: string) => actions.openMission(id);
   const ask = mission && shown && (shown.decision || shown.others.length > 0) ? (
     // A new question is a new card: nothing written for the one before carries over to it (B26).
@@ -81,7 +82,7 @@ export function useThreadMission(asking: readonly string[], recorded: readonly s
   const foot = ended.length > 0 || slotFoot?.answered ? (
     <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={[...ended, ...(slotFoot ? [mission!] : [])].map((one) => one.id).join(" ")}>
       {ended.map((one) => {
-        const drawn = one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), []);
+        const drawn = one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), [], answerOf(one.id));
         return <MissionFoot key={one.id} mission={one} shown={drawn} unreachable={one === mission ? view.unreachable : true} actions={actions} />;
       })}
       {slotFoot && mission ? (
@@ -113,6 +114,9 @@ function MissionFoot({ mission, shown, unreachable, actions, onResend, onNow }: 
 }
 
 const noop = () => undefined;
+
+/** The operator's answer a thread keeps for one of its missions (`DeskThreadRow.mission_answers`). */
+type ThreadAnswer = NonNullable<DeskThreadRow["mission_answers"]>[number];
 
 /** What `usePressedAnswer` reads while the thread names no mission: nothing asked, nothing answered. */
 const NO_SOURCE: AnswerSource = { decision: null, question: null, answer: null, answer_failed: null, stale: false, conductor: { present: false, takes_answers: false } };

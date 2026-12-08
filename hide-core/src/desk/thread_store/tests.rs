@@ -1144,3 +1144,27 @@ fn a_line_keeps_its_missions_across_the_index_and_drops_the_oldest_finished_at_t
     assert!(full.missions.iter().any(|id| id == "m-9"));
     assert_eq!(full.missions.last().map(String::as_str), Some("m-new"));
 }
+
+/// with-hide/hide#3802, verify round 1 F1: the operator's answer to a
+/// mission the line records is kept with the index, one a mission, and an
+/// answer to a mission it does not record is not.
+#[test]
+fn a_line_keeps_the_operators_last_answer_to_each_of_its_missions() {
+    let mut line = full_line(1);
+    assert_eq!(line.record_mission("m-1", |_| false), Ok(true));
+    assert!(
+        !line.record_mission_answer("m-9", "no", 1),
+        "not one of its missions"
+    );
+    assert!(line.record_mission_answer("m-1", "first", 1));
+    assert!(line.record_mission_answer("m-1", "second", 2));
+    let read = written(line);
+    assert_eq!(
+        read.mission_answers,
+        [ThreadMissionAnswer {
+            mission: "m-1".into(),
+            text: "second".into(),
+            at_ms: 2
+        }]
+    );
+}

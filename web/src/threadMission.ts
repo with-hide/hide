@@ -46,30 +46,30 @@ export type ThreadMissionView = {
    */
   others: TurnItem[];
   /**
-   * The answer the operator sent (or just pressed), drawn as `나 · 미션에 답함`: with where it stands (`sent`) while
-   * its question is still asked, and alone once the Conductor took the question down; null before any answer.
+   * The answer the operator sent (or just pressed), drawn as `나 · 미션에 답함`: with where it stands (`sent`) while the
+   * mission holds it, and alone from the thread's record (`recorded`, the row's `mission_answers`) once the mission
+   * delivered it and forgot it; none while a newer question waits on the operator, and none before any answer.
    */
   answered: { text: string; sent: AnswerView["sent"] } | null;
   /** The finished or cancelled mission's card, with its count and its open pull requests. */
   ended: { status: "done" | "cancelled"; done: number; total: number; waiting: number } | null;
 };
 
-/** What the thread draws of `mission`, from its decision's answer as `answerView` reads it (with a press not yet kept) and its turn items (`turnItems`). */
-export function threadMissionView(mission: Mission, view: AnswerView, items: readonly TurnItem[]): ThreadMissionView {
+/**
+ * What the thread draws of `mission`, from its decision's answer as `answerView` reads it (with a press not yet kept),
+ * its turn items (`turnItems`) and the operator's last answer the thread keeps for it (`recorded`).
+ */
+export function threadMissionView(mission: Mission, view: AnswerView, items: readonly TurnItem[], recorded: { text: string } | null = null): ThreadMissionView {
   const over = mission.status === "done" || mission.status === "cancelled"
     ? { status: mission.status, ...counted(mission), waiting: missionPulls(mission).filter(({ pr }) => pr.state !== null && OPEN_PR.has(pr.state)).length }
     : null;
+  const decision = mission.decision !== null && view.sent === null ? view : null;
   return {
-    decision: mission.decision !== null && view.sent === null ? view : null,
+    decision,
     others: items.filter((item) => item.kind !== "decision" && awaitsOperator(item)),
-    answered: view.sent ? { text: view.sent.text, sent: view.sent } : settled(mission),
+    answered: view.sent ? { text: view.sent.text, sent: view.sent } : recorded && !decision ? { text: recorded.text, sent: null } : null,
     ended: over,
   };
-}
-
-/** The mission's last answer once its question is no longer asked: the core keeps it with the mission. */
-function settled(mission: Mission): ThreadMissionView["answered"] {
-  return mission.decision === null && mission.answer ? { text: mission.answer.text, sent: null } : null;
 }
 
 function counted(mission: Mission): { done: number; total: number } {

@@ -23,11 +23,11 @@ Its decision is its question, the reason under it, each choice a row with the re
 Everything else it asks (a gate, a merge, a held raise, held letters, a person's step) is the mission map's 내 차례 row (`MissionTurnItem`) inside the same card, and a mission no Conductor holds with no raise held, which the map says on its Conductor row, is `Conductor 없음` with `이어받기` there.
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
-A choice pressed takes the card away at once, and the answer stands at the conversation's foot as the operator's line, `나 · 미션에 답함`, with where it is while the question is asked (`보냄 · 차례 기다림`, `Conductor가 읽는 중`, `전달 확인 안 됨` with `다시 보내기`), and alone once the Conductor took the question down.
+A choice pressed takes the card away at once, and the answer stands at the conversation's foot as the operator's line, `나 · 미션에 답함`, with where it is while the mission holds it (`보냄 · 차례 기다림`, `Conductor가 읽는 중`, `전달 확인 안 됨` with `다시 보내기`); a mission forgets an answer once it reached the Conductor, so the core keeps the operator's last answer to each mission on the thread's line when it takes the answer, from any screen (`ThreadLine::mission_answers`, the row's `mission_answers`), and that line stands alone from then on, across a restart, put away while a newer question waits.
 
 Why: the operator had to leave the thread for the Conductor or the mission screen to answer, and a reply in the box went through the bot.
 
-Check: `web/src/threadMission.test.ts` and `web/src/components/desk/thread-mission.test.tsx`.
+Check: `web/src/threadMission.test.ts`, `web/src/components/desk/thread-mission.test.tsx`, `a_threads_answer_to_its_mission_stays_once_the_mission_delivered_and_forgot_it` (`hide-core/src/runtime/tests/desk_thread_missions.rs`) and `a_line_keeps_the_operators_last_answer_to_each_of_its_missions`.
 
 ## The mission's end
 

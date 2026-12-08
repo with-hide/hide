@@ -76,11 +76,17 @@ describe("what the thread draws of it", () => {
     expect(pressed.answered?.text).toBe("Files an agent opened");
     expect(pressed.answered?.sent?.state).toBe("sending");
 
-    // Kept by the core, then taken down by the Conductor: the answer stays, settled.
+    // Kept by the core while it waits for the Conductor's turn.
     const kept = view({ ...one, answer: { key: 3, text: "Files an agent opened", option: 1, state: "waiting" } });
     expect([kept.decision, kept.answered?.sent?.state]).toEqual([null, "waiting"]);
-    const settled = view({ ...one, decision: null, question: null, asks: [], answer: { key: 3, text: "Files an agent opened", option: 1, state: "waiting" } });
-    expect(settled.answered).toEqual({ text: "Files an agent opened", sent: null });
+    // Delivered, the mission settles the question and forgets the answer (`settle_answered`, verify round 1 F1): the
+    // thread's own record of it stands, alone.
+    const delivered = { ...one, decision: null, question: null, asks: [], answer: null };
+    const recorded = { text: "Files an agent opened" };
+    expect(threadMissionView(delivered, answerView(delivered, null, null), [], recorded).answered).toEqual({ text: "Files an agent opened", sent: null });
+    expect(view(delivered).answered).toBeNull();
+    // A newer question waiting on the operator puts the old answer away until it is answered.
+    expect(threadMissionView(one, answerView(one, null, null), [], recorded).answered).toBeNull();
   });
 
   it("puts every other thing the mission asks of the operator on the card, not what it only shows", () => {

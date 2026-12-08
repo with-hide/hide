@@ -2283,6 +2283,11 @@ pub struct DeskThreadRow {
     /// cut to the open and the newest, would lose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
+    /// The operator's last answer to each of those missions, which its
+    /// conversation's foot shows as `나 · 미션에 답함` once the mission
+    /// forgot it (with-hide/hide#3802).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mission_answers: Vec<DeskThreadMissionAnswer>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
@@ -2427,6 +2432,14 @@ pub enum DeskThreadAskKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<String>,
     },
+}
+
+/// The operator's answer to a mission a thread records (`DeskThreadRow::mission_answers`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskThreadMissionAnswer {
+    pub mission: String,
+    pub text: String,
+    pub at_unix_ms: u64,
 }
 
 /// A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the

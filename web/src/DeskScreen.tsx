@@ -945,6 +945,7 @@ function ThreadMade({ made, projects, actions, deskActions, onOpen, children }: 
 }
 
 const NO_MADE_MISSIONS: readonly string[] = [];
+const NO_MISSION_ANSWERS: NonNullable<DeskThreadRow["mission_answers"]> = [];
 const NO_MADE_OUTPUTS: NonNullable<DeskThreadMade["outputs"]> = [];
 const NO_MADE_PULLS: NonNullable<DeskThreadMade["pulls"]> = [];
 
@@ -1127,7 +1128,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const trayHead = useMemo(() => (page ? { item: page.head.item, at_ms: page.head.at_unix_ms } : null), [page]);
   // The mission its sessions conduct, in the thread (with-hide/hide issue 3802): its question over the box, answered as
   // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
-  const threadMission = useThreadMission(row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, actions);
+  const threadMission = useThreadMission(row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
     question, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => openThreadSession(actions, thread, pane, open, true),

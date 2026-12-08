@@ -43,12 +43,13 @@ const asking = mission({
   asks: [{ kind: "decision", since_unix_ms: Date.now() }],
 });
 
-function Harness({ actions, asking = ["mission-140"], made = ["mission-140"] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[] }) {
-  const { ask, foot } = useThreadMission(asking, made, actions);
+type Answers = { mission: string; text: string; at_unix_ms: number }[];
+function Harness({ actions, asking = ["mission-140"], made = ["mission-140"], answers = [] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[]; answers?: Answers }) {
+  const { ask, foot } = useThreadMission(asking, made, answers, actions);
   return <TooltipProvider><div data-ask="">{ask}</div><div data-foot="">{foot}</div></TooltipProvider>;
 }
 
-async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?: string[] } = {}): Promise<{ sent: unknown[]; host: HTMLElement; root: Root; actions: ReturnType<typeof createActions> }> {
+async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?: string[]; answers?: Answers } = {}): Promise<{ sent: unknown[]; host: HTMLElement; root: Root; actions: ReturnType<typeof createActions> }> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
   useShellStore.setState({ rest: { missions: { items: Array.isArray(one) ? one : [one] } } as unknown as SnapshotRest, connection: "live" });
@@ -93,7 +94,8 @@ it("answers in words from the card's own field", async () => {
 
 it("leaves the completion card when the mission ends, with its report and pull requests", async () => {
   const node = (key: string, pr: number, state: "merged" | "mergeable") => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr, pr_state: state, prs: [{ number: pr, state, url: null }] }) as unknown as Mission["nodes"][number];
-  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: { key: 3, text: "같은 폴더까지", option: 2, state: "waiting" } }));
+  // Delivered and done: the mission forgot the answer (`settle_answered`), the thread's record of it stands (verify round 1 F1).
+  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: null }), { answers: [{ mission: "mission-140", text: "같은 폴더까지", at_unix_ms: 1 }] });
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
   const end = host.querySelector("[data-thread-mission-end='done']")!;
   expect(end.textContent).toContain("미션 완료 · 2/2");

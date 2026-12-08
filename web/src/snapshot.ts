@@ -4127,6 +4127,8 @@ export type DeskThreadRow = {
   asking_missions?: string[];
   /** Every mission its line records, oldest first, at most 64: each finished one leaves its completion card, which `made`'s chips, cut to the open and the newest, would lose; absent while it records none. */
   missions?: string[];
+  /** The operator's last answer to each of those missions, kept by the thread once the mission delivered and forgot it; absent while none. */
+  mission_answers?: { mission: string; text: string; at_unix_ms: number }[];
   rev: number;
 };
 

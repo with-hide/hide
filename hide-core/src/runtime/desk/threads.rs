@@ -1522,6 +1522,15 @@ impl Runtime {
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
             missions: line.missions.clone(),
+            mission_answers: line
+                .mission_answers
+                .iter()
+                .map(|answer| crate::model::DeskThreadMissionAnswer {
+                    mission: answer.mission.clone(),
+                    text: answer.text.clone(),
+                    at_unix_ms: answer.at_ms,
+                })
+                .collect(),
             asking_missions: self
                 .desk_thread_asking_missions(line)
                 .into_iter()
@@ -1960,6 +1969,38 @@ impl Runtime {
             .flat_map(|line| self.desk_thread_asking_missions(line))
             .map(|(_, id)| id.to_owned())
             .collect()
+    }
+
+    /// Keeps the operator's answer to mission `mission` on every thread
+    /// that records it (with-hide/hide#3802), saved with the index, so its
+    /// `나 · 미션에 답함` stays once the mission forgets the answer it
+    /// delivered, and across a restart.
+    pub(in crate::runtime) fn desk_note_mission_answer(
+        &mut self,
+        mission: &str,
+        text: &str,
+        at_ms: u64,
+    ) {
+        let numbers: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.missions.iter().any(|known| known == mission))
+            .map(|line| line.number)
+            .collect();
+        let mut moved = false;
+        for number in numbers {
+            if let Some(line) = self.desk.threads.line_mut(number)
+                && line.record_mission_answer(mission, text, at_ms)
+            {
+                self.desk.threads.bump(number);
+                moved = true;
+            }
+        }
+        if moved {
+            self.desk.threads.save_index();
+            self.compose_desk_threads();
+        }
     }
 
     /// Composes the threads again when what the missions they record ask
@@ -2688,6 +2729,7 @@ mod tests {
             projects: Vec::new(),
             projects_cut: false,
             missions: Vec::new(),
+            mission_answers: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             seen: 0,

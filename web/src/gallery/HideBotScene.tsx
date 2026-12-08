@@ -405,6 +405,9 @@ function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; missi
   };
 }
 
+/** The operator's answer the thread keeps in the `mission-done` state. */
+const THREAD_ANSWER = "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요";
+
 /** The mission a thread's session conducts in the `mission-*` states: asking a decision, or done with one pull request still open. */
 function threadMissionScene(state: SceneState, now: number): Mission | null {
   if (state !== "mission-asks" && state !== "mission-done") return null;
@@ -419,7 +422,8 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
     };
   }
   const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null }] } : {}) }));
-  return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: { key: 2, text: "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요", option: 1, state: "waiting" } };
+  // Delivered, the mission forgot the answer; the thread keeps it (`THREAD_ANSWER`).
+  return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: null };
 }
 
 export function HideBotScene({ params }: { params: URLSearchParams }) {
@@ -491,7 +495,9 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     // The thread's mission (with-hide/hide issue 3802), named on its row as the core records it.
     const asked = threadMissionScene(state, now);
     const withMade = (many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList)
-      .map((row) => ({ ...row, made: asked && row.number === thread ? { ...madeOf(row.number), missions: [asked.id] } : madeOf(row.number) }));
+      .map((row) => (asked && row.number === thread
+        ? { ...row, made: { ...madeOf(row.number), missions: [asked.id] }, missions: [asked.id], asking_missions: asked.asks?.length ? [asked.id] : [], mission_answers: state === "mission-done" ? [{ mission: asked.id, text: THREAD_ANSWER, at_unix_ms: now - 120_000 }] : [] }
+        : { ...row, made: madeOf(row.number) }));
     const deskThreads = section(withMade, asks);
     const scope = { ...EMPTY_GALLERY_SCOPE, raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
