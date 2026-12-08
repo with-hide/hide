@@ -71,9 +71,9 @@ const rest = {
   navigator: {
     focused_device_id: "local", focused_checkout_id: null, focused_workspace_id: null,
     devices: [{ id: "local", label: "This Mac", kind: "local", state: "local" }],
-    workspaces: [{ id: "w-repo", label: "repo", device_id: "local", agent_scope: emptyScope(), checkouts: [
+    workspaces: [{ id: "w-repo", label: "repo", path: "/work/repo-home", device_id: "local", agent_scope: emptyScope(), checkouts: [
       { id: "c-fix", workspace_id: "w-repo", path: "/work/repo-fix", label: "fix", tabs: [], active_tab_id: null, strip: [] },
-      { id: "c-home", workspace_id: "w-repo", path: "/work/repo-home", label: "main", tabs: [], active_tab_id: null, strip: [] },
+      { id: "c-home", workspace_id: "w-repo", path: "/work/repo-home", label: "main", is_primary: true, tabs: [], active_tab_id: null, strip: [] },
     ] }],
   },
 } as unknown as SnapshotRest;
@@ -1523,11 +1523,12 @@ describe("Hide Bot's room", () => {
     expect(notice).not.toContain("Internal error");
   });
 
-  it("posts an example line at once, and only writes it in the box while the agent cannot take it", async () => {
+  it("posts an example line at once, led by its project's chip, and only writes it in the box while the agent cannot take it", async () => {
     await render(desk());
     const example = document.body.querySelector<HTMLElement>("[data-desk-example] [data-desk-example-words]")!.textContent!;
+    const post = { text: `@project(/work/repo-home repo) ${example}`, mentions: [repo] };
     await press("[data-desk-example]");
-    expect(posts()).toEqual([{ text: example, mentions: [] }]);
+    expect(posts()).toEqual([post]);
 
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
     // An agent whose adapter is still to come takes it and waits for it (PRD external-connections B44); one whose own CLI is missing cannot.
@@ -1535,33 +1536,33 @@ describe("Hide Bot's room", () => {
     await show(desk("cli_missing"));
     await press("[data-desk-example]");
     expect(posts()).toEqual([]);
-    expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: example, mentions: [] });
+    expect(useUiStore.getState().deskDrafts.hide).toEqual(post);
   });
 
-  it("stands the room's own bot's face over four examples of work, the mission's under the app's mission mark, and posts the one pressed word for word (mission-137 drawing ②)", async () => {
+  it("stands the room's own bot's face over four first tasks about a project once Hide lists one, and the ones that need none before (operator 2026-12-09)", async () => {
     await render(withBots());
     const kinds = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-empty] [data-desk-example]")].map((one) => one.dataset.deskExample);
     const face = () => document.body.querySelector<HTMLElement>("[data-desk-empty] [data-bot-face]")!.dataset.botFace;
-    expect(kinds()).toEqual(["look", "fix", "automation", "mission"]);
+    expect(kinds()).toEqual(["summary", "find_three", "fix", "automation"]);
     expect(face()).toBe("hide");
-    // The mission's mark is the mission kind's own (`KindIcon`), never a flag; the others carry no mission mark.
-    expect([...document.body.querySelectorAll("[data-desk-empty] [data-kind-icon]")].map((one) => [one.closest<HTMLElement>("[data-desk-example]")!.dataset.deskExample, one.getAttribute("data-kind-icon")])).toEqual([["mission", "mission"]]);
-    // Each example says its kind under its words; the automation's and the mission's say what they become.
+    // Each says its kind under its words, and a task that changes nothing says so.
     const lines = [...document.body.querySelectorAll<HTMLElement>("[data-desk-example]")].map((one) => one.textContent);
     expect(lines).toEqual([
-      "How far along are the running tasks?Check in",
-      "Fix the failing test and open a PRFix",
-      "Every morning at 9, sum up the open PRs for meBecomes an automation",
-      "Add Google sign-in. Split it into server, screen and tests, through review and verificationRuns as a mission",
+      "Show me what this project does, on one pageLearn · changes nothing",
+      "Find just 3 things worth fixing. Don't fix them yetLook into · changes nothing",
+      "Pick one small problem and fix it on a new branchFix",
+      "Every morning at 9, sum up what changed yesterdayBecomes an automation",
     ]);
-    // The press posts the words alone, never the kind's line under them.
-    await press("[data-desk-example='mission']");
-    expect(posts()).toMatchObject([{ bot: "hide", text: "Add Google sign-in. Split it into server, screen and tests, through review and verification", mentions: [] }]);
+    // The press posts the words alone after the project's chip, never the kind's line under them.
+    await press("[data-desk-example='fix']");
+    expect(posts()).toMatchObject([{ bot: "hide", text: "@project(/work/repo-home repo) Pick one small problem and fix it on a new branch", mentions: [repo] }]);
 
-    // Another bot's empty room wears that bot's face.
-    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    // Another bot's empty room wears that bot's face; with no project in Hide it offers the tasks that need none.
+    const now = useShellStore.getState().rest!;
+    await act(async () => useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, workspaces: [] } } as SnapshotRest }));
+    await act(async () => useUiStore.getState().setDeskRoom((room) => openBot(room, "b-rev")));
     expect(face()).toBe("cat:teal");
-    expect(kinds()).toHaveLength(4);
+    expect(kinds()).toEqual(["help", "agents", "add_project", "automation"]);
   });
 
   const session = (id: string, name: string, parent: string | null = null): DeskMentions["sessions"][number] => ({
