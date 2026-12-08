@@ -3358,7 +3358,11 @@ impl DeviceCaller {
                 None,
             );
             runtime
-                .workspace_control_query(DEVICE, DEVICE_PARENT, crate::workspace_control::Query::Info)
+                .workspace_control_query(
+                    DEVICE,
+                    DEVICE_PARENT,
+                    crate::workspace_control::Query::Info,
+                )
                 .expect("the device pane is placed")
                 .context
         };
@@ -3502,12 +3506,16 @@ fn a_device_callers_brief_is_confirmed_on_the_devices_pane_and_its_silent_end_is
     // The child ends its turn on the brief without a word to its parent.
     let parent = spawner.published().spawns[0].parent.clone();
     let mut runtime = spawner.runtime.lock().unwrap();
-    runtime.snapshot.navigator.agents.push(super::child_ends::row(
-        DEVICE_CHILD,
-        &child_actor,
-        Some(crate::model::TurnEnd::Done),
-        super::unix_milliseconds(),
-    ));
+    runtime
+        .snapshot
+        .navigator
+        .agents
+        .push(super::child_ends::row(
+            DEVICE_CHILD,
+            &child_actor,
+            Some(crate::model::TurnEnd::Done),
+            super::unix_milliseconds(),
+        ));
     runtime.drive_child_ends(super::unix_milliseconds());
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     let seen = runtime.delivery_child_ends();
