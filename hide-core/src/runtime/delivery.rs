@@ -1854,7 +1854,10 @@ impl Runtime {
     /// the one `repo` names on the child's machine or, with no `repo`, the
     /// caller's own checkout. A Git project keeps both required, since its
     /// agent works in a worktree of its own. A machine the caller cannot
-    /// start on is refused as such before any folder there is judged.
+    /// start on is refused as such before any folder there is judged. A
+    /// paired machine keeps its projects in its own Hide, so a folder of
+    /// one this core lists no project for is named here as asked and judged
+    /// by that machine before the spawn reserves anything (`project_ask`).
     pub(super) fn spawn_place(
         &mut self,
         caller: &Context,
@@ -1862,7 +1865,7 @@ impl Runtime {
         repo: Option<String>,
         branch: Option<&str>,
     ) -> Result<String, String> {
-        use super::projects::CheckoutKind;
+        use super::CheckoutKind;
         if branch.is_some() {
             return repo.ok_or_else(|| "invalid_spawn".to_owned());
         }
@@ -1876,12 +1879,27 @@ impl Runtime {
             None if device == caller.device_id => caller.checkout_path.clone(),
             None => return Err("spawn_repo_required".into()),
         };
-        match self.checkout_kind(device, &folder) {
-            Some(CheckoutKind::Folder) => Ok(folder),
-            Some(CheckoutKind::Unread) => Err("spawn_project_loading".into()),
-            Some(CheckoutKind::Unreadable) => Err(crate::coordination::FOLDER_GONE.into()),
-            Some(CheckoutKind::Git) | None => Err("spawn_repo_required".into()),
+        // Asked of the device later, off this lock; what cannot be asked
+        // is refused now.
+        if self.project_ask(device, &folder)?.is_some() {
+            return Ok(folder);
         }
+        let kind = self.checkout_kind(device, &folder);
+        // A device's projects are listed with its first session; until then
+        // no folder of it can be told unheld.
+        if kind.is_none()
+            && device != self.node.as_str()
+            && !self
+                .snapshot
+                .status
+                .remote
+                .iter()
+                .any(|remote| remote.target_id == device && remote.session.is_some())
+        {
+            return Err("spawn_project_loading".into());
+        }
+        CheckoutKind::admit_spawn(kind, &folder)?;
+        Ok(folder)
     }
 
     pub(crate) fn prepare_delivery(

@@ -179,6 +179,9 @@ pub trait Cores: Send + Sync + 'static {
     /// This machine's own agent catalog, for machine `key` that opens it
     /// (with-hide/hide#3747), once its own wait for a model read is over.
     fn catalog(&self, key: &str) -> Result<Value, String>;
+    /// What the path `command` names is among this machine's projects, for
+    /// machine `key`, which starts an agent here (with-hide/hide#3755).
+    fn project(&self, key: &str, command: Value) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -223,6 +226,10 @@ impl Cores for CoreHandle {
 
     fn catalog(&self, key: &str) -> Result<Value, String> {
         self.core_catalog(key)
+    }
+
+    fn project(&self, key: &str, command: Value) -> Result<Value, String> {
+        self.core_project(key, command)
     }
 
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
@@ -1105,6 +1112,8 @@ impl PeerCore {
                             (Ask::Usage, _) => return core.usage(&hex, command),
                             // No agent asks it, and it takes no command.
                             (Ask::Catalog, _) => return core.catalog(&hex),
+                            // No agent asks it; its command names a path.
+                            (Ask::Project, _) => return core.project(&hex, command),
                             // Answered on a stream of its own, above.
                             (Ask::Store, _) => return Err("invalid_request".to_owned()),
                             // An agent's command names who asks it.
@@ -1608,6 +1617,12 @@ impl CoreLink for PeerCore {
             .value()
     }
 
+    fn project(&self, key: &str, path: &str, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Project, json!({ "path": path }), within)?
+            .value()
+    }
+
     fn outbox_moved(&self) {
         self.moved.notify_one();
     }
@@ -1693,6 +1708,7 @@ mod tests {
         stores_asked: Mutex<Vec<String>>,
         /// The machines that asked for this core's agent catalog, by key.
         catalogs_asked: Mutex<Vec<String>>,
+        projects_asked: Mutex<Vec<(String, Value)>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
         calls: Mutex<VecDeque<Result<Value, String>>>,
@@ -1785,6 +1801,12 @@ mod tests {
 
         fn catalog(&self, key: &str) -> Result<Value, String> {
             lock(&self.catalogs_asked).push(key.to_owned());
+            self.moved();
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn project(&self, key: &str, command: Value) -> Result<Value, String> {
+            lock(&self.projects_asked).push((key.to_owned(), command));
             self.moved();
             lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
@@ -2885,6 +2907,31 @@ mod tests {
         );
         assert!(lock(&pair.pc_core.asked).is_empty());
         assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
+    }
+
+    /// What a path is among a paired machine's projects is asked of its own
+    /// core with the asking machine's key and the path, and brings its
+    /// answer back (with-hide/hide#3755).
+    #[tokio::test]
+    async fn a_project_ask_reaches_the_other_core_with_its_path() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        lock(&pair.pc_core.calls).push_back(Ok(json!({"kind": "folder"})));
+        let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
+        let answer = tokio::task::spawn_blocking(move || {
+            service.project(&to, "/srv/notes", Duration::from_secs(30))
+        });
+        assert_eq!(answer.await.unwrap(), Ok(json!({"kind": "folder"})));
+        assert_eq!(
+            *lock(&pair.pc_core.projects_asked),
+            [(pair.mac_key.clone(), json!({"path": "/srv/notes"}))]
+        );
     }
 
     /// A store is answered on a `store` stream of its own, well past what

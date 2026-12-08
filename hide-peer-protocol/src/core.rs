@@ -72,6 +72,14 @@ pub struct Agent {
 /// once that machine's own wait for a model read is over; it names no one
 /// and takes no command. It is sent only to a machine whose hello named
 /// [`crate::hello::AGENT_CATALOG`]: a build before it cannot read the kind.
+///
+/// `project` asks what a path is among the answering machine's own
+/// projects, which only its own Hide lists, for a start with no branch that
+/// the asking core makes there (with-hide/hide#3755). It names no one; its
+/// command is `{"path": …}` and its answer `{"kind": …}`: `folder`, `git`,
+/// `unread` while that machine still reads it, `unreadable`, or null where
+/// no project of it holds the path. It is sent only to a machine whose
+/// hello named [`crate::hello::PROJECT_KIND`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
@@ -81,6 +89,7 @@ pub enum Ask {
     Store,
     Usage,
     Catalog,
+    Project,
 }
 
 /// The first message of a [`crate::StreamKind::Store`] stream: the

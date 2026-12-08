@@ -53,7 +53,8 @@
       "settings",
       "store",
       "usage",
-      "catalog"
+      "catalog",
+      "project"
     ],
     "items": [
       "agent",
@@ -437,7 +438,8 @@
       "usage_days",
       "notice_lines",
       "notice_state",
-      "agent_catalog"
+      "agent_catalog",
+      "project_kind"
     ],
     "fields": [
       "build",

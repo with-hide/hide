@@ -981,6 +981,17 @@ impl CoreHandle {
         }
     }
 
+    /// What a path is among this machine's projects, for the paired machine
+    /// `key` that asked (with-hide/hide#3755).
+    pub fn core_project(
+        &self,
+        key: &str,
+        command: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let asked = key.to_owned();
+        self.on_owner(move |core| core.core_project(&asked, &command))?
+    }
+
     /// Read the operator's agent definition folder here, off the owner
     /// thread and the runtime lock, and hand the result to the core.
     fn read_agent_definitions(&self) {

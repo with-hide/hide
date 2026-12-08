@@ -39,6 +39,7 @@ pub const CAPABILITIES: &[&str] = &[
     NOTICE_LINES,
     NOTICE_STATE,
     AGENT_CATALOG,
+    PROJECT_KIND,
 ];
 
 /// A connection may run over SSH: this build names each
@@ -80,6 +81,12 @@ pub const NOTICE_STATE: &str = "notice_state";
 /// never asks one that does not name it: it refuses the command at once as
 /// that machine's Hide being too old.
 pub const AGENT_CATALOG: &str = "agent_catalog";
+
+/// A machine's own Hide says what a path is among its projects
+/// (with-hide/hide#3755): this build answers a machine that holds an active
+/// grant to open it ([`crate::core::Ask::Project`]), and asks a machine it
+/// opens before it starts an agent there with no branch.
+pub const PROJECT_KIND: &str = "project_kind";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRange {
