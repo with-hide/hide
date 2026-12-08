@@ -15,8 +15,8 @@ use serde_json::json;
 
 use super::super::Runtime;
 use crate::coordination::Command as AgentCommand;
-use crate::delivery::Actor;
 use crate::coordination::started::BotWork;
+use crate::delivery::Actor;
 use crate::delivery::HIDE_THREAD_ROLE;
 use crate::model::{
     DeskThreadEnding, DeskThreadEndingSession, DeskThreadKeptMission, SidebarAgentSnapshot,
@@ -39,9 +39,7 @@ impl Runtime {
                 // `lay_bot_work` reads it, so an agent that took the pane
                 // later is not the thread's.
                 self.agent_rows()
-                    .find(|row| {
-                        row.pane_id == work.pane_id && row.lineage_session == work.session
-                    })
+                    .find(|row| row.pane_id == work.pane_id && row.lineage_session == work.session)
                     .map(|row| (work, row))
             })
             .collect()
@@ -135,7 +133,7 @@ impl Runtime {
         }));
         #[cfg(test)]
         self.desk.sessions_ended.extend(agents.iter().cloned());
-        let failed = |id: &str, code: &str| {
+        let failed = move |id: &str, code: &str| {
             crate::diagnostic!(json!({
                 "component": "desk", "kind": "desk.thread_session_end_failed",
                 "thread": thread, "agent_id": id, "code": code,
@@ -223,7 +221,8 @@ impl Runtime {
 }
 
 fn lock<T>(held: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    held.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    held.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -352,7 +351,10 @@ mod tests {
             } else {
                 Vec::new()
             };
-            assert_eq!(runtime.desk.sessions_ended, expected, "end_sessions {end_sessions}");
+            assert_eq!(
+                runtime.desk.sessions_ended, expected,
+                "end_sessions {end_sessions}"
+            );
             // Asked again, the thread is gone and nothing more is ended.
             call(
                 runtime,
@@ -369,7 +371,7 @@ mod tests {
     #[test]
     fn a_deleted_thread_may_end_only_the_sessions_its_delete_handed_it() {
         let root = tempfile::tempdir().unwrap();
-        let mut fixture = Bot::new(root.path());
+        let mut fixture = Bot::stored(root.path());
         thread_with_a_mission(&mut fixture);
         let id = |pane: &str| {
             fixture
@@ -398,7 +400,10 @@ mod tests {
         call(runtime, json!({"delete": {"thread": 1}})).unwrap();
         assert!(may(runtime, &first), "a session its delete handed it");
         assert!(!may(runtime, &second), "not one its delete did not hand it");
-        assert!(!may(runtime, &conductor), "never the Conductor it handed off");
+        assert!(
+            !may(runtime, &conductor),
+            "never the Conductor it handed off"
+        );
         let other = crate::delivery::Actor::desk_thread(2, NODE);
         let end = crate::coordination::Mutation::End {
             id: first.clone(),

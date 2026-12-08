@@ -1598,7 +1598,7 @@ pub(super) mod tests {
 
         /// [`Bot::new`] over threads its store keeps on disk under `root`,
         /// which [`Bot::restart`] reads back.
-        fn stored(root: &std::path::Path) -> Self {
+        pub(in crate::runtime::desk) fn stored(root: &std::path::Path) -> Self {
             Self::of(super::super::thread_call::tests::started(root))
         }
 
