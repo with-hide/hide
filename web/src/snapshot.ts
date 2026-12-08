@@ -4069,6 +4069,17 @@ export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; 
 export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: string; name: string; day: string } | { kind: "connection"; id: string; name: string };
 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
+/**
+ * What deleting a thread can end with it (`DeskThreadEnding`, issue 3784): the sessions it started itself,
+ * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks; and the missions it handed off, which
+ * run on either way, with how many sessions they run.
+ */
+export type DeskThreadEnding = {
+  sessions: { pane_id: string; title: string; mark: RowMark; project: string }[];
+  missions: { id: string; title: string }[];
+  mission_sessions: number;
+};
+
 export type DeskThreadRow = {
   number: number;
   /** The bot whose room it is in (PRD Hide Bot 2 D-06); absent from a core before many bots, which is the default bot's. */
@@ -4100,6 +4111,8 @@ export type DeskThreadRow = {
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;
+  /** What `스레드 지우기…` can end with it and what it leaves, while something it started runs; absent otherwise and from a core before it. */
+  ending?: DeskThreadEnding;
   /**
    * The subagents and the background jobs its agent started and its record has not said ended, while the process that
    * runs them lives, counted and named as a pane row counts and names its subagents (`DeskRunningWork`): each kind
@@ -4136,7 +4149,7 @@ export type DeskThreadAsk = {
   title: string;
   since_unix_ms: number;
   /** The desktop menu can outlive the thread's full row in the bounded lists. */
-  menu?: { replies: number; unread: boolean; running: number };
+  menu?: { replies: number; unread: boolean; running: number; ending?: DeskThreadEnding };
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the

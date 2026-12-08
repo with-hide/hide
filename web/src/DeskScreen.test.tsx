@@ -716,11 +716,11 @@ describe("Hide Bot's room", () => {
     expect(band()).toBeNull();
   });
 
-  // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once, saying the sessions that still run keep
-  // running; a refusal is said in the question; once the core deleted it, its pane at the right closes.
+  // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once; with nothing it started running there is no
+  // choice to make; a refusal is said in the question; once the core deleted it, its pane at the right closes.
   it("deletes a thread from its row's menu after one question, and closes its open pane", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(desk(), undefined, thread([], { row: { running: 2 } }));
+    await render(desk(), undefined, thread([]));
     expect(useUiStore.getState().deskRoom.thread).toBe(1);
     const ask = async () => {
       await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
@@ -732,10 +732,10 @@ describe("Hide Bot's room", () => {
     await ask();
     const question = () => document.body.querySelector("[data-desk-thread-delete='1']");
     expect(question()?.textContent).toContain("This thread's conversation is deleted. This can't be undone.");
-    expect(question()?.textContent).toContain("2 sessions keep running.");
+    expect(question()?.querySelectorAll("[data-desk-thread-delete-confirm]"), "one answer, as before").toHaveLength(1);
     await press("[data-desk-thread-delete-confirm]");
     await settle();
-    expect(threadCalls.made.at(-1)).toEqual({ delete: { thread: 1 } });
+    expect(threadCalls.made.at(-1)).toEqual({ delete: { thread: 1, end_sessions: false } });
     expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the default answer refuses it").not.toBeNull();
     expect(useUiStore.getState().deskRoom.thread, "a refused delete leaves the pane").toBe(1);
 
@@ -745,6 +745,57 @@ describe("Hide Bot's room", () => {
     await settle();
     expect(question()).toBeNull();
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
+  });
+
+  // issue 3784 (Doop `스레드 지우기 선택 (12-08)`, design A, approved 12-08): while sessions the thread started
+  // run, the question lists them with their marks and how many work now, says the mission it handed off runs on, and
+  // offers `스레드만 지우기`, which has the keyboard, and `세션도 끝내기`, each one delete call.
+  it.each([
+    ["Delete thread only", false],
+    ["End sessions too", true],
+  ])("offers to end a thread's own sessions with it, and %s sends one delete", async (label, endSessions) => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = {
+      sessions: [
+        { pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api" },
+        { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "quiet" as const, project: "shop-api" },
+      ],
+      missions: [{ id: "mission-7", title: "결제 모듈 정리" }],
+      mission_sessions: 3,
+    };
+    await render(desk(), undefined, thread([], { row: { running: 5, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.textContent).toContain("This thread started 2 sessions");
+    expect(question.querySelector("[data-desk-thread-ending-working]")?.textContent).toBe("Working 1");
+    const listed = [...question.querySelectorAll<HTMLElement>("[data-desk-thread-ending-session]")];
+    expect(listed.map((row) => row.dataset.deskThreadEndingSession)).toEqual(["w1:p2", "w1:p3"]);
+    expect(listed[0]!.textContent).toContain("working");
+    expect(listed[1]!.className, "a session at rest is dimmed").toContain("opacity-");
+    expect(question.querySelector("[data-desk-thread-ending-missions]")?.textContent).toBe("결제 모듈 정리 mission and its 3 sessions keep going.");
+    const answers = [...question.querySelectorAll<HTMLButtonElement>("[data-desk-thread-delete-confirm]")];
+    expect(answers.map((button) => button.textContent)).toEqual(["Delete thread only", "End sessions too"]);
+    expect(document.activeElement, "Enter deletes the thread only").toBe(answers[0]);
+    threadCalls.answer = () => ({ ok: true, value: { thread: 1 } });
+    await act(async () => answers.find((button) => button.textContent === label)!.click());
+    await settle();
+    expect(threadCalls.made.filter((call) => "delete" in (call as DeskThreadCall))).toEqual([{ delete: { thread: 1, end_sessions: endSessions } }]);
+    expect(document.body.querySelector("[data-desk-thread-delete='1']")).toBeNull();
+  });
+
+  it("says the sessions all rest when none of them works", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = { sessions: [{ pane_id: "w1:p2", title: "결제 로그 정리", mark: "quiet" as const, project: "shop-api" }], missions: [], mission_sessions: 0 };
+    await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.querySelector("[data-desk-thread-ending-resting]")?.textContent).toBe("All resting");
+    expect(question.querySelector("[data-desk-thread-ending-working]")).toBeNull();
+    expect(question.querySelector("[data-desk-thread-ending-missions]")).toBeNull();
   });
 
   // Review round 1 (C8): an answer that comes after its question closed says nothing to the question asked now.
