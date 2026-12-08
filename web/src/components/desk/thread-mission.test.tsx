@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createActions } from "../../actions";
 import { clientI18n } from "../../i18n/translator";
 import type { Mission, SnapshotRest } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
 import { useThreadMission } from "./thread-mission";
+
+// The take-over button's module chain loads xterm; answer its canvas probe at the browser boundary before it imports.
+const browserCanvas = vi.hoisted(() => {
+  const original = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = () => null;
+  return { restore: () => { HTMLCanvasElement.prototype.getContext = original; } };
+});
+afterAll(() => browserCanvas.restore());
 
 // with-hide/hide issue 3802 and its approved drawing ① ②: the mission a thread's
 // session conducts asks in the thread, over its box; a choice pressed there is
@@ -35,23 +43,23 @@ const asking = mission({
   asks: [{ kind: "decision", since_unix_ms: Date.now() }],
 });
 
-function Harness({ actions }: { actions: ReturnType<typeof createActions> }) {
-  const { ask, foot } = useThreadMission(["mission-140"], actions);
+function Harness({ actions, asking = ["mission-140"], made = ["mission-140"] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[] }) {
+  const { ask, foot } = useThreadMission(asking, made, actions);
   return <TooltipProvider><div data-ask="">{ask}</div><div data-foot="">{foot}</div></TooltipProvider>;
 }
 
-async function mount(one: Mission): Promise<{ sent: unknown[]; host: HTMLElement }> {
+async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?: string[] } = {}): Promise<{ sent: unknown[]; host: HTMLElement; root: Root; actions: ReturnType<typeof createActions> }> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
-  useShellStore.setState({ rest: { missions: { items: [one] } } as unknown as SnapshotRest, connection: "live" });
+  useShellStore.setState({ rest: { missions: { items: Array.isArray(one) ? one : [one] } } as unknown as SnapshotRest, connection: "live" });
   const sent: unknown[] = [];
   const actions = createActions((event) => sent.push(event));
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   roots.push(root);
-  await act(async () => root.render(<Harness actions={actions} />));
-  return { sent, host };
+  await act(async () => root.render(<Harness actions={actions} {...lists} />));
+  return { sent, host, root, actions };
 }
 
 it("asks the mission's question over the box, and a pressed choice is the operator's answer to the mission", async () => {
@@ -94,4 +102,31 @@ it("leaves the completion card when the mission ends, with its report and pull r
   expect(host.querySelector("[data-thread-mission-answered='settled']")?.textContent).toContain("같은 폴더까지");
   await act(async () => (end.querySelector("[data-thread-mission-report]") as HTMLButtonElement).click());
   expect(sent.length).toBeGreaterThan(0);
+});
+
+it("shows a press only on the mission it was made on, never on the next one in the slot", async () => {
+  // Review R4: A pressed, then A takes its question down and B asks with the same key: B's card stands, A's answer is not B's.
+  const a = { ...asking, id: "mission-1" };
+  const b = { ...asking, id: "mission-2", decision: "다른 질문인가요?" };
+  const { host, root, actions } = await mount([a, b], { asking: ["mission-1", "mission-2"], made: ["mission-2", "mission-1"] });
+  await act(async () => (host.querySelector("[data-thread-mission-option='2']") as HTMLButtonElement).click());
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  const settled = { ...a, decision: null, question: null, asks: [] };
+  useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
+  await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-2", "mission-1"]} />));
+  expect(host.querySelector("[data-thread-mission-ask='mission-2']")?.textContent).toContain("다른 질문인가요?");
+  expect(host.querySelector("[data-thread-mission-answered]")).toBeNull();
+});
+
+it("keeps a finished mission's completion card while another mission runs in the thread", async () => {
+  const done = mission({ id: "mission-1", status: "done", closed_at_unix_ms: 2 });
+  const { host } = await mount([done, { ...asking, id: "mission-2" }], { asking: ["mission-2"], made: ["mission-2", "mission-1"] });
+  expect(host.querySelector("[data-thread-mission-ask='mission-2']")).not.toBeNull();
+  expect(host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']")).not.toBeNull();
+});
+
+it("asks to take the mission over when no Conductor holds it", async () => {
+  const lost = mission({ conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true }, asks: [{ kind: "takeover", since_unix_ms: Date.now() }] });
+  const { host } = await mount(lost);
+  expect(host.querySelector("[data-thread-mission-ask='mission-140'] [data-thread-mission-takeover]")).not.toBeNull();
 });

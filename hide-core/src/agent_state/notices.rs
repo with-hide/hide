@@ -130,20 +130,24 @@ pub struct Tile {
 }
 
 /// The missions Hide Bot's threads call the operator for, each with its
-/// device, in the section's order: a thread's line of kind `mission`.
+/// device: every mission a calling thread's row says asks
+/// (`asking_missions`), in the section's order.
 fn called_missions(snapshot: &Snapshot) -> impl Iterator<Item = (&str, &str)> {
-    snapshot
-        .desk_threads
-        .as_deref()
+    let section = snapshot.desk_threads.as_deref();
+    section
         .into_iter()
         .flat_map(|section| &section.asks)
-        .filter_map(|ask| match &ask.ask {
-            crate::model::DeskThreadAskKind::Mission { mission, .. } => Some(mission.as_str()),
-            _ => None,
+        .filter_map(move |ask| {
+            section?
+                .rows
+                .iter()
+                .chain(&section?.live_rows)
+                .find(|row| row.number == ask.thread)
         })
+        .flat_map(|row| &row.asking_missions)
         .filter_map(|id| {
-            let mission = snapshot.missions.items.iter().find(|one| one.id == id)?;
-            Some((mission.device_id.as_str(), id))
+            let mission = snapshot.missions.items.iter().find(|one| one.id == *id)?;
+            Some((mission.device_id.as_str(), id.as_str()))
         })
 }
 

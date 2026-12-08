@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { answerView } from "./missionAnswer";
 import { turnItems } from "./missions";
 import type { Mission, MissionNode } from "./snapshot";
-import { threadMission, threadMissionView } from "./threadMission";
+import { threadMissions, threadMissionView } from "./threadMission";
 
 // with-hide/hide issue 3802: what a Hide Bot thread draws of the mission its
 // sessions conduct, read from the mission's own record: what it asks over the
@@ -24,13 +24,37 @@ const asking = (id: string) => mission(id, {
 
 const view = (one: Mission, pressed: Parameters<typeof answerView>[2] = null) => threadMissionView(one, answerView(one, null, pressed), turnItems(one, () => null));
 
-describe("the mission a thread shows", () => {
-  it("is the first of the thread's missions that asks, else its first, and none the store does not hold", () => {
+describe("the missions a thread shows", () => {
+  it("puts in its slot the mission the core says asked first, not the newest that holds a decision", () => {
+    // Review R1: A asked first, B later; the core's choice (`asking_missions`) is A, which its 내 차례 line names too.
+    const a = asking("mission-1");
+    const b = asking("mission-2");
+    expect(threadMissions(["mission-1", "mission-2"], ["mission-2", "mission-1"], [a, b]).slot?.id).toBe("mission-1");
+    // B answered and its asks empty while its decision still stands: B no longer asks, so it is not chosen over A.
+    const answered = { ...b, asks: [], answer: { key: 3, text: "x", option: 1, state: "waiting" as const } };
+    expect(threadMissions(["mission-1"], ["mission-2", "mission-1"], [a, answered]).slot?.id).toBe("mission-1");
+    // The oldest of nine asks and the row's chips keep the newest eight: the slot still holds it.
+    const nine = Array.from({ length: 9 }, (_, index) => mission(`mission-${index + 1}`));
+    const oldest = { ...asking("mission-1") };
+    const chips = nine.slice(1).map((one) => one.id).reverse();
+    expect(threadMissions(["mission-1"], chips, [oldest, ...nine.slice(1)]).slot?.id).toBe("mission-1");
+  });
+
+  it("holds the newest open mission when none asks, and none the store does not hold", () => {
     const quiet = mission("mission-1");
-    expect(threadMission(["mission-1", "mission-2"], [quiet, asking("mission-2")])?.id).toBe("mission-2");
-    expect(threadMission(["mission-1", "mission-9"], [quiet])?.id).toBe("mission-1");
-    expect(threadMission(["mission-9"], [quiet])).toBeNull();
-    expect(threadMission(["mission-1"], null)).toBeNull();
+    expect(threadMissions([], ["mission-1", "mission-9"], [quiet]).slot?.id).toBe("mission-1");
+    expect(threadMissions(["mission-9"], ["mission-9"], [quiet])).toEqual({ slot: null, ended: [] });
+    expect(threadMissions(["mission-1"], ["mission-1"], null)).toEqual({ slot: null, ended: [] });
+  });
+
+  it("keeps every finished mission's end whatever the slot holds, oldest first", () => {
+    // Review R3: A finished, B runs: B takes the slot and A still leaves its completion card.
+    const first = mission("mission-1", { status: "done", closed_at_unix_ms: 5 });
+    const second = mission("mission-2", { status: "cancelled", closed_at_unix_ms: 9 });
+    const running = mission("mission-3");
+    const held = threadMissions([], ["mission-3", "mission-2", "mission-1"], [first, second, running]);
+    expect(held.slot?.id).toBe("mission-3");
+    expect(held.ended.map((one) => one.id)).toEqual(["mission-1", "mission-2"]);
   });
 });
 
@@ -61,6 +85,9 @@ describe("what the thread draws of it", () => {
     const drawn = view(one);
     expect(drawn.decision).toBeNull();
     expect(drawn.others.map((item) => item.kind)).toEqual(["attention"]);
+    // Review R2: no Conductor and no raise held: the map draws it on its Conductor row, which the thread has not.
+    const lost = mission("mission-140", { conductor: { ...one.conductor, present: false }, asks: [{ kind: "takeover", since_unix_ms: 5 }] });
+    expect(view(lost).others.map((item) => item.kind)).toEqual(["takeover"]);
     // A merge wait's order to merge is the mission's state, drawn on the map, never the operator's turn.
     const waiting = mission("mission-140", { status: "merge_wait", nodes: [node("a", { status: "done", pr: 7, pr_state: "mergeable", landing: { state: "left", action: "merge" } })], landing_order: ["a"], asks: [] });
     expect(view(waiting).others).toEqual([]);

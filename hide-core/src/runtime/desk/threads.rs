@@ -115,10 +115,10 @@ pub(super) struct Threads {
     /// pass of Desk's cards read it; in memory only, and only threads whose
     /// sessions or bot made something.
     made: BTreeMap<u64, DeskThreadMade>,
-    /// The mission each thread calls the operator for, by the mission and
-    /// when it first asked (`Runtime::desk_thread_mission_ask`), as the
-    /// last pass read them, so a mission that starts or stops asking
-    /// composes the threads again; in memory only.
+    /// The missions each thread records that ask, by the mission and when
+    /// it first asked (`Runtime::desk_thread_asking_missions`), as the last
+    /// pass read them, so a mission that starts or stops asking composes
+    /// the threads again; in memory only.
     mission_calls: Vec<(u64, String, u64)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
@@ -1521,6 +1521,11 @@ impl Runtime {
                 .made(line.number)
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
+            asking_missions: self
+                .desk_thread_asking_missions(line)
+                .into_iter()
+                .map(|(_, id)| id.to_owned())
+                .collect(),
             rev: self.desk.threads.rev(line.number),
         }
     }
@@ -1880,15 +1885,17 @@ impl Runtime {
         question
     }
 
-    /// What a mission thread `line` records asks of the operator now, by
-    /// when it first asked and the line's kind: of those that ask and that
-    /// the operator did not put away, the one that asked first. The words
-    /// are its decision's, none for a gate, a merge or a raise.
-    pub(super) fn desk_thread_mission_ask(
-        &self,
-        line: &ThreadLine,
-    ) -> Option<(u64, DeskThreadAskKind)> {
-        line.missions
+    /// The missions thread `line` records that ask the operator now, by
+    /// when each first asked, the one that asked first first, none the
+    /// operator put away (with-hide/hide#3802): the one choice its row
+    /// (`asking_missions`), its 내 차례 line and the missions' own lines
+    /// read.
+    pub(super) fn desk_thread_asking_missions<'a>(
+        &'a self,
+        line: &'a ThreadLine,
+    ) -> Vec<(u64, &'a str)> {
+        let mut asking: Vec<(u64, &str)> = line
+            .missions
             .iter()
             .filter_map(|id| {
                 self.snapshot
@@ -1898,35 +1905,59 @@ impl Runtime {
                     .find(|one| one.id == *id)
             })
             .filter(|mission| !self.mission_put_away(mission))
-            .filter_map(|mission| Some((mission.asks.first()?, mission)))
-            .min_by_key(|(ask, _)| ask.since_unix_ms)
-            .map(|(ask, mission)| {
-                let decision = ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision;
-                (
-                    ask.since_unix_ms,
-                    DeskThreadAskKind::Mission {
-                        mission: mission.id.clone(),
-                        title: mission.title.clone(),
-                        line: mission.decision.clone().filter(|_| decision),
-                    },
-                )
-            })
+            .filter_map(|mission| Some((mission.asks.first()?.since_unix_ms, mission.id.as_str())))
+            .collect();
+        asking.sort();
+        asking
     }
 
-    /// The missions Hide Bot's threads call the operator for now
-    /// (`DeskThreadAskKind::Mission` on the section's lines), which their
-    /// own line leaves to the thread; none while Hide Bot is off, which
-    /// lists no ask.
+    /// What thread `line`'s line says while a mission it records asks: the
+    /// one that asked first, by when it asked, with its decision's words,
+    /// none for a gate, a merge or a raise.
+    pub(super) fn desk_thread_mission_ask(
+        &self,
+        line: &ThreadLine,
+    ) -> Option<(u64, DeskThreadAskKind)> {
+        let (since, id) = *self.desk_thread_asking_missions(line).first()?;
+        let mission = self
+            .snapshot
+            .missions
+            .items
+            .iter()
+            .find(|one| one.id == id)?;
+        let decision = mission
+            .asks
+            .first()
+            .is_some_and(|ask| ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision);
+        Some((
+            since,
+            DeskThreadAskKind::Mission {
+                mission: mission.id.clone(),
+                title: mission.title.clone(),
+                line: mission.decision.clone().filter(|_| decision),
+            },
+        ))
+    }
+
+    /// The missions Hide Bot's threads call the operator for now: every
+    /// mission that asks of a thread whose line stands in 내 차례, which
+    /// their own line leaves to the thread; none while Hide Bot is off,
+    /// which lists no ask.
     pub(in crate::runtime) fn desk_thread_called_missions(&self) -> HashSet<String> {
-        self.snapshot
+        let calling: HashSet<u64> = self
+            .snapshot
             .desk_threads
             .as_deref()
             .into_iter()
             .flat_map(|section| &section.asks)
-            .filter_map(|ask| match &ask.ask {
-                DeskThreadAskKind::Mission { mission, .. } => Some(mission.clone()),
-                _ => None,
-            })
+            .map(|ask| ask.thread)
+            .collect();
+        self.desk
+            .threads
+            .lines()
+            .filter(|line| calling.contains(&line.number))
+            .flat_map(|line| self.desk_thread_asking_missions(line))
+            .map(|(_, id)| id.to_owned())
             .collect()
     }
 
@@ -1939,12 +1970,10 @@ impl Runtime {
             .desk
             .threads
             .lines()
-            .filter_map(|line| {
-                let (since, kind) = self.desk_thread_mission_ask(line)?;
-                let DeskThreadAskKind::Mission { mission, .. } = kind else {
-                    return None;
-                };
-                Some((line.number, mission, since))
+            .flat_map(|line| {
+                self.desk_thread_asking_missions(line)
+                    .into_iter()
+                    .map(move |(since, id)| (line.number, id.to_owned(), since))
             })
             .collect();
         if calls == self.desk.threads.mission_calls {

@@ -1,5 +1,5 @@
 import { CheckIcon, CircleAlertIcon, PencilIcon } from "lucide-react";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
@@ -12,7 +12,8 @@ import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
 import type { Mission } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { threadMission, threadMissionView, type ThreadMissionView } from "../../threadMission";
+import { threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
+import { MissionTakeOver } from "../../MissionTakeOver";
 import { ThreadMessage } from "../conversation/thread-message";
 import { Elapsed } from "../elapsed";
 import { KindIcon } from "../kind-mark";
@@ -35,49 +36,83 @@ import { AuthorFace } from "./post-author";
 // requests.
 
 /**
- * What the thread draws of its mission, from its row's missions (`made.missions`) and the window's mission records:
- * `ask`, the card over its box, and `foot`, the answer sent and the end at its conversation's foot. A press shows as
- * sent until the core's own answer stands for it (`usePressedAnswer`), as the mission's banner does.
+ * What the thread draws of its missions, from its row (`asking_missions`, the core's one choice of what asks, and
+ * `made.missions`) and the window's mission records: `ask`, the card over its box for the mission in its slot, and
+ * `foot`, each finished mission's answer and completion card, oldest first, then the slot's answer sent. A press shows
+ * as sent until the core's own answer stands for it (`usePressedAnswer`), as the mission's banner does, and only on the
+ * mission it was made on.
  */
-export function useThreadMission(ids: readonly string[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
+export function useThreadMission(asking: readonly string[], made: readonly string[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
   const { t } = useInterfaceTranslation();
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
-  const mission = threadMission(ids, kept);
+  const { slot: mission, ended } = threadMissions(asking, made, kept);
   const device = useShellStore((s) => (mission?.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
   const escalationOf = useWorkerEscalation();
-  const [pressed, setPressed] = useState<PressedAnswer | null>(null);
+  const [press, setPress] = useState<{ mission: string; press: PressedAnswer } | null>(null);
+  // A press belongs to the mission it was made on: another mission taking the slot never shows it as its own answer.
+  const pressed = press !== null && press.mission === mission?.id ? press.press : null;
+  const slotId = mission?.id ?? null;
+  useEffect(() => {
+    if (press !== null && press.mission !== slotId) setPress(null);
+  }, [press, slotId]);
   const view = answerView(mission ?? NO_SOURCE, device, pressed);
   // What was pressed shows until the core answers for it, refuses it, or asks something else (B26).
-  usePressedAnswer(mission ?? NO_SOURCE, pressed, view, () => setPressed(null));
-  if (!mission) return { ask: null, foot: null };
-  const shown = threadMissionView(mission, view, turnItems(mission, escalationOf));
-  const send = (answer: { option: number } | { text: string }, text: string) => {
-    actions.answerMission(mission.id, view.key, answer);
-    setPressed({ key: view.key, text, failed: mission.answer_failed, resend: false });
-  };
-  const open = () => actions.openMission(mission.id);
-  const ask = shown.decision || shown.others.length > 0 ? (
+  usePressedAnswer(mission ?? NO_SOURCE, pressed, view, () => setPress(null));
+  if (!mission && ended.length === 0) return { ask: null, foot: null };
+  const shown = mission ? threadMissionView(mission, view, turnItems(mission, escalationOf)) : null;
+  const open = (id: string) => actions.openMission(id);
+  const ask = mission && shown && (shown.decision || shown.others.length > 0) ? (
     // A new question is a new card: nothing written for the one before carries over to it (B26).
-    <ThreadMissionAsk key={`${mission.id}:${view.key}`} mission={mission} decision={shown.decision} others={shown.others} device={device} actions={actions} onSend={send} onOpen={open} />
+    <ThreadMissionAsk
+      key={`${mission.id}:${view.key}`}
+      mission={mission}
+      decision={shown.decision}
+      others={shown.others}
+      device={device}
+      actions={actions}
+      onSend={(answer, text) => {
+        actions.answerMission(mission.id, view.key, answer);
+        setPress({ mission: mission.id, press: { key: view.key, text, failed: mission.answer_failed, resend: false } });
+      }}
+      onOpen={() => open(mission.id)}
+    />
   ) : null;
-  const foot = shown.answered || shown.ended ? (
-    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={mission.id}>
-      {shown.answered ? (
-        <ThreadMissionAnswered
-          answered={shown.answered}
+  const slotFoot = mission && shown && !ended.includes(mission) ? shown : null;
+  const foot = ended.length > 0 || slotFoot?.answered ? (
+    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col gap-sm pb-sm" data-thread-mission-foot={[...ended, ...(slotFoot ? [mission!] : [])].map((one) => one.id).join(" ")}>
+      {ended.map((one) => {
+        const drawn = one === mission && shown ? shown : threadMissionView(one, answerView(one, null, null), []);
+        return <MissionFoot key={one.id} mission={one} shown={drawn} unreachable={one === mission ? view.unreachable : true} actions={actions} />;
+      })}
+      {slotFoot && mission ? (
+        <MissionFoot
+          mission={mission}
+          shown={slotFoot}
           unreachable={view.unreachable}
+          actions={actions}
           onResend={() => {
             actions.answerMission(mission.id, view.key, { resend: true });
-            setPressed({ key: view.key, text: shown.answered!.text, failed: mission.answer_failed, resend: true });
+            setPress({ mission: mission.id, press: { key: view.key, text: slotFoot.answered!.text, failed: mission.answer_failed, resend: true } });
           }}
           onNow={() => actions.answerMission(mission.id, view.key, { now: true })}
         />
       ) : null}
-      {shown.ended ? <div className="px-lg"><ThreadMissionEnd mission={mission} ended={shown.ended} onReport={open} onPull={(number) => actions.openPrCard(mission.workspace_id, number)} /></div> : null}
     </div>
   ) : null;
   return { ask, foot };
 }
+
+/** One mission at the conversation's foot: the operator's answer to it, then its completion card once it ended. */
+function MissionFoot({ mission, shown, unreachable, actions, onResend, onNow }: { mission: Mission; shown: ThreadMissionView; unreachable: boolean; actions: Actions; onResend?: () => void; onNow?: () => void }) {
+  return (
+    <>
+      {shown.answered ? <ThreadMissionAnswered answered={shown.answered} unreachable={unreachable || !onResend} onResend={onResend ?? noop} onNow={onNow ?? noop} /> : null}
+      {shown.ended ? <div className="px-lg"><ThreadMissionEnd mission={mission} ended={shown.ended} onReport={() => actions.openMission(mission.id)} onPull={(number) => actions.openPrCard(mission.workspace_id, number)} /></div> : null}
+    </>
+  );
+}
+
+const noop = () => undefined;
 
 /** What `usePressedAnswer` reads while the thread names no mission: nothing asked, nothing answered. */
 const NO_SOURCE: AnswerSource = { decision: null, question: null, answer: null, answer_failed: null, stale: false, conductor: { present: false, takes_answers: false } };
@@ -114,7 +149,14 @@ export function ThreadMissionAsk({ mission, decision, others, device, actions, o
       {decision ? <DecisionPart mission={mission} view={decision} device={device} onSend={onSend} /> : null}
       {others.length > 0 ? (
         <div className="flex min-w-0 flex-col gap-xs" data-thread-mission-others={others.map((item) => item.kind).join(" ")}>
-          {others.map((item, index) => <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onOpen} />)}
+          {others.map((item, index) => item.kind === "takeover" && !item.net ? (
+            // No Conductor holds it and no raise is held: the map's Conductor row says so, which the thread has not.
+            <div key={`${item.kind}-${index}`} className="flex min-w-0 flex-wrap items-center gap-sm" data-thread-mission-takeover="true">
+              <StatusMark mark="turn" />
+              <span className="min-w-0 flex-1 break-keep text-body">{t("mission.noConductor")}</span>
+              <MissionTakeOver mission={mission} actions={actions} disabled={mission.stale} />
+            </div>
+          ) : <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onOpen} />)}
         </div>
       ) : null}
     </div>

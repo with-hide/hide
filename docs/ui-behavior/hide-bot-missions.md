@@ -17,10 +17,11 @@ Check: `a_thread_keeps_the_mission_its_session_led_after_another_session_takes_i
 
 ## What the mission asks, over the thread's box
 
-Rule: the thread holds one mission in that place at a time, of those its row names the first that asks, else the first (`threadMission`).
+Rule: the thread holds one mission in that place at a time, the one the core chose (`asking_missions` on its row: the missions it records that ask now, the one that asked first first, none put away, whatever the head's chips keep), which its 내 차례 line names too; with none asking, its newest open mission, whose answer sent stands at the conversation's foot (`threadMissions`).
 While it asks anything, a card stands over the thread's box: `미션이 묻는 것 · M140 · <how long ago>`, the mission's number opening its map.
 Its decision is its question, the reason under it, each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot, and `직접 답하기` opens a field whose Enter sends written words the same way.
-Everything else it asks (a gate, a merge, a held raise, held letters, a person's step) is the mission map's 내 차례 row (`MissionTurnItem`) inside the same card.
+Everything else it asks (a gate, a merge, a held raise, held letters, a person's step) is the mission map's 내 차례 row (`MissionTurnItem`) inside the same card, and a mission no Conductor holds with no raise held, which the map says on its Conductor row, is `Conductor 없음` with `이어받기` there.
+A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
 A choice pressed takes the card away at once, and the answer stands at the conversation's foot as the operator's line, `나 · 미션에 답함`, with where it is while the question is asked (`보냄 · 차례 기다림`, `Conductor가 읽는 중`, `전달 확인 안 됨` with `다시 보내기`), and alone once the Conductor took the question down.
 
@@ -30,18 +31,18 @@ Check: `web/src/threadMission.test.ts` and `web/src/components/desk/thread-missi
 
 ## The mission's end
 
-Rule: a finished or cancelled mission leaves a card at the thread's conversation foot, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission, and `PR 목록`, a menu of its pull requests, each opening its card.
+Rule: every finished or cancelled mission the thread's row names leaves its answer and a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission, and `PR 목록`, a menu of its pull requests, each opening its card.
 
-Why: the thread said nothing when the mission finished.
+Why: the thread said nothing when the mission finished, and a card drawn only for the mission in the place lost an earlier mission's end.
 
 Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion card when the mission ends`.
 
 ## 내 차례
 
-Rule: while Hide Bot calls, a mission a thread records that asks the operator calls once, as that thread's line (`DeskThreadAskKind::Mission`: `M140 · <its decision>`, or `M140 · 미션이 묻는 것` for anything else), counted once, and the mission's own line (`mission_asks`) does not stand beside it; its Conductor's row stays where it is and calls for none of it (operator decision 2026-12-09).
+Rule: while Hide Bot calls, the missions a thread records that ask the operator call once, as that thread's line (`DeskThreadAskKind::Mission` naming the one that asked first: `M140 · <its decision>`, or `M140 · 미션이 묻는 것` for anything else), counted once, and none of their own lines (`mission_asks`) stands beside it; its Conductor's row stays where it is and calls for none of it (operator decision 2026-12-09).
 The notice list keeps the mission as `thread_mission_ask`, counted nowhere, so the Missions list, the mission's mark and the phone's 미션 tab still stand it in 내 차례 to be answered there; the phone's thread line opens the mission's page.
 Off, Hide Bot calls no one, and the mission's own line stands again; a mission the operator put away calls from neither until a newer ask.
 
 Why: the same question called twice, as the thread's and the mission's line.
 
-Check: `a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_answer` and the notice table's row (`hide-core/src/runtime/tests/notice_table.rs`, `web/src/noticeSurfaces.test.ts`).
+Check: `a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_answer`, `a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both` and the notice table's row (`hide-core/src/runtime/tests/notice_table.rs`, `web/src/noticeSurfaces.test.ts`).

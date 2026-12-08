@@ -2271,6 +2271,12 @@ pub struct DeskThreadRow {
     /// they made nothing and from a core before it.
     #[serde(default, skip_serializing_if = "DeskThreadMade::is_empty")]
     pub made: DeskThreadMade,
+    /// The missions its line records that ask the operator now, the one
+    /// that asked first first, none the operator put away
+    /// (with-hide/hide#3802): the one choice its 내 차례 line, its card over
+    /// the box and the missions' own lines all read, whatever `made` cuts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asking_missions: Vec<String>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,

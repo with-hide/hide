@@ -587,6 +587,7 @@ mod tests {
             mark_read: false,
             blocked: None,
             made: DeskThreadMade::default(),
+            asking_missions: Vec::new(),
             rev: number,
         }
     }

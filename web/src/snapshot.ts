@@ -4123,6 +4123,8 @@ export type DeskThreadRow = {
   blocked: DeskThreadBlocked | null;
   /** What the sessions it started made, which its head draws as `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`, mission-135); absent while they made nothing and from a core before it. */
   made?: DeskThreadMade;
+  /** Its recorded missions that ask the operator now, the one that asked first first (with-hide/hide issue 3802): the one choice its 내 차례 line and its card read; absent while none asks. */
+  asking_missions?: string[];
   rev: number;
 };
 

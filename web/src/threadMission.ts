@@ -14,21 +14,24 @@ import type { Mission, PrState } from "./snapshot";
 /** A mission's pull request still open, which the completion card says waits to merge. */
 const OPEN_PR: ReadonlySet<PrState> = new Set<PrState>(["pending", "mergeable", "draft", "failed"]);
 
-/** Whether the mission asks the operator anything now: its decision, or what the core lists it asks (`asks`). */
-export function asksOperator(mission: Mission): boolean {
-  return mission.decision !== null || (mission.asks?.length ?? 0) > 0;
+/** Whether a mission is over: done or cancelled. */
+function ended(mission: Mission): boolean {
+  return mission.status === "done" || mission.status === "cancelled";
 }
 
 /**
- * The mission the thread shows, of those its row names (`made.missions`, the
- * core's order: open first, then newest), as the window's store holds them:
- * the first that asks, else the first. Null while the thread names none the
- * store holds, so nothing is drawn that the core's record does not say.
+ * What a thread holds of its missions, as the window's store holds them: `slot`, the one that stands over its box, the
+ * first the core says asks (`asking`, the row's `asking_missions`, the choice its 내 차례 line reads too), else its newest
+ * open one, whose answer sent stands at the conversation's foot; and `ended`, every finished one its row names (`made`,
+ * open first then newest), oldest first, each leaving its completion card whatever the slot holds. None the store does
+ * not hold is drawn, so nothing is drawn that the core's record does not say.
  */
-export function threadMission(ids: readonly string[], kept: readonly Mission[] | null | undefined): Mission | null {
-  if (!kept) return null;
-  const missions = ids.flatMap((id) => kept.find((one) => one.id === id) ?? []);
-  return missions.find(asksOperator) ?? missions[0] ?? null;
+export function threadMissions(asking: readonly string[], made: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
+  if (!kept) return { slot: null, ended: [] };
+  const of = (id: string) => kept.find((one) => one.id === id) ?? [];
+  const named = made.flatMap(of);
+  const slot = asking.flatMap(of)[0] ?? named.find((one) => !ended(one)) ?? null;
+  return { slot, ended: named.filter(ended).reverse() };
 }
 
 /** What the thread draws of its mission: what it asks, the answer sent, and the end. */
@@ -36,8 +39,9 @@ export type ThreadMissionView = {
   /** Its decision while asked and not answered: the question card's choices and its written answer. */
   decision: AnswerView | null;
   /**
-   * Everything else it asks of the operator now (a gate, a merge, a raise, held letters, a person's step), each a
-   * row of the map's 내 차례 inside the same card. A takeover with no raises stands on the Conductor row, not here.
+   * Everything else it asks of the operator now (a gate, a merge, a raise, held letters, a person's step, no Conductor),
+   * each drawn as the map's 내 차례 draws it inside the same card; a takeover with no raise held is the Conductor row's
+   * on the map, which the thread does not have, so the card draws it.
    */
   others: TurnItem[];
   /**
@@ -51,14 +55,14 @@ export type ThreadMissionView = {
 
 /** What the thread draws of `mission`, from its decision's answer as `answerView` reads it (with a press not yet kept) and its turn items (`turnItems`). */
 export function threadMissionView(mission: Mission, view: AnswerView, items: readonly TurnItem[]): ThreadMissionView {
-  const ended = mission.status === "done" || mission.status === "cancelled"
+  const over = mission.status === "done" || mission.status === "cancelled"
     ? { status: mission.status, ...counted(mission), waiting: missionPulls(mission).filter(({ pr }) => pr.state !== null && OPEN_PR.has(pr.state)).length }
     : null;
   return {
     decision: mission.decision !== null && view.sent === null ? view : null,
-    others: items.filter((item) => item.kind !== "decision" && awaitsOperator(item) && (item.kind !== "takeover" || item.net !== null)),
+    others: items.filter((item) => item.kind !== "decision" && awaitsOperator(item)),
     answered: view.sent ? { text: view.sent.text, sent: view.sent } : settled(mission),
-    ended,
+    ended: over,
   };
 }
 
