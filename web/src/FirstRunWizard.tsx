@@ -605,7 +605,8 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" className="mr-auto" onClick={() => pick(null)} data-first-run-back="true">{t("firstRun.back")}</Button>
+        <Button variant="ghost" onClick={() => pick(null)} data-first-run-back="true">{t("firstRun.back")}</Button>
+        <span className="flex-1" />
       </DialogFooter>
     </>
   );
