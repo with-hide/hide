@@ -1439,7 +1439,7 @@ fn a_real_failed_durable_replacement_keeps_the_destination_and_cleans_only_its_t
 /// answers no event of Hide's, so the test lets go after a time.
 #[allow(clippy::disallowed_methods)] // another program's release has no event; the test plays it
 fn hold_on() {
-    thread::sleep(Duration::from_millis(100));
+    thread::sleep(Duration::from_millis(100)); // wait-ok: another program letting go of a file, which no event announces
 }
 
 /// Another program that holds the file open without delete sharing (an

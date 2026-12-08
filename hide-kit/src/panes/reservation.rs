@@ -509,9 +509,7 @@ mod tests {
     /// handle holding the record without delete sharing on Windows); with
     /// `let_go`, the refusal ends as the failed write is logged, before the
     /// start's failure is settled.
-    fn refuse_the_last_write(
-        let_go: bool,
-    ) -> Option<Refused> {
+    fn refuse_the_last_write(let_go: bool) -> Option<Refused> {
         let home = tempfile::tempdir().unwrap();
         let panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
         let owner = panes.acquire(Duration::ZERO).unwrap();
@@ -528,8 +526,7 @@ mod tests {
         let path = layout::pane_record(&panes.state_dir, "p1");
         #[cfg(unix)]
         let records = layout::pane_records(&panes.state_dir);
-        let release: std::rc::Rc<std::cell::RefCell<Option<LetGo>>> =
-            Default::default();
+        let release: std::rc::Rc<std::cell::RefCell<Option<LetGo>>> = Default::default();
         EVENTS.with(|events| events.borrow_mut().clear());
 
         let refused = panes
