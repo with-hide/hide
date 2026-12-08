@@ -383,9 +383,23 @@ pub(crate) struct ProjectAsk {
 
 impl ProjectAsk {
     /// Refuses the start unless the folder is a plain-folder project there,
-    /// as a folder of this machine is judged; off the core's lock.
+    /// as a folder of this machine is judged; off the core's lock. No
+    /// answer in time, or none taken for the calls already waiting, is the
+    /// machine unavailable, as a device's other checks answer.
     pub(crate) fn run(self, within: Duration) -> Result<(), String> {
-        let answer = self.link.project(&self.key, &self.folder, within)?;
+        let answer =
+            self.link
+                .project(&self.key, &self.folder, within)
+                .map_err(|code| match code.as_str() {
+                    "delivery_timeout" | "capacity" => {
+                        crate::diagnostic!(serde_json::json!({
+                            "component": "spawn", "kind": "project_ask_unanswered",
+                            "peer": self.key.get(..16).unwrap_or(&self.key), "cause": code,
+                        }));
+                        "machine_unavailable".to_owned()
+                    }
+                    _ => code,
+                })?;
         let there: ProjectThere =
             serde_json::from_value(answer).map_err(|_| "invalid_response".to_owned())?;
         crate::runtime::CheckoutKind::admit_spawn(there.kind, &self.folder)

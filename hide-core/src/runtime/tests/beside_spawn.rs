@@ -1385,11 +1385,15 @@ fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
 const HOST_KEY: &str = "b2";
 const CALLER_KEY: &str = "a1";
 
-/// The paired machine's own core as the caller's daemon reaches it.
-struct HostCore(Arc<Mutex<Runtime>>);
+/// The paired machine's own core as the caller's daemon reaches it; while
+/// `silent` holds a code, the call ends with it and no answer.
+struct HostCore(Arc<Mutex<Runtime>>, Arc<Mutex<Option<&'static str>>>);
 
 impl crate::core_calls::CoreLink for HostCore {
     fn project(&self, _: &str, path: &str, _: Duration) -> Result<Value, String> {
+        if let Some(code) = *self.1.lock().unwrap() {
+            return Err(code.to_owned());
+        }
         self.0
             .lock()
             .unwrap()
@@ -1432,8 +1436,12 @@ fn hears_peer(runtime: &Arc<Mutex<Runtime>>, machine: Value) {
 
 /// Makes the connected device of `spawner` a paired machine that runs a Hide
 /// of its own, `host`, which the caller's machine opens; its hello named
-/// `project_kind` when `answers`.
-fn pair_device(spawner: &Spawner, host: &Arc<Mutex<Runtime>>, answers: bool) {
+/// `project_kind` when `answers`. Returns what makes its core fall silent.
+fn pair_device(
+    spawner: &Spawner,
+    host: &Arc<Mutex<Runtime>>,
+    answers: bool,
+) -> Arc<Mutex<Option<&'static str>>> {
     let peer = |key: &str, device: &str, opens: Value, opened_by: Value| {
         json!({
             "key": key.repeat(32), "device_id": device, "name": device,
@@ -1462,7 +1470,9 @@ fn pair_device(spawner: &Spawner, host: &Arc<Mutex<Runtime>>, answers: bool) {
         key: HOST_KEY.repeat(32),
         switched: true,
     };
-    runtime.set_core_link(Arc::new(HostCore(Arc::clone(host))));
+    let silent = Arc::new(Mutex::new(None));
+    runtime.set_core_link(Arc::new(HostCore(Arc::clone(host), Arc::clone(&silent))));
+    silent
 }
 
 /// with-hide/hide#3755: a paired machine's projects are listed by its own
@@ -1489,7 +1499,18 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
         ask("there", LOCAL_CHECKOUT),
         Err("update_needed".to_owned())
     );
-    pair_device(&spawner, &host, true);
+    let silent = pair_device(&spawner, &host, true);
+    // A core that does not answer in time, or takes no more calls, leaves
+    // the machine unavailable.
+    for code in ["delivery_timeout", "capacity"] {
+        *silent.lock().unwrap() = Some(code);
+        assert_eq!(
+            ask("there", LOCAL_CHECKOUT),
+            Err("machine_unavailable".to_owned()),
+            "{code}"
+        );
+    }
+    *silent.lock().unwrap() = None;
     assert_eq!(
         ask("there", LOCAL_CHECKOUT),
         Err("spawn_project_loading".to_owned())
