@@ -42,7 +42,14 @@ type Pending = std::sync::Arc<std::sync::Mutex<HashMap<String, u64>>>;
 impl SessionsEnd {
     /// Ends each session, then lets the thread's own registration end once
     /// none waits to be ended again; `desk_thread_sessions_not_ended` when
-    /// one did not end, which stays pending for the same press to end again.
+    /// one did not end, its registration or its pane's close, which stays
+    /// pending for the same press to end again. A timeout cancels nothing:
+    /// an end that lands late, or alongside a retry, is `hide agent end`'s
+    /// own, which closes a pane only while it is still the registration's,
+    /// so a second run of an ended one answers its pane gone; and once
+    /// `스레드만 지우기` let go of it, the left thread may end it no more
+    /// (`desk_left_thread_ends_its_session`). A run removes only what it
+    /// ended, so a retry ends only what is still pending.
     pub(crate) fn run(self) -> Result<(), String> {
         let thread = self.thread;
         let mut failed = 0_usize;
@@ -478,12 +485,15 @@ mod tests {
         let mut rows = Vec::new();
         for (index, pane) in panes.iter().chain(&["w1:p9"]).enumerate() {
             let delegated = index < panes.len();
+            // The spawn names its child `child-<branch>`, the session its
+            // record keeps, whose digest the child's identity carries.
+            let branch = format!("s{index}");
+            let session = format!("child-{branch}");
             let at = Child {
                 machine: &node,
                 pane,
-                session: pane,
+                session: &session,
             };
-            let branch = format!("s{index}");
             spawn(&mut ledger, &thread, &origin, delegated, None, &branch, at).unwrap();
             let mut row = crate::sidebar::project_agents(
                 serde_json::from_value(json!({"agents": [{
@@ -494,7 +504,7 @@ mod tests {
             )
             .agents
             .remove(0);
-            row.lineage_session = pane_on(&node, pane, pane).session;
+            row.lineage_session = pane_on(&node, pane, &session).session;
             rows.push(row);
         }
         let ids = ledger
@@ -578,6 +588,41 @@ mod tests {
         assert_eq!(shared.lock().unwrap().desk_thread_unended(1).count(), 0);
     }
 
+    /// A session that did not end before its registration did (the delivery
+    /// worker gone) stays pending and live; the same press, once delivery is
+    /// back, ends exactly the ones still pending (review round 1, R2).
+    #[test]
+    fn a_session_whose_end_failed_before_its_registration_ended_is_ended_by_the_same_press() {
+        let root = tempfile::tempdir().unwrap();
+        let (shared, (worker, _received), ids) = worked(root.path(), &["w1:p2", "w1:p3"]);
+        drop(worker);
+        assert_eq!(
+            delete(&shared, true),
+            Err("desk_thread_sessions_not_ended".into())
+        );
+        assert!(
+            live(&shared, &ids[0]) && live(&shared, &ids[1]),
+            "nothing ended"
+        );
+        let (_worker, client) = crate::delivery::worker::Worker::store(
+            Arc::downgrade(&shared),
+            crate::handle::ChangeNotifier::noop(),
+            root.path().join("delivery.json"),
+        )
+        .unwrap();
+        shared.lock().unwrap().install_delivery_client(client);
+        // Ended now, though their panes cannot close here with no engine.
+        assert_eq!(
+            delete(&shared, true),
+            Err("desk_thread_sessions_not_ended".into())
+        );
+        assert!(
+            !live(&shared, &ids[0]) && !live(&shared, &ids[1]),
+            "both ended"
+        );
+        assert!(live(&shared, &ids[2]), "the handed-off session runs on");
+    }
+
     /// `스레드만 지우기` ends nothing: every session the thread started runs on.
     #[test]
     fn deleting_a_thread_only_leaves_its_sessions_running() {
@@ -626,6 +671,23 @@ mod tests {
         super::lock(&runtime.desk.sessions_ending)
             .extend([(first.clone(), 1), (conductor.clone(), 1)]);
         assert!(may(runtime, &first), "a session its delete handed it");
+        // Its registration ended but its pane did not close: the same press
+        // may end it again (review round 1, R2).
+        let mut ended = ledger.clone();
+        ended
+            .agents
+            .iter_mut()
+            .find(|agent| agent.id == first)
+            .unwrap()
+            .ended = true;
+        let again = crate::coordination::Mutation::End {
+            id: first.clone(),
+            actor: None,
+        };
+        assert!(
+            runtime.desk_left_thread_ends_its_session(&thread.pane_id, &thread, &again, &ended),
+            "an ended one whose pane is still open"
+        );
         assert!(!may(runtime, &second), "not one its delete did not hand it");
         assert!(
             !may(runtime, &conductor),
