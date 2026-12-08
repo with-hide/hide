@@ -13,7 +13,7 @@ import { roomSent, sessionSent, threadSent, type Recalled } from "./recall";
 // newest message in that conversation, ↑ again the one before, ↓ the next, and past the newest ↓ brings back what they
 // had written before the first ↑, unchanged; on a later line ↑ moves the caret, and an open `@` or `/` menu keeps the
 // arrows. Every box that uses `DeskComposer` does it: a bot's room, a bot thread and a session's conversation.
-// A line is one the box draws, wrapped ones too (with-hide/hide#3782). jsdom lays nothing out, so the boxes here are
+// A line is one the box draws, wrapped ones too (with-hide/hide issue 3782). jsdom lays nothing out, so the boxes here are
 // drawn by `drawnRects`, `WIDTH` characters to a line; web/e2e/composer-arrows.spec.ts holds the browser's own layout.
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
