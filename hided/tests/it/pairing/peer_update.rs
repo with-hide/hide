@@ -146,28 +146,23 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
     // installer failed, which is a line of its 내 차례, and may ask
     // again; the next restart is a new attempt, which can fail again.
     let (guest_port, guest_token) = daemon_of(&guest);
-    let mut guest_own = Window::open_at(guest_port, &guest_token, "web").await;
     for attempt in ["first", "again"] {
         app_says(&mut app, "install_failed").await;
         guest
             .peer_becomes(attempt, |peer| peer["update"] == "update_install_failed")
             .await;
         if attempt == "first" {
-            guest_own
+            // A window that opens now reads it in its first snapshot.
+            Window::open_at(guest_port, &guest_token, "web")
+                .await
                 .frame("the failure among the guest's lines", |frame| {
                     frame["type"] == "snapshot"
-                        && frame["payload"]["rest"]["navigator"]["devices"]
+                        && frame["payload"]["rest"]["navigator"]["agent_scope"]["peer_updates"]
                             .as_array()
-                            .is_some_and(|devices| {
-                                devices.iter().any(|device| {
-                                    device["agent_scope"]["peer_updates"]
-                                        .as_array()
-                                        .is_some_and(|lines| {
-                                            lines.iter().any(|line| {
-                                                line["update"] == "update_install_failed"
-                                            })
-                                        })
-                                })
+                            .is_some_and(|lines| {
+                                lines
+                                    .iter()
+                                    .any(|line| line["update"] == "update_install_failed")
                             })
                 })
                 .await;
