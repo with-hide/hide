@@ -144,3 +144,36 @@ fn a_codex_draft_that_begins_with_a_number_reads_as_a_question_until_it_is_sent(
         (State::Blocked, "numbered_choice")
     );
 }
+
+/// with-hide/hide#3771: after a first turn Codex 0.163.0 turns a spinner in
+/// its terminal title while it asks its model for the thread's title, a few
+/// seconds with a real model, and its offer of a cheaper model, opened at
+/// the turn's end, sits under that spinner. The menu is what takes the keys,
+/// so it reads as the question it is; the same title over an empty composer
+/// still reads as work. The title is the one Codex 0.163.0 drew over the
+/// offer (`screens/codex/blocked-rate-limit-picker.txt`) in a terminal of 80
+/// columns while its title request was held.
+#[test]
+fn a_codex_menu_reads_as_a_question_while_its_title_spins() {
+    const TITLE_WHILE_NAMING_THE_THREAD: &str = "⠼ | work";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/screens/codex");
+    let rules = &builtin("codex").unwrap().screen.as_ref().unwrap().rules;
+    let read = |capture: &str| {
+        let text = screen_text(&std::fs::read_to_string(root.join(capture)).unwrap());
+        rules
+            .evaluate(Input {
+                screen: &text,
+                osc_title: TITLE_WHILE_NAMING_THE_THREAD,
+                osc_progress: "",
+            })
+            .map(|detection| (detection.state, detection.rule.to_owned()))
+    };
+    assert_eq!(
+        read("blocked-rate-limit-picker.txt"),
+        Some((State::Blocked, "numbered_choice".to_owned()))
+    );
+    assert_eq!(
+        read("idle-empty-composer.ansi"),
+        Some((State::Working, "osc_title_working".to_owned()))
+    );
+}
