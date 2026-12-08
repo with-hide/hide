@@ -101,12 +101,7 @@ impl Runtime {
             .find(|agent| agent.pane_id == pane)
             .ok_or("agent_unavailable")?;
         // The pane hosts another conversation than the registration's.
-        if row
-            .session_id
-            .as_deref()
-            .and_then(crate::engine::tokens::session_digest)
-            != actor.session
-        {
+        if !crate::engine::tokens::session_holds(row.session_digest(), actor.session.as_deref()) {
             return Err("agent_unavailable".into());
         }
         self.admit_archive(pane, confirmed).map_err(|(kind, _)| {
@@ -395,27 +390,26 @@ impl Runtime {
     }
 
     /// What `hide agent end` does with `pane_id`, the pane registration
-    /// `session` (its lineage digest) ran in: close it unless another
-    /// conversation runs there now, and keep the registration's conversation
-    /// for 이어가기 when Hide knows it. A pane no agent shows in is the
-    /// registration's own leftover shell, which the caller closes only while
-    /// it still runs the terminal the registration recorded. The row's
-    /// session is the one the agent registered with, which proves it as the
-    /// label reader would: an agent ended right after its first turn is
-    /// often ended before that reader confirmed its session file, and its
-    /// resume still confirms the session by id and folder.
+    /// `session` (its lineage digest) ran in: close it while the pane still
+    /// runs that conversation, leave it open when another conversation runs
+    /// there, and refuse as [`EndPlan::Unknown`] when an agent shows there but
+    /// Hide cannot tell whose conversation it is. Keep the registration's
+    /// conversation for 이어가기 when Hide knows its native session (proven by
+    /// the label reader, or for kinds that need no file proof, its reported
+    /// id). A pane no agent shows in is the registration's own leftover shell,
+    /// which the caller closes only while it still runs the terminal the
+    /// registration recorded.
     pub(crate) fn end_pane_plan(&self, pane_id: &str, session: Option<&str>) -> EndPlan {
         let Some(row) = self.archive_rows().find(|agent| agent.pane_id == pane_id) else {
             return EndPlan::Shell;
         };
-        if row
-            .session_id
-            .as_deref()
-            .and_then(crate::engine::tokens::session_digest)
-            .as_deref()
-            != session
-        {
-            return EndPlan::OtherAgent;
+        if row.telemetry_stale {
+            return EndPlan::Unknown;
+        }
+        match (row.session_digest(), session) {
+            (Some(current), Some(expected)) if current == expected => {}
+            (Some(_), Some(_)) => return EndPlan::OtherAgent,
+            _ => return EndPlan::Unknown,
         }
         let Some((project_root, project_label, checkout)) = self.archive_place(pane_id) else {
             return EndPlan::Own(Err(NotKept::CheckoutUnlisted));
@@ -2076,6 +2070,11 @@ fn archive_pins<'a>(
                     .is_some_and(|registration| workers.contains(&registration.id))
                 || crate::engine::tokens::session_digest(&member.native_session_id)
                     .is_some_and(|digest| digests.contains(&(member.machine.clone(), digest)))
+                || member
+                    .source_reference
+                    .as_ref()
+                    .and_then(|reference| crate::engine::tokens::session_digest(&reference.value))
+                    .is_some_and(|digest| digests.contains(&(member.machine.clone(), digest)))
         })
     }
 }
@@ -2090,6 +2089,12 @@ pub(crate) enum EndPlan {
     Shell,
     /// Another conversation runs in the pane now; it is left alone.
     OtherAgent,
+    /// An agent shows in the pane, but Hide cannot tell whose conversation it
+    /// runs (no session reported on the row yet, or stale telemetry): the
+    /// pane stays open and `end` refuses with `pane_close_failed` rather than
+    /// answering `runtime: ended`. A registration always holds its session
+    /// (`validate_records`), so a retry closes the pane once the row is known.
+    Unknown,
 }
 
 /// Why the conversation of a pane `hide agent end` closes is not kept.
@@ -2428,10 +2433,15 @@ mod tests {
     /// it may.
     #[test]
     fn a_session_of_an_open_mission_or_a_waiting_plan_pins_its_archived_record() {
+        const OMP_FILE: &str = "/srv/home/.omp/agent/sessions/--repo--/2026-12-07_omp.jsonl";
         let mut open = crate::missions::tests::mission();
         open.status = MissionStatus::Running;
         open.conductor.session = Some(identity("conductor"));
-        open.set_node_records(vec![worker("agent-held"), worker("agent-ended")]);
+        open.set_node_records(vec![
+            worker("agent-held"),
+            worker("agent-ended"),
+            worker("agent-omp"),
+        ]);
         open.nodes[0].criteria = serde_json::from_value(serde_json::json!([{
             "key": "review", "title": "Review", "kind": "review",
             "checkers": [{"agent_id": "agent-checker", "worker": {"agent": "claude"}}]
@@ -2460,6 +2470,9 @@ mod tests {
                 registration_of("agent-ended", "worker-ended"),
                 registration_of("agent-checker", "checker"),
                 registration_of("agent-of-done", "done-worker"),
+                // A path-kind agent (omp, Pi, Grok) registers the digest of
+                // its session file, not of the header id the label proves.
+                registration_of("agent-omp", OMP_FILE),
             ],
             ..Default::default()
         }));
@@ -2479,6 +2492,18 @@ mod tests {
         );
         assert!(pinned(&single("planning")), "a plan that waits");
         assert!(pinned(&single("checker")), "an open mission's checker");
+        // An ended path-kind worker is archived under its header id, with
+        // its session file as the reference; the file is what matches.
+        let mut omp = single("omp-header-id");
+        omp.members[0].source_reference = Some(crate::sidebar::SessionAgentSessionPayload {
+            kind: "path".into(),
+            value: OMP_FILE.into(),
+        });
+        assert!(pinned(&omp), "an open mission's path-kind worker, ended");
+        assert!(
+            !pinned(&single("omp-header-id")),
+            "the header id alone matches no registration"
+        );
         // A descendant pins its whole record.
         assert!(pinned(&fixture_record(
             vec![

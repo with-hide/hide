@@ -3571,6 +3571,17 @@ fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
 }
 
+impl SidebarAgentSnapshot {
+    /// The digest (`engine::tokens::session_digest`) of the conversation the
+    /// engine reports this pane is running — the same form `Actor::session`
+    /// keeps for every agent kind, whether the engine names its session by an
+    /// id or by a file path. `None` when the engine has reported no session
+    /// for this pane yet.
+    pub(crate) fn session_digest(&self) -> Option<&str> {
+        self.lineage_session.as_deref()
+    }
+}
+
 #[cfg(test)]
 impl SidebarAgentSnapshot {
     /// Sets a hand-made row's activity with the turn phase the core shows
