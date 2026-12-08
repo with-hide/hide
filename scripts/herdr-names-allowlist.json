@@ -392,7 +392,7 @@
     "web/src/AddProjectDialog.test.tsx": {"max": 4, "reason": "test"},
     "web/src/FirstRunDevices.test.tsx": {"max": 13, "reason": "test"},
     "web/src/FirstRunDevices.tsx": {"max": 2, "reason": "old-value"},
-    "web/src/FirstRunWizard.tsx": {"max": 12, "reason": "import"},
+    "web/src/FirstRunWizard.tsx": {"max": 9, "reason": "import"},
     "web/src/HerdrImport.test.tsx": {"max": 41, "reason": "import"},
     "web/src/HerdrImport.tsx": {"max": 44, "reason": "import"},
     "web/src/HideAiTool.test.tsx": {"max": 2, "reason": "test"},

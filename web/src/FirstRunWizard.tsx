@@ -514,7 +514,7 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
     else actions.advanceFirstRun("project");
   };
   // A Herdr save no Hide Herdr runs is offered under the ways (PRD engine-bundle-4-herdr-removal B14).
-  const herdr = useShellStore((s) => {
+  const importTabs = useShellStore((s) => {
     const found = s.rest?.status?.herdr_import;
     return found && offersImport(found) ? found.tabs : null;
   });
@@ -556,7 +556,7 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
     return (
       <WaysPicker
         intro={intro}
-        herdr={herdr}
+        importTabs={importTabs}
         noDevices={noDevices}
         onPick={pick}
         onBack={onBack}
@@ -621,7 +621,7 @@ const WAYS_CLOCK = { loopMs: WAYS_LOOP_MS, stillAt: WAYS_STILL_MS };
  * On its first showing the step comes in as the owl, the wider window, then
  * each card.
  */
-function WaysPicker({ intro, herdr, noDevices, onPick, onBack, onLater, onImport }: { intro: boolean; herdr: number | null; noDevices: boolean; onPick: (way: FirstRunWay) => void; onBack: () => void; onLater: () => void; onImport: () => void }) {
+function WaysPicker({ intro, importTabs, noDevices, onPick, onBack, onLater, onImport }: { intro: boolean; importTabs: number | null; noDevices: boolean; onPick: (way: FirstRunWay) => void; onBack: () => void; onLater: () => void; onImport: () => void }) {
   const { t } = useInterfaceTranslation();
   const [ref, onScreen] = useOnScreen<HTMLDivElement>();
   const at = useSceneTime(WAYS_CLOCK, onScreen);
@@ -637,13 +637,13 @@ function WaysPicker({ intro, herdr, noDevices, onPick, onBack, onLater, onImport
           <WayCard way="terminal" at={at} intro={intro} onPick={onPick} />
           <WayCard way="bot" at={at} intro={intro} onPick={onPick} />
         </div>
-        {herdr !== null ? (
-          <p className="flex flex-wrap items-baseline gap-x-sm gap-y-xs text-caption text-muted-foreground" data-first-run-herdr="true">
+        {importTabs !== null ? (
+          <p className="flex flex-wrap items-baseline gap-x-sm gap-y-xs text-caption text-muted-foreground">
             <Button variant="text-link" size="inline" className="gap-xs text-body font-medium text-foreground" onClick={onImport} data-first-run-way="herdr_import">
               <FolderInputIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />
               {t("herdrImport.import.title")}
             </Button>
-            <span className="break-keep">{t("herdrImport.import.note", { count: herdr })}</span>
+            <span className="break-keep">{t("herdrImport.import.note", { count: importTabs })}</span>
           </p>
         ) : null}
         {noDevices ? <Note data-first-run-devices-later="true">{t("firstRun.start.devicesLater")}</Note> : null}
