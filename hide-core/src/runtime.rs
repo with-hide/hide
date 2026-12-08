@@ -123,6 +123,7 @@ mod project_open;
 mod project_settings;
 mod project_tasks;
 mod projects;
+pub(crate) use projects::CheckoutKind;
 mod ps;
 mod pull_requests;
 mod read_ahead;

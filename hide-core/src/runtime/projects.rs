@@ -5759,8 +5759,9 @@ impl Runtime {
 }
 
 /// What a project's checkout is, as `Runtime::checkout_kind` reads its row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CheckoutKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CheckoutKind {
     /// A Git repository's checkout: an agent there works in a worktree of
     /// its own, and a mission there may run code nodes.
     Git,
@@ -5773,6 +5774,22 @@ pub(super) enum CheckoutKind {
     /// Read, and found gone or with a Project its machine could not read:
     /// neither, until the folder changes.
     Unreadable,
+}
+
+impl CheckoutKind {
+    /// Whether a spawn with no branch may work in `folder`, which its
+    /// machine's projects read as `kind` (none where no project holds it):
+    /// only in a plain folder (with-hide/hide#2479).
+    pub(crate) fn admit_spawn(kind: Option<Self>, folder: &str) -> Result<(), String> {
+        let required = |why: String| Err(crate::coordination::refusal("spawn_repo_required", &why));
+        match kind {
+            Some(Self::Folder) => Ok(()),
+            Some(Self::Unread) => Err("spawn_project_loading".into()),
+            Some(Self::Unreadable) => Err(crate::coordination::FOLDER_GONE.into()),
+            Some(Self::Git) => required(format!("{folder} is a Git project")),
+            None => required(format!("no project of that machine holds {folder}")),
+        }
+    }
 }
 
 /// Why a row the engine shows without a registration is being registered.

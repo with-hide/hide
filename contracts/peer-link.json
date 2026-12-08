@@ -53,7 +53,8 @@
       "settings",
       "store",
       "usage",
-      "catalog"
+      "catalog",
+      "project"
     ],
     "items": [
       "agent",
@@ -438,6 +439,7 @@
       "notice_lines",
       "notice_state",
       "agent_catalog",
+      "project_kind",
       "peer_update"
     ],
     "fields": [

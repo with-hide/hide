@@ -64,6 +64,13 @@ pub struct PeerMachine {
     /// hello.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_catalog: bool,
+    /// Connected, and both builds named `project_kind`: this machine, when
+    /// it opens that one, asks it what a path is among its own projects
+    /// before it starts an agent there with no branch
+    /// (with-hide/hide#3755), and answers a machine that opens it. Told by
+    /// the daemon from the connection's hello.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_kind: bool,
     /// How the connection's bytes travel now; `None` while not connected.
     pub path: Option<PeerPath>,
     /// Why it is not connected, when the transport can say more than that
@@ -355,6 +362,7 @@ mod tests {
             settings_copy: false,
             usage_days: false,
             agent_catalog: false,
+            project_kind: false,
             path: Some(PeerPath::Direct),
             reason: None,
             update: None,

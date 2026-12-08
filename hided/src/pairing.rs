@@ -3348,6 +3348,7 @@ fn rows(
                 settings_copy: link.as_ref().is_some_and(copies_settings),
                 usage_days: link.as_ref().is_some_and(counts_usage),
                 agent_catalog: link.as_ref().is_some_and(answers_catalog),
+                project_kind: link.as_ref().is_some_and(answers_project_kind),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
@@ -3403,6 +3404,7 @@ fn rows(
                 settings_copy: link.as_ref().is_some_and(copies_settings),
                 usage_days: link.as_ref().is_some_and(counts_usage),
                 agent_catalog: link.as_ref().is_some_and(answers_catalog),
+                project_kind: link.as_ref().is_some_and(answers_project_kind),
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
@@ -3495,6 +3497,12 @@ fn answers_catalog(link: &Link) -> bool {
     link.agreed().has(hide_peer::protocol::hello::AGENT_CATALOG)
 }
 
+/// Whether both builds of a connection named `project_kind`: only then may
+/// one ask the other what a path is among its projects (with-hide/hide#3755).
+fn answers_project_kind(link: &Link) -> bool {
+    link.agreed().has(hide_peer::protocol::hello::PROJECT_KIND)
+}
+
 fn path_of(path: PathKind) -> PeerPath {
     match path {
         PathKind::Direct => PeerPath::Direct,
@@ -3539,6 +3547,7 @@ mod tests {
             settings_copy: false,
             usage_days: false,
             agent_catalog: false,
+            project_kind: false,
             path: None,
             reason: None,
             update: None,

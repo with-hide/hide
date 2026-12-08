@@ -1170,7 +1170,7 @@ fn a_spawn_without_repo_or_branch_starts_the_child_in_the_callers_folder() {
     );
     assert_eq!(
         spawner.spawn_in_folder("another", false, None, None),
-        Err("spawn_repo_required".to_owned())
+        Err(is_git(CHECKOUT))
     );
     assert_eq!(spawner.device.lock().unwrap().launched.len(), 1);
 }
@@ -1300,6 +1300,270 @@ fn a_caller_here_starts_a_child_in_a_devices_plain_folder() {
     assert_eq!(record.repo, CHECKOUT);
 }
 
+fn is_git(folder: &str) -> String {
+    crate::coordination::refusal("spawn_repo_required", &format!("{folder} is a Git project"))
+}
+
+fn unheld(folder: &str) -> String {
+    crate::coordination::refusal(
+        "spawn_repo_required",
+        &format!("no project of that machine holds {folder}"),
+    )
+}
+
+impl Spawner {
+    /// A start in `folder` of `machine` handed straight to the executor, as
+    /// a queued one is.
+    fn run_in_folder(&self, intent: &str, machine: &str, folder: &str) -> Result<Value, String> {
+        let context = self
+            .runtime
+            .lock()
+            .unwrap()
+            .workspace_control_query(
+                &self.actor.device_id,
+                &self.actor.pane_id,
+                crate::workspace_control::Query::Info,
+            )
+            .expect("the caller's checkout")
+            .context;
+        crate::coordination::run(
+            self.client.clone(),
+            crate::delivery::worker::Authority {
+                caller: self.actor.pane_id.clone(),
+                context,
+                also_reads: Vec::new(),
+                proven: crate::delivery::worker::Proven::Now,
+                registers: Vec::new(),
+                written: None,
+            },
+            self.actor.clone(),
+            Command::Spawn {
+                pick: None,
+                mission: None,
+                plan_node: None,
+                plan: None,
+                parent: Some("here".to_owned()),
+                machine: Some(machine.to_owned()),
+                name: "worker".into(),
+                intent: intent.into(),
+                kind: "codex".into(),
+                repo: Some(folder.to_owned()),
+                branch: None,
+                path: None,
+                args: Vec::new(),
+                launch: Default::default(),
+                task: None,
+                brief: None,
+                beside: false,
+                profile: None,
+            },
+        )
+    }
+}
+
+/// A device's projects arrive with its first session: until then a folder
+/// there is still loading, never refused as unheld; once they are listed, a
+/// folder no project of the device holds is refused as that.
+#[test]
+fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
+    const FOLDER: &str = "/srv/notes";
+    let spawner = caller_here_with_device();
+    let ask = || spawner.spawn_in_folder("early", false, Some(DEVICE), Some(FOLDER));
+    for remote in &mut spawner.runtime.lock().unwrap().snapshot.status.remote {
+        remote.session = None;
+    }
+    assert_eq!(ask(), Err("spawn_project_loading".to_owned()));
+    device_read(
+        &spawner,
+        Fact::Known(project(hide_project::ProjectKind::Folder)),
+    );
+    assert_eq!(ask(), Err(unheld(FOLDER)));
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+/// How the paired machine of these tests and the caller's know each other.
+const HOST_KEY: &str = "b2";
+const CALLER_KEY: &str = "a1";
+
+/// The paired machine's own core as the caller's daemon reaches it; while
+/// `silent` holds a code, the call ends with it and no answer.
+struct HostCore(Arc<Mutex<Runtime>>, Arc<Mutex<Option<&'static str>>>);
+
+impl crate::core_calls::CoreLink for HostCore {
+    fn project(&self, _: &str, path: &str, _: Duration) -> Result<Value, String> {
+        if let Some(code) = *self.1.lock().unwrap() {
+            return Err(code.to_owned());
+        }
+        self.0
+            .lock()
+            .unwrap()
+            .core_project(&CALLER_KEY.repeat(32), &json!({ "path": path }))
+    }
+    fn call(
+        &self,
+        _: &str,
+        _: &crate::core_calls::Party,
+        _: &crate::core_calls::Asked,
+        _: Duration,
+    ) -> Result<Value, String> {
+        unreachable!("a start with a parent asks only about its folder")
+    }
+    fn settings(&self, _: &str, _: Duration) -> Result<Value, String> {
+        unreachable!("a start with a parent asks only about its folder")
+    }
+    fn store(&self, _: &str, _: Duration) -> Result<Vec<u8>, String> {
+        unreachable!("a start with a parent asks only about its folder")
+    }
+    fn usage(&self, _: &str, _: Value, _: Duration) -> Result<Value, String> {
+        unreachable!("a start with a parent asks only about its folder")
+    }
+    fn catalog(&self, _: &str, _: Duration) -> Result<Value, String> {
+        unreachable!("a start with a parent asks only about its folder")
+    }
+    fn outbox_moved(&self) {}
+}
+
+/// The daemon tells `runtime` of one paired machine.
+fn hears_peer(runtime: &Arc<Mutex<Runtime>>, machine: Value) {
+    let event = serde_json::to_vec(&json!({
+        "schema_version": SCHEMA_VERSION,
+        "kind": "peer_machines",
+        "payload": { "machines": [machine] },
+    }))
+    .unwrap();
+    runtime.lock().unwrap().dispatch_json(&event);
+}
+
+/// Makes the connected device of `spawner` a paired machine that runs a Hide
+/// of its own, `host`, which the caller's machine opens; its hello named
+/// `project_kind` when `answers`. Returns what makes its core fall silent.
+fn pair_device(
+    spawner: &Spawner,
+    host: &Arc<Mutex<Runtime>>,
+    answers: bool,
+) -> Arc<Mutex<Option<&'static str>>> {
+    let peer = |key: &str, device: &str, opens: Value, opened_by: Value| {
+        json!({
+            "key": key.repeat(32), "device_id": device, "name": device,
+            "opens": opens, "opened_by": opened_by, "connected": true,
+            "path": "direct", "project_kind": answers,
+            "reason": null, "update": null,
+        })
+    };
+    hears_peer(
+        host,
+        peer(CALLER_KEY, "laptop", Value::Null, json!("active")),
+    );
+    hears_peer(
+        &spawner.runtime,
+        peer(HOST_KEY, DEVICE, json!("active"), Value::Null),
+    );
+    let mut runtime = spawner.runtime.lock().unwrap();
+    runtime
+        .snapshot
+        .ui_state
+        .device_registrations
+        .iter_mut()
+        .find(|registration| registration.id == DEVICE)
+        .expect("the device")
+        .origin = crate::model::LinkOrigin::Peer {
+        key: HOST_KEY.repeat(32),
+        switched: true,
+    };
+    let silent = Arc::new(Mutex::new(None));
+    runtime.set_core_link(Arc::new(HostCore(Arc::clone(host), Arc::clone(&silent))));
+    silent
+}
+
+/// with-hide/hide#3755: a paired machine's projects are listed by its own
+/// Hide, which the caller's core never hears. A child asked for in a
+/// plain-folder project of that machine is judged by its answer: it starts
+/// in the folder there, and a folder it still reads, a Git project, a folder
+/// no project of it holds and a build that cannot answer are refused with
+/// nothing reserved.
+#[test]
+fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
+    // The paired machine's own Hide, with `LOCAL_CHECKOUT` its project.
+    let root = tempfile::tempdir().unwrap();
+    let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
+    host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    let spawner = caller_here_with_device();
+    let mark = crate::checkout_owner::owner_mark(DEVICE, LOCAL_CHECKOUT);
+    spawner.device.lock().unwrap().owners = vec![("w2".into(), Some(mark))];
+    let ask = |intent: &str, folder: &str| {
+        spawner.spawn_in_folder(intent, false, Some(DEVICE), Some(folder))
+    };
+
+    pair_device(&spawner, &host, false);
+    assert_eq!(
+        ask("there", LOCAL_CHECKOUT),
+        Err("update_needed".to_owned())
+    );
+    let silent = pair_device(&spawner, &host, true);
+    // A core that does not answer in time, or takes no more calls, leaves
+    // the machine unavailable.
+    for code in ["delivery_timeout", "capacity"] {
+        *silent.lock().unwrap() = Some(code);
+        assert_eq!(
+            ask("there", LOCAL_CHECKOUT),
+            Err("machine_unavailable".to_owned()),
+            "{code}"
+        );
+    }
+    *silent.lock().unwrap() = None;
+    assert_eq!(
+        ask("there", LOCAL_CHECKOUT),
+        Err("spawn_project_loading".to_owned())
+    );
+    // While that machine still lists its projects, none of its folders is
+    // told unheld.
+    host.lock().unwrap().snapshot.git_worktrees_loading = true;
+    assert_eq!(
+        ask("there", "/somewhere/else"),
+        Err("spawn_project_loading".to_owned())
+    );
+    host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    // It answers only a machine allowed to open it.
+    assert_eq!(
+        host.lock()
+            .unwrap()
+            .core_project(&"c3".repeat(32), &json!({ "path": LOCAL_CHECKOUT })),
+        Err(crate::access::MACHINE_NOT_PERMITTED.to_owned())
+    );
+    host.lock().unwrap().catalog_paths =
+        path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Git));
+    host.lock().unwrap().snapshot.navigator.workspaces[0].is_git = true;
+    assert_eq!(ask("there", LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
+    assert_eq!(
+        ask("there", "/somewhere/else"),
+        Err(unheld("/somewhere/else"))
+    );
+    // A start run without the core's preparation, as one that waited in a
+    // queue is, is judged by the paired machine all the same.
+    assert_eq!(
+        spawner.run_in_folder("queued", DEVICE, "/somewhere/else"),
+        Err(unheld("/somewhere/else"))
+    );
+    assert!(spawner.ledger().spawns.is_empty());
+    assert_eq!(spawner.count("launch_tab"), 0);
+
+    host.lock().unwrap().catalog_paths =
+        path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Folder));
+    host.lock().unwrap().snapshot.navigator.workspaces[0].is_git = false;
+    let child = ask("there", LOCAL_CHECKOUT).unwrap();
+    assert_eq!(child["pane"], "remote:mini:pane:w2:p1");
+    assert_eq!(
+        spawner.device.lock().unwrap().launched,
+        [("w2".to_owned(), LOCAL_CHECKOUT.to_owned())]
+    );
+    for method in ["worktree_path", "create_worktree", "create_workspace"] {
+        assert_eq!(spawner.count(method), 0, "{method}");
+    }
+    let record = &spawner.ledger().spawns[0];
+    assert!(record.folder);
+    assert_eq!(record.repo, LOCAL_CHECKOUT);
+}
+
 /// A plain folder's agent opened beside its caller splits the caller's
 /// pane in the folder, as in a worktree, without asking about worktrees.
 #[test]
@@ -1384,11 +1648,11 @@ fn a_git_project_keeps_repo_and_branch_required() {
     row(&mut spawner.runtime.lock().unwrap()).is_git = true;
     assert_eq!(
         spawner.spawn_in_folder("git", false, None, None),
-        Err("spawn_repo_required".to_owned())
+        Err(is_git(LOCAL_CHECKOUT))
     );
     assert_eq!(
         spawner.spawn_in_folder("git", false, None, Some(LOCAL_CHECKOUT)),
-        Err("spawn_repo_required".to_owned())
+        Err(is_git(LOCAL_CHECKOUT))
     );
     row(&mut spawner.runtime.lock().unwrap()).is_git = false;
     assert_eq!(
@@ -1421,7 +1685,7 @@ fn a_git_project_keeps_repo_and_branch_required() {
         path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Folder));
     assert_eq!(
         spawner.spawn_in_folder("unknown", false, None, Some("/somewhere/else")),
-        Err("spawn_repo_required".to_owned())
+        Err(unheld("/somewhere/else"))
     );
     assert!(spawner.ledger().spawns.is_empty());
     for method in [
