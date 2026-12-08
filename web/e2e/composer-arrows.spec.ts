@@ -151,3 +151,43 @@ for (const [language, long] of LONG) {
     }
   });
 }
+
+test("in a bot thread, a message with chips first and near its end walks the same way (with-hide/hide#3782) @platform", async ({ page }) => {
+  test.setTimeout(120_000);
+  const chip = { kind: "project", id: "/work/app", name: "app" };
+  const token = "@project(/work/app app)";
+  const thread = threadOf(1, "older", "ok", [], []);
+  // A later reply of the operator's, the newest message the box calls back, with a chip first and one near its end.
+  (thread.body as { conversation: { next_id: number; items: unknown[] } }).conversation.items.push({ kind: "user", id: 3, text: `${token} ${LONG[1][1]} ${token} 끝`, at_ms: 1_796_000_120_000, mentions: [chip] });
+  (thread.body as { conversation: { next_id: number } }).conversation.next_id = 4;
+  const files = { index: JSON.stringify({ schema_version: 1, next_number: 2, lines: [thread.line] }), bodies: [JSON.stringify(thread.body)] };
+  const { engine, daemon } = await startRooms(page, "composer-arrows-chips", false, false, files);
+  try {
+    await page.locator('[data-sidebar-bot="hide"]').click();
+    await page.locator("[data-desk-thread-open='1']").click();
+    const side = page.locator('[data-desk-find-scope="side"]');
+    await expect(side.locator("[data-hide-bot-thread='1']")).toBeVisible();
+    const input = side.locator("[data-desk-composer-input]");
+    await input.click();
+    await page.keyboard.press("ArrowUp");
+    await expect(input.locator("[data-desk-token]")).toHaveCount(2);
+    const { text, lines } = await boxState(input);
+    expect(lines, "the recalled message wraps").toBeGreaterThanOrEqual(3);
+    // From the end of the words up to the first line, then back down: all of it the caret's.
+    const unchanged = async (key: "ArrowUp" | "ArrowDown") => {
+      await page.keyboard.press(key);
+      expect((await boxState(input)).text).toBe(text);
+    };
+    for (let line = 1; line < lines; line += 1) await unchanged("ArrowUp");
+    for (let line = 1; line < lines; line += 1) await unchanged("ArrowDown");
+    // On the last line, which holds a chip, ↓ goes on to the words written, here none.
+    await recalls(page, input, "ArrowDown", "");
+    await recalls(page, input, "ArrowUp", text);
+    for (let line = 1; line < lines; line += 1) await unchanged("ArrowUp");
+    // On the first line, which a chip starts, ↑ goes on to the older message.
+    await recalls(page, input, "ArrowUp", "older");
+  } finally {
+    daemon.stop();
+    engine.stop();
+  }
+});
