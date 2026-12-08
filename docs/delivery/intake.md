@@ -124,9 +124,10 @@ It is how an agent hands another agent input, and the letter's record keeps the 
    Until the next pass the letter is held as `draft` for text and `composer_unconfirmed` for an unread screen.
 
 A retry of a letter ([The letter contract](commands.md#commands-and-caller-identity)) never makes a second one, and `--force` on it is not dropped (with-hide/hide#3760).
-While the letter is still pending, not forced already and not handed to its recipient, the retry runs step 1 as a new forced send does and then either marks that letter `forced`, which steps 2 and 3 treat as any other (logged as `delivery.forced_on_retry`), or is refused with step 1's code, leaving the letter pending as it was.
-A forced letter whose three bells are spent gets its next three, and one just held on an ordinary bell's backoff is tried at the next pass.
-A retry of a letter already forced, handed or no longer pending, and a retry without `--force`, answer the letter as it stands.
+While the letter is still pending and not handed to its recipient, forced already or not, the retry runs step 1 as a new forced send does and then either marks that letter `forced`, which steps 2 and 3 treat as any other (logged as `delivery.forced_on_retry`), or is refused with step 1's code, leaving the letter pending as it was.
+A letter the retry forces whose three bells are spent gets its next three, and one just held on an ordinary bell's backoff is tried at the next pass.
+A letter forced already is read again too, so no retry forces one the doorbell has deferred meanwhile without reading its composer, and a bell line still unsubmitted in the input reads as text there; read empty, it is answered as it stands and gets no further bell.
+A retry of a letter handed or no longer pending, and a retry without `--force`, answer the letter as it stands.
 
 The bell line names `hide inbox` for a kind the doorbell does not ring on its own, whose prompt hook then takes the letter as it takes any prompt's.
 The residual is the [external-input race](#safe-intake-and-manual-fallback) every bell has: a key that lands between the second read and the bell's submission.

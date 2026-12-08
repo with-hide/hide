@@ -12,7 +12,7 @@ macro_rules! needs_hide {
 }
 
 pub const LETTER_USAGE: &str = concat!(
-    "hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]\nhide letter reply <id> --intent <key> --body <text>\nhide letter ack|cancel|show <id>\nA send repeated with the same intent, kind and body answers the first letter; with --force, one still waiting is forced or refused.\n",
+    "hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]\nhide letter reply <id> --intent <key> --body <text>\nhide letter ack|cancel|show <id>\nA send repeated with the same intent, kind and body answers the first letter; with --force, one still waiting is read for and forced, or refused.\n",
     needs_hide!()
 );
 

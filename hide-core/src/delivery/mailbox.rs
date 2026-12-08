@@ -472,7 +472,9 @@ pub fn apply_in(
                 // `--force` on the retry of a waiting letter forces that
                 // letter, its composer read as a new forced send's is
                 // (`Prepared::forced_through`); no second letter is made.
-                if *force && letter.takes_force() {
+                // One forced already is left as it is, so retries give it no
+                // further bells.
+                if *force && letter.waits_for_intake() && !letter.forced {
                     let id = letter.id.clone();
                     let forced = urge(ledger, &id, true).ok_or("letter_unavailable")?;
                     crate::diagnostic!(json!({"component":"delivery",
@@ -1912,12 +1914,16 @@ mod tests {
         assert_eq!(ledger.letters.len(), 4);
     }
 
-    /// with-hide/hide#3760: a forced retry gives a letter whose three bells
-    /// are spent its next three; one its recipient was handed is answered as
-    /// it stands.
+    /// with-hide/hide#3760: a retry that forces a letter whose three bells
+    /// are spent gives it its next three; one its recipient was handed, or
+    /// forced already, is answered as it stands.
     #[test]
-    fn a_forced_retry_renews_spent_bells_and_leaves_a_handed_letter_alone() {
-        for (handed, forced, bells) in [(false, true, 0), (true, false, 3)] {
+    fn a_forced_retry_renews_spent_bells_only_as_it_forces_the_letter() {
+        for (handed, forced_before, forced, bells) in [
+            (false, false, true, 0),
+            (true, false, false, 3),
+            (false, true, true, 3),
+        ] {
             let mut ledger = Ledger::default();
             let a = actor("a");
             let b = actor("b");
@@ -1925,6 +1931,7 @@ mod tests {
             ledger.letters[0].bell_attempts = Some(3);
             ledger.letters[0].bell_ended = Some(3);
             ledger.letters[0].handed = handed;
+            ledger.letters[0].forced = forced_before;
             let retry = apply(
                 &mut ledger,
                 &a,
@@ -1940,8 +1947,9 @@ mod tests {
                 2,
             )
             .unwrap();
-            assert_eq!(retry["forced"], forced, "handed {handed}");
-            assert_eq!(retry["bell_attempts"], bells, "handed {handed}");
+            let case = (handed, forced_before);
+            assert_eq!(retry["forced"], forced, "{case:?}");
+            assert_eq!(retry["bell_attempts"], bells, "{case:?}");
             assert_eq!(ledger.letters.len(), 1);
         }
     }

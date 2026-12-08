@@ -3828,6 +3828,16 @@ mod tests {
         intent: &str,
         force: bool,
     ) -> Result<Value, String> {
+        prepare_through_core(bell, target, intent, force)?.run(Duration::from_secs(5))
+    }
+
+    /// The same send as the core prepared it, not run yet.
+    fn prepare_through_core(
+        bell: &Bell,
+        target: &str,
+        intent: &str,
+        force: bool,
+    ) -> Result<crate::delivery::worker::Prepared, String> {
         use crate::delivery::Command;
         use crate::runtime::delivery::tests::{authority, observed};
         let sender = observed(&bell.runtime.lock().unwrap(), "sender").actor;
@@ -3836,7 +3846,7 @@ mod tests {
             .lock()
             .unwrap()
             .install_delivery_client(bell.client.clone());
-        let prepared = bell.runtime.lock().unwrap().prepare_delivery(
+        bell.runtime.lock().unwrap().prepare_delivery(
             &sender.device_id,
             &authority.caller,
             &authority.context,
@@ -3849,8 +3859,7 @@ mod tests {
                 now: false,
                 force,
             },
-        )?;
-        prepared.run(Duration::from_secs(5))
+        )
     }
 
     fn letters(bell: &Bell) -> usize {
@@ -3883,7 +3892,8 @@ mod tests {
         assert_eq!(letters(&bell), before);
 
         assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
-        assert_eq!(bell.reads(), 1, "a forced letter is not read for again");
+        assert_eq!(bell.reads(), 2, "every forced retry reads the composer");
+        assert_eq!(letters(&bell), before);
 
         bell.pass(&mut doorbell, start + 250);
         assert_eq!(bell.typed().len(), 1, "it is typed at the next pass");
@@ -3961,6 +3971,54 @@ mod tests {
                 Duration::from_secs(5),
             )
             .unwrap()
+    }
+
+    /// The doorbell defers a forced letter between the core's preparing a
+    /// forced retry of it and the store's applying it: the retry still reads
+    /// the composer, and is refused over the text that deferred the letter.
+    #[test]
+    fn a_forced_retry_of_a_letter_deferred_before_it_runs_does_not_force_it_unread() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.working_since(start - 1_000);
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        let retry = prepare_through_core(&bell, "recipient", "report", true).unwrap();
+        *bell.screen.lock().unwrap() = CODEX_DRAFT.into();
+        bell.pass(&mut doorbell, start);
+        assert!(!bell.letter_forced(&bell.letter), "the doorbell deferred it");
+        assert_eq!(
+            retry.run(Duration::from_secs(5)),
+            Err("composer_not_empty".to_owned())
+        );
+        assert!(!bell.letter_forced(&bell.letter));
+        assert!(bell.typed().is_empty());
+    }
+
+    /// A forced letter whose three bells are spent is read for again by the
+    /// same forced retry and gets no more bells from it.
+    #[test]
+    fn a_forced_retry_of_a_forced_letter_adds_no_bell() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        for round in 0..u64::from(BELLS) {
+            bell.pass(&mut doorbell, start + round * BELL_ROUND_MS);
+        }
+        assert_eq!(bell.attempts(), BELLS);
+        let typed = bell.typed().len();
+        let answer = send_again(&bell, true).unwrap();
+        assert_eq!(answer["forced"], true);
+        assert_eq!(answer["bell_attempts"], BELLS);
+        bell.pass(
+            &mut doorbell,
+            start + u64::from(BELLS - 1) * BELL_ROUND_MS + 250,
+        );
+        assert_eq!(bell.attempts(), BELLS);
+        assert_eq!(bell.typed().len(), typed);
     }
 
     /// A recipient with no running pane has no composer to read, so the

@@ -322,12 +322,16 @@ impl Letter {
         }
     }
 
-    /// Whether a retry of this letter with `--force` is to force it: it
-    /// still waits to be taken and is not forced already. A letter its
-    /// recipient was handed, and one that is no longer pending, answers a
+    /// Whether a retry of this letter with `--force` reads its recipient's
+    /// composer, and may then force it: it still waits to be taken. A letter
+    /// its recipient was handed, and one that is no longer pending, answers a
     /// retry as it stands.
-    pub(crate) fn takes_force(&self) -> bool {
-        self.state == State::Pending && !self.handed && !self.forced
+    ///
+    /// `forced` is no part of it. The core reads the composer by this answer
+    /// before the store applies it, and the doorbell drops `forced` in
+    /// between, while neither fact here comes back for the same recipient.
+    pub(crate) fn waits_for_intake(&self) -> bool {
+        self.state == State::Pending && !self.handed
     }
 
     /// Whether a bell is rung for this letter while its recipient is awake,
