@@ -145,7 +145,7 @@ const COMPOSER_LINES = 4;
 
 /**
  * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end. With `lines` it takes new
- * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box.
+ * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box; past one line the words take the frame's whole width and the `+`, context share and send move to a row beneath.
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
@@ -173,7 +173,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
-    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "items-end rounded-xl" : "rounded-full", lead ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "flex-wrap rounded-xl" : "rounded-full", lead || tall.grown ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
       {lines ? (
         <Textarea
@@ -187,7 +187,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
           disabled={disabled}
           enterKeyHint="enter"
           autoComplete="off"
-          className={cn(field, "py-sm leading-normal")}
+          className={cn(field, "py-sm leading-normal", tall.grown && "order-first basis-full px-lg")}
         />
       ) : (
         <Input
@@ -202,15 +202,17 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
           className={cn(field, "h-(--size-touch-target)")}
         />
       )}
-      {trail}
-      {onStop ? (
-        <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
-          <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
+      <div className="ml-auto flex shrink-0 items-center gap-xs">
+        {trail}
+        {onStop ? (
+          <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
+            <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
+          </Button>
+        ) : null}
+        <Button {...send} variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
+          <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-      ) : null}
-      <Button {...send} variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
-        <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-      </Button>
+      </div>
     </form>
   );
 }
@@ -231,7 +233,9 @@ function useGrowingField(value: string | null) {
     field.style.height = "auto";
     const content = field.scrollHeight - padding;
     field.style.height = `${Math.min(content, line * COMPOSER_LINES) + padding}px`;
-    setGrown(line > 0 && content > line * 1.5);
-  }, [value]);
+    // Once the field has taken its own row it stays there until it is emptied: measured full-width, a line and a half may fit one line, and the field would flip between the two layouts.
+    // Measured again once the field has moved rows, so its height is that of its words at its new width.
+    setGrown((was) => (value === "" ? false : was || (line > 0 && content > line * 1.5)));
+  }, [value, grown]);
   return { ref, grown };
 }
