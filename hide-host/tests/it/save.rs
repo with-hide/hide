@@ -30,6 +30,28 @@ fn fixture(file: &str, contents: &str) -> Fixture {
     }
 }
 
+/// Whether `folder`'s filesystem exchanges two names, asked of the platform
+/// call directly on two scratch files and not through the save, so a test can
+/// hold the save to using the exchange wherever it works.
+fn exchanges(folder: &Path) -> bool {
+    use std::ffi::OsStr;
+    let (left, right) = (
+        OsStr::new(".exchange-probe-a"),
+        OsStr::new(".exchange-probe-b"),
+    );
+    fs::write(folder.join(left), "a").unwrap();
+    fs::write(folder.join(right), "b").unwrap();
+    let dir = cap_std::fs::Dir::open_ambient_dir(folder, cap_std::ambient_authority()).unwrap();
+    let exchanged = match hide_platform::fs::atomic::exchange(&dir, left, right) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => false,
+        Err(error) => panic!("the exchange probe failed: {error}"),
+    };
+    fs::remove_file(folder.join(left)).unwrap();
+    fs::remove_file(folder.join(right)).unwrap();
+    exchanged
+}
+
 fn leftovers(folder: &Path) -> Vec<String> {
     fs::read_dir(folder)
         .unwrap()
@@ -107,17 +129,18 @@ fn a_write_that_lands_between_the_check_and_the_exchange_is_kept() {
 
 /// A third writer that renames over the path while this save puts the second
 /// writer's file back. Where the filesystem exchanges (the test's own temp
-/// folder on a local disk), the swap back displaces the third writer's file,
-/// which has to survive beside the path rather than be removed as this save's
-/// own leftover. Where it cannot (temp folder on NFS), the save takes the
-/// link-and-rename path, which leaves the third writer's file at the path
-/// and the second writer's beside it, as
-/// `without_the_exchange_a_third_writer_before_the_put_back_keeps_its_file`
+/// folder on a local disk), the save has to use the exchange, and the swap
+/// back displaces the third writer's file, which has to survive beside the
+/// path rather than be removed as this save's own leftover. Where it cannot
+/// (temp folder on NFS), the save takes the link-and-rename path, which
+/// leaves the third writer's file at the path and the second writer's beside
+/// it, as `without_the_exchange_a_third_writer_before_the_put_back_keeps_its_file`
 /// asserts; either way nothing is lost.
 #[test]
 fn a_third_writer_during_the_swap_back_keeps_its_file() {
     let f = fixture("a.txt", "old");
     let path = f.checkout.join("a.txt");
+    let exchanges = exchanges(f._outer.path());
     let mut fell_back = false;
     let error = save_observed(
         f.root.dir(),
@@ -135,10 +158,14 @@ fn a_third_writer_during_the_swap_back_keeps_its_file() {
         },
     )
     .unwrap_err();
-    let (at_path, beside) = if fell_back {
-        ("third", "theirs")
-    } else {
+    assert_eq!(
+        fell_back, !exchanges,
+        "the save uses the exchange exactly where the filesystem has it"
+    );
+    let (at_path, beside) = if exchanges {
         ("theirs", "third")
+    } else {
+        ("third", "theirs")
     };
     assert_eq!(error.code, ErrorCode::Conflict);
     assert_eq!(fs::read_to_string(&path).unwrap(), at_path);
