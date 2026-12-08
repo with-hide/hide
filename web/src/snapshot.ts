@@ -4125,6 +4125,8 @@ export type DeskThreadRow = {
   made?: DeskThreadMade;
   /** Its recorded missions that ask the operator now, the one that asked first first (with-hide/hide issue 3802): the one choice its 내 차례 line and its card read; absent while none asks. */
   asking_missions?: string[];
+  /** Every mission its line records, oldest first, at most 64: each finished one leaves its completion card, which `made`'s chips, cut to the open and the newest, would lose; absent while it records none. */
+  missions?: string[];
   rev: number;
 };
 

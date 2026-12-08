@@ -29,20 +29,19 @@ describe("the missions a thread shows", () => {
     // Review R1: A asked first, B later; the core's choice (`asking_missions`) is A, which its 내 차례 line names too.
     const a = asking("mission-1");
     const b = asking("mission-2");
-    expect(threadMissions(["mission-1", "mission-2"], ["mission-2", "mission-1"], [a, b]).slot?.id).toBe("mission-1");
+    expect(threadMissions(["mission-1", "mission-2"], ["mission-1", "mission-2"], [a, b]).slot?.id).toBe("mission-1");
     // B answered and its asks empty while its decision still stands: B no longer asks, so it is not chosen over A.
     const answered = { ...b, asks: [], answer: { key: 3, text: "x", option: 1, state: "waiting" as const } };
-    expect(threadMissions(["mission-1"], ["mission-2", "mission-1"], [a, answered]).slot?.id).toBe("mission-1");
+    expect(threadMissions(["mission-1"], ["mission-1", "mission-2"], [a, answered]).slot?.id).toBe("mission-1");
     // The oldest of nine asks and the row's chips keep the newest eight: the slot still holds it.
     const nine = Array.from({ length: 9 }, (_, index) => mission(`mission-${index + 1}`));
     const oldest = { ...asking("mission-1") };
-    const chips = nine.slice(1).map((one) => one.id).reverse();
-    expect(threadMissions(["mission-1"], chips, [oldest, ...nine.slice(1)]).slot?.id).toBe("mission-1");
+    expect(threadMissions(["mission-1"], nine.map((one) => one.id), [oldest, ...nine.slice(1)]).slot?.id).toBe("mission-1");
   });
 
   it("holds the newest open mission when none asks, and none the store does not hold", () => {
     const quiet = mission("mission-1");
-    expect(threadMissions([], ["mission-1", "mission-9"], [quiet]).slot?.id).toBe("mission-1");
+    expect(threadMissions([], ["mission-9", "mission-1"], [quiet]).slot?.id).toBe("mission-1");
     expect(threadMissions(["mission-9"], ["mission-9"], [quiet])).toEqual({ slot: null, ended: [] });
     expect(threadMissions(["mission-1"], ["mission-1"], null)).toEqual({ slot: null, ended: [] });
   });
@@ -52,9 +51,14 @@ describe("the missions a thread shows", () => {
     const first = mission("mission-1", { status: "done", closed_at_unix_ms: 5 });
     const second = mission("mission-2", { status: "cancelled", closed_at_unix_ms: 9 });
     const running = mission("mission-3");
-    const held = threadMissions([], ["mission-3", "mission-2", "mission-1"], [first, second, running]);
+    const held = threadMissions([], ["mission-1", "mission-2", "mission-3"], [first, second, running]);
     expect(held.slot?.id).toBe("mission-3");
     expect(held.ended.map((one) => one.id)).toEqual(["mission-1", "mission-2"]);
+    // Review round 1, R3: one finished and eight open, past the head's eight chips: the finished one keeps its card.
+    const open = Array.from({ length: 8 }, (_, index) => mission(`mission-${index + 2}`));
+    const many = threadMissions([], ["mission-1", ...open.map((one) => one.id)], [first, ...open]);
+    expect(many.ended.map((one) => one.id)).toEqual(["mission-1"]);
+    expect(many.slot?.id).toBe("mission-9");
   });
 });
 

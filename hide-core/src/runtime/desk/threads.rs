@@ -1521,6 +1521,7 @@ impl Runtime {
                 .made(line.number)
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
+            missions: line.missions.clone(),
             asking_missions: self
                 .desk_thread_asking_missions(line)
                 .into_iter()

@@ -2277,6 +2277,12 @@ pub struct DeskThreadRow {
     /// the box and the missions' own lines all read, whatever `made` cuts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asking_missions: Vec<String>,
+    /// Every mission its line records, oldest first, at most
+    /// `MAX_THREAD_MISSIONS` (with-hide/hide#3802): each finished one
+    /// leaves its completion card in the thread, which the head's chips,
+    /// cut to the open and the newest, would lose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,

@@ -22,16 +22,17 @@ function ended(mission: Mission): boolean {
 /**
  * What a thread holds of its missions, as the window's store holds them: `slot`, the one that stands over its box, the
  * first the core says asks (`asking`, the row's `asking_missions`, the choice its 내 차례 line reads too), else its newest
- * open one, whose answer sent stands at the conversation's foot; and `ended`, every finished one its row names (`made`,
- * open first then newest), oldest first, each leaving its completion card whatever the slot holds. None the store does
- * not hold is drawn, so nothing is drawn that the core's record does not say.
+ * open one, whose answer sent stands at the conversation's foot; and `ended`, every finished one its line records
+ * (`recorded`, the row's `missions`, oldest first, at most 64, not the head's cut chips), each leaving its completion
+ * card whatever the slot holds. None the store does not hold is drawn, so nothing is drawn that the core's record does
+ * not say.
  */
-export function threadMissions(asking: readonly string[], made: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
+export function threadMissions(asking: readonly string[], recorded: readonly string[], kept: readonly Mission[] | null | undefined): { slot: Mission | null; ended: Mission[] } {
   if (!kept) return { slot: null, ended: [] };
   const of = (id: string) => kept.find((one) => one.id === id) ?? [];
-  const named = made.flatMap(of);
-  const slot = asking.flatMap(of)[0] ?? named.find((one) => !ended(one)) ?? null;
-  return { slot, ended: named.filter(ended).reverse() };
+  const named = recorded.flatMap(of);
+  const slot = asking.flatMap(of)[0] ?? [...named].reverse().find((one) => !ended(one)) ?? null;
+  return { slot, ended: named.filter(ended) };
 }
 
 /** What the thread draws of its mission: what it asks, the answer sent, and the end. */

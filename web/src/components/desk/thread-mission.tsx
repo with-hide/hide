@@ -37,15 +37,15 @@ import { AuthorFace } from "./post-author";
 
 /**
  * What the thread draws of its missions, from its row (`asking_missions`, the core's one choice of what asks, and
- * `made.missions`) and the window's mission records: `ask`, the card over its box for the mission in its slot, and
+ * `missions`, every one its line records) and the window's mission records: `ask`, the card over its box for the mission in its slot, and
  * `foot`, each finished mission's answer and completion card, oldest first, then the slot's answer sent. A press shows
  * as sent until the core's own answer stands for it (`usePressedAnswer`), as the mission's banner does, and only on the
  * mission it was made on.
  */
-export function useThreadMission(asking: readonly string[], made: readonly string[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
+export function useThreadMission(asking: readonly string[], recorded: readonly string[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
   const { t } = useInterfaceTranslation();
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
-  const { slot: mission, ended } = threadMissions(asking, made, kept);
+  const { slot: mission, ended } = threadMissions(asking, recorded, kept);
   const device = useShellStore((s) => (mission?.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
   const escalationOf = useWorkerEscalation();
   const [press, setPress] = useState<{ mission: string; press: PressedAnswer } | null>(null);

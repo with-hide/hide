@@ -108,19 +108,19 @@ it("shows a press only on the mission it was made on, never on the next one in t
   // Review R4: A pressed, then A takes its question down and B asks with the same key: B's card stands, A's answer is not B's.
   const a = { ...asking, id: "mission-1" };
   const b = { ...asking, id: "mission-2", decision: "다른 질문인가요?" };
-  const { host, root, actions } = await mount([a, b], { asking: ["mission-1", "mission-2"], made: ["mission-2", "mission-1"] });
+  const { host, root, actions } = await mount([a, b], { asking: ["mission-1", "mission-2"], made: ["mission-1", "mission-2"] });
   await act(async () => (host.querySelector("[data-thread-mission-option='2']") as HTMLButtonElement).click());
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
   const settled = { ...a, decision: null, question: null, asks: [] };
   useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
-  await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-2", "mission-1"]} />));
+  await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />));
   expect(host.querySelector("[data-thread-mission-ask='mission-2']")?.textContent).toContain("다른 질문인가요?");
   expect(host.querySelector("[data-thread-mission-answered]")).toBeNull();
 });
 
 it("keeps a finished mission's completion card while another mission runs in the thread", async () => {
   const done = mission({ id: "mission-1", status: "done", closed_at_unix_ms: 2 });
-  const { host } = await mount([done, { ...asking, id: "mission-2" }], { asking: ["mission-2"], made: ["mission-2", "mission-1"] });
+  const { host } = await mount([done, { ...asking, id: "mission-2" }], { asking: ["mission-2"], made: ["mission-1", "mission-2"] });
   expect(host.querySelector("[data-thread-mission-ask='mission-2']")).not.toBeNull();
   expect(host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']")).not.toBeNull();
 });
@@ -129,4 +129,15 @@ it("asks to take the mission over when no Conductor holds it", async () => {
   const lost = mission({ conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true }, asks: [{ kind: "takeover", since_unix_ms: Date.now() }] });
   const { host } = await mount(lost);
   expect(host.querySelector("[data-thread-mission-ask='mission-140'] [data-thread-mission-takeover]")).not.toBeNull();
+});
+
+it("keeps a finished mission's report and pull requests past the head's eight chips", async () => {
+  // Review round 1, R3: one finished and eight open; the head's chips keep the eight open, the thread still ends the first.
+  const node = { key: "a", title: "a", kind: "change", depends_on: [], status: "done", pr: 11, pr_state: "mergeable", prs: [{ number: 11, state: "mergeable", url: null }] } as unknown as Mission["nodes"][number];
+  const done = mission({ id: "mission-1", status: "done", closed_at_unix_ms: 2, nodes: [node] });
+  const open = Array.from({ length: 8 }, (_, index) => mission({ id: `mission-${index + 2}` }));
+  const { host } = await mount([done, ...open], { asking: [], made: ["mission-1", ...open.map((one) => one.id)] });
+  const end = host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']");
+  expect(end?.querySelector("[data-thread-mission-report]")).not.toBeNull();
+  expect(end?.querySelector("[data-thread-mission-pulls='1']")).not.toBeNull();
 });

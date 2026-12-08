@@ -31,11 +31,11 @@ Check: `web/src/threadMission.test.ts` and `web/src/components/desk/thread-missi
 
 ## The mission's end
 
-Rule: every finished or cancelled mission the thread's row names leaves its answer and a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission, and `PR 목록`, a menu of its pull requests, each opening its card.
+Rule: every finished or cancelled mission the thread's line records (the row's `missions`, at most 64, not the head's chips, which keep the open and the newest eight) leaves its answer and a card at the thread's conversation foot, oldest first, whatever mission holds the place over the box, read from the mission's record so it stands the same after a restart: the mission's mark (`KindIcon`), `미션 완료 · 13/13` or `미션 취소 · 8/13`, `머지를 기다리는 PR이 n개 있어요` while its pull requests wait to merge (else its title), `보고서 보기`, which opens the mission, and `PR 목록`, a menu of its pull requests, each opening its card.
 
 Why: the thread said nothing when the mission finished, and a card drawn only for the mission in the place lost an earlier mission's end.
 
-Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion card when the mission ends`.
+Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion card when the mission ends` and `keeps a finished mission's report and pull requests past the head's eight chips`.
 
 ## 내 차례
 
