@@ -13121,7 +13121,8 @@ mod wire_enum_tests {
 
         {
             use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
+                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerTakes,
+                PeerUpdate,
             };
             let opens = [
                 PeerOpens::Confirming,
@@ -13212,6 +13213,10 @@ mod wire_enum_tests {
                 PeerUpdate::UpdateRolledBack,
                 PeerUpdate::UpdateBusy,
                 PeerUpdate::UpdateFailed,
+                PeerUpdate::UpdateNoneNewer,
+                PeerUpdate::UpdateCheckFailed,
+                PeerUpdate::UpdateDownloadFailed,
+                PeerUpdate::UpdateNotInstalled,
             ];
             for variant in updates {
                 match variant {
@@ -13223,11 +13228,24 @@ mod wire_enum_tests {
                     | PeerUpdate::UpdateNotReached
                     | PeerUpdate::UpdateRolledBack
                     | PeerUpdate::UpdateBusy
-                    | PeerUpdate::UpdateFailed => {}
+                    | PeerUpdate::UpdateFailed
+                    | PeerUpdate::UpdateNoneNewer
+                    | PeerUpdate::UpdateCheckFailed
+                    | PeerUpdate::UpdateDownloadFailed
+                    | PeerUpdate::UpdateNotInstalled => {}
                 }
             }
             assert_wire(&contract, "peer_update", &updates);
             checked.insert("peer_update");
+
+            let takes = [PeerTakes::Auto, PeerTakes::Manual, PeerTakes::Source];
+            for variant in takes {
+                match variant {
+                    PeerTakes::Auto | PeerTakes::Manual | PeerTakes::Source => {}
+                }
+            }
+            assert_wire(&contract, "peer_takes", &takes);
+            checked.insert("peer_takes");
         }
 
         {

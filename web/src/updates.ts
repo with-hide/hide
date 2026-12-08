@@ -4,7 +4,7 @@
 // so they read null and show none of it (B24).
 
 import { useEffect, useSyncExternalStore } from "react";
-import { hostBridge, type UpdateStatus } from "./host";
+import { hostBridge, type UpdatePhase, type UpdateStatus } from "./host";
 import { formatRelativeTime } from "./i18n/format";
 import type { InterfaceLanguage } from "./i18n/locale";
 
@@ -102,6 +102,35 @@ export function useAskedUpdate(asked: boolean): void {
     if (!ready) checkForUpdates();
     else if (unattended) restartIntoUpdate();
   }, [asked, known, ready, unattended]);
+}
+
+/** Where this app's updates stand, as this computer's daemon is told it (`hided/src/peer_updates.rs`, `AppPhase`). */
+export type AppUpdatePhase = "off" | "idle" | "checking" | "downloading" | "ready" | "check_failed" | "download_failed";
+
+/** The phase the daemon is told for `phase`: a failure by its stage. */
+export function appUpdatePhase(phase: UpdatePhase): AppUpdatePhase {
+  if (phase.kind === "failed") return phase.stage === "check" ? "check_failed" : "download_failed";
+  return phase.kind;
+}
+
+/**
+ * Tells this computer's daemon where this app's updates stand, from the
+ * desktop app's own window only (with-hide/hide#3786): whether it updates
+ * itself, whether its restart needs no one at it, and how a look it began
+ * ended. A computer that opens this one reads from it whether it may update
+ * this one, and its ask is answered from it. Told again when either moves
+ * and to each daemon the window attaches to, since a daemon keeps it in
+ * memory only. A browser tab, the phone and another computer's view of
+ * this one have no updates and tell nothing.
+ */
+export function useReportAppUpdates(report: (phase: AppUpdatePhase, unattended: boolean) => void, own: boolean, daemon: number | null): void {
+  const status = useUpdateStatus();
+  const phase = status === null ? null : appUpdatePhase(status.phase);
+  const unattended = status?.installOnQuit === true;
+  useEffect(() => {
+    if (!own || daemon === null || phase === null) return;
+    report(phase, unattended);
+  }, [report, own, daemon, phase, unattended]);
 }
 
 /** Closes the ready card for `version`; Help's dot and line and About keep the update. */

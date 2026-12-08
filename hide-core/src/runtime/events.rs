@@ -2900,7 +2900,8 @@ impl Runtime {
                     self.feed_usage_sources();
                 }
                 self.core_machines_told();
-                changed
+                let failed = changed && self.note_peer_update_failures();
+                changed || failed
             }
             Event::AiSettings(payload) => self.apply_ai_settings(payload),
             Event::RetryConnect(payload) => self.retry_remote_device(&payload.target_id),

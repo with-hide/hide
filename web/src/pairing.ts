@@ -47,7 +47,7 @@ export type PairJoin = {
 };
 
 /** What a window asks hided's pairing (`hided/src/pairing.rs` `Ask`). */
-export type PairingVerb = "share" | "end_share" | "join" | "compare" | "dismiss_join" | "answer" | "pause" | "resume" | "remove" | "request" | "dismiss_request" | "retry" | "update" | "look_ssh" | "pair_ssh" | "look_wsl" | "pair_wsl" | "rename" | "look_switch" | "switch" | "add_server";
+export type PairingVerb = "share" | "end_share" | "join" | "compare" | "dismiss_join" | "answer" | "pause" | "resume" | "remove" | "request" | "dismiss_request" | "retry" | "update" | "app_update" | "auto_match" | "look_ssh" | "pair_ssh" | "look_wsl" | "pair_wsl" | "rename" | "look_switch" | "switch" | "add_server";
 
 /** What a machine reached over SSH said about pairing that way (hided `pairing_ssh::Looked`). */
 export type SshLook = { state: "ready" | "update_here" | "absent" | "update_there" | "unread" | "refused" | "not_running" | "not_reached"; system?: string; app?: boolean | null };
@@ -114,9 +114,12 @@ export type Peer = {
   reason?: "relay_unreachable" | "relay_monthly_limit" | null;
   /**
    * Which side must update before the two connect, or where this machine's
-   * update of the Hide it started there stands (B23).
+   * update of the Hide there stands: the one it started there (B23), or the
+   * one it asked of that computer's app (with-hide/hide#3786).
    */
-  update?: "here" | "there" | "here_asked" | "there_asked" | "updating" | "update_not_reached" | "update_rolled_back" | "update_busy" | "update_failed" | null;
+  update?: PeerUpdateState | null;
+  /** Its Hide while the two are connected (hide-core `PeerMachine::hide`); absent from an older daemon. */
+  hide?: PeerHide | null;
   /**
    * The device of this computer that is this machine and still reaches it
    * over SSH or WSL (hide-core `PeerMachine::helper_device`): that device's
@@ -136,6 +139,32 @@ export type Peer = {
   settings_copy?: boolean;
 };
 
+/** Where an update between the two stands (`contracts/snapshot-wire-enums.json`: `peer_update`). */
+export type PeerUpdateState =
+  | "here"
+  | "there"
+  | "here_asked"
+  | "there_asked"
+  | "updating"
+  | "update_not_reached"
+  | "update_rolled_back"
+  | "update_busy"
+  | "update_failed"
+  | "update_none_newer"
+  | "update_check_failed"
+  | "update_download_failed"
+  | "update_not_installed";
+
+/**
+ * A connected computer's Hide (hide-core `PeerHide`): the version its hello
+ * named, whether that release is older than this computer's, how it takes
+ * an update (`contracts/snapshot-wire-enums.json`: `peer_takes`), whether it
+ * keeps itself matched to the computers that open it, and whether its build
+ * tells any of this (one from before tells nothing, and its screen takes
+ * none of this build's asks).
+ */
+export type PeerHide = { version: string; older: boolean; takes: "auto" | "manual" | "source"; auto_match: boolean; tells: boolean };
+
 /** Why an SSH route waits for the operator (`contracts/snapshot-wire-enums.json`: `peer_ssh_blocked`). */
 export type PeerSshBlocked = "sign_in" | "check_host_key" | "reopen_hide" | "update_there" | "retry" | "not_saved";
 
@@ -154,6 +183,26 @@ function updateFailure(update: Peer["update"]): MessageKey | null {
       return "pairing.update.rolledBack";
     case "update_busy":
       return "pairing.update.busy";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Why that computer's app did not update on this computer's ask
+ * (with-hide/hide#3786), or null when it was no such ask that failed. Its
+ * Update asks again.
+ */
+export function appUpdateFailure(update: Peer["update"]): MessageKey | null {
+  switch (update) {
+    case "update_none_newer":
+      return "pairing.update.noneNewer";
+    case "update_check_failed":
+      return "pairing.update.checkFailed";
+    case "update_download_failed":
+      return "pairing.update.downloadFailed";
+    case "update_not_installed":
+      return "pairing.update.notInstalled";
     default:
       return null;
   }
@@ -276,6 +325,9 @@ export function peerState(peer: Peer): { state: MachineState; key: MessageKey; t
   if (peer.update === "updating") return line("updating", "pairing.state.updating", "muted");
   const failed = updateFailure(peer.update);
   if (failed) return line("update_failed", "pairing.state.updateFailed", "warn", "retry", failed);
+  // That computer's app did not update on this computer's ask: Update asks again.
+  const appFailed = appUpdateFailure(peer.update);
+  if (appFailed) return line("update_failed", "pairing.state.updateFailed", "warn", peer.opens === "active" ? "update_there" : null, appFailed);
   if (peer.opens === "unpaired") return line("unpaired", "pairing.state.unpaired", "warn", "remove_outgoing");
   if (peer.opens === "removing") return line("removing", "pairing.state.removing", "warn");
   // A pair with two directions says which one is paused: "paused" beside

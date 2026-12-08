@@ -2098,6 +2098,7 @@ mod tests {
             path: None,
             reason: None,
             update: None,
+            hide: None,
             wsl: None,
             helper_device: None,
             ssh: None,

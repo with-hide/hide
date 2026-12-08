@@ -84,6 +84,12 @@ pub enum NoticePlace {
         line: String,
         id: String,
     },
+    /// An update this computer asked of the paired machine `peer` that did
+    /// not happen, on the core's machine, whose Help asks again.
+    PeerUpdate {
+        device: String,
+        peer: String,
+    },
 }
 
 impl NoticePlace {
@@ -94,7 +100,8 @@ impl NoticePlace {
             | Self::Automation { device, .. }
             | Self::Bot { device, .. }
             | Self::Request { device, .. }
-            | Self::PeerLine { device, .. } => device,
+            | Self::PeerLine { device, .. }
+            | Self::PeerUpdate { device, .. } => device,
         }
     }
 }
@@ -283,6 +290,13 @@ impl Memo {
                     thread(number),
                     groups.desk_reads,
                 )
+            }));
+            items.extend(scope.peer_updates.iter().map(|line| {
+                let place = NoticePlace::PeerUpdate {
+                    device: id.clone(),
+                    peer: line.device_id.clone(),
+                };
+                item(NoticeKind::PeerUpdateFailed, place, groups.peer_updates)
             }));
             items.extend(scope.connection_requests.iter().map(|request| {
                 let place = NoticePlace::Request {

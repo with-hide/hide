@@ -97,6 +97,9 @@ export type RemoteScreensDeps = {
   openExternal?: (url: string) => void;
 };
 
+/** How long a command the shell's menu held for a screen waits for that screen to show again. */
+export const HELD_COMMAND_MS = 5_000;
+
 export class RemoteScreens {
   private readonly screens = new Map<string, Screen>();
   /** Per machine, the last ask whose page has not loaded yet, with when it was made. */
@@ -111,6 +114,13 @@ export class RemoteScreens {
   private readonly shows = new Map<string, string>();
   private readonly sessions = new Set<string>();
   private front: string | null = null;
+  /**
+   * A command the shell's `?` Help, standing over a screen, asked of it
+   * (with-hide/hide#3786): handed when that screen shows again, within
+   * `HELD_COMMAND_MS`, and dropped otherwise, so it never reaches a page
+   * the operator went away from.
+   */
+  private held: { device: string; id: string; until: number } | null = null;
   /** The windows whose shell this host watches for a new document (`watchShell`). */
   private readonly watched = new WeakSet<BrowserWindow>();
   private clock = 0;
@@ -234,6 +244,7 @@ export class RemoteScreens {
       if (window.isFocused()) screen.view.webContents.focus();
     }
     this.front = screen.device;
+    this.handHeld(screen);
     this.trim(window);
     // Its pages follow the tile, from its page's last sync.
     if (screen.state === "shown") this.deps.browsers?.()?.remoteShown(screen.source);
@@ -354,6 +365,27 @@ export class RemoteScreens {
   private sendViewer(screen: Screen): void {
     if (screen.view.webContents.isDestroyed()) return;
     screen.view.webContents.send(REMOTE_VIEWER_CHANNEL, { language: this.deps.language(), name: screen.name, display: screen.display, buttons: screen.buttons, bindings: this.deps.bindings() });
+  }
+
+  /**
+   * `id` for `device`'s screen, which a menu of the shell stands over now:
+   * handed at once while it shows, else once it shows again (`handHeld`).
+   */
+  commandWhenShown(device: string, id: string): void {
+    const screen = this.screens.get(device);
+    if (screen?.visible && screen.state === "shown") {
+      screen.view.webContents.send(REMOTE_MENU_CHANNEL, id);
+      return;
+    }
+    this.held = { device, id, until: Date.now() + HELD_COMMAND_MS };
+  }
+
+  private handHeld(screen: Screen): void {
+    const held = this.held;
+    if (!held || held.device !== screen.device || screen.state !== "shown") return;
+    this.held = null;
+    if (Date.now() > held.until || screen.view.webContents.isDestroyed()) return;
+    screen.view.webContents.send(REMOTE_MENU_CHANNEL, held.id);
   }
 
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */

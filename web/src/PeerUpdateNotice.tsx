@@ -9,23 +9,31 @@
 // and another computer's view of this one show nothing. The press is
 // `PeerUpdateAction`, which that computer's screen place offers too.
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Actions } from "./actions";
 import { Button } from "./components/ui/button";
 import { Toast } from "./components/ui/toast";
 import { useInterfaceTranslation } from "./i18n/client";
 import { ownWindow, pairedMachines, type Peer } from "./pairing";
 import { useShellStore } from "./store";
-import { offersUpdate, updateNow, useAskedUpdate, useUpdateStatus } from "./updates";
+import { offersUpdate, updateNow, useAskedUpdate, useReportAppUpdates, useUpdateStatus, type AppUpdatePhase } from "./updates";
 
 export function PeerUpdateNotice({ actions }: { actions: Actions }) {
   const status = useUpdateStatus();
   const own = useShellStore((s) => ownWindow(s.pairing));
+  const daemon = useShellStore((s) => s.daemon?.pid ?? null);
   const peers = useShellStore((s) => pairedMachines(s.rest));
   // The computer whose notice was closed here, and for which side; another one, or the other side, shows again.
   const [closed, setClosed] = useState<string | null>(null);
-  const waiting = own && status !== null ? peers.filter((peer) => peer.update === "here" || peer.update === "here_asked") : [];
-  useAskedUpdate(waiting.some((peer) => peer.update === "here_asked"));
+  // This app's updates, for a computer that opens this one and may update it (with-hide/hide#3786).
+  const report = useCallback((phase: AppUpdatePhase, unattended: boolean) => actions.pairing("app_update", { phase, unattended }), [actions]);
+  useReportAppUpdates(report, own, daemon);
+  const asking = own && status !== null ? peers.filter((peer) => peer.update === "here" || peer.update === "here_asked") : [];
+  // An ask made while the two are connected, by that computer or by this
+  // one keeping itself matched, is followed with no notice: the app updates
+  // and restarts, and nothing is to be pressed here.
+  useAskedUpdate(asking.some((peer) => peer.update === "here_asked"));
+  const waiting = asking.filter((peer) => !peer.connected);
   // An ask already sent leaves the row's line to say so, and the notice goes.
   const there = own ? peers.filter((peer) => peer.update === "there") : [];
   const here = waiting[0];

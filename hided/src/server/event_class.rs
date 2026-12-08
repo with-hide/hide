@@ -355,6 +355,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("overview_refresh", Screen),
     ("pair_view", Screen),
     ("pair_view_desk", Screen),
+    // Where the desktop app's own updates stand, which only it knows: what
+    // this machine tells a machine that may update it (with-hide/hide#3786).
+    ("pairing_app_update", Desktop),
     // A window's answer to an agent's ask, as a phone's (PRD desk-2-ui B14).
     ("pane_ask", Screen),
     ("pane_choice", Screen),
@@ -735,6 +738,23 @@ mod tests {
         assert_eq!(
             admit("desktop_notices", Client::Window { desktop: false }),
             Err(Refused::NotHere)
+        );
+        // Only this machine's desktop app knows how it updates: a browser
+        // tab, another machine's view and a tool cannot say it for it.
+        for client in [
+            Client::Window { desktop: false },
+            Client::Remote,
+            Client::Tool,
+        ] {
+            assert_eq!(
+                admit("pairing_app_update", client),
+                Err(Refused::NotHere),
+                "{client:?}"
+            );
+        }
+        assert_eq!(
+            admit("pairing_app_update", Client::Window { desktop: true }),
+            Ok(())
         );
         assert_eq!(admit("window_focus", Client::Tool), Err(Refused::NotHere));
         assert_eq!(admit("window_screen", Client::Tool), Err(Refused::NotHere));

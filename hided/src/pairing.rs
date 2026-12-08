@@ -163,10 +163,24 @@ pub enum Ask {
     Retry {
         device: String,
     },
-    /// Asks a machine this one opens, whose Hide is too old to connect,
-    /// to update itself (B22).
+    /// Asks a machine this one opens to update itself: one whose Hide is
+    /// too old to connect (B22), or, while the two are connected, one whose
+    /// app updates itself (with-hide/hide#3786).
     Update {
         device: String,
+    },
+    /// Where this machine's app stands on its own updates, as its desktop
+    /// window reports it (`crate::peer_updates`): what this machine tells
+    /// the machines that open it, and how it answers their asks.
+    AppUpdate {
+        phase: crate::peer_updates::AppPhase,
+        unattended: bool,
+    },
+    /// Asks a machine this one opens to keep itself matched to the
+    /// machines that open it, or to stop (with-hide/hide#3786).
+    AutoMatch {
+        device: String,
+        on: bool,
     },
     /// Names an address to reach a host at first.
     Address {
@@ -289,6 +303,8 @@ impl Ask {
             | Self::Resume { .. }
             | Self::Request { .. }
             | Self::Update { .. }
+            | Self::AppUpdate { .. }
+            | Self::AutoMatch { .. }
             | Self::Address { .. }
             | Self::LookSsh { .. }
             | Self::LookSwitch { .. }
@@ -442,7 +458,10 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "device_own" => "That is this machine itself",
         "update_not_asked" => {
-            "Only a machine this one opens, with that direction on, can be asked to update: update Hide on that machine itself"
+            "Only a machine this one opens, with that direction on, whose Hide is older and updates itself, or is too old to connect, can be asked to update: update Hide on that machine itself"
+        }
+        "auto_match_not_asked" => {
+            "Only a connected machine this one opens, whose Hide is new enough to keep itself matched, can be asked to: update Hide on that machine itself first"
         }
         code => crate::access::next_action(code)
             .unwrap_or("Retry; the reason is in Hide's diagnostic log"),
@@ -505,6 +524,10 @@ pub struct Pairing {
     /// Which machines cannot connect until one side updates, and whether
     /// that side was asked to (B22), until the two connect.
     updates: Mutex<HashMap<PeerKey, PeerUpdate>>,
+    /// How this machine's Hide takes an update from a machine that opens
+    /// it, the asks of one standing here, and what the machines it opens
+    /// told of theirs (with-hide/hide#3786).
+    peer_updates: Mutex<crate::peer_updates::PeerUpdates>,
     /// Where bringing the Hides this machine switched to its build stands:
     /// a step of each machine's connection (`crate::peer_dial`), one
     /// machine at a time and never one machine behind another.
@@ -948,10 +971,15 @@ impl Pairing {
         ssh: pairing_ssh::Reach,
         shutdown: Ending,
     ) -> Arc<Self> {
+        let peer_updates = crate::peer_updates::PeerUpdates::new(
+            crate::build_order::Release::of_this_build().is_official(),
+            &hide_kit::layout::peers(core.state_dir()),
+        );
         let pairing = Arc::new(Self {
             host: Arc::clone(&host),
             core,
             build,
+            peer_updates: Mutex::new(peer_updates),
             always_on,
             me,
             service: OnceCell::new(),
@@ -1162,7 +1190,60 @@ impl Pairing {
                         let mut updates = lock(&self.updates);
                         if updates.get(&key) == Some(&PeerUpdate::Here) {
                             updates.insert(key, PeerUpdate::HereAsked);
+                        } else if let Some(link) = peers.link(&key) {
+                            drop(updates);
+                            // On a connection that lives, this machine's
+                            // app updates and the asker hears how.
+                            self.asked_here(&link, "asked");
                         }
+                    }
+                    Ok(PeerEvent::UpdateAnswered { key, started, reason }) => {
+                        let version = peers.link(&key).map(|link| link.their_hello().build.clone());
+                        let line = lock(&self.peer_updates).answered(
+                            key,
+                            started,
+                            reason.as_deref(),
+                            version.as_deref(),
+                        );
+                        hide_core::diagnostic!(json!({
+                            "component": "pairing",
+                            "kind": "peer.update_answered",
+                            "peer": key.short(),
+                            "started": started,
+                            "reason": reason,
+                        }));
+                        let mut updates = lock(&self.updates);
+                        match line {
+                            Some(line) => updates.insert(key, line),
+                            None => updates.remove(&key),
+                        };
+                    }
+                    Ok(PeerEvent::UpdatesTold { key, takes, auto_match }) => {
+                        lock(&self.peer_updates).told(key, takes, auto_match);
+                    }
+                    Ok(PeerEvent::AutoMatchAsked { key, on }) => {
+                        let saved = lock(&self.peer_updates).set_auto_match(on);
+                        match saved {
+                            Ok(true) => {
+                                hide_core::diagnostic!(json!({
+                                    "component": "pairing",
+                                    "kind": "peer.auto_match",
+                                    "peer": key.short(),
+                                    "on": on,
+                                }));
+                                self.updates_changed(&peers);
+                            }
+                            Ok(false) => {}
+                            Err(error) => hide_core::diagnostic!(json!({
+                                "component": "pairing",
+                                "kind": "peer.auto_match_not_saved",
+                                "peer": key.short(),
+                                "reason": error.to_string(),
+                            })),
+                        }
+                    }
+                    Ok(PeerEvent::Disconnected { key, .. }) => {
+                        lock(&self.peer_updates).disconnected(&key);
                     }
                     Ok(PeerEvent::Connected { key, .. }) => {
                         lock(&self.updates).remove(&key);
@@ -1173,6 +1254,14 @@ impl Pairing {
                             if let Some(routes) = &routes {
                                 routes.heard_build(&key, &link.their_hello().build);
                             }
+                            // An update it said it restarts into and that
+                            // left it on the version it ran did not go in.
+                            let theirs = link.their_hello().build.clone();
+                            if let Some(line) = lock(&self.peer_updates).connected(&key, &theirs) {
+                                lock(&self.updates).insert(key, line);
+                            }
+                            self.tell_updates(&link);
+                            self.match_one(&link);
                         }
                     }
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -1291,6 +1380,7 @@ impl Pairing {
                 .filter_map(|machine| PeerKey::from_hex(&machine.key).ok())
                 .collect();
             lock(&self.raises).keep(&paired);
+            lock(&self.peer_updates).keep(&paired);
         }
         // A guest's work here follows its grant: one that holds none any
         // more was taken off this machine (`Guests::granted`).
@@ -1374,6 +1464,23 @@ impl Pairing {
             &updates,
             |key| routes.and_then(|routes| routes.blocked(key)),
         );
+        // What each connected machine's Hide is and how it takes an update,
+        // and an ask of an update standing here, which reads `here_asked`
+        // on the asking machine's row as an ask between builds that cannot
+        // connect does: this machine's app follows that row.
+        {
+            let ours = crate::build_order::Release::of_this_build().version;
+            let peer_updates = lock(&self.peer_updates);
+            for paired in &mut paired {
+                if peer_updates.here_asked(&paired.key) {
+                    paired.machine.update.get_or_insert(PeerUpdate::HereAsked);
+                }
+                if let Some(link) = peers.link(&paired.key) {
+                    paired.machine.hide =
+                        Some(peer_updates.hide_of(&paired.key, link.their_hello(), &ours));
+                }
+            }
+        }
         // Why a host this machine dials is not connected: the relay's own
         // answer when it has one (B34), else nothing more than "not
         // connected".
@@ -1390,6 +1497,81 @@ impl Pairing {
             }
         }
         paired
+    }
+
+    /// `link`'s machine asks this one to update, or this machine asks
+    /// itself for it because it keeps itself matched (`why`): the asking
+    /// machine's row reads `here_asked` while the ask stands, and is
+    /// answered now when nothing is to wait for.
+    fn asked_here(&self, link: &Link, why: &'static str) {
+        let key = link.key();
+        let answer = lock(&self.peer_updates).asked(key);
+        hide_core::diagnostic!(json!({
+            "component": "pairing",
+            "kind": "peer.update_requested",
+            "peer": key.short(),
+            "why": why,
+            "answered": answer.as_ref().map(|answer| answer.started),
+        }));
+        if let Some(answer) = answer {
+            link.answer_update(answer.started, answer.reason.map(str::to_owned));
+        }
+        self.look.send_modify(|count| *count += 1);
+    }
+
+    /// Tells `key`'s machine how its ask of an update ended here.
+    fn answer_ask(&self, peers: &HostPeers, key: PeerKey, answer: &crate::peer_updates::Answer) {
+        hide_core::diagnostic!(json!({
+            "component": "pairing",
+            "kind": "peer.update_answer",
+            "peer": key.short(),
+            "started": answer.started,
+            "reason": answer.reason,
+        }));
+        if let Some(link) = peers.link(&key) {
+            link.answer_update(answer.started, answer.reason.map(str::to_owned));
+        }
+    }
+
+    /// Tells `link`'s machine how this machine's Hide takes an update and
+    /// whether it keeps itself matched.
+    fn tell_updates(&self, link: &Link) {
+        let (takes, auto_match) = {
+            let peer_updates = lock(&self.peer_updates);
+            (peer_updates.takes(), peer_updates.auto_match())
+        };
+        link.tell_updates(takes, auto_match);
+    }
+
+    /// Asks this machine to update for `link`'s machine when it keeps
+    /// itself matched and that machine opens it and runs a newer Hide.
+    fn match_one(&self, link: &Link) {
+        let ours = crate::build_order::Release::of_this_build().version;
+        let matches = lock(&self.peer_updates).matches(
+            &link.key(),
+            link.opens_here(),
+            &link.their_hello().build,
+            &ours,
+        );
+        if matches {
+            self.asked_here(link, "auto_match");
+        }
+    }
+
+    /// What this machine tells of its updates changed: every connected
+    /// machine hears it, and one it now matches is matched.
+    fn updates_changed(&self, peers: &HostPeers) {
+        let mut keys: Vec<PeerKey> = peers.hosts().iter().map(|host| host.key).collect();
+        keys.extend(peers.grants(|grants, now| {
+            grants.list(now).map(|grant| grant.key).collect::<Vec<_>>()
+        }));
+        keys.sort_unstable_by_key(PeerKey::to_hex);
+        keys.dedup();
+        for link in keys.iter().filter_map(|key| peers.link(key)) {
+            self.tell_updates(&link);
+            self.match_one(&link);
+        }
+        self.look.send_modify(|count| *count += 1);
     }
 
     /// The paired machine `text` names.
@@ -1530,6 +1712,22 @@ impl Pairing {
                 .await?;
             return Ok(json!({ "distro": distro, "looked": looked }));
         }
+        // What this machine's app says of its updates is kept whether or not
+        // the endpoint is open, and settles the asks standing here.
+        if let Ask::AppUpdate { phase, unattended } = ask {
+            let (answers, changed) = lock(&self.peer_updates)
+                .app_reported(crate::peer_updates::AppReport { phase, unattended });
+            if let Some(peers) = self.service.get().and_then(|_| self.host.peers()) {
+                for (key, answer) in answers {
+                    self.answer_ask(&peers, key, &answer);
+                }
+                if changed {
+                    self.updates_changed(&peers);
+                }
+            }
+            self.look.send_modify(|count| *count += 1);
+            return Ok(json!({}));
+        }
         // Sharing this machine, joining another and either side of an SSH
         // pairing open the endpoint (D-83). Nothing else does: with no
         // endpoint there is no machine to act on and no ask to answer.
@@ -1572,6 +1770,7 @@ impl Pairing {
             | Ask::LookSsh { .. }
             | Ask::LookWsl { .. }
             | Ask::LookSwitch { .. }
+            | Ask::AppUpdate { .. }
             | Ask::ReleaseHelper => {
                 unreachable!("answered above")
             }
@@ -1767,6 +1966,29 @@ impl Pairing {
             }
             Ask::Update { device } => {
                 let paired = self.named(&peers, &device)?;
+                // While the two are connected, a machine whose Hide is
+                // older and whose app updates itself is asked over the
+                // connection, and answers how its update went.
+                if let Some(link) = peers.link(&paired.key) {
+                    let ours = crate::build_order::Release::of_this_build().version;
+                    let hide =
+                        lock(&self.peer_updates).hide_of(&paired.key, link.their_hello(), &ours);
+                    let asks = hide.older
+                        && hide.takes == hide_core::peer_machines::PeerTakes::Auto
+                        && paired.machine.opens == Some(PeerOpens::Active);
+                    if !asks || link.request_update().is_err() {
+                        return Err("update_not_asked");
+                    }
+                    hide_core::diagnostic!(json!({
+                        "component": "pairing",
+                        "kind": "peer.update_asked",
+                        "peer": paired.key.short(),
+                        "version": hide.version,
+                    }));
+                    lock(&self.updates).insert(paired.key, PeerUpdate::ThereAsked);
+                    self.look.send_modify(|count| *count += 1);
+                    return Ok(json!({ "device_id": paired.machine.device_id }));
+                }
                 // Asked only of a machine whose Hide is the older one and
                 // that this machine opens: the ask rides the first
                 // exchange of the dial made now, the one thing the two
@@ -1781,6 +2003,13 @@ impl Pairing {
                 lock(&self.updates).insert(paired.key, PeerUpdate::ThereAsked);
                 peers.network_changed();
                 self.look.send_modify(|count| *count += 1);
+                Ok(json!({ "device_id": paired.machine.device_id }))
+            }
+            Ask::AutoMatch { device, on } => {
+                let paired = self.named(&peers, &device)?;
+                let link = peers.link(&paired.key).ok_or("auto_match_not_asked")?;
+                link.ask_auto_match(on)
+                    .map_err(|_| "auto_match_not_asked")?;
                 Ok(json!({ "device_id": paired.machine.device_id }))
             }
             Ask::Address { device, address } => {
@@ -2959,6 +3188,8 @@ fn rows(
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&host.key).copied(),
+                // What its hello named, read by `Pairing::paired`.
+                hide: None,
                 // The distribution this PC reaches it through, when it is
                 // one: the same record `admit_switch` reads.
                 wsl: host
@@ -3012,6 +3243,7 @@ fn rows(
                 path: link.map(|link| path_of(link.path())),
                 reason: None,
                 update: updates.get(&guest.key).copied(),
+                hide: None,
                 wsl: None,
                 helper_device: None,
                 ssh: None,
@@ -3147,6 +3379,7 @@ mod tests {
             path: None,
             reason: None,
             update: None,
+            hide: None,
             wsl: None,
             helper_device: None,
             ssh: None,

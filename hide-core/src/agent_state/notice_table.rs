@@ -89,6 +89,7 @@ listed! {
         ConnectionRequest = "connection_request", "A connection request waits for the operator's approval";
         PeerAgentTurn = "peer_agent_turn", "A paired machine's agent session waits on the operator";
         PeerOwnLine = "peer_own_line", "A paired machine's mission, automation or Hide Bot line in its 내 차례";
+        PeerUpdateFailed = "peer_update_failed", "An update this computer asked of a paired machine that did not happen";
     }
 }
 
@@ -546,6 +547,22 @@ pub fn row(kind: NoticeKind) -> Row {
             phone: None,
             phone_tab: None,
             push: COUNTED,
+            app_badge: COUNTED,
+            device_tile: NEEDS_YOU,
+        },
+        // Only this computer's Help on that machine's screen asks again,
+        // so it rings nothing and no phone shows it (with-hide/hide#3786).
+        PeerUpdateFailed => Row {
+            sidebar: NEEDS_YOU,
+            tasks: NEEDS_YOU,
+            row_mark: None,
+            bot_tile: None,
+            automation_count: None,
+            missions: None,
+            phone_missions: None,
+            phone: None,
+            phone_tab: None,
+            push: None,
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
         },

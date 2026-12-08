@@ -31,6 +31,8 @@ enum Item {
     Automation(&'static str),
     Thread(u64),
     Request(&'static str),
+    /// A paired machine, by its device id, whose update failed.
+    PeerUpdate(&'static str),
 }
 
 /// Where the core put the item on each surface it decides.
@@ -221,6 +223,7 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
         desk_asks: desk_group,
         desk_reads: read_group,
         connection_requests: request_group,
+        peer_updates: peer_update_group,
     } = scope.own_groups;
     let phone = projection(runtime);
     let list = turn_list(runtime);
@@ -334,6 +337,18 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             // No phone frame names it (`hided/src/mobile/projection.rs`).
             cells.insert(Surface::Phone, None);
             cells.insert(Surface::Push, counted(rung(id)));
+        }
+        Item::PeerUpdate(device) => {
+            let line = if scope.peer_updates.iter().any(|one| one.device_id == *device) {
+                place(peer_update_group)
+            } else {
+                None
+            };
+            cells.insert(Surface::Sidebar, line);
+            cells.insert(Surface::Tasks, line);
+            // No phone frame names it, and only this computer's Help asks again.
+            cells.insert(Surface::Phone, None);
+            cells.insert(Surface::Push, counted(rung(device)));
         }
         Item::Thread(number) => {
             let section = threads.expect("Hide Bot's threads");
@@ -981,6 +996,37 @@ fn peer_agent_turn() -> Cells {
     peer(&sender, "item")
 }
 
+/// with-hide/hide#3786: a paired machine whose app did not update on this
+/// machine's ask is a line of this machine's own 내 차례, and nothing else of
+/// an update of another machine is.
+fn peer_update_failed() -> Cells {
+    let mut runtime = runtime();
+    let machines = |update: &str| {
+        serde_json::to_vec(&json!({
+            "schema_version": SCHEMA_VERSION, "kind": "peer_machines",
+            "payload": {"machines": [{
+                "key": "ab".repeat(32), "device_id": "other", "name": "Other", "opens": "active",
+                "opened_by": null, "connected": true, "path": "direct", "reason": null,
+                "update": update,
+                "hide": {"version": "1.3.2", "older": true, "takes": "auto", "auto_match": false, "tells": true},
+            }]},
+        }))
+        .expect("event")
+    };
+    // Asked, and updating: nothing in 내 차례.
+    for update in ["there_asked", "updating"] {
+        runtime.dispatch_json(&machines(update));
+        runtime.snapshot_delta_payload(0);
+        assert!(
+            runtime.snapshot.navigator.agent_scope.peer_updates.is_empty(),
+            "{update}"
+        );
+    }
+    runtime.dispatch_json(&machines("update_download_failed"));
+    runtime.snapshot_delta_payload(0);
+    observe(&runtime, &Item::PeerUpdate("other"))
+}
+
 fn peer_own_line() -> Cells {
     mission(|_| {}, |sender| peer(sender, "mission-1"))
 }
@@ -1016,6 +1062,7 @@ fn observed(kind: NoticeKind) -> Cells {
         BotThreadReadWhileOff => bot_thread_read_while_off(),
         PeerAgentTurn => peer_agent_turn(),
         PeerOwnLine => peer_own_line(),
+        PeerUpdateFailed => peer_update_failed(),
     }
 }
 

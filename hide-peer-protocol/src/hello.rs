@@ -39,6 +39,7 @@ pub const CAPABILITIES: &[&str] = &[
     NOTICE_LINES,
     NOTICE_STATE,
     AGENT_CATALOG,
+    PEER_UPDATE,
 ];
 
 /// A connection may run over SSH: this build names each
@@ -80,6 +81,47 @@ pub const NOTICE_STATE: &str = "notice_state";
 /// never asks one that does not name it: it refuses the command at once as
 /// that machine's Hide being too old.
 pub const AGENT_CATALOG: &str = "agent_catalog";
+
+/// A machine that opens this one may update it while the two are connected
+/// (with-hide/hide#3786): this build tells such a machine how its Hide takes
+/// an update and whether it keeps itself matched ([`HelloFrame::Updates`]),
+/// follows its [`HelloFrame::Update`] on a connection that lives, answers
+/// it with [`HelloFrame::UpdateAnswer`], and takes its
+/// [`HelloFrame::AutoMatch`]. A machine asks none of this of a build that
+/// does not name it: that build honours an ask only where the two cannot
+/// connect, and the asking machine says to update it on that machine.
+pub const PEER_UPDATE: &str = "peer_update";
+
+/// How a machine's Hide takes an update, as its app says
+/// ([`HelloFrame::Updates`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Takes {
+    /// An official install whose app updates itself and restarts with no
+    /// one at it: a machine that opens it may update it.
+    Auto,
+    /// An official install whose update needs a person there: an app that
+    /// cannot replace itself where it stands, one whose restart asks for
+    /// the system password, or no app to do it.
+    Manual,
+    /// A build that is not a release (built from source): it takes no
+    /// update, only an install.
+    Source,
+}
+
+/// Why a [`HelloFrame::UpdateAnswer`] says an update did not start.
+pub mod not_started {
+    /// The app there looked and found no newer release for its system.
+    pub const NONE_NEWER: &str = "none_newer";
+    /// The app there could not read the release list.
+    pub const CHECK_FAILED: &str = "check_failed";
+    /// The download, or its check, failed there.
+    pub const DOWNLOAD_FAILED: &str = "download_failed";
+    /// Its Hide takes no update from another machine ([`super::Takes`]).
+    pub const MANUAL: &str = "manual";
+
+    pub const ALL: [&str; 4] = [NONE_NEWER, CHECK_FAILED, DOWNLOAD_FAILED, MANUAL];
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkRange {
@@ -290,11 +332,25 @@ pub enum HelloFrame {
     /// "Check the official release, install it and restart." Only a side
     /// that holds an active grant on the reader sends it (D-40).
     Update,
+    /// The answer to [`HelloFrame::Update`]: the update started (the app
+    /// there restarts into it), or why not ([`not_started`]). Sent also for
+    /// an update the sender began because it keeps itself matched
+    /// ([`HelloFrame::AutoMatch`]).
     UpdateAnswer {
         started: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// How the sender's Hide takes an update and whether it keeps itself
+    /// matched to the machines that open it, to a machine that may open it
+    /// and named [`PEER_UPDATE`]: sent once after the first exchange and
+    /// again whenever either changes.
+    Updates { takes: Takes, auto_match: bool },
+    /// "Keep yourself matched to the machines that open you": once on, the
+    /// reader updates itself whenever a machine that opens it runs a newer
+    /// Hide. Only a side that holds an active grant on the reader sends it,
+    /// and only to one that named [`PEER_UPDATE`].
+    AutoMatch { on: bool },
     /// "This end still hears you": sent on an SSH connection between two
     /// builds that name [`SSH_PATH`], so a carrier that went silent is
     /// closed on both ends, where neither `sshd` nor the pipe would notice.
@@ -302,7 +358,14 @@ pub enum HelloFrame {
 }
 
 impl HelloFrame {
-    pub const TYPES: [&'static str; 4] = ["grant", "update", "update_answer", "beat"];
+    pub const TYPES: [&'static str; 6] = [
+        "grant",
+        "update",
+        "update_answer",
+        "beat",
+        "updates",
+        "auto_match",
+    ];
 
     /// `None` for a type this build does not know.
     pub fn parse(body: &[u8]) -> Result<Option<Self>, FrameError> {
@@ -423,5 +486,35 @@ mod tests {
         assert_eq!((read.dial, read.replaces, read.supersedes), (7, 5, vec![3]));
         assert_eq!(Hello::decode(later).unwrap().dial, 0);
         assert_eq!(body_length(*b"NOTHIDE!\0\0\0\x01"), None);
+    }
+
+    /// What a machine tells of its updates and the matching it is asked
+    /// for read back as written, and a reader from before them skips both
+    /// as a frame of a later build (with-hide/hide#3786).
+    #[test]
+    fn update_facts_and_auto_match_read_back_and_an_earlier_reader_skips_them() {
+        let told = HelloFrame::Updates {
+            takes: Takes::Auto,
+            auto_match: true,
+        };
+        let bytes = serde_json::to_vec(&told).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            r#"{"t":"updates","takes":"auto","auto_match":true}"#
+        );
+        assert_eq!(HelloFrame::parse(&bytes).unwrap(), Some(told));
+        let asked = HelloFrame::AutoMatch { on: false };
+        let bytes = serde_json::to_vec(&asked).unwrap();
+        assert_eq!(HelloFrame::parse(&bytes).unwrap(), Some(asked));
+        // A build before them knows four types and reads these as later ones.
+        let earlier = ["grant", "update", "update_answer", "beat"];
+        for frame in [
+            r#"{"t":"updates","takes":"source","auto_match":false}"#,
+            r#"{"t":"auto_match","on":true}"#,
+        ] {
+            let name = frame::message_type(frame.as_bytes()).unwrap().unwrap();
+            assert!(!earlier.contains(&name.as_str()));
+        }
+        assert!(CAPABILITIES.contains(&PEER_UPDATE));
     }
 }

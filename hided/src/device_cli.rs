@@ -1598,6 +1598,20 @@ fn peer_line(peer: &Value) -> String {
     if let Some(reason) = peer["reason"].as_str() {
         line.push_str(&format!("  reason: {}\n", reason.replace('_', " ")));
     }
+    // Its Hide while connected (with-hide/hide#3786).
+    if let Some(version) = peer["hide"]["version"].as_str() {
+        let older = if peer["hide"]["older"] == true {
+            ", older than this machine's"
+        } else {
+            ""
+        };
+        let takes = match peer["hide"]["takes"].as_str() {
+            Some("auto") => "hide device update updates it from here",
+            Some("source") => "built from source: install the update on that machine",
+            _ => "update it on that machine",
+        };
+        line.push_str(&format!("  Hide {version}{older}; {takes}\n"));
+    }
     match peer["update"].as_str() {
         Some("here") => line.push_str("  update needed: this machine\n"),
         Some("here_asked") => line.push_str(
@@ -1610,8 +1624,21 @@ fn peer_line(peer: &Value) -> String {
             line.push_str("  update needed: that machine, which this machine asked to update\n")
         }
         // The Hide this machine started there, kept at this machine's
-        // build (B23).
-        Some("updating") => line.push_str("  its Hide is being updated to this machine's build\n"),
+        // build (B23), or the update its app runs on this machine's ask.
+        Some("updating") => line.push_str("  its Hide is being updated\n"),
+        // That machine's app did not update on this machine's ask
+        // (with-hide/hide#3786).
+        Some(failed @ ("update_none_newer" | "update_check_failed" | "update_download_failed" | "update_not_installed")) => {
+            line.push_str(&format!(
+                "  its Hide was not updated ({}); hide device update asks again\n",
+                match failed {
+                    "update_none_newer" => "its app found no newer release",
+                    "update_check_failed" => "its app could not read the release list",
+                    "update_download_failed" => "its app could not download the release",
+                    _ => "it came back on the version it ran",
+                }
+            ))
+        }
         Some(failed) if failed.starts_with("update_") => line.push_str(&format!(
             "  its Hide was not updated to this machine's build ({}); hide device retry asks again\n",
             match failed {
@@ -1737,6 +1764,41 @@ mod tests {
             first(peer(true, json!("ssh"))),
             "m1  Mac mini  connected · SSH"
         );
+    }
+
+    /// with-hide/hide#3786: a connected machine says its Hide's version,
+    /// whether it is older, how it takes an update, and why an update this
+    /// machine asked of its app did not happen.
+    #[test]
+    fn a_connected_machine_says_its_hide_and_how_an_asked_update_ended() {
+        let peer = |hide: Value, update: Value| {
+            peer_line(&json!({"id": "m1", "name": "Mac mini", "connected": true, "path": "direct", "hide": hide, "update": update}))
+        };
+        let auto = json!({"version": "1.3.2", "older": true, "takes": "auto", "auto_match": false});
+        assert!(
+            peer(auto.clone(), Value::Null).contains(
+                "  Hide 1.3.2, older than this machine's; hide device update updates it from here\n"
+            )
+        );
+        let source = json!({"version": "1.3.2-main.abc", "older": false, "takes": "source", "auto_match": false});
+        assert!(peer(source, Value::Null).contains(
+            "  Hide 1.3.2-main.abc; built from source: install the update on that machine\n"
+        ));
+        for (update, said) in [
+            ("update_none_newer", "its app found no newer release"),
+            ("update_check_failed", "its app could not read the release list"),
+            ("update_download_failed", "its app could not download the release"),
+            ("update_not_installed", "it came back on the version it ran"),
+        ] {
+            assert!(
+                peer(auto.clone(), json!(update)).contains(&format!(
+                    "  its Hide was not updated ({said}); hide device update asks again\n"
+                )),
+                "{update}"
+            );
+        }
+        let away = peer_line(&json!({"id": "m1", "name": "Mac mini", "connected": false}));
+        assert!(!away.contains("Hide "), "nothing is said of a Hide not connected");
     }
 
     /// A relayed machine whose SSH route waits for the operator says why,
