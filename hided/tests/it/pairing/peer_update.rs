@@ -143,34 +143,34 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
         .await;
 
     // Its installer fails before the app quits: the guest hears that the
-    // update did not go in, which is a line of its 내 차례, and may ask
+    // installer failed, which is a line of its 내 차례, and may ask
     // again; the next restart is a new attempt, which can fail again.
     let (guest_port, guest_token) = daemon_of(&guest);
     let mut guest_own = Window::open_at(guest_port, &guest_token, "web").await;
     for attempt in ["first", "again"] {
         app_says(&mut app, "install_failed").await;
         guest
-            .peer_becomes(attempt, |peer| peer["update"] == "update_not_installed")
+            .peer_becomes(attempt, |peer| peer["update"] == "update_install_failed")
             .await;
         if attempt == "first" {
             guest_own
-            .frame("the failure among the guest's lines", |frame| {
-                frame["type"] == "snapshot"
-                    && frame["payload"]["rest"]["navigator"]["devices"]
-                        .as_array()
-                        .is_some_and(|devices| {
-                            devices.iter().any(|device| {
-                                device["agent_scope"]["peer_updates"]
-                                    .as_array()
-                                    .is_some_and(|lines| {
-                                        lines.iter().any(|line| {
-                                            line["update"] == "update_not_installed"
+                .frame("the failure among the guest's lines", |frame| {
+                    frame["type"] == "snapshot"
+                        && frame["payload"]["rest"]["navigator"]["devices"]
+                            .as_array()
+                            .is_some_and(|devices| {
+                                devices.iter().any(|device| {
+                                    device["agent_scope"]["peer_updates"]
+                                        .as_array()
+                                        .is_some_and(|lines| {
+                                            lines.iter().any(|line| {
+                                                line["update"] == "update_install_failed"
+                                            })
                                         })
-                                    })
+                                })
                             })
-                        })
-            })
-            .await;
+                })
+                .await;
         }
         let asked = guest.run(&["device", "update", &host_id, "--json"]);
         assert!(asked.ok, "{attempt}: {}", asked.text());

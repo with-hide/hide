@@ -518,7 +518,8 @@
       "none_newer",
       "check_failed",
       "download_failed",
-      "manual"
+      "manual",
+      "install_failed"
     ]
   },
   "key": {

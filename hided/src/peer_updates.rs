@@ -198,10 +198,7 @@ impl PeerUpdates {
         }
         let phase = self.report().map(|app| app.phase);
         let ready = phase == Some(AppPhase::Ready);
-        let looking = matches!(
-            phase,
-            Some(AppPhase::Checking | AppPhase::Downloading)
-        );
+        let looking = matches!(phase, Some(AppPhase::Checking | AppPhase::Downloading));
         let standing = self.asked.entry(key).or_default();
         if standing.started && !ready {
             *standing = Standing::default();
@@ -626,10 +623,7 @@ mod tests {
         assert_eq!(here.asked(a), Some(Answer::started()));
         let (answers, changed) = here.app_reported(report(AppPhase::InstallFailed), WINDOW);
         assert!(!changed, "it still takes an update");
-        assert_eq!(
-            answers,
-            vec![(a, Answer::not(not_started::INSTALL_FAILED))]
-        );
+        assert_eq!(answers, vec![(a, Answer::not(not_started::INSTALL_FAILED))]);
         assert!(!here.here_asked(&a), "the ask ended");
         // Asked again: the failure is the last attempt's, not this one's.
         assert_eq!(here.asked(a), None);
@@ -642,10 +636,7 @@ mod tests {
         let (answers, _) = here.app_reported(report(AppPhase::Ready), WINDOW);
         assert_eq!(answers, vec![(a, Answer::started())]);
         let (answers, _) = here.app_reported(report(AppPhase::InstallFailed), WINDOW);
-        assert_eq!(
-            answers,
-            vec![(a, Answer::not(not_started::INSTALL_FAILED))]
-        );
+        assert_eq!(answers, vec![(a, Answer::not(not_started::INSTALL_FAILED))]);
     }
 
     #[test]
@@ -654,7 +645,11 @@ mod tests {
         here.app_reported(report(AppPhase::Ready), WINDOW);
         let a = key(1);
         assert_eq!(here.asked(a), Some(Answer::started()));
-        assert_eq!(here.asked(a), None, "the restart under way is not said again");
+        assert_eq!(
+            here.asked(a),
+            None,
+            "the restart under way is not said again"
+        );
         here.app_reported(report(AppPhase::Idle), WINDOW);
         assert_eq!(here.asked(a), None);
         here.app_reported(report(AppPhase::Checking), WINDOW);

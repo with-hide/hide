@@ -1591,7 +1591,10 @@ impl Pairing {
 
     /// Answers each ask `answers` names and, when what this machine tells
     /// of its updates `changed`, tells its peers and its core.
-    async fn settled(&self, (answers, changed): (Vec<(PeerKey, crate::peer_updates::Answer)>, bool)) {
+    async fn settled(
+        &self,
+        (answers, changed): (Vec<(PeerKey, crate::peer_updates::Answer)>, bool),
+    ) {
         if let Some(peers) = self.service.get().and_then(|_| self.host.peers()) {
             for (key, answer) in answers {
                 self.answer_ask(&peers, key, &answer);
@@ -3170,15 +3173,15 @@ impl Pairing {
         // This machine's own window says where its app's updates stand;
         // the report lives as long as this window connection does.
         let held = match &ask {
-            Some(Ask::AppUpdate { phase, unattended }) if own => Some(
-                lock(&self.peer_updates).app_reported(
+            Some(Ask::AppUpdate { phase, unattended }) if own => {
+                Some(lock(&self.peer_updates).app_reported(
                     crate::peer_updates::AppReport {
                         phase: *phase,
                         unattended: *unattended,
                     },
                     window,
-                ),
-            ),
+                ))
+            }
             _ => None,
         };
         let this = Arc::clone(self);
