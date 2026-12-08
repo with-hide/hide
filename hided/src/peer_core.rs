@@ -2925,12 +2925,12 @@ mod tests {
         lock(&pair.pc_core.calls).push_back(Ok(json!({"kind": "folder"})));
         let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
         let answer = tokio::task::spawn_blocking(move || {
-            service.project(&to, "/home/ubuntu/notes", Duration::from_secs(30))
+            service.project(&to, "/srv/notes", Duration::from_secs(30))
         });
         assert_eq!(answer.await.unwrap(), Ok(json!({"kind": "folder"})));
         assert_eq!(
             *lock(&pair.pc_core.projects_asked),
-            [(pair.mac_key.clone(), json!({"path": "/home/ubuntu/notes"}))]
+            [(pair.mac_key.clone(), json!({"path": "/srv/notes"}))]
         );
     }
 

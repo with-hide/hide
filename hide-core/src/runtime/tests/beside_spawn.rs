@@ -1366,7 +1366,7 @@ impl Spawner {
 /// folder no project of the device holds is refused as that.
 #[test]
 fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
-    const FOLDER: &str = "/home/ubuntu/notes";
+    const FOLDER: &str = "/srv/notes";
     let spawner = caller_here_with_device();
     let ask = || spawner.spawn_in_folder("early", false, Some(DEVICE), Some(FOLDER));
     for remote in &mut spawner.runtime.lock().unwrap().snapshot.status.remote {
@@ -1493,6 +1493,21 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
     assert_eq!(
         ask("there", LOCAL_CHECKOUT),
         Err("spawn_project_loading".to_owned())
+    );
+    // While that machine still lists its projects, none of its folders is
+    // told unheld.
+    host.lock().unwrap().snapshot.git_worktrees_loading = true;
+    assert_eq!(
+        ask("there", "/somewhere/else"),
+        Err("spawn_project_loading".to_owned())
+    );
+    host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    // It answers only a machine allowed to open it.
+    assert_eq!(
+        host.lock()
+            .unwrap()
+            .core_project(&"c3".repeat(32), &json!({ "path": LOCAL_CHECKOUT })),
+        Err(crate::access::MACHINE_NOT_PERMITTED.to_owned())
     );
     host.lock().unwrap().catalog_paths =
         path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Git));
