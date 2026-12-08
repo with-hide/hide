@@ -16,9 +16,10 @@ const PACKS: Record<string, Loader> = {
   jsonc: async () => (await import("@codemirror/lang-json")).json(),
   jsonl: async () => (await import("@codemirror/lang-json")).json(),
   markdown: async () => {
-    // GFM adds the task-list and strikethrough nodes the Live plan draws.
-    const [markdown, lezer] = await Promise.all([import("@codemirror/lang-markdown"), import("@lezer/markdown")]);
-    return markdown.markdown({ extensions: [lezer.GFM] });
+    // The grammar every Markdown surface reads (`markdownSyntax.ts`): GFM's task-list and strikethrough nodes the Live
+    // plan draws, and emphasis beside Korean, Chinese and Japanese words.
+    const [markdown, syntax] = await Promise.all([import("@codemirror/lang-markdown"), import("../markdownSyntax")]);
+    return markdown.markdown({ extensions: syntax.markdownExtensions });
   },
   python: async () => (await import("@codemirror/lang-python")).python(),
   html: async () => (await import("@codemirror/lang-html")).html(),

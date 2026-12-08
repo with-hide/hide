@@ -4,9 +4,7 @@
 // trimmed with the blank ones gone. And where a question's sentence stands in
 // a message, which the thread's question line lights (Doop N3 가).
 
-import { GFM, parser } from "@lezer/markdown";
-
-const markdown = parser.configure(GFM);
+import { markdownSyntax as markdown } from "./markdownSyntax";
 
 /** The syntax that is punctuation, not words. */
 const MARKS = new Set(["HeaderMark", "EmphasisMark", "ListMark", "QuoteMark", "CodeMark", "CodeInfo", "LinkMark", "URL", "TaskMarker", "StrikethroughMark"]);

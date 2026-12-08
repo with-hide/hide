@@ -15,6 +15,8 @@ describe("renderMarkdown", () => {
     expect(out).toContain('<p class="whitespace-pre-line font-semibold" data-markdown-heading="2">결과</p>');
     expect(out).toContain('<strong class="font-semibold">굵게</strong>');
     expect(out).toContain("<em>기울임</em>");
+    // A closing run after punctuation with a Korean particle right behind it (operator report 2026-12-08).
+    expect(html("**원칙 지도(18번)**도 맞췄습니다")).toContain('<strong class="font-semibold">원칙 지도(18번)</strong>도 맞췄습니다');
     expect(out).toContain('<code class="rounded-xs border border-hairline bg-secondary px-xs py-xxs font-mono text-[length:calc(var(--code-scale)*1em)]">code</code>');
     expect(out).toContain("<s>취소</s>");
     expect(out).toMatch(/<ul[^>]*><li[^>]*><p[^>]*>하나<\/p><\/li><li[^>]*><p[^>]*>둘<\/p><\/li><\/ul>/);
