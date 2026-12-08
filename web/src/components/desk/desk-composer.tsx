@@ -35,7 +35,8 @@ import type { DeskContextUsage } from "../../snapshot";
 import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_HEADING, DESK_MENU_PANEL } from "./desk-menu";
 import { ContextMeter } from "./context-meter";
 import { useFileDropOver } from "./file-drop";
-import { MentionInput, selectionIn, type MentionInputHandle } from "./mention-input";
+import { caretOnEdgeLine } from "./caret-line";
+import { MentionInput, type MentionInputHandle } from "./mention-input";
 import { recallStep, type RecallPlace, type Recalled } from "./recall";
 
 const MIB = MAX_FILE_BYTES / (1024 * 1024);
@@ -150,7 +151,7 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
  * border and nothing else), pasted into it, or picked with 📎; a send waits while one is still read
  * in or one is past the cap. With `draft`, the box is Desk's, where picked
  * mentions stand as chips (D-85) and `value` is the draft's text; without,
- * it is a plain text box. With `sent`, ↑ on the box's first line calls back
+ * it is a plain text box. With `sent`, ↑ on the first line the box draws calls back
  * the operator's messages, newest first, and ↓ goes back down to the words
  * they had written (`recallStep`); an open `@` or `/` menu keeps the arrows.
  */
@@ -215,13 +216,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const empty = value.trim() === "" && files.length === 0 && kept.length === 0;
   const blocked = empty || held || (files.length > 0 && traySendable(files) === null);
   const recalled = useRef<RecallPlace | null>(null);
-  // ↑ and ↓ call back what the operator sent, from the box's first or last line; the menu over the box keeps its arrows.
+  // ↑ and ↓ call back what the operator sent, from the first or last line the box draws; the menu over the box keeps its arrows.
   const recall = (event: KeyboardEvent<HTMLElement>) => {
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || composingKey(event) || menuOpen) return;
     const target = event.currentTarget;
-    const selection = target instanceof HTMLTextAreaElement ? { start: target.selectionStart, end: target.selectionEnd } : selectionIn(target);
-    if (!selection) return;
-    const step = recallStep(event.key, { text: value, mentions: draft?.mentions ?? [], ...selection }, sent, recalled.current);
+    const edge = event.key === "ArrowUp" ? "first" : "last";
+    const step = recallStep(event.key, { text: value, mentions: draft?.mentions ?? [], onEdgeLine: () => caretOnEdgeLine(target, edge) }, sent, recalled.current);
     if (!step) return;
     event.preventDefault();
     recalled.current = step.place;
