@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { DeviceRail } from "./components/device-rail";
 import { HelpMenu } from "./components/help-menu";
+import { AutoMatchRow } from "./settings/AboutTab";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { Peer, PeerHide } from "./pairing";
 import type { SnapshotRest } from "./snapshot";
@@ -141,6 +142,36 @@ it("is that computer's Help while its screen shows, and its tile says it needs a
   } finally {
     useShellStore.setState(saved, true);
     useUiStore.setState({ remoteScreen: null });
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps this computer matched from Settings › About, a row a build from source has not", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const saved = useShellStore.getState();
+  const sent: { kind: string; payload: Record<string, unknown> }[] = [];
+  const actions = createActions((event) => { sent.push(event as never); return true; });
+  const own = (updates: { takes: "auto" | "manual" | "source"; auto_match: boolean } | null) =>
+    act(async () => useShellStore.setState({ rest: { navigator: { devices: [], ...(updates ? { own_updates: updates } : {}) } } } as never));
+  const toggle = () => document.querySelector<HTMLButtonElement>("[data-update-auto-match]");
+  try {
+    await own({ takes: "auto", auto_match: false });
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    await act(async () => root.render(<AutoMatchRow actions={actions} />));
+    expect(toggle()?.getAttribute("aria-checked")).toBe("false");
+    expect(document.body.textContent).toContain("Keep matched to the computers that open this one");
+    await act(async () => toggle()!.click());
+    expect(sent).toEqual([expect.objectContaining({ kind: "pairing_auto_match_here", payload: { on: true } })]);
+    // A choice kept while this computer's app cannot update now still shows, so it can be turned off.
+    await own({ takes: "manual", auto_match: true });
+    expect(toggle()?.getAttribute("aria-checked")).toBe("true");
+    await own({ takes: "source", auto_match: false });
+    expect(toggle()).toBeNull();
+    await own(null);
+    expect(toggle()).toBeNull();
+    await act(async () => root.unmount());
+  } finally {
+    useShellStore.setState(saved, true);
     vi.unstubAllGlobals();
   }
 });

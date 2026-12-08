@@ -121,6 +121,17 @@ pub struct PeerHide {
     pub tells: bool,
 }
 
+/// How this machine's own Hide takes an update and whether it keeps itself
+/// matched to the machines that open it, as its daemon tells the core
+/// (with-hide/hide#3786): what Settings › About shows on this machine's
+/// window and on a paired machine's view of it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnUpdates {
+    pub takes: PeerTakes,
+    pub auto_match: bool,
+}
+
 /// How a machine's Hide takes an update, as its app told (or, from a build
 /// that tells none, as its hello shows).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

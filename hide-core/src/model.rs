@@ -1089,6 +1089,11 @@ pub struct NavigatorSnapshot {
     /// machine runs its own core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<crate::peer_machines::PeerMachine>,
+    /// How this machine's own Hide takes an update and whether it keeps
+    /// itself matched, as hided last told the core (with-hide/hide#3786);
+    /// none before it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_updates: Option<crate::peer_machines::OwnUpdates>,
     /// The panes other machines' work runs in on this machine, by guest, as
     /// hided last told the core (PRD device-connect-iroh D-77 (5), B10).
     /// They are not this core's panes: its engine runs none of them.

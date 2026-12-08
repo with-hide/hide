@@ -182,6 +182,12 @@ pub enum Ask {
         device: String,
         on: bool,
     },
+    /// Keeps this machine matched to the machines that open it, or stops:
+    /// Settings › About, on this machine's window or on the view a machine
+    /// that opens it has of it (with-hide/hide#3786).
+    AutoMatchHere {
+        on: bool,
+    },
     /// Names an address to reach a host at first.
     Address {
         device: String,
@@ -305,6 +311,7 @@ impl Ask {
             | Self::Update { .. }
             | Self::AppUpdate { .. }
             | Self::AutoMatch { .. }
+            | Self::AutoMatchHere { .. }
             | Self::Address { .. }
             | Self::LookSsh { .. }
             | Self::LookSwitch { .. }
@@ -1021,6 +1028,9 @@ impl Pairing {
     /// Starts the service on an endpoint the daemon's start opened: every
     /// known host is dialed, and what was not settled goes on.
     pub async fn started(self: &Arc<Self>) {
+        // Settings › About reads how this machine takes an update from the
+        // core, whether or not the endpoint opens.
+        self.tell_core_updates().await;
         if let Err(code) = self.service().await {
             hide_core::diagnostic!(json!({
                 "component": "pairing",
@@ -1040,6 +1050,7 @@ impl Pairing {
     /// the records still name, unless the service started meanwhile and
     /// told it.
     pub async fn rested(&self) {
+        self.tell_core_updates().await;
         let machines: Vec<PeerMachine> = self
             .recorded()
             .await
@@ -1232,6 +1243,7 @@ impl Pairing {
                                     "on": on,
                                 }));
                                 self.updates_changed(&peers);
+                                self.tell_core_updates().await;
                             }
                             Ok(false) => {}
                             Err(error) => hide_core::diagnostic!(json!({
@@ -1574,6 +1586,33 @@ impl Pairing {
         self.look.send_modify(|count| *count += 1);
     }
 
+    /// Tells this machine's core how its Hide takes an update and whether
+    /// it keeps itself matched, which Settings › About shows.
+    async fn tell_core_updates(&self) {
+        let (takes, auto_match) = {
+            let peer_updates = lock(&self.peer_updates);
+            (peer_updates.takes(), peer_updates.auto_match())
+        };
+        let event = json!({
+            "schema_version": hide_core::SCHEMA_VERSION,
+            "kind": "own_updates",
+            "payload": { "takes": takes, "auto_match": auto_match },
+        });
+        let core = Arc::clone(&self.core);
+        let told =
+            tokio::task::spawn_blocking(move || core.dispatch(event.to_string().into_bytes()))
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|told| told);
+        if let Err(error) = told {
+            hide_core::diagnostic!(json!({
+                "component": "pairing",
+                "kind": "pairing.core_not_told",
+                "reason": error,
+            }));
+        }
+    }
+
     /// The paired machine `text` names.
     fn named(self: &Arc<Self>, peers: &HostPeers, text: &str) -> Result<Paired, &'static str> {
         name_one(self.paired(peers), text)
@@ -1586,6 +1625,9 @@ impl Pairing {
             Caller::Operator => {}
             Caller::Pane if !ask.operators() => {}
             Caller::Pane => return refused("device_from_pane"),
+            // A machine that opens this one may keep it matched from its
+            // view of it, as it may over the connection.
+            Caller::OtherScreen if matches!(ask, Ask::AutoMatchHere { .. }) => {}
             Caller::OtherScreen => return refused("device_from_other_screen"),
             Caller::Bot(ref mode) => {
                 if let Err(code) = hide_core::access::admit(mode, ask.bot_need()) {
@@ -1725,8 +1767,33 @@ impl Pairing {
                     self.updates_changed(&peers);
                 }
             }
+            if changed {
+                self.tell_core_updates().await;
+            }
             self.look.send_modify(|count| *count += 1);
             return Ok(json!({}));
+        }
+        if let Ask::AutoMatchHere { on } = ask {
+            let saved = lock(&self.peer_updates).set_auto_match(on);
+            if saved.map_err(|error| {
+                hide_core::diagnostic!(json!({
+                    "component": "pairing",
+                    "kind": "peer.auto_match_not_saved",
+                    "reason": error.to_string(),
+                }));
+                "device_not_saved"
+            })? {
+                hide_core::diagnostic!(json!({
+                    "component": "pairing",
+                    "kind": "peer.auto_match",
+                    "on": on,
+                }));
+                if let Some(peers) = self.service.get().and_then(|_| self.host.peers()) {
+                    self.updates_changed(&peers);
+                }
+                self.tell_core_updates().await;
+            }
+            return Ok(json!({ "auto_match": on }));
         }
         // Sharing this machine, joining another and either side of an SSH
         // pairing open the endpoint (D-83). Nothing else does: with no
@@ -1771,6 +1838,7 @@ impl Pairing {
             | Ask::LookWsl { .. }
             | Ask::LookSwitch { .. }
             | Ask::AppUpdate { .. }
+            | Ask::AutoMatchHere { .. }
             | Ask::ReleaseHelper => {
                 unreachable!("answered above")
             }

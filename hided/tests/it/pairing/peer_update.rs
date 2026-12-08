@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 
-use super::remote_view::daemon_of;
+use super::remote_view::{daemon_of, host_key, open_view, send, until};
 use super::{GUEST, Ran, StopOnDrop, Terminal, Window, pair_by_link_at};
 
 /// The host's release and the guest's newer one.
@@ -152,4 +152,33 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
     )
     .unwrap();
     assert_eq!(saved.trim(), "on");
+
+    // The host's own Settings › About reads the choice from its core; the
+    // guest's view of the host turns it off there, as the host's own window
+    // would, and the guest hears it. Asking a third machine stays the host's
+    // own windows'.
+    let mut own = Window::open_at(port, &token, "web").await;
+    own.frame("the host's own choice in its snapshot", |frame| {
+        frame["type"] == "snapshot"
+            && frame["payload"]["rest"]["navigator"]["own_updates"]
+                == json!({"takes": "auto", "auto_match": true})
+    })
+    .await;
+    let (guest_port, guest_token) = daemon_of(&guest);
+    let mut view = open_view(guest_port, &guest_token, &host_id, &host_key(&guest)).await;
+    send(&mut view, "pairing_auto_match_here", json!({"request_id": "v1", "on": false})).await;
+    until(&mut view, "the view's answer", |frame| {
+        frame["type"] == "pairing_result" && frame["payload"]["ok"] == true
+    })
+    .await;
+    guest
+        .peer_becomes("the host no longer keeps itself matched", |peer| {
+            peer["hide"]["auto_match"] == false
+        })
+        .await;
+    send(&mut view, "pairing_auto_match", json!({"request_id": "v2", "device": GUEST, "on": true})).await;
+    until(&mut view, "the refusal", |frame| {
+        frame["type"] == "refused" && frame["payload"]["kind"] == "pairing_auto_match"
+    })
+    .await;
 }
