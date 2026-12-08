@@ -898,15 +898,30 @@ fn the_chosen_way_survives_a_restart_until_back_takes_it_or_setup_ends() {
     assert!(runtime.dispatch_json(&event("first_run_draft", serde_json::json!({"way": "bot"}))));
     drop(runtime);
     let mut runtime = runtime_at(&path);
-    assert_eq!(runtime.snapshot.ui_state.first_run_choices.way, Some(FirstRunWay::Bot));
+    assert_eq!(
+        runtime.snapshot.ui_state.first_run_choices.way,
+        Some(FirstRunWay::Bot)
+    );
     // A draft that names no way leaves it, as the project form's saves do.
-    runtime.dispatch_json(&event("first_run_draft", serde_json::json!({"project_form": {"view": "add"}})));
-    assert_eq!(runtime.snapshot.ui_state.first_run_choices.way, Some(FirstRunWay::Bot));
+    runtime.dispatch_json(&event(
+        "first_run_draft",
+        serde_json::json!({"project_form": {"view": "add"}}),
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.first_run_choices.way,
+        Some(FirstRunWay::Bot)
+    );
     // Back to the picker takes it back.
     assert!(runtime.dispatch_json(&event("first_run_draft", serde_json::json!({"way": null}))));
     assert_eq!(runtime.snapshot.ui_state.first_run_choices.way, None);
-    runtime.dispatch_json(&event("first_run_draft", serde_json::json!({"way": "terminal"})));
-    runtime.dispatch_json(&event("first_run_advance", serde_json::json!({"from": "project"})));
+    runtime.dispatch_json(&event(
+        "first_run_draft",
+        serde_json::json!({"way": "terminal"}),
+    ));
+    runtime.dispatch_json(&event(
+        "first_run_advance",
+        serde_json::json!({"from": "project"}),
+    ));
     drop(runtime);
     let restarted = runtime_at(&path);
     assert_eq!(step(&restarted), Some(FirstRunStep::Done));
