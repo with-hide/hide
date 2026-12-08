@@ -1435,12 +1435,19 @@ fn a_real_failed_durable_replacement_keeps_the_destination_and_cleans_only_its_t
     assert_eq!(names(outer.path()), ["directory"]);
 }
 
+/// Another program's hold on a file, which a test plays: its release
+/// answers no event of Hide's, so the test lets go after a time.
+#[allow(clippy::disallowed_methods)] // another program's release has no event; the test plays it
+fn hold_on() {
+    thread::sleep(Duration::from_millis(100));
+}
+
 /// Another program that holds the file open without delete sharing (an
 /// antivirus, an indexer, a backup) makes Windows refuse its replacement for
 /// as long as it holds it. A write waits for it within its bound: it lands
-/// once the file is let go, and fails before replacing anything, with the
-/// old file kept and no temporary left, when it never is. Elsewhere a held
-/// file is replaced at once.
+/// once the file is let go while it waits, and fails before replacing
+/// anything, with the old file kept and no temporary left, when it never
+/// is. Elsewhere a held file is replaced at once.
 #[test]
 fn a_write_waits_for_a_held_file_within_its_bound() {
     let outer = folder();
@@ -1463,23 +1470,37 @@ fn a_write_waits_for_a_held_file_within_its_bound() {
         )
     };
 
-    // Let go 150 ms in: the write lands.
+    // Let go 100 ms after the write began waiting, which its temporary
+    // beside the record shows (renamed or removed when the write ends): its
+    // first tries, within milliseconds, meet the hold, and it lands.
     let held = hold();
-    let release = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(150));
-        drop(held);
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let release = thread::spawn({
+        let (folder, done) = (outer.path().to_owned(), std::sync::Arc::clone(&done));
+        move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut waiting = false;
+            while !waiting && !done.load(Ordering::SeqCst) && Instant::now() < deadline {
+                waiting = names(&folder).len() > 1;
+                thread::yield_now();
+            }
+            if waiting {
+                hold_on();
+            }
+            drop(held);
+            waiting
+        }
     });
     let started = Instant::now();
     let installed = write(b"after release").unwrap();
-    release.join().unwrap();
+    let took = started.elapsed();
+    done.store(true, Ordering::SeqCst);
+    let seen_waiting = release.join().unwrap();
     assert_eq!(read(&path), "after release");
     assert_eq!(identity::file_id(&path).unwrap(), installed);
     if cfg!(windows) {
-        assert!(
-            started.elapsed() >= Duration::from_millis(100),
-            "{:?}",
-            started.elapsed()
-        );
+        assert!(seen_waiting, "the write never waited for the held file");
+        assert!(took >= Duration::from_millis(100), "{took:?}");
     }
 
     // Held throughout: on Windows the write gives up within its bound.
