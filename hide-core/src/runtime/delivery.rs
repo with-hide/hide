@@ -2391,10 +2391,13 @@ impl Runtime {
                 |stored| named.names(stored),
                 unix_milliseconds(),
             )
-            .map(|letter| letter.recipient.clone()),
+            .map(|letter| (letter.recipient.clone(), letter.takes_force())),
             _ => None,
         };
         let repeated = retry.is_some();
+        // Whether `--force` on this retry would force the waiting letter, so
+        // its recipient's composer is read as for a new forced letter.
+        let forces_retry = retry.as_ref().is_some_and(|(_, takes_force)| *takes_force);
         // An agent of another core is no pane of this one: it is the one
         // the key was read as, judged by how its machine stands.
         let core_target = if repeated {
@@ -2403,7 +2406,7 @@ impl Runtime {
             self.core_send_target(&actor, &command, named.as_ref())?
         };
         let target = match &command {
-            Command::Send { .. } if repeated => retry.map(|recipient| Observation {
+            Command::Send { .. } if repeated => retry.map(|(recipient, _)| Observation {
                 status: crate::agent_state::agent_turn::Screen::repeated(),
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
@@ -2474,7 +2477,7 @@ impl Runtime {
         // composer can be read; a sleeping recipient is woken by an ordinary
         // letter instead (PRD engine-bundle-1 D-14).
         let forced = match (&command, &target) {
-            (Command::Send { force: true, .. }, Some(target)) if !repeated => {
+            (Command::Send { force: true, .. }, Some(target)) if !repeated || forces_retry => {
                 let live = self
                     .delivery_observations
                     .get(&target.actor.pane_id)

@@ -478,9 +478,10 @@ struct Tried {
     delay: u64,
     /// The bell failed rather than was refused.
     failed: bool,
-    /// The try was a mission answer pressed with `지금 보내기`: the press is
-    /// never held back by an ordinary try's backoff, and once tried it, and the
-    /// answer it falls back to when the input holds text, wait like any other.
+    /// The try was a forced letter's, or a mission answer's pressed with
+    /// `지금 보내기`: forcing is never held back by an ordinary try's backoff,
+    /// and once tried it, and what it falls back to when the input holds
+    /// text, wait like any other.
     forced: bool,
     /// The pane's size when the try was held because its composer could not
     /// be read (`Hold::ComposerUnread`, `Hold::ComposerUnreadable`), and
@@ -964,8 +965,15 @@ impl Doorbell {
                 continue;
             }
             let delay = match self.tried.get(&letter.id) {
-                // Still held by its last reason, which stays logged.
-                Some(last) if last.stands(&episode, size) && now < last.retry_at => continue,
+                // Still held by its last reason, which stays logged. A letter
+                // forced since that try does not wait out its backoff.
+                Some(last)
+                    if last.stands(&episode, size)
+                        && now < last.retry_at
+                        && !(letter.forced && !last.forced) =>
+                {
+                    continue;
+                }
                 Some(last) if last.stands(&episode, size) => {
                     last.delay.saturating_mul(2).min(RETRY_LIMIT_MS)
                 }
@@ -1024,7 +1032,7 @@ impl Doorbell {
                             retry_at: now.saturating_add(delay),
                             delay,
                             failed: false,
-                            forced: false,
+                            forced: letter.forced,
                             unread_at: unread_at(reason, size),
                         },
                     );
@@ -1069,7 +1077,7 @@ impl Doorbell {
                             retry_at,
                             delay,
                             failed: true,
-                            forced: false,
+                            forced: letter.forced,
                             unread_at: None,
                         },
                     );
@@ -3804,6 +3812,120 @@ mod tests {
             drop(guard);
             assert!(bell.typed().is_empty(), "{code}");
         }
+    }
+
+    /// `hide letter send` of the fixture's pending letter again, through the
+    /// core as its sender's pane asks it.
+    fn send_again(bell: &Bell, force: bool) -> Result<Value, String> {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed};
+        let sender = observed(&bell.runtime.lock().unwrap(), "sender").actor;
+        let authority = authority(&sender);
+        bell.runtime
+            .lock()
+            .unwrap()
+            .install_delivery_client(bell.client.clone());
+        let prepared = bell.runtime.lock().unwrap().prepare_delivery(
+            &sender.device_id,
+            &authority.caller,
+            &authority.context,
+            None,
+            Command::Send {
+                target: "recipient".into(),
+                intent: "report".into(),
+                body: "private".into(),
+                kind: "report".into(),
+                now: false,
+                force,
+            },
+        )?;
+        prepared.run(Duration::from_secs(5))
+    }
+
+    fn letters(bell: &Bell) -> usize {
+        let guard = bell.runtime.lock().unwrap();
+        guard.delivery_state().unwrap().letters.len()
+    }
+
+    /// with-hide/hide#3760: `--force` on the retry of a waiting letter reads
+    /// the composer as a new forced send does and forces that letter, which
+    /// the doorbell then types into a working agent; no second letter is made.
+    #[test]
+    fn a_forced_retry_of_a_waiting_letter_forces_that_letter_over_an_empty_composer() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.working_since(start - 1_000);
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty(), "the ordinary letter waits");
+        let before = letters(&bell);
+
+        let plain = send_again(&bell, false).unwrap();
+        assert_eq!(plain["forced"], false, "a retry without --force");
+        assert_eq!(bell.reads(), 0);
+
+        let answer = send_again(&bell, true).unwrap();
+        assert_eq!(answer["id"], bell.letter.as_str());
+        assert_eq!(answer["forced"], true);
+        assert_eq!(bell.reads(), 1, "its composer is read first");
+        assert_eq!(letters(&bell), before);
+
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        assert_eq!(bell.reads(), 1, "a forced letter is not read for again");
+
+        bell.pass(&mut doorbell, start + 250);
+        assert_eq!(bell.typed().len(), 1, "it is typed at the next pass");
+    }
+
+    /// with-hide/hide#3760: the same retry over text in the composer, or a
+    /// screen not read empty, is refused with the check's code, and the
+    /// letter keeps waiting as it was.
+    #[test]
+    fn a_forced_retry_is_refused_over_a_composer_not_read_empty() {
+        for (screen, code) in [
+            (CODEX_DRAFT, "composer_not_empty"),
+            ("$ ls\r\nREADME.md\r\n", "composer_unconfirmed"),
+        ] {
+            let bell = Bell::start(json!({}));
+            *bell.screen.lock().unwrap() = screen.into();
+            let before = letters(&bell);
+            assert_eq!(send_again(&bell, true), Err(code.to_owned()));
+            assert!(!bell.letter_forced(&bell.letter), "{code}");
+            assert_eq!(letters(&bell), before, "{code}");
+            assert!(bell.typed().is_empty(), "{code}");
+        }
+    }
+
+    /// A retry of a letter its recipient already took answers it as it
+    /// stands, `--force` or not, with nothing read or typed.
+    #[test]
+    fn a_forced_retry_of_a_taken_letter_answers_it_as_it_stands() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_DRAFT.into();
+        bell.ack(&bell.letter);
+        let answer = send_again(&bell, true).unwrap();
+        assert_eq!(answer["id"], bell.letter.as_str());
+        assert_eq!(answer["forced"], false);
+        assert_eq!(bell.reads(), 0);
+        assert!(bell.typed().is_empty());
+    }
+
+    /// A letter whose ordinary bell was just held, here over a screen with no
+    /// composer, and then forced by a retry is tried at the next pass rather
+    /// than after the ordinary try's backoff.
+    #[test]
+    fn a_forced_retry_does_not_wait_out_an_ordinary_bells_backoff() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = "$ ls\r\nREADME.md\r\n".into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty());
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        bell.pass(&mut doorbell, start + 250);
+        assert_eq!(bell.typed().len(), 1);
     }
 
     /// A ring whose engine call failed as the device's link went away is

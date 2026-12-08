@@ -322,6 +322,14 @@ impl Letter {
         }
     }
 
+    /// Whether a retry of this letter with `--force` is to force it: it
+    /// still waits to be taken and is not forced already. A letter its
+    /// recipient was handed, and one that is no longer pending, answers a
+    /// retry as it stands.
+    pub(crate) fn takes_force(&self) -> bool {
+        self.state == State::Pending && !self.handed && !self.forced
+    }
+
     /// Whether a bell is rung for this letter while its recipient is awake,
     /// at rest or at work: every kind but `progress`, which is news and
     /// never the reason a turn starts, `--now` or not. A progress letter
