@@ -424,6 +424,7 @@ const HELD_LONGEST_PAUSE: std::time::Duration = std::time::Duration::from_millis
 /// this. A folder at `to` is never released, so it is not waited for, as Git
 /// for Windows does not. Elsewhere a held file never refuses a rename and
 /// this runs `rename` once.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
 fn while_held(to: &Path, mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let started = std::time::Instant::now();
     let mut pause = std::time::Duration::from_millis(1);
