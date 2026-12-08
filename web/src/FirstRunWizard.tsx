@@ -605,7 +605,7 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={() => pick(null)} data-first-run-back="true">{t("firstRun.back")}</Button>
+        <Button variant="ghost" className="mr-auto" onClick={() => pick(null)} data-first-run-back="true">{t("firstRun.back")}</Button>
       </DialogFooter>
     </>
   );
@@ -673,7 +673,7 @@ function WayCard({ way, at, intro, onPick }: { way: FirstRunWay; at: number; int
         <span className="text-subhead font-semibold text-foreground">{t(way === "terminal" ? "firstRun.ways.terminal" : "firstRun.ways.bot")}</span>
         <span className="break-keep text-body text-muted-foreground">{t(way === "terminal" ? "firstRun.ways.terminalNote" : "firstRun.ways.botNote")}</span>
       </span>
-      <span className="px-xs pb-xs">
+      <span className="mt-auto px-xs pb-xs">
         <WaySteps way={way} at={at} />
       </span>
     </RowButton>

@@ -184,7 +184,7 @@ function SessionChip({ agent, title }: { agent: { id: string; label: string }; t
 function Reply({ children }: { children: ReactNode }) {
   return (
     <span className="frw-in flex min-w-0 gap-xs">
-      <HideBotFace className="size-(--size-icon-lg) rounded-sm" />
+      <HideBotFace className="size-(--size-control) rounded-md" />
       <span className="flex min-w-0 flex-col break-keep">{children}</span>
     </span>
   );
@@ -210,7 +210,7 @@ function BotRoom({ at }: { at: number }) {
           </span>
           {sent ? (
             <span className="frw-in flex min-w-0 gap-xs p-sm">
-              <MyFace className="size-(--size-icon-lg) rounded-sm text-micro" />
+              <MyFace />
               <span className="flex min-w-0 flex-col gap-xxs">
                 <span className="font-semibold">{t("desk.list.me")}</span>
                 <span className="break-keep">{t("firstRun.ways.example.post")}</span>

@@ -85,7 +85,7 @@ export const firstRunEnglish = {
   "firstRun.ways.terminalStep2": "Switch to Codex",
   "firstRun.ways.terminalStep3": "Answer when asked",
   "firstRun.ways.botStep1": "Ask in words",
-  "firstRun.ways.botStep2": "Follow the thread beside",
+  "firstRun.ways.botStep2": "Follow in the side thread",
   "firstRun.ways.botStep3": "Answer with a press",
   "firstRun.ways.example.task": "Login bug",
   "firstRun.ways.example.review": "Review",
