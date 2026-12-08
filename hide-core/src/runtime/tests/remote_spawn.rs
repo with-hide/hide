@@ -3299,6 +3299,9 @@ const DEVICE_CHILD: &str = "remote:mini:pane:w2:p1";
 struct DeviceCaller {
     spawner: Spawner,
     actor: Actor,
+    /// The agent's pane as the device's catalog places it, which every
+    /// command of it is proven against.
+    authority: crate::delivery::worker::Authority,
 }
 
 impl DeviceCaller {
@@ -3311,9 +3314,57 @@ impl DeviceCaller {
             device_id: DEVICE.into(),
             session: crate::engine::tokens::session_digest("native-device-parent"),
         };
+        let mut checkout = checkout(
+            "remote:mini:workspace:w1",
+            "remote:mini:checkout:w1",
+            "/srv/repo",
+            Some(pane(DEVICE_PARENT, "/srv/repo")),
+        );
+        checkout.tabs[0].id = Some("remote:mini:tab:w1:t1".to_owned());
+        let mut project = workspace(
+            "remote:mini:workspace:w1",
+            "repo",
+            "/srv/repo",
+            vec![checkout],
+        );
+        project.remote_target_id = Some(DEVICE.to_owned());
+        project.device_id = DEVICE.to_owned();
+        let mut authority = authority(&actor);
+        authority.context = {
+            let mut runtime = spawner.runtime.lock().unwrap();
+            runtime.ingest_remote_session(
+                DEVICE,
+                Ok(RemoteSessionSnapshot {
+                    workspaces: vec![project],
+                    agents: Vec::new(),
+                    active_tab_ids: Default::default(),
+                    focused_workspace_id: None,
+                    focused_checkout_id: None,
+                    focused_tab_id: None,
+                    focused_pane_id: None,
+                    pane_layouts: Vec::new(),
+                    pane_hook_tokens: Default::default(),
+                    issue_tokens: Default::default(),
+                    issue_links: Default::default(),
+                }),
+            );
+            runtime.observe_delivery_laid(
+                DEVICE,
+                &serde_json::from_value(json!({"agents": [{"id": "lead", "pane_id": "w1:p1",
+                    "agent": "codex", "agent_status": "working", "state_change_seq": 1,
+                    "lineage_session": actor.session}]}))
+                .unwrap(),
+                None,
+                None,
+            );
+            runtime
+                .workspace_control_query(DEVICE, DEVICE_PARENT, crate::workspace_control::Query::Info)
+                .expect("the device pane is placed")
+                .context
+        };
         crate::coordination::executor::mutate(
             &spawner.client,
-            &authority(&actor),
+            &authority,
             &actor,
             crate::coordination::Mutation::Register {
                 record: AgentRecord {
@@ -3341,13 +3392,24 @@ impl DeviceCaller {
             },
         )
         .unwrap();
-        Self { spawner, actor }
+        Self {
+            spawner,
+            actor,
+            authority,
+        }
     }
 
     fn spawn(&self, intent: &str, brief: &str) -> Result<Value, String> {
         crate::coordination::run(
             self.spawner.client.clone(),
-            authority(&self.actor),
+            crate::delivery::worker::Authority {
+                caller: self.authority.caller.clone(),
+                context: self.authority.context.clone(),
+                also_reads: Vec::new(),
+                proven: crate::delivery::worker::Proven::Now,
+                registers: Vec::new(),
+                written: None,
+            },
             self.actor.clone(),
             Command::Spawn {
                 pick: None,
@@ -3411,7 +3473,9 @@ fn a_device_callers_brief_is_confirmed_on_the_devices_pane_and_its_silent_end_is
     let shown = |session: &Option<String>| -> crate::sidebar::SessionSnapshotPayload {
         serde_json::from_value(json!({
             "agents": [{"id": "worker", "pane_id": "w2:p1", "agent": "codex",
-                "agent_status": "working", "state_change_seq": 1, "lineage_session": session}],
+                    "agent_status": "working", "state_change_seq": 1, "lineage_session": session},
+                {"id": "lead", "pane_id": "w1:p1", "agent": "codex", "agent_status": "working",
+                    "state_change_seq": 1, "lineage_session": caller.actor.session}],
             "panes": [{"pane_id": "w2:p1", "terminal_id": "device-terminal"}],
         }))
         .unwrap()

@@ -127,7 +127,7 @@ A spawn on a device makes several calls over SSH, so its answer time is 60 secon
 The checks of the device only read, so they run before the process-wide spawn lock is taken and a slow device does not make local spawns answer `spawn_busy`.
 A spawn whose tab is asked of a folder while that folder's last terminal is still closing is refused with `workspace_closing`, the engine's own refusal passed on by name; it started nothing, and its next action is to run the same command again with the same intent in a moment.
 Creating is single-flight and the checks are not: each of the two calls waits up to 8 seconds, and checks of different spawns may overlap.
-When the device's engine stops answering after the spawn was reserved, the answer is `device_unavailable`, the cause goes to the diagnostic log with the device and the spawn, and the same command continues the spawn once the device answers again.
+When the device's engine stops answering after the spawn was reserved, the answer is `device_unavailable`, the cause goes to the diagnostic log with the device and the spawn, and the same command continues the spawn once the device answers again; so does a spawn by an agent on a device that names none, whose child's device is its own.
 The CLI then answers `request_timeout` and says the request may still be running.
 A retry of a spawn that already created its pane needs the device only to be reachable: the repository and agent checks ran in the first attempt and are not repeated.
 `--device` is allowed only from an agent on the machine that runs Hide; an agent on a device that names any other device is refused with `device_not_permitted`, which lists no device.
