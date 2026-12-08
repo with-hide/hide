@@ -1,5 +1,5 @@
 // A paired computer whose Hide is older than this computer's, while the two
-// are connected (with-hide/hide#3786): its tile wears the amber dot, its
+// are connected (issue 3786): its tile wears the amber dot, its
 // hint says its version and that it needs an update, and while its screen
 // shows, `?` Help is that computer's and leads with what can be done about
 // it. The core says what that computer's Hide is (`Peer.hide`) and where an

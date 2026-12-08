@@ -340,7 +340,7 @@ export const CHECK_UPDATES_COMMAND = "check_updates";
 
 /**
  * Copy diagnostics, handed to another machine's screen by the window that
- * shows it, from its `?` Help (with-hide/hide#3786): that screen's page puts
+ * shows it, from its `?` Help (issue 3786): that screen's page puts
  * its own machine's diagnostics on the clipboard and says so.
  */
 export const COPY_DIAGNOSTICS_COMMAND = "copy_diagnostics";
@@ -404,7 +404,7 @@ export type RemoteScreensBridge = {
   settings?(): void;
   /**
    * Copy diagnostics of `device`'s screen, from this window's `?` Help while
-   * it shows that screen (with-hide/hide#3786): its page copies its own
+   * it shows that screen (issue 3786): its page copies its own
    * machine's (`COPY_DIAGNOSTICS_COMMAND`) once the screen shows again,
    * since the menu stood over it. Absent on an older desktop app.
    */

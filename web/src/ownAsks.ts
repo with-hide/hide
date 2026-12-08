@@ -42,7 +42,7 @@ export type DeskRead = { thread: number; row: DeskThreadRow; since_unix_ms: numb
 /** A connection request that waits for the operator (B21), and the core's machine, where it is approved. */
 export type ConnectionAsk = ConnectionRequestLine & { device_id: string };
 
-/** A paired machine's failed update (with-hide/hide#3786): `peer` is that machine, `device_id` the core's machine whose list holds the line. */
+/** A paired machine's failed update (issue 3786): `peer` is that machine, `device_id` the core's machine whose list holds the line. */
 export type PeerUpdateAsk = Omit<PeerUpdateLine, "device_id"> & { peer: string; device_id: string };
 
 /**

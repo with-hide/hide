@@ -20,7 +20,7 @@ export type NoticePlace =
   | { kind: "request"; device: string; id: string }
   /** A paired machine's own line, by its kind (`line`) and id there: none of this core's missions, automations or threads. */
   | { kind: "peer_line"; device: string; line: string; id: string }
-  /** An update this computer asked of the paired machine `peer` that did not happen, on the core's machine (with-hide/hide#3786). */
+  /** An update this computer asked of the paired machine `peer` that did not happen, on the core's machine (issue 3786). */
   | { kind: "peer_update"; device: string; peer: string };
 
 /** How an item alerts, as its kind's row of the notice table says (`contracts/notice-surfaces.json`). */

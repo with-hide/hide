@@ -737,7 +737,7 @@ export function installKeyboard(actions: Actions): () => void {
       ui().openSettings("about");
       return;
     }
-    // The `?` of the window that shows this page as another machine's screen asks for this machine's diagnostics (with-hide/hide#3786).
+    // The `?` of the window that shows this page as another machine's screen asks for this machine's diagnostics (issue 3786).
     if (id === COPY_DIAGNOSTICS_COMMAND) {
       void actions.copyDiagnostics();
       return;

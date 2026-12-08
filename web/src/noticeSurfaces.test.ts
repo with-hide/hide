@@ -159,7 +159,7 @@ const FIXTURES: Record<string, () => Fixture> = {
   // One request waiting: the core names it on its own scope alone, and no phone frame carries it.
   connection_request: () => ({ family: "connection", world: { scope: { groups: { needs_you: 1, done: 0 }, connection_requests: [{ id: "r1", line: "r1", name: "claude-code", since_unix_ms: 1 }] }, notices: [listed("connection_request", { kind: "request", device: LOCAL, id: "r1" }, "needs_you")] } }),
   // An update this computer asked of a paired machine that did not happen: the core names it on its own scope alone, and
-  // no phone frame carries it (with-hide/hide#3786).
+  // no phone frame carries it (issue 3786).
   peer_update_failed: () => ({
     family: "peer_update",
     world: {

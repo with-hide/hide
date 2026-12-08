@@ -1,7 +1,7 @@
 // An update this computer asked of a paired machine that did not happen
-// (with-hide/hide#3786), its own 내 차례 line on this computer's list, the
+// (issue 3786), its own 내 차례 line on this computer's list, the
 // one way an update of another computer reaches 내 차례: the Needs You mark
-// and that computer's letters as its rail tile draws them, `<name>을(를)
+// and that computer's letters as its rail tile draws them, `<name>
 // 업데이트하지 못했어요` and how long ago, and why, on a session row's body. A
 // press opens that computer's screen, whose `?` asks again; the row leaves
 // when that computer runs a newer Hide or is asked again.

@@ -89,7 +89,7 @@ export function screenState(peer: Peer): ScreenState {
   const { state } = peerState(peer);
   switch (state) {
     // An ask changes who is asked, not which side must update (B22); an
-    // ask made while the two are connected (with-hide/hide#3786) leaves the
+    // ask made while the two are connected (issue 3786) leaves the
     // screen as it is until that computer restarts into the update.
     case "update_here_asked":
       return peer.connected ? (grantStop(peer) ?? "ready") : "update_here";

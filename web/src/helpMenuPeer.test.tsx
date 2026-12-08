@@ -11,7 +11,7 @@ import type { SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
-// with-hide/hide#3786: while this window shows a paired computer's screen, `?` Help is that computer's, led by what
+// issue 3786: while this window shows a paired computer's screen, `?` Help is that computer's, led by what
 // can be done about a Hide older than this one's; that computer's rail tile wears the amber dot and says its version.
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });

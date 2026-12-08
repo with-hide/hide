@@ -121,7 +121,7 @@ export function DeviceRail({ actions }: { actions: Actions }) {
  * and Done that machine told of its own work, or the reason it cannot show
  * now in its hint (not connected, paused, update needed, not allowed), dimmed
  * with the cross while it cannot. A machine whose Hide is older than this
- * computer's says its version and that it needs an update (with-hide/hide#3786).
+ * computer's says its version and that it needs an update (issue 3786).
  */
 function ScreenTile({ tile, peer, selected, number, onSelect }: { tile: Tile; peer: Peer; selected: boolean; number: number | null; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();

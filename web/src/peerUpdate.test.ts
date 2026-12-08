@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Peer, PeerHide } from "./pairing";
 import { behind, historyVersion, updateBox } from "./peerUpdate";
 
-// with-hide/hide#3786: what this computer shows of a paired computer whose Hide is older, from what its core read of it.
+// issue 3786: what this computer shows of a paired computer whose Hide is older, from what its core read of it.
 
 function peer(hide: Partial<PeerHide> | null, over: Partial<Peer> = {}): Peer {
   return {

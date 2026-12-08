@@ -115,7 +115,7 @@ export function appUpdatePhase(phase: UpdatePhase): AppUpdatePhase {
 
 /**
  * Tells this computer's daemon where this app's updates stand, from the
- * desktop app's own window only (with-hide/hide#3786): whether it updates
+ * desktop app's own window only (issue 3786): whether it updates
  * itself, whether its restart needs no one at it, and how a look it began
  * ended. A computer that opens this one reads from it whether it may update
  * this one, and its ask is answered from it. Told again when either moves

@@ -146,7 +146,7 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const ownGroups = deviceScope(rest, deviceId)?.own_groups;
   // A connection request waits there too (PRD external-connections B21); it is no project's.
   const everyConnection = useFrontConnectionAsks(deviceId);
-  // A paired machine's failed update stands there too (with-hide/hide#3786); it is no project's.
+  // A paired machine's failed update stands there too (issue 3786); it is no project's.
   const devices = useShellStore(useShallow((s) => tileDevices(s.rest, deviceId)));
   const everyPeerUpdate = useMemo(() => peerUpdateAsks(devices), [devices]);
   const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...connectionOwnAsks(ownGroups, everyConnection), ...peerUpdateOwnAsks(ownGroups, everyPeerUpdate), ...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk, everyDeskRead)]), [ownGroups, filter, ownAsks, everyConnection, everyPeerUpdate, everyAsk, everyAutomation, everyLook, everyDesk, everyDeskRead]);

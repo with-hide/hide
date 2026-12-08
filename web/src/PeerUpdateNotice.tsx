@@ -25,7 +25,7 @@ export function PeerUpdateNotice({ actions }: { actions: Actions }) {
   const peers = useShellStore((s) => pairedMachines(s.rest));
   // The computer whose notice was closed here, and for which side; another one, or the other side, shows again.
   const [closed, setClosed] = useState<string | null>(null);
-  // This app's updates, for a computer that opens this one and may update it (with-hide/hide#3786).
+  // This app's updates, for a computer that opens this one and may update it (issue 3786).
   const report = useCallback((phase: AppUpdatePhase, unattended: boolean) => actions.pairing("app_update", { phase, unattended }), [actions]);
   useReportAppUpdates(report, own, daemon);
   const asking = own && status !== null ? peers.filter((peer) => peer.update === "here" || peer.update === "here_asked") : [];

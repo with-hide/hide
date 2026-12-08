@@ -76,7 +76,7 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
     // A cause Retry cannot change while the two connect stays off the row:
     // the row says how the machine connects, the log and the list say why.
     expect(peerState(peer({ update: "update_failed" }))).toMatchObject({ key: "pairing.state.connected", action: null });
-    // with-hide/hide#3786: that computer's app did not update on this computer's ask: why, and Update asks again.
+    // issue 3786: that computer's app did not update on this computer's ask: why, and Update asks again.
     for (const [update, reason] of [
       ["update_none_newer", "pairing.update.noneNewer"],
       ["update_check_failed", "pairing.update.checkFailed"],

@@ -7,7 +7,7 @@
 // version and Restart now; the ↑ button and its card beside Help are
 // `update-ready.tsx`. Nothing else of this app's update shows here (D-21).
 // While the window shows another computer's screen, the menu is that
-// computer's (with-hide/hide#3786): its version, its update history and its
+// computer's (issue 3786): its version, its update history and its
 // diagnostics, led by what can be done about a Hide older than this one.
 
 import { CircleHelpIcon, LoaderCircleIcon } from "lucide-react";
@@ -154,7 +154,7 @@ export function HelpMenu({ actions, place = "footer" }: { actions: Actions; plac
 
 /**
  * What Help leads with on the screen of a computer whose Hide is older than
- * this one's (with-hide/hide#3786; `updateBox`): its version and this
+ * this one's (issue 3786; `updateBox`): its version and this
  * one's, what an update keeps, the update and the choice to keep it matched
  * for an official install that updates itself; where it stands once asked;
  * and the one line saying to update or install it there for one that takes

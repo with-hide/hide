@@ -115,7 +115,7 @@ export type Peer = {
   /**
    * Which side must update before the two connect, or where this machine's
    * update of the Hide there stands: the one it started there (B23), or the
-   * one it asked of that computer's app (with-hide/hide#3786).
+   * one it asked of that computer's app (issue 3786).
    */
   update?: PeerUpdateState | null;
   /** Its Hide while the two are connected (hide-core `PeerMachine::hide`); absent from an older daemon. */
@@ -190,7 +190,7 @@ function updateFailure(update: Peer["update"]): MessageKey | null {
 
 /**
  * Why that computer's app did not update on this computer's ask
- * (with-hide/hide#3786), or null when it was no such ask that failed. Its
+ * (issue 3786), or null when it was no such ask that failed. Its
  * Update asks again.
  */
 export function appUpdateFailure(update: Peer["update"]): MessageKey | null {

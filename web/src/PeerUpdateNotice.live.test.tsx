@@ -9,7 +9,7 @@ import type { PairingView, Peer } from "./pairing";
 import { PeerUpdateNotice } from "./PeerUpdateNotice";
 import { useShellStore } from "./store";
 
-// with-hide/hide#3786, on the computer another one updates while the two are connected. Its own file: the page
+// issue 3786, on the computer another one updates while the two are connected. Its own file: the page
 // subscribes to the update bridge once for its life (`updates.ts`), and `PeerUpdateNotice.test.tsx` holds that one.
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });

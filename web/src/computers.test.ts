@@ -41,7 +41,7 @@ it("says why a paired machine's screen cannot show", () => {
   // Asked to update, the screen still says which side must update, never that it is not connected.
   expect(screenState(peer({ update: "here_asked", connected: false }))).toBe("update_here");
   expect(screenState(peer({ update: "there_asked", connected: false }))).toBe("update_there");
-  // Asked while the two are connected (with-hide/hide#3786), the screen shows until that computer restarts into the update.
+  // Asked while the two are connected (issue 3786), the screen shows until that computer restarts into the update.
   expect(screenState(peer({ update: "there_asked" }))).toBe("ready");
   expect(screenState(peer({ update: "here_asked" }))).toBe("ready");
   expect(screenState(peer({ update: "there_asked", opens: "paused_there" }))).toBe("paused_there");

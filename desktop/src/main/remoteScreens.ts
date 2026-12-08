@@ -116,7 +116,7 @@ export class RemoteScreens {
   private front: string | null = null;
   /**
    * A command the shell's `?` Help, standing over a screen, asked of it
-   * (with-hide/hide#3786): handed when that screen shows again, within
+   * (issue 3786): handed when that screen shows again, within
    * `HELD_COMMAND_MS`, and dropped otherwise, so it never reaches a page
    * the operator went away from.
    */
@@ -377,14 +377,14 @@ export class RemoteScreens {
       screen.view.webContents.send(REMOTE_MENU_CHANNEL, id);
       return;
     }
-    this.held = { device, id, until: Date.now() + HELD_COMMAND_MS };
+    this.held = { device, id, until: (this.deps.now?.() ?? Date.now()) + HELD_COMMAND_MS };
   }
 
   private handHeld(screen: Screen): void {
     const held = this.held;
     if (!held || held.device !== screen.device || screen.state !== "shown") return;
     this.held = null;
-    if (Date.now() > held.until || screen.view.webContents.isDestroyed()) return;
+    if ((this.deps.now?.() ?? Date.now()) > held.until || screen.view.webContents.isDestroyed()) return;
     screen.view.webContents.send(REMOTE_MENU_CHANNEL, held.id);
   }
 
