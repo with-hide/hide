@@ -13,12 +13,44 @@ import { roomSent, sessionSent, threadSent, type Recalled } from "./recall";
 // newest message in that conversation, ↑ again the one before, ↓ the next, and past the newest ↓ brings back what they
 // had written before the first ↑, unchanged; on a later line ↑ moves the caret, and an open `@` or `/` menu keeps the
 // arrows. Every box that uses `DeskComposer` does it: a bot's room, a bot thread and a session's conversation.
+// A line is one the box draws, wrapped ones too (with-hide/hide#3782). jsdom lays nothing out, so the boxes here are
+// drawn by `drawnRects`, `WIDTH` characters to a line; web/e2e/composer-arrows.spec.ts holds the browser's own layout.
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 
 const noop = () => undefined;
 
+const WIDTH = 20;
+const LINE = 20;
+
+/** The rects a range draws in a box that wraps every `WIDTH` characters, one per line it touches. */
+function drawnRects(this: Range): DOMRect[] {
+  const from = this.startContainer instanceof Element ? this.startContainer : this.startContainer.parentElement!;
+  const root = from.closest("[data-caret-copy], [role=textbox]")!;
+  const words = root.textContent ?? "";
+  const lines: number[] = [];
+  for (let at = 0, line = 0, column = 0; at <= words.length; at += 1) {
+    if (column === WIDTH && at < words.length && words[at] !== "\n") [line, column] = [line + 1, 0];
+    lines[at] = line;
+    [line, column] = words[at] === "\n" ? [line + 1, 0] : [line, column + 1];
+  }
+  const offset = (node: Node, at: number) => {
+    const before = document.createRange();
+    before.setStart(root, 0);
+    before.setEnd(node, at);
+    return before.toString().length;
+  };
+  const start = offset(this.startContainer, this.startOffset);
+  const end = offset(this.endContainer, this.endOffset);
+  if (this.collapsed && words === "") return [];
+  const first = lines[start]!;
+  const last = end > start ? lines[end - 1]! : first;
+  return Array.from({ length: last - first + 1 }, (_, at) => new DOMRect(0, (first + at) * LINE, 1, LINE));
+}
+
 beforeEach(() => {
+  vi.stubGlobal("DOMRect", class { constructor(public x: number, public top: number, public width: number, public height: number) {} get bottom() { return this.top + this.height; } });
+  Range.prototype.getClientRects = drawnRects as unknown as Range["getClientRects"];
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
@@ -62,19 +94,21 @@ async function mount(sent: readonly Recalled[], start: string, { menuOpen = fals
     draft: () => shown.at(-1)!,
     type: (text: string) => act(async () => set({ text, mentions: [] })),
     /** Puts the caret at `at` in the box's words and presses `key`; true when the box took the key for itself. */
-    press: async (key: "ArrowUp" | "ArrowDown", at?: number) => {
+    press: async (key: "ArrowUp" | "ArrowDown", at?: number, { composing = false } = {}) => {
       const box = field();
       const caret = at ?? shown.at(-1)!.text.length;
       if (box instanceof HTMLTextAreaElement) box.setSelectionRange(caret, caret);
       else {
-        // The chip box takes the caret at its start or its end, all a test of it needs.
+        // The chip box's words here are one text node, or none when the box is empty.
         const range = document.createRange();
-        range.setStart(box, caret === 0 ? 0 : box.childNodes.length);
+        const words = box.firstChild;
+        if (words instanceof Text && caret <= words.length) range.setStart(words, caret);
+        else range.setStart(box, caret === 0 ? 0 : box.childNodes.length);
         range.collapse(true);
         document.getSelection()!.removeAllRanges();
         document.getSelection()!.addRange(range);
       }
-      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: composing });
       await act(async () => {
         box.dispatchEvent(event);
       });
@@ -107,6 +141,39 @@ it("↑ on a later line moves the caret, and ↓ before any ↑ calls nothing ba
   expect(box.text()).toBe("첫 줄\n둘째 줄");
   // From the first line it calls back.
   expect(await box.press("ArrowUp", 2)).toBe(true);
+  expect(box.text()).toBe("보낸 말");
+});
+
+for (const [name, chips] of [["a plain box", false], ["a bot box", true]] as const) {
+  it(`in ${name}, a wrapped line is as many lines as it draws: ↑ calls back from the first and ↓ moves on from the last`, async () => {
+    const long = "한 줄로 길게 쓴 말이라 상자에서 두 줄로 접힌다 그리고 끝";
+    const older = "예전에 보낸 말";
+    const box = await mount(words(older, long), long, { chips });
+    // The second line it draws is the caret's own.
+    expect(await box.press("ArrowUp", WIDTH + 5)).toBe(false);
+    // Where it wraps, the caret may be drawn on either line, so both arrows stay the caret's.
+    expect(await box.press("ArrowUp", WIDTH)).toBe(false);
+    expect(await box.press("ArrowUp", 5)).toBe(true);
+    expect(box.text()).toBe(long);
+    // The recalled message wraps too: from its end ↑ moves the caret up rather than going older, and ↓ moves it down
+    // from its first line.
+    expect(await box.press("ArrowUp")).toBe(false);
+    expect(await box.press("ArrowDown", 5)).toBe(false);
+    expect(await box.press("ArrowDown", WIDTH)).toBe(false);
+    expect(await box.press("ArrowDown")).toBe(true);
+    expect(box.text()).toBe(long);
+    await box.press("ArrowUp", 0);
+    await box.press("ArrowUp", 0);
+    expect(box.text()).toBe(older);
+  });
+}
+
+it("no arrow calls anything back while an input method composes", async () => {
+  const box = await mount(words("보낸 말"), "한");
+  expect(await box.press("ArrowUp", 0, { composing: true })).toBe(false);
+  expect(box.text()).toBe("한");
+  await box.press("ArrowUp", 0);
+  expect(await box.press("ArrowDown", undefined, { composing: true })).toBe(false);
   expect(box.text()).toBe("보낸 말");
 });
 
