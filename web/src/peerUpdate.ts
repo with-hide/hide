@@ -9,10 +9,21 @@
 import type { MessageKey } from "./i18n/catalogs";
 import { appUpdateFailure, type Peer } from "./pairing";
 import { parseVersion } from "./releases";
+import type { SnapshotRest } from "./snapshot";
 
-/** A connected computer whose Hide's release is older than this computer's. */
-export function behind(peer: Peer | null | undefined): boolean {
-  return peer?.connected === true && peer.hide?.older === true;
+/**
+ * A connected computer whose Hide's release is older than this computer's.
+ * A Hide this computer started there over SSH (`kept`, its device switched)
+ * is brought to this computer's build by this computer itself, whose row
+ * says how that went (B23): it is never behind here.
+ */
+export function behind(peer: Peer | null | undefined, kept = false): boolean {
+  return !kept && peer?.connected === true && peer.hide?.older === true;
+}
+
+/** Whether this computer keeps `peer`'s Hide at its own build over SSH: its device was switched to it (B23). */
+export function keptOverSsh(rest: SnapshotRest | null | undefined, peer: Peer | null | undefined): boolean {
+  return peer != null && (rest?.navigator?.devices ?? []).some((device) => device.peer_key === peer.key && device.switched === true);
 }
 
 /**
@@ -31,10 +42,10 @@ export type UpdateBox =
   | { kind: "manual"; version: string }
   | { kind: "source"; version: string };
 
-/** The box for `peer`, or null where it is not older or not connected. */
-export function updateBox(peer: Peer | null | undefined): UpdateBox | null {
+/** The box for `peer`, or null where it is not older, not connected or kept by this computer (`behind`). */
+export function updateBox(peer: Peer | null | undefined, kept = false): UpdateBox | null {
   const hide = peer?.hide;
-  if (!peer || !hide || !behind(peer)) return null;
+  if (!peer || !hide || !behind(peer, kept)) return null;
   const version = hide.version;
   if (hide.takes === "source") return { kind: "source", version };
   // Only a computer this one opens asks that computer to update.

@@ -637,7 +637,7 @@
     "example": "hide device request mac-mini"
   },
   "device update": {
-    "line": "Asks a paired computer whose Hide is too old to connect to update itself; its app updates to the official release and connects again.",
+    "line": "Asks a paired computer this one opens to update itself, when its Hide is too old to connect or, while the two are connected, older and installed so its app updates itself; its app updates to the official release and connects again, and hide device list says how it went.",
     "example": "hide device update mac-mini"
   },
   "device address": {

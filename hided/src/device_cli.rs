@@ -476,7 +476,7 @@ fn answer(env: &Env, cli: &DeviceCli) -> Result<Printed, Refused> {
             Ok(Printed::Value(
                 value,
                 format!(
-                    "Asked {device} to update its Hide. It installs the official release and connects again; hide device list shows when it has.\n"
+                    "Asked {device} to update its Hide. Its app installs the official release and connects again; hide device list shows how it went.\n"
                 ),
             ))
         }

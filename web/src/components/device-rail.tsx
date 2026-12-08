@@ -10,7 +10,7 @@ import { computerName, computerTiles, numberedComputers, screenState, screenStat
 import { numberOf } from "../numbering";
 import { machineName, windowDeviceId, wslPlace } from "../screenMachine";
 import type { Peer } from "../pairing";
-import { behind } from "../peerUpdate";
+import { behind, keptOverSsh } from "../peerUpdate";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
@@ -129,7 +129,8 @@ function ScreenTile({ tile, peer, selected, number, onSelect }: { tile: Tile; pe
   const note = state === "ready" ? null : t(screenStateKey(state));
   // What that machine told of its own work (D-50), the counts its own window's This Mac tile shows.
   const counts = useShellStore(useShallow((s) => peerCounts(s.rest, peer.key)));
-  const older = state === "ready" && behind(peer) ? (peer.hide?.version ?? null) : null;
+  const kept = useShellStore((s) => keptOverSsh(s.rest, peer));
+  const older = state === "ready" && behind(peer, kept) ? (peer.hide?.version ?? null) : null;
   return <RailTileView tile={tile} selected={selected} counts={counts} connected={state === "ready"} note={note} older={older} number={number} onSelect={onSelect} />;
 }
 

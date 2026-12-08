@@ -450,7 +450,8 @@ mod tests {
         // An update is asked for only by a hello that says so, and a hello
         // that asks for none is the hello an earlier reader knows.
         assert!(!read.update);
-        assert!(!String::from_utf8_lossy(&bytes).contains("update"));
+        // The field is left out; a capability may still name updates.
+        assert!(!String::from_utf8_lossy(&bytes).contains("\"update\":"));
         assert_eq!(read.name, None, "a hello from before names says none");
         assert_eq!(read.system, None, "a hello from before systems says none");
         assert!(!String::from_utf8_lossy(&bytes).contains("system"));

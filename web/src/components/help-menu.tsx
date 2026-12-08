@@ -16,7 +16,7 @@ import type { Actions } from "../actions";
 import { computerName, shownComputer } from "../computers";
 import { hostBridge } from "../host";
 import type { Peer } from "../pairing";
-import { behind, historyVersion, updateBox } from "../peerUpdate";
+import { behind, historyVersion, keptOverSsh, updateBox } from "../peerUpdate";
 import { useUiStore } from "../ui";
 import { useInterfaceTranslation } from "../i18n/client";
 import { openPractice } from "../practice/channel";
@@ -43,8 +43,9 @@ export function HelpMenu({ actions, place = "footer" }: { actions: Actions; plac
   const screen = useUiStore((s) => s.remoteScreen);
   const peer = useShellStore((s) => shownComputer(s.rest, screen));
   const devices = useShellStore((s) => s.rest?.navigator?.devices);
-  const there = peer && screen !== null ? { peer, device: screen, name: computerName(devices, peer, t) } : null;
-  const older = there !== null && behind(there.peer);
+  const kept = useShellStore((s) => keptOverSsh(s.rest, peer));
+  const there = peer && screen !== null ? { peer, device: screen, name: computerName(devices, peer, t), kept } : null;
+  const older = there !== null && behind(there.peer, kept);
   const ownReady = readyVersion(useUpdateStatus());
   const ready = there ? null : ownReady;
   const releaseNotes = useReleaseNotes(actions.openLink.bind(actions));
@@ -77,7 +78,7 @@ export function HelpMenu({ actions, place = "footer" }: { actions: Actions; plac
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent align="end" side={menuSide(place)} aria-label={t("sidebar.help")} data-help-menu="true" data-help-computer={there?.peer.device_id ?? ""}>
-        {there ? <PeerUpdateBox peer={there.peer} name={there.name} ours={version} actions={actions} /> : null}
+        {there ? <PeerUpdateBox peer={there.peer} kept={there.kept} name={there.name} ours={version} actions={actions} /> : null}
         {ready ? (
           <>
             {/* The ready update leads the menu: what is ready, what a restart keeps, its notes and Restart now. */}
@@ -159,9 +160,9 @@ export function HelpMenu({ actions, place = "footer" }: { actions: Actions; plac
  * and the one line saying to update or install it there for one that takes
  * no update from here.
  */
-function PeerUpdateBox({ peer, name, ours, actions }: { peer: Peer; name: string; ours: string | null; actions: Actions }) {
+function PeerUpdateBox({ peer, kept, name, ours, actions }: { peer: Peer; kept: boolean; name: string; ours: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const box = updateBox(peer);
+  const box = updateBox(peer, kept);
   if (!box) return null;
   const line =
     box.kind === "source"

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-19
-- Code: `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/`, `hided/src/peer_host.rs`, `hided/src/peer_dial.rs`, `hided/src/peer_core.rs`, `hided/src/pairing.rs`, `contracts/peer-link.json`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
+- Code: `hide-peer-protocol/`, `hide-peer/`, `hide-peer-iroh/`, `hided/src/peer_host.rs`, `hided/src/peer_dial.rs`, `hided/src/peer_core.rs`, `hided/src/pairing.rs`, `hided/src/peer_updates.rs`, `contracts/peer-link.json`, `hide-core/src/settings_copy.rs`, `hide-core/src/runtime/settings_copy.rs`
 
 ## Decision
 
@@ -62,6 +62,9 @@ A hello can also ask the other side to update (`update`): two builds that share 
 A machine sets it for a host it is an active guest of, once its operator asked (`Peers::ask_update`), in the first exchange of its next connection to that host, and the side that reads it while it is the one behind emits `PeerEvent::UpdateRequested` only when the sender holds an active grant there; any other sender's ask leaves `update.refused` in the diagnostic log, and a build from before the field ignores it.
 `hided`'s pairing keeps who asked whom in memory, says the ask again on each dial until the two connect, and puts it on the machine's row (`PeerUpdate::{HereAsked, ThereAsked}`); the update itself is the desktop app's, which follows the row (`web/src/PeerUpdateNotice.tsx`): it looks for the official release and restarts into it, and the app's `hide connect` then replaces the core.
 The core starts no app, so a machine whose app is closed updates when the app is next opened.
+Two builds that connect and both name `peer_update` carry the same ask on the connection that lives (with-hide/hide#3786, `hided/src/peer_updates.rs`): each tells a machine that may open it how its Hide takes an update and whether it keeps itself matched (`HelloFrame::Updates`, on connecting and on each change), from what its desktop window reports of its app (`pairing_app_update`): `auto` for an official install whose open app restarts with no one at it, `manual` for one whose update needs a person there, `source` for a build that is not a release; a build from before tells nothing, and is read from its hello, whose contract hash marks a build from source.
+A machine that opens it and runs a newer release asks only one that tells `auto`; the asked machine puts `here_asked` on the asker's row, which its app follows as above, and answers `HelloFrame::UpdateAnswer`: started once its app holds the release, or why not (`hello::not_started`), and the asker's row reads `there_asked`, `updating`, or how it failed (`PeerUpdate::Update*`, `update_not_installed` when it came back on the version it ran), a failure being its one line in 내 차례.
+`HelloFrame::AutoMatch`, from a machine that holds an active grant, turns the asked machine's own matching on or off (`peers/auto-match`): while it is on, a machine that opens it with a newer release makes it ask itself on connecting.
 A machine runs at most 16 first exchanges at once, each bounded by 10 s, and a connection that arrives past that closes as `busy`.
 A build that is not a release also sends the contract file's hash, and two such builds with different hashes refuse each other, so a contract change is never tested against a stale peer by accident.
 The hello stream stays open for the connection's life and carries each side's grant state and generation as they change, and the request to update and its answer.

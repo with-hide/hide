@@ -36,10 +36,12 @@ export type ProjectStray = {
 };
 
 /** The group each kind of a scope's own lines, the items with no agent row, stands in. */
-export type OwnGroups = { mission_asks: OwnGroup; automation_asks: OwnGroup; automation_looks: OwnGroup; desk_asks: OwnGroup; /** Absent from a core before a Hide Bot thread's finished reply was a line to read (mission-132 bot-reads). */ desk_reads?: OwnGroup; /** Absent from a core before a connection request was a Needs You line. */ connection_requests?: OwnGroup };
+export type OwnGroups = { mission_asks: OwnGroup; automation_asks: OwnGroup; automation_looks: OwnGroup; desk_asks: OwnGroup; /** Absent from a core before a Hide Bot thread's finished reply was a line to read (mission-132 bot-reads). */ desk_reads?: OwnGroup; /** Absent from a core before a connection request was a Needs You line. */ connection_requests?: OwnGroup; /** Absent from a core before a paired machine's failed update was a Needs You line (with-hide/hide#3786). */ peer_updates?: OwnGroup };
 /** One connection request that waits for the operator (`ConnectionRequestLine`, PRD external-connections B21): the request an answer names, the line a newer request of the name keeps, who asks and the bot it asks to talk with (absent for a full connection). */
 export type ConnectionRequestLine = { id: string; line: string; name: string; bot?: string; since_unix_ms: number };
 export type OwnGroup = "needs_you" | "done" | "working" | "seen";
+/** An update this computer asked of a paired machine's app that did not happen (`PeerUpdateLine`, with-hide/hide#3786): the machine by its device id and name, how it ended, and since when. */
+export type PeerUpdateLine = { device_id: string; name: string; update: import("./pairing").PeerUpdateState; since_unix_ms: number };
 
 export type AgentScope = {
   /** Needs You on this scope, agents and, on a device's scope, the missions in `mission_asks`. */
@@ -56,6 +58,8 @@ export type AgentScope = {
   desk_reads?: number[];
   /** On the scope of the core's machine, the connection requests that wait for the operator, each its own Needs You line, oldest first; counted in `overview_needs_you` and `groups.needs_you`, and never on the phone (PRD external-connections B21). Absent when there are none. */
   connection_requests?: ConnectionRequestLine[];
+  /** On the scope of the core's machine, the updates this computer asked of a paired machine that did not happen, each its own Needs You line; counted as `connection_requests` are, never rung and never on the phone (with-hide/hide#3786). Absent when there are none. */
+  peer_updates?: PeerUpdateLine[];
   /** The group each list above stands in, the core's one decision, which its lines are counted in and drawn in (operator decision 2026-12-03). */
   own_groups: OwnGroups;
   /** How many lines 내 차례 lists: on a device's scope its `needs_you` `raised` rows and the own lines `own_groups` puts there; on the navigator's scope every device's together, the one number the app icon shows (operator decision 2026-12-03). */
