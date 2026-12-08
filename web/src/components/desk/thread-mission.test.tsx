@@ -9,7 +9,7 @@ import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
 import { useThreadMission } from "./thread-mission";
 
-// with-hide/hide#3802 and its approved drawing ① ②: the mission a thread's
+// with-hide/hide issue 3802 and its approved drawing ① ②: the mission a thread's
 // session conducts asks in the thread, over its box; a choice pressed there is
 // the operator's own answer, sent to the mission and never to the bot, the
 // card goes and the answer stands at the conversation's foot; `직접 답하기`
@@ -85,7 +85,7 @@ it("answers in words from the card's own field", async () => {
 
 it("leaves the completion card when the mission ends, with its report and pull requests", async () => {
   const node = (key: string, pr: number, state: "merged" | "mergeable") => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr, pr_state: state, prs: [{ number: pr, state, url: null }] }) as unknown as Mission["nodes"][number];
-  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: { key: 3, text: "같은 폴더까지", option: 2, state: "delivered" } }));
+  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: { key: 3, text: "같은 폴더까지", option: 2, state: "waiting" } }));
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
   const end = host.querySelector("[data-thread-mission-end='done']")!;
   expect(end.textContent).toContain("미션 완료 · 2/2");

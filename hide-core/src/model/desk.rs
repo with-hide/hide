@@ -2403,6 +2403,18 @@ pub enum DeskThreadAskKind {
         pane_id: String,
         line: String,
     },
+    /// A mission a session the thread started conducts asks the operator
+    /// (with-hide/hide#3802, operator decision 2026-12-09): in 내 차례 the
+    /// question calls once, as its thread's line, and the mission's own line
+    /// stands there only while Hide Bot calls no one. `line` is its
+    /// decision's words, none for a gate, a merge or a raise, which the
+    /// thread's card shows. It leaves once the mission asks nothing.
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
 }
 
 /// A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the

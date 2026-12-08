@@ -48,7 +48,7 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
 
 /**
  * One thing the mission asks, drawn as the map's 내 차례 draws it; a Hide Bot thread's mission card draws the same rows
- * for what is not its decision (with-hide/hide#3802), so a gate, a merge or a held raise is answered alike in both.
+ * for what is not its decision (with-hide/hide issue 3802), so a gate, a merge or a held raise is answered alike in both.
  */
 export function MissionTurnItem({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();

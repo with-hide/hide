@@ -1125,7 +1125,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const openRunning = useCallback((item: RunningItem) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); }, [actions, thread, open]);
   // The tray's question and running work, and where a press on one goes, as the phone's thread has them (`useThreadTray`).
   const trayHead = useMemo(() => (page ? { item: page.head.item, at_ms: page.head.at_unix_ms } : null), [page]);
-  // The mission its sessions conduct, in the thread (with-hide/hide#3802): its question over the box, answered as
+  // The mission its sessions conduct, in the thread (with-hide/hide issue 3802): its question over the box, answered as
   // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
   const threadMission = useThreadMission(row.made?.missions ?? NO_MADE_MISSIONS, actions);
   const trayLines = useThreadTray({

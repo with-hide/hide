@@ -6337,6 +6337,20 @@ impl Runtime {
 }
 
 impl Runtime {
+    /// Whether the operator put away the row of `mission` and nothing asked
+    /// since: it stays out of 내 차례 until a newer raise asks them, as its
+    /// own line and as its thread's.
+    pub(super) fn mission_put_away(&self, mission: &MissionView) -> bool {
+        let put_away = self
+            .missions
+            .book
+            .get(&mission.id)
+            .and_then(|record| record.put_away_unix_ms);
+        put_away.is_some_and(|at| {
+            super::mission_asks::newest_ask_since(mission).is_some_and(|newest| newest <= at)
+        })
+    }
+
     /// Lays each device's missions that ask the operator anything
     /// (`MissionView::asks`) on that device's scope, by their first ask,
     /// oldest first, so its Needs You number counts each once however much
@@ -6345,20 +6359,16 @@ impl Runtime {
     pub(super) fn publish_mission_asks(&mut self) -> bool {
         let mut waiting: std::collections::BTreeMap<String, Vec<(u64, String)>> =
             std::collections::BTreeMap::new();
+        // A mission a Hide Bot thread's session conducts calls as that
+        // thread's line while Hide Bot calls (with-hide/hide#3802): never as
+        // its own line as well. Off, its own line stands again.
+        let called = self.desk_thread_called_missions();
         for mission in &self.snapshot.missions.items {
             // Oldest first, as the view orders them.
             let Some(since) = mission.asks.first().map(|ask| ask.since_unix_ms) else {
                 continue;
             };
-            // A row the operator put away stays out until a newer raise asks them.
-            let put_away = self
-                .missions
-                .book
-                .get(&mission.id)
-                .and_then(|record| record.put_away_unix_ms);
-            if put_away.is_some_and(|at| {
-                super::mission_asks::newest_ask_since(mission).is_some_and(|newest| newest <= at)
-            }) {
+            if self.mission_put_away(mission) || called.contains(mission.id.as_str()) {
                 continue;
             }
             waiting

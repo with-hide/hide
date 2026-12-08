@@ -1,5 +1,5 @@
 // What a Hide Bot thread shows of the missions its sessions conduct
-// (with-hide/hide#3802): everything one of them asks of the operator, above
+// (with-hide/hide issue 3802): everything one of them asks of the operator, above
 // the thread's box, answered there as the operator's own answer through the
 // mission's own paths (`answerView` and `actions.answerMission` for its
 // decision, the map's 내 차례 rows for the rest), never through the bot; the

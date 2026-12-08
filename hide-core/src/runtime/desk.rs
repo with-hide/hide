@@ -4386,6 +4386,13 @@ impl Runtime {
     }
 
     /// The newest thread, made empty on Claude when there is none.
+    /// Records on thread `thread`'s line that a session it started
+    /// conducts mission `id`, as a pass of its cards would.
+    pub(in crate::runtime) fn test_thread_mission(&mut self, thread: u64, id: &str) {
+        let line = self.desk.threads.line_mut(thread).expect("the thread");
+        assert_eq!(line.record_mission(id, |_| false), Ok(true));
+    }
+
     pub(in crate::runtime) fn test_thread(&mut self) -> u64 {
         match self.desk.threads.newest() {
             Some(thread) => thread,

@@ -138,6 +138,12 @@ const FIXTURES: Record<string, () => Fixture> = {
   mission_ask: () => missionWorld("running", true),
   finished_mission_ask: () => missionWorld("done", true),
   put_away_mission_ask: () => missionWorld("running", false),
+  // A mission a Hide Bot thread's session conducts: its thread's line calls (with-hide/hide issue 3802); this item, in no scope's list,
+  // keeps it in the Missions list's and the phone's 미션 tab's 내 차례.
+  thread_mission_ask: () => {
+    const items = [mission("m1", "running", RAISE)];
+    return { family: "mission", world: { scope: { groups: { needs_you: 0, done: 0 }, mission_asks: [] }, missions: items, phone: { missions: items }, notices: [listed("thread_mission_ask", { kind: "mission", device: LOCAL, id: "m1" }, "needs_you")] } };
+  },
   automation_paused: () => automationWorld(automation({ paused: { reason: "login_expired", at_unix_ms: 1 } }), { asks: ["item"] }),
   // The core never names it, so no list holds it.
   automation_paused_by_operator: () => automationWorld(automation({ paused: { reason: "operator", at_unix_ms: 1 } })),

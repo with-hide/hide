@@ -115,6 +115,11 @@ pub(super) struct Threads {
     /// pass of Desk's cards read it; in memory only, and only threads whose
     /// sessions or bot made something.
     made: BTreeMap<u64, DeskThreadMade>,
+    /// The mission each thread calls the operator for, by the mission and
+    /// when it first asked (`Runtime::desk_thread_mission_ask`), as the
+    /// last pass read them, so a mission that starts or stops asking
+    /// composes the threads again; in memory only.
+    mission_calls: Vec<(u64, String, u64)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -187,6 +192,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
+            mission_calls: Vec::new(),
             context: HashMap::new(),
             over_cap: false,
             after_index: crate::latest_file::AfterWrites::default(),
@@ -992,7 +998,11 @@ impl Runtime {
         // a fact above can ask.
         for line in self.desk.threads.lines() {
             let known = facts.get(&line.number).copied();
-            if known.is_none() && line.ask.is_none() && line.verdict.is_none() {
+            if known.is_none()
+                && line.ask.is_none()
+                && line.verdict.is_none()
+                && line.missions.is_empty()
+            {
                 continue;
             }
             if self
@@ -1850,6 +1860,15 @@ impl Runtime {
                 None,
             ));
         }
+        // A mission its session conducts asks: the thread's line is where
+        // that call stands in 내 차례 (with-hide/hide#3802), until the
+        // mission asks nothing, answered on the mission.
+        if let Some((since, kind)) = self.desk_thread_mission_ask(line) {
+            return Some((
+                self.desk_thread_ask_line(line, facts, since, since, kind),
+                None,
+            ));
+        }
         if let Some(call) = self
             .desk_session_call(line, facts)
             .filter(|call| call.now || !own)
@@ -1859,6 +1878,80 @@ impl Runtime {
             return Some((ask, None));
         }
         question
+    }
+
+    /// What a mission thread `line` records asks of the operator now, by
+    /// when it first asked and the line's kind: of those that ask and that
+    /// the operator did not put away, the one that asked first. The words
+    /// are its decision's, none for a gate, a merge or a raise.
+    pub(super) fn desk_thread_mission_ask(
+        &self,
+        line: &ThreadLine,
+    ) -> Option<(u64, DeskThreadAskKind)> {
+        line.missions
+            .iter()
+            .filter_map(|id| {
+                self.snapshot
+                    .missions
+                    .items
+                    .iter()
+                    .find(|one| one.id == *id)
+            })
+            .filter(|mission| !self.mission_put_away(mission))
+            .filter_map(|mission| Some((mission.asks.first()?, mission)))
+            .min_by_key(|(ask, _)| ask.since_unix_ms)
+            .map(|(ask, mission)| {
+                let decision = ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision;
+                (
+                    ask.since_unix_ms,
+                    DeskThreadAskKind::Mission {
+                        mission: mission.id.clone(),
+                        title: mission.title.clone(),
+                        line: mission.decision.clone().filter(|_| decision),
+                    },
+                )
+            })
+    }
+
+    /// The missions Hide Bot's threads call the operator for now
+    /// (`DeskThreadAskKind::Mission` on the section's lines), which their
+    /// own line leaves to the thread; none while Hide Bot is off, which
+    /// lists no ask.
+    pub(in crate::runtime) fn desk_thread_called_missions(&self) -> HashSet<String> {
+        self.snapshot
+            .desk_threads
+            .as_deref()
+            .into_iter()
+            .flat_map(|section| &section.asks)
+            .filter_map(|ask| match &ask.ask {
+                DeskThreadAskKind::Mission { mission, .. } => Some(mission.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Composes the threads again when what the missions they record ask
+    /// moved (with-hide/hide#3802): a mission's question is no event of
+    /// Hide Bot's, so the threads would not read it otherwise. Run after
+    /// the mission views and before their own lines are laid.
+    pub(in crate::runtime) fn refresh_desk_mission_calls(&mut self) {
+        let calls: Vec<(u64, String, u64)> = self
+            .desk
+            .threads
+            .lines()
+            .filter_map(|line| {
+                let (since, kind) = self.desk_thread_mission_ask(line)?;
+                let DeskThreadAskKind::Mission { mission, .. } = kind else {
+                    return None;
+                };
+                Some((line.number, mission, since))
+            })
+            .collect();
+        if calls == self.desk.threads.mission_calls {
+            return;
+        }
+        self.desk.threads.mission_calls = calls;
+        self.compose_desk_threads();
     }
 
     /// The question thread `line` holds for the operator, read or not, and

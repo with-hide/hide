@@ -286,11 +286,20 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::Sidebar, line);
             cells.insert(Surface::Tasks, line);
             let frame = PhoneMissions::project(&rest(runtime), &local(runtime), &phone);
+            // The phone's list draws a mission's own line for these kinds
+            // (`OWN_LINE_OF` in `web/src/mobile/protocol.ts`); a thread's
+            // mission item is there for its 미션 tab alone.
+            let own = phone_notices(runtime).items.iter().any(|item| {
+                matches!(
+                    item.kind,
+                    NoticeKind::MissionAsk | NoticeKind::FinishedMissionAsk
+                ) && matches!(&item.place, NoticePlace::Mission { id: listed, .. } if listed == id)
+            });
             cells.insert(
                 Surface::Phone,
                 on_phone(
                     runtime,
-                    |place| matches!(place, NoticePlace::Mission { id: listed, .. } if listed == id),
+                    |place| own && matches!(place, NoticePlace::Mission { id: listed, .. } if listed == id),
                     |_| frame.find(id).is_some(),
                 ),
             );
@@ -586,6 +595,149 @@ fn put_away_mission_ask() -> Cells {
         },
         the_mission,
     )
+}
+
+/// The same mission, conducted by a session a Hide Bot thread started
+/// (with-hide/hide#3802): its thread's line calls for it. The counts, the
+/// tiles and the phone's tab are that line's, which `bot_thread_asks`
+/// holds to its row, so the mission is read on the surfaces it is drawn on
+/// itself.
+fn thread_mission_ask() -> Cells {
+    mission(
+        |runtime| {
+            runtime.open_test_desk();
+            let thread = runtime.test_thread();
+            runtime.test_thread_mission(thread, "mission-1");
+        },
+        |runtime| {
+            let mut cells = the_mission(runtime);
+            for surface in [
+                Surface::AppBadge,
+                Surface::DeviceTile,
+                Surface::PhoneTab,
+                Surface::BotTile,
+                Surface::AutomationCount,
+            ] {
+                cells.remove(&surface);
+            }
+            cells
+        },
+    )
+}
+
+/// with-hide/hide#3802, operator decision 2026-12-09: a mission a thread's
+/// session conducts calls once in 내 차례, as its thread's line, counted
+/// once; the mission's own line stands only while Hide Bot calls no one;
+/// the phone keeps the mission in its 미션 tab to answer; and once the
+/// mission asks nothing the thread's line goes.
+#[test]
+fn a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_answer() {
+    let fixture = super::missions::conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    for step in [
+        json!({"op": "create", "title": "Fix the bug"}),
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "fix", "title": "Fix it", "kind": "change", "criteria": ["it works"], "delivery": "pr"},
+        ]}}),
+        json!({"op": "start"}),
+    ] {
+        super::missions::command(&mut runtime, "sender", step).unwrap();
+    }
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    runtime.test_thread_mission(thread, "mission-1");
+    runtime.snapshot_delta_payload(0);
+    let asks = |runtime: &Runtime| {
+        runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .map(|section| {
+                section
+                    .asks
+                    .iter()
+                    .map(|ask| (ask.thread, ask.ask.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    assert!(
+        asks(&runtime).is_empty(),
+        "a mission that asks nothing calls no one"
+    );
+
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    let reason = crate::missions::AttentionReason::ConductorFailed;
+    assert!(!crate::runtime::mission_health::raise(mission, "fix", reason, None, 1).is_empty());
+    runtime.save_missions();
+    runtime.snapshot_delta_payload(0);
+    let scope = &runtime.snapshot.navigator.agent_scope;
+    assert_eq!(
+        asks(&runtime),
+        [(
+            thread,
+            crate::model::DeskThreadAskKind::Mission {
+                mission: "mission-1".into(),
+                title: "Fix the bug".into(),
+                line: None,
+            }
+        )],
+        "the thread's line calls for its mission"
+    );
+    assert!(
+        scope.mission_asks.is_empty(),
+        "never the mission's own line as well"
+    );
+    assert_eq!(scope.needs_you_lines, 1, "counted once");
+    let list = notices(&runtime);
+    assert!(listed(
+        &list,
+        NoticeKind::ThreadMissionAsk,
+        AgentGroup::NeedsYou,
+        |place| { matches!(place, NoticePlace::Mission { id, .. } if id == "mission-1") }
+    ));
+    // The phone answers it in its 미션 tab: the mission is in its frame and
+    // its list holds the item that stands it in that tab's 내 차례.
+    let phone = projection(&runtime);
+    assert!(
+        PhoneMissions::project(&rest(&runtime), &local(&runtime), &phone)
+            .find("mission-1")
+            .is_some()
+    );
+    assert!(phone_notices(&runtime).items.iter().any(|item| {
+        item.kind == NoticeKind::ThreadMissionAsk
+            && matches!(&item.place, NoticePlace::Mission { id, .. } if id == "mission-1")
+    }));
+
+    // Hide Bot off calls no one: the mission's own line stands again.
+    desk(&mut runtime, "desk_settings_set", json!({"enabled": false}));
+    runtime.snapshot_delta_payload(0);
+    assert_eq!(
+        runtime.snapshot.navigator.agent_scope.mission_asks,
+        ["mission-1"]
+    );
+    desk(&mut runtime, "desk_settings_set", json!({"enabled": true}));
+    runtime.snapshot_delta_payload(0);
+    assert!(
+        runtime
+            .snapshot
+            .navigator
+            .agent_scope
+            .mission_asks
+            .is_empty()
+    );
+
+    // Settled, the mission asks nothing and the thread's line goes.
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    mission
+        .nodes
+        .iter_mut()
+        .find(|node| node.key == "fix")
+        .unwrap()
+        .attention = None;
+    runtime.save_missions();
+    runtime.snapshot_delta_payload(0);
+    assert!(asks(&runtime).is_empty());
 }
 
 // --- Connection requests ------------------------------------------------------
@@ -998,6 +1150,7 @@ fn observed(kind: NoticeKind) -> Cells {
         MissionAsk => mission_ask(),
         FinishedMissionAsk => finished_mission_ask(),
         PutAwayMissionAsk => put_away_mission_ask(),
+        ThreadMissionAsk => thread_mission_ask(),
         ConnectionRequest => connection_request(),
         AutomationPaused => automation_paused(),
         AutomationPausedByOperator => automation_paused_by_operator(),

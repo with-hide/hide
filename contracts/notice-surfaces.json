@@ -195,6 +195,24 @@
       }
     },
     {
+      "kind": "thread_mission_ask",
+      "says": "A mission a Hide Bot thread's session conducts asks the operator",
+      "shows": {
+        "sidebar": null,
+        "tasks": null,
+        "row_mark": "needs_you",
+        "bot_tile": null,
+        "automation_count": null,
+        "missions": "needs_you",
+        "phone_missions": "needs_you",
+        "phone": null,
+        "phone_tab": null,
+        "push": null,
+        "app_badge": null,
+        "device_tile": null
+      }
+    },
+    {
       "kind": "automation_paused",
       "says": "An automation stopped for a person to fix",
       "shows": {

@@ -4140,9 +4140,10 @@ export type DeskThreadAsk = {
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
-   * step is one only a person takes (B17, B19, B45).
+   * step is one only a person takes (B17, B19, B45); `mission` a mission a session it started conducts asks, which calls as this line
+   * alone (with-hide/hide issue 3802), `line` its decision's words, absent for a gate, a merge or a raise.
    */
-  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string };
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string } | { kind: "mission"; mission: string; title: string; line?: string };
 };
 
 /**

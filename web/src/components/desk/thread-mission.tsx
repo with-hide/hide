@@ -24,7 +24,7 @@ import { Input } from "../ui/input";
 import { RowButton } from "../ui/row-button";
 import { AuthorFace } from "./post-author";
 
-// A Hide Bot thread's mission, in the thread (with-hide/hide#3802, the
+// A Hide Bot thread's mission, in the thread (with-hide/hide issue 3802, the
 // approved drawing ① ②): what the mission asks, over the thread's box, its
 // decision's choices as rows with the recommended one marked, a press the
 // operator's own answer to the mission, `직접 답하기` the one way to answer it
@@ -103,7 +103,7 @@ export function ThreadMissionAsk({ mission, decision, others, device, actions, o
   const { t } = useInterfaceTranslation();
   const since = decision ? (mission.question?.asked_at_unix_ms ?? null) : (mission.asks?.[0]?.since_unix_ms ?? null);
   return (
-    <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="flex min-w-0 flex-col gap-xs rounded-lg border border-border bg-card px-md py-sm" data-thread-mission-ask={mission.id}>
+    <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="mb-xs flex min-w-0 flex-col gap-xs rounded-lg border border-border bg-card px-md py-sm" data-thread-mission-ask={mission.id}>
       <div className="flex min-w-0 items-center gap-xs text-caption">
         <StatusMark mark="turn" />
         <span className="shrink-0 font-semibold text-mission-hold">{t("desk.thread.mission.asks")}</span>

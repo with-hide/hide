@@ -4,7 +4,7 @@ import { turnItems } from "./missions";
 import type { Mission, MissionNode } from "./snapshot";
 import { threadMission, threadMissionView } from "./threadMission";
 
-// with-hide/hide#3802: what a Hide Bot thread draws of the mission its
+// with-hide/hide issue 3802: what a Hide Bot thread draws of the mission its
 // sessions conduct, read from the mission's own record: what it asks over the
 // box, the answer sent, and its end.
 
@@ -49,9 +49,9 @@ describe("what the thread draws of it", () => {
     expect(pressed.answered?.sent?.state).toBe("sending");
 
     // Kept by the core, then taken down by the Conductor: the answer stays, settled.
-    const kept = view({ ...one, answer: { key: 3, text: "Files an agent opened", option: 1, state: "delivered" } });
-    expect([kept.decision, kept.answered?.sent?.state]).toEqual([null, "delivered"]);
-    const settled = view({ ...one, decision: null, question: null, asks: [], answer: { key: 3, text: "Files an agent opened", option: 1, state: "delivered" } });
+    const kept = view({ ...one, answer: { key: 3, text: "Files an agent opened", option: 1, state: "waiting" } });
+    expect([kept.decision, kept.answered?.sent?.state]).toEqual([null, "waiting"]);
+    const settled = view({ ...one, decision: null, question: null, asks: [], answer: { key: 3, text: "Files an agent opened", option: 1, state: "waiting" } });
     expect(settled.answered).toEqual({ text: "Files an agent opened", sent: null });
   });
 

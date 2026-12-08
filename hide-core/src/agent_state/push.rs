@@ -361,10 +361,16 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
             .map_or(ask.bot.as_str(), |bot| bot.name.as_str());
         let line = match &ask.ask {
             PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => {
-                Some(line.as_str())
+                Some(line.clone())
             }
-            PhoneBotAskKind::Session { line, .. } => Some(line.as_str()),
+            PhoneBotAskKind::Session { line, .. } => Some(line.clone()),
             PhoneBotAskKind::Approval { .. } => None,
+            // A thread's mission: its title, and its decision's words when
+            // it asks one (with-hide/hide#3802).
+            PhoneBotAskKind::Mission { title, line, .. } => Some(match line {
+                Some(line) => format!("{title} · {line}"),
+                None => title.clone(),
+            }),
         };
         let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
         own_row(

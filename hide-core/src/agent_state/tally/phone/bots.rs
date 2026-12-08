@@ -218,10 +218,27 @@ pub struct PhoneBotAsk {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhoneBotAskKind {
-    Approval { card: crate::model::DeskCardKind },
-    Question { line: String },
-    Bot { line: String },
-    Session { name: String, line: String },
+    Approval {
+        card: crate::model::DeskCardKind,
+    },
+    Question {
+        line: String,
+    },
+    Bot {
+        line: String,
+    },
+    Session {
+        name: String,
+        line: String,
+    },
+    /// A mission the thread's session conducts asks (with-hide/hide#3802):
+    /// the phone answers it on the mission's page, which `mission` opens.
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -441,6 +458,15 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
         DeskThreadAskKind::Session { name, line, .. } => PhoneBotAskKind::Session {
             name: name.clone(),
             line: cut(line),
+        },
+        DeskThreadAskKind::Mission {
+            mission,
+            title,
+            line,
+        } => PhoneBotAskKind::Mission {
+            mission: mission.clone(),
+            title: cut(title),
+            line: line.as_deref().map(cut),
         },
     }
 }
