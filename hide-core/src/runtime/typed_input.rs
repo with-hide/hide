@@ -148,15 +148,28 @@ impl Runtime {
     }
 
     /// The pane a spawn's agent was started in, as the delivery observations
-    /// key it: bare on this machine, in full on a device.
+    /// key it: bare on this machine, in full on a device. The machine is the
+    /// child's (`coordination::spawn_machine`): a spawn that names none runs
+    /// on its caller's, which need not be the core's.
     pub(super) fn spawn_pane_id(&self, spawn: &SpawnRecord) -> Option<String> {
         let pane = spawn.pane.as_deref()?;
-        let node = self.node.as_str();
+        let ledger = self.delivery_ledger.as_ref().ok()?;
         Some(crate::address::pane_for_caller(
-            crate::address::Reader::On(node),
-            spawn.machine.as_deref().unwrap_or(node),
+            crate::address::Reader::On(self.node.as_str()),
+            crate::coordination::spawn_machine(ledger, spawn)?,
             pane,
         ))
+    }
+
+    /// Whether `pane_id` is the pane a spawn's agent was started in. The
+    /// spawn's own pane id is compared first, so a walk of every spawn looks
+    /// only the matching ones' callers up.
+    fn spawn_runs_in(&self, spawn: &SpawnRecord, pane_id: &str) -> bool {
+        spawn
+            .pane
+            .as_deref()
+            .is_some_and(|pane| pane_id.ends_with(pane))
+            && self.spawn_pane_id(spawn).as_deref() == Some(pane_id)
     }
 
     /// The observation of the pane a spawn's agent runs in, while it still
@@ -187,7 +200,7 @@ impl Runtime {
                 .brief_input
                 .as_ref()
                 .is_some_and(|input| input.confirmed_at_unix_ms.is_none())
-                && self.spawn_pane_id(spawn).as_deref() == Some(pane_id)
+                && self.spawn_runs_in(spawn, pane_id)
                 && self.spawn_observation(spawn).is_some()
                 && spawn.brief.as_deref().is_some_and(|brief| {
                     hide_agent_hooks::delivery::matches_prompt_digest(brief, digest)
@@ -214,7 +227,7 @@ impl Runtime {
             .spawns
             .iter()
             .filter(|spawn| !matches!(spawn.brief_phase(), BriefPhase::None | BriefPhase::NotTyped))
-            .filter(|spawn| self.spawn_pane_id(spawn).as_deref() == Some(pane_id))
+            .filter(|spawn| self.spawn_runs_in(spawn, pane_id))
             .filter_map(|spawn| spawn.brief.clone())
             .collect()
     }

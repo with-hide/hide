@@ -1834,7 +1834,7 @@ fn spawn(
     // A device that stops answering partway leaves the spawn reserved and
     // resumable: the caller is told the device is unavailable, and the same
     // command continues once it answers again.
-    let (spawn_id, on_device) = (reserved.id.clone(), reserved.machine.is_some());
+    let spawn_id = reserved.id.clone();
     // A worktree spawn of a mission is judged against its project first.
     let placed = (|| -> Result<Value, String> {
         // A start stopped after the engine named its pane and before its
@@ -2658,10 +2658,10 @@ fn spawn(
             "component": "spawn", "kind": "spawn.unfinished", "spawn": spawn_id,
             "reason": reason,
         }));
-        if on_device {
-            device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
-        } else {
+        if on_node {
             reason
+        } else {
+            device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
         }
     })
 }

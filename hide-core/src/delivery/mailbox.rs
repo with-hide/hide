@@ -957,7 +957,9 @@ fn operator_prompt_intake(ledger: &Ledger, actor: &Actor) -> Result<Intake, Stri
         .count();
     let mut intake = Intake::default();
     if waiting > 0 && prompt_hook(&actor.kind) {
-        intake.context = format!("Hide letters waiting: {waiting}, delivered after this turn\n");
+        intake.context = format!(
+            "Hide letters waiting: {waiting}, delivered after this turn. Read them with hide inbox.\n"
+        );
     }
     Ok(intake)
 }
@@ -2466,7 +2468,7 @@ mod tests {
         assert!(operator.ids.is_empty(), "nothing to confirm");
         assert_eq!(
             operator.context.trim(),
-            "Hide letters waiting: 2, delivered after this turn"
+            "Hide letters waiting: 2, delivered after this turn. Read them with hide inbox."
         );
         assert!(!operator.context.contains("body-"));
         let bell = pull_for(&mut ledger, &recipient, &format!("{LINE}\n"));
@@ -2738,7 +2740,7 @@ mod tests {
         assert!(operator.ids.is_empty());
         assert_eq!(
             operator.context.trim(),
-            "Hide letters waiting: 1, delivered after this turn"
+            "Hide letters waiting: 1, delivered after this turn. Read them with hide inbox."
         );
         ledger.letters[2].bell_attempts = Some(3);
         let operator = pull_for(&mut ledger, &recipient, "operator");
@@ -2762,7 +2764,7 @@ mod tests {
         let operator = pull_for(&mut ledger, &conductor, "operator");
         assert_eq!(
             operator.context.trim(),
-            "Hide letters waiting: 1, delivered after this turn"
+            "Hide letters waiting: 1, delivered after this turn. Read them with hide inbox."
         );
         ring(&mut ledger, 1, LINE);
         let bell = pull_for(&mut ledger, &conductor, &format!("{LINE}\n"));
