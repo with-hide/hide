@@ -1358,8 +1358,16 @@ async fn screen_loop(
                                 view_reads.retain(|read| !read.is_finished());
                                 let bulk = seat.as_ref().and_then(crate::remote_screen::Seat::bulk);
                                 let mut answer = None;
+                                let outside = outside_read(&event);
                                 match (bulk, event_device(&state.boundary, &event)) {
                                     (None, _) => answer = Some(file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "bulk_missing")),
+                                    (Some(_), _) if outside && view_reads.len() >= crate::remote_screen::VIEW_READS => {
+                                        answer = Some(file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "busy"));
+                                    }
+                                    (Some(bulk), _) if outside => match seat.as_ref() {
+                                        Some(seat) => view_reads.push(start_outside_read(&state, bulk, seat.owner(), event)),
+                                        None => answer = Some(file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "view_unavailable")),
+                                    },
                                     (Some(bulk), Some(device)) => {
                                         answer = start_device_read(&state, &mut device_reads, bulk, (device, None), event);
                                     }
@@ -1375,7 +1383,15 @@ async fn screen_loop(
                                 }
                             }
                             Ok(ClientAction::FileBytes(event)) => {
-                                if let Some(device) = event_device(&state.boundary, &event) {
+                                // This machine's own window reads an outside
+                                // file by its grant; only another machine's
+                                // view reads one by its View.
+                                if outside_read(&event) {
+                                    let refused = file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "view_unavailable");
+                                    if socket.send(refused).await.is_err() {
+                                        break;
+                                    }
+                                } else if let Some(device) = event_device(&state.boundary, &event) {
                                     let slot = relay.as_ref().map(RelayScreen::slot);
                                     if matches!(slot, Some(None)) {
                                         let refused = file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "relay_busy");
@@ -3204,6 +3220,88 @@ fn start_view_read(
     tokio::spawn(async move {
         let _ = send_own_file_bytes(&mut bulk, &state, &event).await;
     })
+}
+
+/// Whether a `file_bytes` read names an outside file's View (`outside`)
+/// rather than a path.
+fn outside_read(event: &Value) -> bool {
+    event.pointer("/payload/outside").is_some()
+}
+
+/// Another machine's view's read of an image, a PDF or a text file outside
+/// every checkout that an agent of this machine opened: it names the View
+/// (`outside` {device_id, checkout_path, display_id, load}), never a path or
+/// a grant, and this machine decides and reads it as it does that view's
+/// outside page (`BrowserRoutes::read_outside_for_screen`), answering on the
+/// view's bulk stream as any of its file reads.
+fn start_outside_read(
+    state: &AppState,
+    mut bulk: tokio::sync::mpsc::Sender<Message>,
+    owner: crate::browser_routes::Owner,
+    event: Value,
+) -> tokio::task::JoinHandle<()> {
+    let routes = Arc::clone(&state.browser_routes);
+    tokio::spawn(async move {
+        let request_id = payload_str(&event, "request_id");
+        let path = payload_str(&event, "path");
+        let field = |name: &str| event.pointer(&format!("/payload/outside/{name}"));
+        let text = |name: &str| field(name).and_then(Value::as_str).map(str::to_owned);
+        let asked = (
+            text("device_id"),
+            text("checkout_path"),
+            text("display_id"),
+            field("load").and_then(Value::as_u64),
+        );
+        let read = match asked {
+            (Some(device), Some(checkout), Some(display), Some(load)) => {
+                routes
+                    .read_outside_for_screen(device, checkout, display, load, owner)
+                    .await
+            }
+            _ => Err("view_unavailable"),
+        };
+        let _ = match read {
+            Ok(read) => deliver_read(&mut bulk, &request_id, &path, &read.bytes).await,
+            Err(reason) => {
+                let reason = match reason {
+                    "view_unavailable" | "too_large" => reason,
+                    _ => "read_failed",
+                };
+                bulk.deliver(file_bytes_error(&request_id, &path, reason))
+                    .await
+            }
+        };
+    })
+}
+
+/// Answers a `file_bytes` read with `bytes`, read whole already, in the
+/// frames a read from a file sends.
+async fn deliver_read(
+    sink: &mut impl FrameSink,
+    request_id: &str,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), ()> {
+    let mut chunks = bytes.chunks(BYTES_CHUNK as usize).peekable();
+    let mut offset = 0u64;
+    loop {
+        let chunk = chunks.next().unwrap_or_default();
+        let eof = chunks.peek().is_none();
+        let header = json!({
+            "type": "file_bytes",
+            "request_id": request_id,
+            "path": path,
+            "offset": offset,
+            "total": bytes.len() as u64,
+            "eof": eof,
+        });
+        sink.deliver(Message::Binary(bytes_frame(&header, chunk).into()))
+            .await?;
+        offset += chunk.len() as u64;
+        if eof {
+            return Ok(());
+        }
+    }
 }
 
 /// Constant in the token's length, so a byte-by-byte mismatch does not leak

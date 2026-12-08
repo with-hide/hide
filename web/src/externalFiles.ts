@@ -17,7 +17,8 @@ import { create } from "zustand";
 import { hostBridge, type ExternalBridge, type ExternalGrant, type ExternalKind } from "./host";
 import { isRemoteView } from "./remoteView";
 import { windowDeviceId } from "./screenMachine";
-import { localDeviceId, type SnapshotRest } from "./snapshot";
+import { requestOutsideBytes } from "./fileBytes";
+import { localDeviceId, type SnapshotRest, type ViewDisplaySnapshot } from "./snapshot";
 import type { BrowserOpenReceipt } from "./viewLayout";
 
 /** The bridge, only in a desktop window whose host has it. */
@@ -33,13 +34,19 @@ export function outsideFilesShown(rest: SnapshotRest | null): boolean {
   return externalBridge() !== null && rest !== null && windowDeviceId(rest.navigator?.devices) === localDeviceId(rest);
 }
 
+/** An outside file as the core names it on a tab (`ExternalFile` in `hide-core/src/view_layout.rs`). */
+export type OutsideFile = NonNullable<ViewDisplaySnapshot["external"]>;
+
 /**
  * Whether this page shows an outside file it holds no grant of: another
- * machine's screen loads an HTML file's page from a route of the machine
- * whose window granted it (docs/BROWSER_DISPLAYS.md, Its outside files).
+ * machine's screen shows one an agent of that machine opened itself, an
+ * HTML file's page from that machine's route and an image, a PDF or a text
+ * file read whole from that machine by its View (`requestOutsideBytes`);
+ * a file the operator clicked there, and a video, stay that window's
+ * (docs/BROWSER_DISPLAYS.md, Its outside files).
  */
-export function outsidePageRouted(kind: ExternalKind | undefined): boolean {
-  return kind === "html" && isRemoteView();
+export function outsideFromScreen(file: OutsideFile | undefined): boolean {
+  return file !== undefined && file.agent_opened === true && file.kind !== "video" && isRemoteView();
 }
 
 /** How long an open the core has not answered keeps its grant named. */
@@ -143,6 +150,34 @@ export function useExternalBytes(grant: string, load: number): ExternalBytes {
       live = false;
     };
   }, [grant, read]);
+  return state?.read === read ? state.bytes : { status: "loading" };
+}
+
+/**
+ * An outside file of another machine read whole in its screen by its View
+ * (`outsideFromScreen`), read again whenever its load moves, as the window
+ * that granted it reads it again. Past what that machine reads at once it is
+ * too large to show, as a text file past a tab's size is in that window.
+ */
+export function useScreenOutsideBytes(workspace: { device_id: string; path: string }, displayId: string, load: number): ExternalBytes {
+  const [state, setState] = useState<{ read: string; bytes: ExternalBytes } | null>(null);
+  const read = `${workspace.device_id}\n${workspace.path}\n${displayId}:${load}`;
+  useEffect(() => {
+    let live = true;
+    const answer = (bytes: ExternalBytes) => {
+      if (live) setState({ read, bytes });
+    };
+    requestOutsideBytes({ device_id: workspace.device_id, checkout_path: workspace.path, display_id: displayId, load }).then(
+      (bytes) => answer({ status: "ready", bytes }),
+      (error: unknown) => {
+        const reason = error instanceof Error ? error.message : "read_failed";
+        answer(reason === "too_large" ? { status: "preview_only" } : { status: "failed", reason });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [read, workspace.device_id, workspace.path, displayId, load]);
   return state?.read === read ? state.bytes : { status: "loading" };
 }
 

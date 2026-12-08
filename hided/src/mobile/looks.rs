@@ -1275,6 +1275,7 @@ mod tests {
                 grant: "a".repeat(32),
                 name: "report".into(),
                 kind,
+                agent_opened: true,
             });
             Shown::of(&view)
         };
@@ -1926,6 +1927,7 @@ mod tests {
             grant: grant.to_string().repeat(32),
             name: name.to_owned(),
             kind,
+            agent_opened: true,
         });
         looked
     }
