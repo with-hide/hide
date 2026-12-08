@@ -2435,7 +2435,7 @@ pub enum DeskThreadAskKind {
 }
 
 /// The operator's answer to a mission a thread records (`DeskThreadRow::mission_answers`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadMissionAnswer {
     pub mission: String,
     pub text: String,
