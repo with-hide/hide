@@ -161,6 +161,17 @@ impl Runtime {
         ))
     }
 
+    /// Whether `pane_id` is the pane a spawn's agent was started in. The
+    /// spawn's own pane id is compared first, so a walk of every spawn looks
+    /// only the matching ones' callers up.
+    fn spawn_runs_in(&self, spawn: &SpawnRecord, pane_id: &str) -> bool {
+        spawn
+            .pane
+            .as_deref()
+            .is_some_and(|pane| pane_id.ends_with(pane))
+            && self.spawn_pane_id(spawn).as_deref() == Some(pane_id)
+    }
+
     /// The observation of the pane a spawn's agent runs in, while it still
     /// runs the terminal the spawn recorded (a pane id can name another pane
     /// later).
@@ -189,7 +200,7 @@ impl Runtime {
                 .brief_input
                 .as_ref()
                 .is_some_and(|input| input.confirmed_at_unix_ms.is_none())
-                && self.spawn_pane_id(spawn).as_deref() == Some(pane_id)
+                && self.spawn_runs_in(spawn, pane_id)
                 && self.spawn_observation(spawn).is_some()
                 && spawn.brief.as_deref().is_some_and(|brief| {
                     hide_agent_hooks::delivery::matches_prompt_digest(brief, digest)
@@ -215,10 +226,8 @@ impl Runtime {
         ledger
             .spawns
             .iter()
-            // Before the pane is named, which looks the spawn's caller up.
-            .filter(|spawn| spawn.brief.is_some())
             .filter(|spawn| !matches!(spawn.brief_phase(), BriefPhase::None | BriefPhase::NotTyped))
-            .filter(|spawn| self.spawn_pane_id(spawn).as_deref() == Some(pane_id))
+            .filter(|spawn| self.spawn_runs_in(spawn, pane_id))
             .filter_map(|spawn| spawn.brief.clone())
             .collect()
     }
