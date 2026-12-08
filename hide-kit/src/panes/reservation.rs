@@ -407,7 +407,7 @@ mod tests {
             const { std::cell::RefCell::new(Vec::new()) };
         /// Run when the next record write fails, as it is logged: the moment
         /// between a refused write and whatever settles it.
-        static ON_UNWRITTEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        static ON_UNWRITTEN: std::cell::RefCell<Option<LetGo>> =
             const { std::cell::RefCell::new(None) };
     }
 
@@ -490,6 +490,18 @@ mod tests {
         );
     }
 
+    /// What ends a refusal the test made.
+    type LetGo = Box<dyn FnOnce()>;
+
+    /// What a refused start left: its answer, the log, its reservation and
+    /// the record on disk afterwards.
+    struct Refused {
+        answer: StartRefusal,
+        logged: Vec<serde_json::Value>,
+        reserved: PaneRecord,
+        on_disk: PaneRecord,
+    }
+
     /// What a start whose last record write before its holder starts (the
     /// one that names its command) was refused left: its answer, the log,
     /// and the record. The write is refused from inside the start's request
@@ -499,7 +511,7 @@ mod tests {
     /// start's failure is settled.
     fn refuse_the_last_write(
         let_go: bool,
-    ) -> Option<(StartRefusal, Vec<serde_json::Value>, PaneRecord, PaneRecord)> {
+    ) -> Option<Refused> {
         let home = tempfile::tempdir().unwrap();
         let panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
         let owner = panes.acquire(Duration::ZERO).unwrap();
@@ -516,50 +528,57 @@ mod tests {
         let path = layout::pane_record(&panes.state_dir, "p1");
         #[cfg(unix)]
         let records = layout::pane_records(&panes.state_dir);
-        let release: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce()>>>> =
+        let release: std::rc::Rc<std::cell::RefCell<Option<LetGo>>> =
             Default::default();
         EVENTS.with(|events| events.borrow_mut().clear());
 
         let refused = panes
-            .start_reserved(&request, "p1", reserved.incarnation, DIGEST, &source, || {
-                #[cfg(unix)]
-                let end: Box<dyn FnOnce()> = {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mode = |mode| std::fs::Permissions::from_mode(mode);
-                    std::fs::set_permissions(&records, mode(0o500)).unwrap();
-                    let records = records.clone();
-                    Box::new(move || std::fs::set_permissions(&records, mode(0o700)).unwrap())
-                };
-                #[cfg(windows)]
-                let end: Box<dyn FnOnce()> = {
-                    use std::os::windows::fs::OpenOptionsExt;
-                    let held = std::fs::File::options()
-                        .read(true)
-                        .share_mode(0x1 | 0x2)
-                        .open(&path)
-                        .unwrap();
-                    Box::new(move || drop(held))
-                };
-                if let_go {
-                    ON_UNWRITTEN.with(|hook| *hook.borrow_mut() = Some(end));
-                } else {
-                    *release.borrow_mut() = Some(end);
-                }
-                Ok(StartRequest {
-                    pane: "p1".to_owned(),
-                    program: vec!["never-started".into()],
-                    cwd: home.path().to_owned(),
-                    env: Vec::new(),
-                    size: hide_holder_protocol::Size::checked(24, 80).unwrap(),
-                    theme: hide_holder_protocol::Theme {
-                        foreground: None,
-                        background: None,
-                        cursor: None,
-                        palette: Vec::new(),
-                        appearance: hide_holder_protocol::Appearance::Unknown,
-                    },
-                })
-            })
+            .start_reserved(
+                &request,
+                "p1",
+                reserved.incarnation,
+                DIGEST,
+                &source,
+                || {
+                    #[cfg(unix)]
+                    let end: LetGo = {
+                        use std::os::unix::fs::PermissionsExt;
+                        let mode = |mode| std::fs::Permissions::from_mode(mode);
+                        std::fs::set_permissions(&records, mode(0o500)).unwrap();
+                        let records = records.clone();
+                        Box::new(move || std::fs::set_permissions(&records, mode(0o700)).unwrap())
+                    };
+                    #[cfg(windows)]
+                    let end: LetGo = {
+                        use std::os::windows::fs::OpenOptionsExt;
+                        let held = std::fs::File::options()
+                            .read(true)
+                            .share_mode(0x1 | 0x2)
+                            .open(&path)
+                            .unwrap();
+                        Box::new(move || drop(held))
+                    };
+                    if let_go {
+                        ON_UNWRITTEN.with(|hook| *hook.borrow_mut() = Some(end));
+                    } else {
+                        *release.borrow_mut() = Some(end);
+                    }
+                    Ok(StartRequest {
+                        pane: "p1".to_owned(),
+                        program: vec!["never-started".into()],
+                        cwd: home.path().to_owned(),
+                        env: Vec::new(),
+                        size: hide_holder_protocol::Size::checked(24, 80).unwrap(),
+                        theme: hide_holder_protocol::Theme {
+                            foreground: None,
+                            background: None,
+                            cursor: None,
+                            palette: Vec::new(),
+                            appearance: hide_holder_protocol::Appearance::Unknown,
+                        },
+                    })
+                },
+            )
             .unwrap_err();
         // Whichever end the start did not reach is reached here.
         for end in [
@@ -580,11 +599,19 @@ mod tests {
             return None;
         }
         let on_disk = record::read(&path).unwrap().unwrap();
-        Some((refused, logged, reserved, on_disk))
+        Some(Refused {
+            answer: refused,
+            logged,
+            reserved,
+            on_disk,
+        })
     }
 
     fn named<'a>(logged: &'a [serde_json::Value], event: &str) -> Vec<&'a serde_json::Value> {
-        logged.iter().filter(|line| line["event"] == event).collect()
+        logged
+            .iter()
+            .filter(|line| line["event"] == event)
+            .collect()
     }
 
     /// A refusal that ends before the start's failure is settled: the start
@@ -593,7 +620,13 @@ mod tests {
     /// "the record changed" and stayed unknown.
     #[test]
     fn a_start_whose_last_record_write_is_refused_fails_and_ends_its_record() {
-        let Some((refused, logged, reserved, on_disk)) = refuse_the_last_write(true) else {
+        let Some(Refused {
+            answer: refused,
+            logged,
+            reserved,
+            on_disk,
+        }) = refuse_the_last_write(true)
+        else {
             return;
         };
         assert!(matches!(&refused, StartRefusal::Failed(_)), "{refused}");
@@ -611,13 +644,23 @@ mod tests {
     /// error.
     #[test]
     fn a_start_whose_record_stays_refused_is_left_as_written_and_unknown() {
-        let Some((refused, logged, reserved, on_disk)) = refuse_the_last_write(false) else {
+        let Some(Refused {
+            answer: refused,
+            logged,
+            reserved,
+            on_disk,
+        }) = refuse_the_last_write(false)
+        else {
             return;
         };
         assert!(matches!(&refused, StartRefusal::Uncertain(_)), "{refused}");
         let unwritten = named(&logged, "pane_holder.record_unwritten");
         assert_eq!(unwritten.len(), 2, "{logged:?}");
-        assert!(unwritten.iter().all(|event| event["phase"] == "before_replace"));
+        assert!(
+            unwritten
+                .iter()
+                .all(|event| event["phase"] == "before_replace")
+        );
         let settled = named(&logged, "pane_holder.reservation_failure_unwritten");
         assert!(
             settled.len() == 1
