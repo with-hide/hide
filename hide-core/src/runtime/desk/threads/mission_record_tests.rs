@@ -37,7 +37,11 @@ fn a_thread_keeps_the_mission_its_session_led_after_another_session_takes_it_ove
         ["m-1"],
         "the thread still names the mission it started"
     );
-    assert_eq!(thread_row(&runtime, thread).missions, ["m-1"], "its row lists what its line records");
+    assert_eq!(
+        thread_row(&runtime, thread).missions,
+        ["m-1"],
+        "its row lists what its line records"
+    );
 
     // A mission Hide no longer holds is no chip.
     runtime.snapshot.missions.items.clear();
