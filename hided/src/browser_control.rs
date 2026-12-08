@@ -1152,8 +1152,10 @@ mod tests {
             contract["max_read_bytes"].as_u64(),
             Some(MAX_EXTERNAL_READ_BYTES)
         );
-        assert!(crate::mobile::looks::IMAGE_CAP <= MAX_EXTERNAL_READ_BYTES);
-        assert!(crate::mobile::looks::TEXT_CAP <= MAX_EXTERNAL_READ_BYTES);
+        const {
+            assert!(crate::mobile::looks::IMAGE_CAP <= MAX_EXTERNAL_READ_BYTES);
+            assert!(crate::mobile::looks::TEXT_CAP <= MAX_EXTERNAL_READ_BYTES);
+        }
     }
 
     fn source() -> QueryResult {

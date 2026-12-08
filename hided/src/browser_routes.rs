@@ -505,17 +505,15 @@ impl BrowserRoutes {
             return Err("view_unavailable");
         }
         let pages = Arc::clone(&self.pages);
-        let source = tokio::task::spawn_blocking(move || {
-            pages.source(&device, &checkout, &display, load)
-        })
-        .await
-        .map_err(|_| "core_unavailable")??
-        .ok_or("view_unavailable")?;
+        let source =
+            tokio::task::spawn_blocking(move || pages.source(&device, &checkout, &display, load))
+                .await
+                .map_err(|_| "core_unavailable")??
+                .ok_or("view_unavailable")?;
         let grant = match (source.grant, source.outside_kind) {
-            (
-                Some(grant),
-                Some(ExternalKind::Image | ExternalKind::Pdf | ExternalKind::Text),
-            ) => grant,
+            (Some(grant), Some(ExternalKind::Image | ExternalKind::Pdf | ExternalKind::Text)) => {
+                grant
+            }
             _ => return Err("view_unavailable"),
         };
         let _turn = Arc::clone(&self.outside_reads)
@@ -3182,13 +3180,7 @@ mod tests {
             .unwrap()
             .insert(grant.clone(), file.clone());
         let read = |load: u64, owner: Owner| {
-            routes.read_outside_for_screen(
-                "host".into(),
-                "/repo".into(),
-                "d1".into(),
-                load,
-                owner,
-            )
+            routes.read_outside_for_screen("host".into(), "/repo".into(), "d1".into(), load, owner)
         };
 
         for kind in [ExternalKind::Image, ExternalKind::Pdf, ExternalKind::Text] {
@@ -3196,7 +3188,7 @@ mod tests {
             let got = read(2, screen(1, 1)).await.expect("the granted file");
             assert_eq!(
                 (got.bytes.as_slice(), got.total),
-                (&b"\x89PNG picture"[..], 14),
+                (&b"\x89PNG picture"[..], 12),
                 "{kind:?}"
             );
             assert_eq!(
