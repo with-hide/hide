@@ -1426,6 +1426,7 @@ impl Runtime {
                 .unwrap_or(u32::MAX)
                 .saturating_sub(facts.spawned_cancelled),
             running: facts.running,
+            ending: self.desk_thread_ending_of(line.number, facts),
             work: self.desk_thread_running_work(line.number),
             state,
             wait: (state == DeskThreadState::Waiting)
@@ -1864,6 +1865,7 @@ impl Runtime {
                 replies: line.replies,
                 unread: line.unread(),
                 running: facts.running,
+                ending: self.desk_thread_ending_of(line.number, facts),
             },
         }
     }

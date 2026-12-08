@@ -35,6 +35,7 @@ mod record;
 mod seat;
 mod seats;
 mod thread_call;
+mod thread_end;
 pub(in crate::runtime) use thread_call::{DeskFindRecord, RoomPost, desk_body_hits};
 pub(super) mod thread_cards;
 pub(super) mod thread_tab;
@@ -42,7 +43,7 @@ mod threads;
 pub(super) mod views;
 mod worker;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use serde::Deserialize;
@@ -209,10 +210,19 @@ pub(super) struct Desk {
     /// agents a thread runs, the ones whose commands are read ahead
     /// (`desk_reading`); never stored, since a thread outlives a restart.
     lists_asked: BTreeSet<AdapterId>,
+    /// The registrations a deleted thread's `세션도 끝내기` is ending now,
+    /// which that thread's identity may still end once it left
+    /// (`thread_end.rs`); each is let go when its end answered.
+    sessions_ending: std::sync::Arc<std::sync::Mutex<HashSet<String>>>,
     /// The queued starts the queue handed to be run, in order; tests answer
     /// them themselves.
     #[cfg(test)]
     launched: Vec<String>,
+    /// The registrations a deleted thread's `세션도 끝내기` handed to be
+    /// ended, in order (`thread_end.rs`); tests read them, since they run no
+    /// delivery worker.
+    #[cfg(test)]
+    sessions_ended: Vec<String>,
 }
 
 /// A finished reply Hide AI is to read for a question (D-11, D-29).

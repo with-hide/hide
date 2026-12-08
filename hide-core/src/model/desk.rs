@@ -2234,6 +2234,11 @@ pub struct DeskThreadRow {
     /// operator's own when the thread is deleted; none from a core before it.
     #[serde(default)]
     pub running: u32,
+    /// What `스레드 지우기…` offers to end with it and what it leaves
+    /// (with-hide/hide#3784), while any of its sessions runs; none
+    /// otherwise and from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<DeskThreadEnding>,
     /// The work its agent started in the background and its record has not
     /// said ended, while the process that runs it lives (mission-135
     /// running-tray-bot): what the `도는 중` line over its box lists after
@@ -2429,6 +2434,9 @@ pub struct DeskThreadAskMenu {
     pub replies: u32,
     pub unread: bool,
     pub running: u32,
+    /// The row's `ending`, which the line's `스레드 지우기…` asks with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ending: Option<DeskThreadEnding>,
 }
 
 /// The head's counts (D-11): threads asking, and threads thinking, waiting
@@ -2811,11 +2819,47 @@ pub struct DeskThreadStopped {
     pub back: Option<DeskThreadCancelled>,
 }
 
+/// What deleting a thread can end with it (with-hide/hide#3784): the
+/// sessions the thread started itself, which `세션도 끝내기` ends as `hide
+/// agent end` would, and the missions it handed off, which it never ends.
+/// What a listed session delegated follows `hide agent end`'s rule and runs
+/// on.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadEnding {
+    pub sessions: Vec<DeskThreadEndingSession>,
+    /// The missions its handed-off sessions conduct, each once.
+    pub missions: Vec<DeskThreadKeptMission>,
+    /// The sessions those missions run, their Conductors included, which keep
+    /// running either way.
+    pub mission_sessions: u32,
+}
+
+/// A session `세션도 끝내기` ends, as its sidebar row shows it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadEndingSession {
+    pub pane_id: String,
+    pub title: String,
+    pub mark: crate::agent_state::RowMark,
+    pub project: String,
+}
+
+/// A mission a thread handed off, which deleting the thread leaves running.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadKeptMission {
+    pub id: String,
+    pub title: String,
+}
+
 /// A thread deleted from its row's right-click (`스레드 지우기…`).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadDelete {
     pub thread: u64,
+    /// `세션도 끝내기` (with-hide/hide#3784): the sessions its row's
+    /// `ending` lists end with it, each as `hide agent end` ends one, in the
+    /// same event; false, its sessions run on as the operator's own.
+    #[serde(default)]
+    pub end_sessions: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
