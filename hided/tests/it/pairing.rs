@@ -33,9 +33,9 @@ mod fault_run;
 mod guest_work;
 #[cfg(unix)]
 mod moved_core;
+mod peer_update;
 #[cfg(unix)]
 mod released_ssh_host;
-mod peer_update;
 mod remote_view;
 mod settings_copy;
 #[cfg(unix)]

@@ -339,7 +339,11 @@ fn observe(runtime: &Runtime, item: &Item) -> Cells {
             cells.insert(Surface::Push, counted(rung(id)));
         }
         Item::PeerUpdate(device) => {
-            let line = if scope.peer_updates.iter().any(|one| one.device_id == *device) {
+            let line = if scope
+                .peer_updates
+                .iter()
+                .any(|one| one.device_id == *device)
+            {
                 place(peer_update_group)
             } else {
                 None
@@ -1018,7 +1022,12 @@ fn peer_update_failed() -> Cells {
         runtime.dispatch_json(&machines(update));
         runtime.snapshot_delta_payload(0);
         assert!(
-            runtime.snapshot.navigator.agent_scope.peer_updates.is_empty(),
+            runtime
+                .snapshot
+                .navigator
+                .agent_scope
+                .peer_updates
+                .is_empty(),
             "{update}"
         );
     }

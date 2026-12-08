@@ -1772,22 +1772,28 @@ mod tests {
     #[test]
     fn a_connected_machine_says_its_hide_and_how_an_asked_update_ended() {
         let peer = |hide: Value, update: Value| {
-            peer_line(&json!({"id": "m1", "name": "Mac mini", "connected": true, "path": "direct", "hide": hide, "update": update}))
+            peer_line(
+                &json!({"id": "m1", "name": "Mac mini", "connected": true, "path": "direct", "hide": hide, "update": update}),
+            )
         };
         let auto = json!({"version": "1.3.2", "older": true, "takes": "auto", "auto_match": false});
-        assert!(
-            peer(auto.clone(), Value::Null).contains(
-                "  Hide 1.3.2, older than this machine's; hide device update updates it from here\n"
-            )
-        );
+        assert!(peer(auto.clone(), Value::Null).contains(
+            "  Hide 1.3.2, older than this machine's; hide device update updates it from here\n"
+        ));
         let source = json!({"version": "1.3.2-main.abc", "older": false, "takes": "source", "auto_match": false});
         assert!(peer(source, Value::Null).contains(
             "  Hide 1.3.2-main.abc; built from source: install the update on that machine\n"
         ));
         for (update, said) in [
             ("update_none_newer", "its app found no newer release"),
-            ("update_check_failed", "its app could not read the release list"),
-            ("update_download_failed", "its app could not download the release"),
+            (
+                "update_check_failed",
+                "its app could not read the release list",
+            ),
+            (
+                "update_download_failed",
+                "its app could not download the release",
+            ),
             ("update_not_installed", "it came back on the version it ran"),
         ] {
             assert!(
@@ -1798,7 +1804,10 @@ mod tests {
             );
         }
         let away = peer_line(&json!({"id": "m1", "name": "Mac mini", "connected": false}));
-        assert!(!away.contains("Hide "), "nothing is said of a Hide not connected");
+        assert!(
+            !away.contains("Hide "),
+            "nothing is said of a Hide not connected"
+        );
     }
 
     /// A relayed machine whose SSH route waits for the operator says why,

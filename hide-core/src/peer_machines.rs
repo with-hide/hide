@@ -305,9 +305,10 @@ pub fn valid(machines: &[PeerMachine]) -> bool {
                     .wsl
                     .as_deref()
                     .is_none_or(|distro| shown(distro, MAX_NAME_BYTES))
-                && machine.hide.as_ref().is_none_or(|hide| {
-                    machine.connected && shown(&hide.version, MAX_VERSION_BYTES)
-                })
+                && machine
+                    .hide
+                    .as_ref()
+                    .is_none_or(|hide| machine.connected && shown(&hide.version, MAX_VERSION_BYTES))
         })
 }
 

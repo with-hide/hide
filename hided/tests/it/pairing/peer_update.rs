@@ -166,7 +166,12 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
     .await;
     let (guest_port, guest_token) = daemon_of(&guest);
     let mut view = open_view(guest_port, &guest_token, &host_id, &host_key(&guest)).await;
-    send(&mut view, "pairing_auto_match_here", json!({"request_id": "v1", "on": false})).await;
+    send(
+        &mut view,
+        "pairing_auto_match_here",
+        json!({"request_id": "v1", "on": false}),
+    )
+    .await;
     until(&mut view, "the view's answer", |frame| {
         frame["type"] == "pairing_result" && frame["payload"]["ok"] == true
     })
@@ -176,7 +181,12 @@ async fn a_machine_updates_an_older_machine_it_opens_and_hears_how_its_app_ended
             peer["hide"]["auto_match"] == false
         })
         .await;
-    send(&mut view, "pairing_auto_match", json!({"request_id": "v2", "device": GUEST, "on": true})).await;
+    send(
+        &mut view,
+        "pairing_auto_match",
+        json!({"request_id": "v2", "device": GUEST, "on": true}),
+    )
+    .await;
     until(&mut view, "the refusal", |frame| {
         frame["type"] == "refused" && frame["payload"]["kind"] == "pairing_auto_match"
     })

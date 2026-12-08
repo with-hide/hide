@@ -1574,9 +1574,9 @@ impl Pairing {
     /// machine hears it, and one it now matches is matched.
     fn updates_changed(&self, peers: &HostPeers) {
         let mut keys: Vec<PeerKey> = peers.hosts().iter().map(|host| host.key).collect();
-        keys.extend(peers.grants(|grants, now| {
-            grants.list(now).map(|grant| grant.key).collect::<Vec<_>>()
-        }));
+        keys.extend(
+            peers.grants(|grants, now| grants.list(now).map(|grant| grant.key).collect::<Vec<_>>()),
+        );
         keys.sort_unstable_by_key(PeerKey::to_hex);
         keys.dedup();
         for link in keys.iter().filter_map(|key| peers.link(key)) {

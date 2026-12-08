@@ -293,7 +293,13 @@ impl PeerUpdates {
     /// (`opens_here`) and runs `theirs`: it keeps itself matched, its Hide
     /// takes an update with no one at it, and `theirs` is a newer release
     /// than `ours`. An ask already standing is not made again.
-    pub(crate) fn matches(&self, key: &PeerKey, opens_here: bool, theirs: &str, ours: &str) -> bool {
+    pub(crate) fn matches(
+        &self,
+        key: &PeerKey,
+        opens_here: bool,
+        theirs: &str,
+        ours: &str,
+    ) -> bool {
         self.auto_match
             && opens_here
             && self.takes() == Takes::Auto
@@ -348,9 +354,17 @@ mod tests {
             phase: AppPhase::Idle,
             unattended: false,
         });
-        assert_eq!(official.takes(), Takes::Manual, "a restart that asks a password");
+        assert_eq!(
+            official.takes(),
+            Takes::Manual,
+            "a restart that asks a password"
+        );
         official.app_reported(report(AppPhase::Off));
-        assert_eq!(official.takes(), Takes::Manual, "an app that cannot replace itself");
+        assert_eq!(
+            official.takes(),
+            Takes::Manual,
+            "an app that cannot replace itself"
+        );
     }
 
     #[test]
@@ -368,7 +382,11 @@ mod tests {
         let (answers, _) = here.app_reported(report(AppPhase::Ready));
         let answered: HashSet<PeerKey> = answers.iter().map(|(key, _)| *key).collect();
         assert_eq!(answered, HashSet::from([a, b]));
-        assert!(answers.iter().all(|(_, answer)| *answer == Answer::started()));
+        assert!(
+            answers
+                .iter()
+                .all(|(_, answer)| *answer == Answer::started())
+        );
         // The asks stand while the app restarts into the update, and a
         // later ask is answered at once.
         assert!(here.here_asked(&a));
@@ -388,7 +406,10 @@ mod tests {
         assert!(!here.here_asked(&a));
         here.asked(a);
         let (answers, _) = here.app_reported(report(AppPhase::DownloadFailed));
-        assert_eq!(answers, vec![(a, Answer::not(not_started::DOWNLOAD_FAILED))]);
+        assert_eq!(
+            answers,
+            vec![(a, Answer::not(not_started::DOWNLOAD_FAILED))]
+        );
         here.asked(a);
         let (answers, _) = here.app_reported(report(AppPhase::CheckFailed));
         assert_eq!(answers, vec![(a, Answer::not(not_started::CHECK_FAILED))]);
@@ -403,10 +424,7 @@ mod tests {
     #[test]
     fn a_hide_that_takes_no_update_from_another_machine_answers_at_once() {
         let (mut source, _dir) = updates(false);
-        assert_eq!(
-            source.asked(key(1)),
-            Some(Answer::not(not_started::MANUAL))
-        );
+        assert_eq!(source.asked(key(1)), Some(Answer::not(not_started::MANUAL)));
         assert!(!source.here_asked(&key(1)));
         let (mut closed, _dir) = updates(true);
         assert_eq!(
@@ -424,18 +442,31 @@ mod tests {
             there.answered(a, true, None, Some("1.3.2")),
             Some(PeerUpdate::Updating)
         );
-        assert_eq!(there.connected(&a, "1.3.2"), Some(PeerUpdate::UpdateNotInstalled));
+        assert_eq!(
+            there.connected(&a, "1.3.2"),
+            Some(PeerUpdate::UpdateNotInstalled)
+        );
         there.answered(a, true, None, Some("1.3.2"));
         assert_eq!(there.connected(&a, "1.4.1"), None);
         assert_eq!(there.connected(&a, "1.3.2"), None, "said once");
         for (reason, line) in [
             (not_started::NONE_NEWER, Some(PeerUpdate::UpdateNoneNewer)),
-            (not_started::CHECK_FAILED, Some(PeerUpdate::UpdateCheckFailed)),
-            (not_started::DOWNLOAD_FAILED, Some(PeerUpdate::UpdateDownloadFailed)),
+            (
+                not_started::CHECK_FAILED,
+                Some(PeerUpdate::UpdateCheckFailed),
+            ),
+            (
+                not_started::DOWNLOAD_FAILED,
+                Some(PeerUpdate::UpdateDownloadFailed),
+            ),
             (not_started::MANUAL, None),
             ("a_later_reason", Some(PeerUpdate::UpdateCheckFailed)),
         ] {
-            assert_eq!(there.answered(a, false, Some(reason), None), line, "{reason}");
+            assert_eq!(
+                there.answered(a, false, Some(reason), None),
+                line,
+                "{reason}"
+            );
         }
     }
 
@@ -465,7 +496,10 @@ mod tests {
             (PeerTakes::Auto, true, true)
         );
         there.disconnected(&a);
-        assert_eq!(there.hide_of(&a, &release, "1.4.1").takes, PeerTakes::Manual);
+        assert_eq!(
+            there.hide_of(&a, &release, "1.4.1").takes,
+            PeerTakes::Manual
+        );
     }
 
     #[test]
@@ -479,8 +513,14 @@ mod tests {
         assert!(!here.set_auto_match(true).unwrap(), "no change");
         assert!(PeerUpdates::new(true, dir.path()).auto_match(), "saved");
         assert!(here.matches(&a, true, "1.4.1", "1.3.2"));
-        assert!(!here.matches(&a, false, "1.4.1", "1.3.2"), "a machine it opens");
-        assert!(!here.matches(&a, true, "1.3.2", "1.3.2"), "the same release");
+        assert!(
+            !here.matches(&a, false, "1.4.1", "1.3.2"),
+            "a machine it opens"
+        );
+        assert!(
+            !here.matches(&a, true, "1.3.2", "1.3.2"),
+            "the same release"
+        );
         assert!(!here.matches(&a, true, "1.3.1", "1.3.2"), "an older one");
         here.asked(a);
         assert!(!here.matches(&a, true, "1.4.1", "1.3.2"), "asked already");
