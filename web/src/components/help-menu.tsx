@@ -204,7 +204,7 @@ function PeerUpdateBox({ peer, kept, name, ours, actions }: { peer: Peer; kept: 
           <DropdownMenuItem className="self-start bg-primary px-sm font-medium text-primary-foreground focus:bg-primary/90 focus:text-primary-foreground" onSelect={update} data-help-peer-update-go={peer.device_id}>
             {box.kind === "failed" ? t("sidebar.help.peerRetry") : t("sidebar.help.peerUpdate", { name })}
           </DropdownMenuItem>
-          <DropdownMenuCheckboxItem className="text-caption" checked={box.autoMatch} onSelect={(event) => match(event, !box.autoMatch)} data-help-peer-auto-match={box.autoMatch ? "on" : "off"}>
+          <DropdownMenuCheckboxItem indicator="box" className="text-caption" checked={box.autoMatch} onSelect={(event) => match(event, !box.autoMatch)} data-help-peer-auto-match={box.autoMatch ? "on" : "off"}>
             {t("sidebar.help.peerAutoMatch")}
           </DropdownMenuCheckboxItem>
         </>
