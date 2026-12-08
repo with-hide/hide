@@ -3817,6 +3817,17 @@ mod tests {
     /// `hide letter send` of the fixture's pending letter again, through the
     /// core as its sender's pane asks it.
     fn send_again(bell: &Bell, force: bool) -> Result<Value, String> {
+        send_through_core(bell, "recipient", "report", force)
+    }
+
+    /// `hide letter send <target> --intent <intent>` of the fixture's words,
+    /// through the core.
+    fn send_through_core(
+        bell: &Bell,
+        target: &str,
+        intent: &str,
+        force: bool,
+    ) -> Result<Value, String> {
         use crate::delivery::Command;
         use crate::runtime::delivery::tests::{authority, observed};
         let sender = observed(&bell.runtime.lock().unwrap(), "sender").actor;
@@ -3831,8 +3842,8 @@ mod tests {
             &authority.context,
             None,
             Command::Send {
-                target: "recipient".into(),
-                intent: "report".into(),
+                target: target.into(),
+                intent: intent.into(),
                 body: "private".into(),
                 kind: "report".into(),
                 now: false,
@@ -3895,6 +3906,82 @@ mod tests {
             assert_eq!(letters(&bell), before, "{code}");
             assert!(bell.typed().is_empty(), "{code}");
         }
+    }
+
+    /// A letter under `intent` whose recipient the store registers with it.
+    fn send_to_registered_recipient(bell: &Bell, intent: &str) -> Value {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed};
+        let (sender, recipient) = {
+            let guard = bell.runtime.lock().unwrap();
+            (
+                observed(&guard, "sender").actor,
+                observed(&guard, "recipient"),
+            )
+        };
+        let actor = recipient.actor.clone();
+        let mut authority = authority(&sender);
+        authority.registers = vec![crate::coordination::AgentRecord {
+            id: String::new(),
+            name: Some("registered".into()),
+            machine: actor.device_id.clone(),
+            host_scope: "scope".into(),
+            native_machine: "fixture-machine".into(),
+            session: "recipient-native".into(),
+            instance: actor.pane_id.clone(),
+            pane: actor.pane_id.clone(),
+            parent: None,
+            origin: None,
+            project: None,
+            actor,
+            ended: false,
+            terminal_id: None,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        }];
+        bell.client
+            .submit(
+                Effect::Command {
+                    authority,
+                    actor: sender,
+                    target: Some(Box::new(recipient)),
+                    command: Box::new(Command::Send {
+                        target: "recipient".into(),
+                        intent: intent.into(),
+                        body: "private".into(),
+                        kind: "report".into(),
+                        now: false,
+                        force: false,
+                    }),
+                    language: crate::model::InterfaceLanguage::English,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap()
+    }
+
+    /// A recipient with no running pane has no composer to read, so the
+    /// forced retry is refused as a new forced send is and the letter waits.
+    #[test]
+    fn a_forced_retry_to_a_recipient_with_no_running_pane_is_refused() {
+        let bell = Bell::start(json!({}));
+        // A letter to a registered recipient, whose registration still names
+        // it once its pane is gone.
+        let sent = send_to_registered_recipient(&bell, "asleep");
+        let recipient = sent["to"].as_str().unwrap().to_owned();
+        crate::runtime::delivery::tests::forget_pane(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+        );
+        assert_eq!(
+            send_through_core(&bell, &recipient, "asleep", true),
+            Err("force_target_asleep".to_owned())
+        );
+        assert!(!bell.letter_forced(sent["id"].as_str().unwrap()));
+        assert_eq!(bell.reads(), 0);
     }
 
     /// A retry of a letter its recipient already took answers it as it

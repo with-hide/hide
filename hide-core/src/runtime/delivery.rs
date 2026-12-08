@@ -3790,6 +3790,11 @@ pub(crate) mod tests {
         runtime.missions.book.missions[0].answer.clone()
     }
 
+    /// The core observes no agent in `pane` any more.
+    pub(crate) fn forget_pane(runtime: &mut Runtime, pane: &str) {
+        runtime.delivery_observations.remove(pane).unwrap();
+    }
+
     /// The pane as the core observes it now.
     pub(crate) fn observed(runtime: &Runtime, pane: &str) -> Observation {
         runtime.delivery_observations[pane].clone()
