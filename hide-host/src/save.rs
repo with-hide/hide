@@ -4,9 +4,10 @@
 //! This is not a compare-and-swap: no filesystem call compares content and
 //! replaces a file in one step. It is exchange-and-verify:
 //!
-//! 1. the file is checked (a regular file, not a symlink, one link, owned by
-//!    this user, writable) and its bytes are hashed against the revision the
-//!    caller read; a different hash is a conflict and nothing is written;
+//! 1. the file is checked (a regular file, not a symlink, one link apart
+//!    from a save's own side name, owned by this user, writable) and its
+//!    bytes are hashed against the revision the caller read; a different
+//!    hash is a conflict and nothing is written;
 //! 2. the new bytes go to a temporary file in the same opened folder, with the
 //!    original's permissions, and are synced;
 //! 3. the temporary file and the original are exchanged by the platform layer
@@ -27,10 +28,27 @@
 //! happens. What this cannot see is a writer that already holds the old file
 //! open and writes to it after step 4; a later save of that writer's content
 //! will then be judged against the new revision like any other edit.
-//! A filesystem that cannot exchange at all is refused before anything is
-//! written (PRD S5.5 B13-B15).
+//!
+//! A filesystem that cannot exchange (NFS answers `EINVAL`, and several
+//! network filesystems on macOS refuse `RENAME_SWAP`) takes step 3 in two
+//! calls: the original gets a second name beside it (a hard link), then the
+//! temporary file is renamed over the path. The displaced file is then under
+//! that side name, and step 4 runs on it as above; putting it back is a rename
+//! of the side name over the path, done only while the path still holds this
+//! save's bytes, so a third writer's file is kept beside it instead. Every
+//! change written into the original file is still seen, since the side name
+//! is the same file. What this loses that the exchange does not: a writer
+//! that replaces the whole file (a rename over the path) in the moment
+//! between the link and the rename, and a third writer that replaces it
+//! between the check before putting back and the rename back. A filesystem
+//! that cannot link either is refused before the path changes
+//! (PRD S5.5 B13-B15), and the log's `file_saved` record names which way a
+//! save went (`exchange` or `link_and_rename`).
+//!
 //! A process that dies between steps 3 and 4 leaves the displaced original
 //! beside the file under its `.hide-save-` name, so it is kept, not lost.
+//! One that dies between the link and the rename leaves only a second name
+//! for the file itself; the next save removes it, as it is no other file.
 //!
 //! Saves and revision reads in one folder hold an advisory lock on that
 //! folder, exclusive for a save and shared for a read. Only Hide takes it, so
@@ -67,9 +85,21 @@ pub enum SaveStage {
     /// The original was checked and the temporary file is written; the
     /// exchange has not happened.
     BeforeExchange,
-    /// The exchange displaced a file other than the expected one, and this
-    /// save is about to swap it back.
+    /// Only where the exchange is unsupported: the original has its second
+    /// name beside it and the temporary file has not been renamed over it.
+    BeforeReplace,
+    /// The replacement displaced a file other than the expected one, and this
+    /// save is about to put it back.
     BeforeSwapBack,
+}
+
+/// Whether a save may use the platform's atomic exchange. A test answers
+/// `Unsupported` to take the path a filesystem without one (NFS) takes.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Exchange {
+    Platform,
+    Unsupported,
 }
 
 /// Saves `contents` to `relative` under `dir` if the file there still holds
@@ -97,6 +127,25 @@ pub fn save_observed(
     expected_revision: &str,
     observe: &mut dyn FnMut(SaveStage, &Dir, &OsStr),
 ) -> HostResult<Saved> {
+    save_with(
+        dir,
+        relative,
+        contents,
+        expected_revision,
+        Exchange::Platform,
+        observe,
+    )
+}
+
+#[doc(hidden)]
+pub fn save_with(
+    dir: &Dir,
+    relative: &Path,
+    contents: &[u8],
+    expected_revision: &str,
+    exchange: Exchange,
+    observe: &mut dyn FnMut(SaveStage, &Dir, &OsStr),
+) -> HostResult<Saved> {
     if contents.len() as u64 > MAX_EDITABLE_BYTES {
         return Err(HostError::new(
             ErrorCode::TooLarge,
@@ -120,67 +169,32 @@ pub fn save_observed(
 
     let temporary = write_temporary(&parent, &name, contents, &original.permissions)?;
     observe(SaveStage::BeforeExchange, &parent, &name);
-    if let Err(error) = atomic::exchange(&parent, &temporary, &name) {
-        let _ = parent.remove_file(Path::new(&temporary));
-        return Err(if error.kind() == io::ErrorKind::Unsupported {
-            HostError::new(
-                ErrorCode::Unsupported,
-                "This filesystem cannot replace a file atomically, so the file was not saved; the draft was preserved",
-            )
-        } else {
-            HostError::io(
-                &error,
-                "The file could not be saved; the draft was preserved",
-            )
-        });
-    }
+    let (method, displaced) = match replace(&parent, &temporary, &name, exchange, observe) {
+        Ok(replaced) => replaced,
+        Err(error) => {
+            let _ = parent.remove_file(Path::new(&temporary));
+            return Err(error);
+        }
+    };
 
-    // The displaced file now sits under the temporary name.
-    let displaced = read_revision(&parent, &temporary);
-    if displaced.as_deref().ok() != Some(expected_revision) {
-        let actual = displaced.ok();
+    let previous = read_revision(&parent, &displaced);
+    if previous.as_deref().ok() != Some(expected_revision) {
         observe(SaveStage::BeforeSwapBack, &parent, &name);
-        return match atomic::exchange(&parent, &temporary, &name) {
-            Ok(()) => {
-                // The swap back normally leaves this save's own bytes under
-                // the temporary name. If a third writer replaced the path in
-                // between, the temporary now holds that writer's file, which
-                // is kept rather than removed.
-                if read_revision(&parent, &temporary).as_deref().ok()
-                    == Some(revision_of(contents).as_str())
-                {
-                    let _ = parent.remove_file(Path::new(&temporary));
-                } else {
-                    // The path holds the second writer's file again; its
-                    // revision is what Keep Editing adopts.
-                    return Err(HostError::conflict(
-                        read_revision(&parent, &name).ok(),
-                        format!(
-                            "The file changed on disk twice while it was being saved; the other versions are kept, one beside it as {}, and the draft was preserved",
-                            temporary.to_string_lossy()
-                        ),
-                    ));
-                }
-                Err(HostError::conflict(
-                    actual,
-                    "The file changed on disk while it was being saved; the other version was kept and the draft was preserved",
-                ))
-            }
-            Err(error) => Err(HostError::conflict(
-                read_revision(&parent, &name).ok(),
-                format!(
-                    "The file changed on disk while it was being saved and could not be put back ({error}); the other version is kept beside it as {}, and the draft was preserved",
-                    temporary.to_string_lossy()
-                ),
-            )),
-        };
+        return Err(put_back(
+            method,
+            &parent,
+            &displaced,
+            &name,
+            &revision_of(contents),
+            previous.ok(),
+        ));
     }
-    parent.remove_file(Path::new(&temporary)).map_err(|error| {
+    parent.remove_file(Path::new(&displaced)).map_err(|error| {
         HostError::io(
             &error,
             format!(
                 "The file was saved but its previous version could not be removed from {}",
-                temporary.to_string_lossy()
+                displaced.to_string_lossy()
             ),
         )
     })?;
@@ -193,9 +207,178 @@ pub fn save_observed(
             "message": error.to_string(),
         }));
     }
+    hide_platform::diagnostic!(serde_json::json!({
+        "component": "save",
+        "kind": "file_saved",
+        "method": method.as_str(),
+    }));
     Ok(Saved {
         revision: revision_of(contents),
     })
+}
+
+/// How a save put its new bytes at the path while keeping the file it
+/// displaced under another name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Method {
+    /// One atomic exchange of the temporary file and the original.
+    Exchange,
+    /// Where the filesystem has no exchange (NFS, some network shares): the
+    /// original is linked to a side name, then the temporary file is renamed
+    /// over the path.
+    LinkAndRename,
+}
+
+impl Method {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Exchange => "exchange",
+            Self::LinkAndRename => "link_and_rename",
+        }
+    }
+}
+
+/// Puts `temporary` at `name` and answers the name the displaced file now
+/// has. The exchange is tried first; only a filesystem that refuses it as
+/// unsupported takes the link-and-rename path, and one that cannot link
+/// either is refused with nothing at the path changed.
+fn replace(
+    parent: &Dir,
+    temporary: &OsStr,
+    name: &OsStr,
+    exchange: Exchange,
+    observe: &mut dyn FnMut(SaveStage, &Dir, &OsStr),
+) -> HostResult<(Method, OsString)> {
+    let exchanged = match exchange {
+        Exchange::Platform => atomic::exchange(parent, temporary, name),
+        Exchange::Unsupported => Err(io::Error::from(io::ErrorKind::Unsupported)),
+    };
+    match exchanged {
+        Ok(()) => return Ok((Method::Exchange, temporary.to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+        Err(error) => {
+            return Err(HostError::io(
+                &error,
+                "The file could not be saved; the draft was preserved",
+            ));
+        }
+    }
+    let side = link_aside(parent, name)?;
+    observe(SaveStage::BeforeReplace, parent, name);
+    if let Err(error) = parent.rename(Path::new(temporary), parent, Path::new(name)) {
+        // The original still has its name; the side name is only a second
+        // link to it.
+        let _ = parent.remove_file(Path::new(&side));
+        return Err(HostError::io(
+            &error,
+            "The file could not be saved; the draft was preserved",
+        ));
+    }
+    Ok((Method::LinkAndRename, side))
+}
+
+/// A second name for the file at `name`, beside it, so the rename over the
+/// path leaves the original reachable to be checked and put back.
+fn link_aside(parent: &Dir, name: &OsStr) -> HostResult<OsString> {
+    let mut last_error = None;
+    for attempt in 0..8u32 {
+        let side = save_name(name, attempt);
+        match parent.hard_link(Path::new(name), parent, Path::new(&side)) {
+            Ok(()) => return Ok(side),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => last_error = Some(error),
+            // A filesystem without hard links answers `ENOTSUP` or, on Linux,
+            // `EPERM`; the file was already checked to be this user's own and
+            // writable, so a refusal here is the filesystem's.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Err(cannot_replace());
+            }
+            Err(error) => {
+                return Err(HostError::io(
+                    &error,
+                    "The file could not be saved; the draft was preserved",
+                ));
+            }
+        }
+    }
+    Err(HostError::io(
+        &last_error.unwrap_or_else(|| io::Error::from(io::ErrorKind::AlreadyExists)),
+        "A temporary save file could not be created; the draft was preserved",
+    ))
+}
+
+fn cannot_replace() -> HostError {
+    HostError::new(
+        ErrorCode::Unsupported,
+        "This filesystem cannot replace a file atomically, so the file was not saved; the draft was preserved",
+    )
+}
+
+/// Someone changed the file between the check and the replacement, so the
+/// file `displaced` holds goes back to the path and the save is a conflict.
+/// `ours` is the revision of the bytes this save put at the path.
+fn put_back(
+    method: Method,
+    parent: &Dir,
+    displaced: &OsStr,
+    name: &OsStr,
+    ours: &str,
+    actual: Option<String>,
+) -> HostError {
+    let changed_twice = || {
+        // The path holds a third writer's file; its revision is what Keep
+        // Editing adopts, and the second writer's stays beside it.
+        HostError::conflict(
+            read_revision(parent, name).ok(),
+            format!(
+                "The file changed on disk twice while it was being saved; the other versions are kept, one beside it as {}, and the draft was preserved",
+                displaced.to_string_lossy()
+            ),
+        )
+    };
+    let not_put_back = |error: io::Error| {
+        HostError::conflict(
+            read_revision(parent, name).ok(),
+            format!(
+                "The file changed on disk while it was being saved and could not be put back ({error}); the other version is kept beside it as {}, and the draft was preserved",
+                displaced.to_string_lossy()
+            ),
+        )
+    };
+    let theirs_kept = move || {
+        HostError::conflict(
+            actual,
+            "The file changed on disk while it was being saved; the other version was kept and the draft was preserved",
+        )
+    };
+    match method {
+        Method::Exchange => match atomic::exchange(parent, displaced, name) {
+            // The swap back normally leaves this save's own bytes under the
+            // displaced name. If a third writer replaced the path in between,
+            // that name now holds the third writer's file, which is kept.
+            Ok(()) if read_revision(parent, displaced).as_deref().ok() == Some(ours) => {
+                let _ = parent.remove_file(Path::new(displaced));
+                theirs_kept()
+            }
+            Ok(()) => changed_twice(),
+            Err(error) => not_put_back(error),
+        },
+        Method::LinkAndRename => {
+            // A rename back overwrites whatever is at the path, so it happens
+            // only while the path still holds this save's own bytes.
+            if read_revision(parent, name).as_deref().ok() != Some(ours) {
+                return changed_twice();
+            }
+            match parent.rename(Path::new(displaced), parent, Path::new(name)) {
+                Ok(()) => theirs_kept(),
+                Err(error) => not_put_back(error),
+            }
+        }
+    }
 }
 
 struct Target {
@@ -243,7 +426,10 @@ fn inspect_target(parent: &Dir, name: &OsStr) -> HostResult<Target> {
         )
     };
     let file = open_regular(parent, name).map_err(inspect)?;
-    if identity::link_count(&file).map_err(inspect)? > 1 {
+    if identity::link_count(&file).map_err(inspect)? > 1
+        && (remove_save_links(parent, name, &file).map_err(inspect)? == 0
+            || identity::link_count(&file).map_err(inspect)? > 1)
+    {
         return Err(HostError::new(
             ErrorCode::Unsupported,
             "The file has other hard links, which a save would separate from it; the draft was preserved",
@@ -265,6 +451,37 @@ fn inspect_target(parent: &Dir, name: &OsStr) -> HostResult<Target> {
     Ok(Target { permissions })
 }
 
+/// Removes the names beside `name` that a save which ended between linking
+/// the original aside and renaming over it left: a `.hide-save-` name that
+/// is the same file as `file`. Removing one loses nothing, since the file
+/// keeps its own name; without this the file would read as hard-linked and
+/// refuse every later save. Answers how many it removed.
+fn remove_save_links(parent: &Dir, name: &OsStr, file: &std::fs::File) -> io::Result<usize> {
+    let prefix = save_prefix(name);
+    let id = identity::file_id_of(file)?;
+    let mut removed = 0;
+    for entry in parent.entries()? {
+        let entry_name = entry?.file_name();
+        if !entry_name
+            .as_encoded_bytes()
+            .starts_with(prefix.as_encoded_bytes())
+            || identity::entry_id(parent, &entry_name)? != id
+        {
+            continue;
+        }
+        parent.remove_file(Path::new(&entry_name))?;
+        removed += 1;
+    }
+    if removed > 0 {
+        hide_platform::diagnostic!(serde_json::json!({
+            "component": "save",
+            "kind": "save_link_removed",
+            "count": removed,
+        }));
+    }
+    Ok(removed)
+}
+
 fn read_revision(parent: &Dir, name: &OsStr) -> HostResult<String> {
     let mut file = open_regular(parent, name).map_err(|error| {
         HostError::io(
@@ -281,6 +498,21 @@ fn read_revision(parent: &Dir, name: &OsStr) -> HostResult<String> {
     Ok(revision_of(&bytes))
 }
 
+/// The hidden name beside `name` a save writes its new bytes under, or
+/// links the original to: `.<name>.hide-save-<pid>-<attempt>`.
+fn save_name(name: &OsStr, attempt: u32) -> OsString {
+    let mut saved = save_prefix(name);
+    saved.push(format!("{}-{attempt}", std::process::id()));
+    saved
+}
+
+fn save_prefix(name: &OsStr) -> OsString {
+    let mut prefix = OsString::from(".");
+    prefix.push(name);
+    prefix.push(".hide-save-");
+    prefix
+}
+
 fn write_temporary(
     parent: &Dir,
     name: &OsStr,
@@ -289,9 +521,7 @@ fn write_temporary(
 ) -> HostResult<OsString> {
     let mut last_error = None;
     for attempt in 0..8u32 {
-        let mut temporary = OsString::from(".");
-        temporary.push(name);
-        temporary.push(format!(".hide-save-{}-{attempt}", std::process::id()));
+        let temporary = save_name(name, attempt);
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
