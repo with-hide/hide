@@ -253,15 +253,20 @@ impl Panes {
             if found != current {
                 return Err(StartRefusal::Conflict(Box::new(found)));
             }
-            current.spec = spec_of(&request);
-            current.version_folder = version
+            // `current` stays the record as written until this one lands: a
+            // refused write leaves the file as it was, and the failure is
+            // settled against that, not against what was never written.
+            let mut prepared = current.clone();
+            prepared.spec = spec_of(&request);
+            prepared.version_folder = version
                 .dir
                 .file_name()
                 .ok_or_else(|| StartRefusal::Failed("the holder version has no name".to_owned()))?
                 .to_string_lossy()
                 .into_owned();
-            self.write_record(&current)
+            self.write_record(&prepared)
                 .map_err(StartRefusal::unwritten)?;
+            current = prepared;
             Ok((request, version))
         })();
         let (request, version) = match prepared {
@@ -475,6 +480,112 @@ mod tests {
                 .as_str()
                 .is_some_and(|error| !error.is_empty())
         );
+    }
+
+    /// A start's record refused at its last write before the holder starts
+    /// (the one that names its command) is settled against the record as it
+    /// was written, which the refused write left: the failure is written as
+    /// the start's end when the record can take it, and otherwise logged
+    /// with the write's own error. Settled against the record it meant to
+    /// write, it read "the record changed" and stayed unknown.
+    #[test]
+    fn a_start_whose_last_record_write_is_refused_is_settled_against_the_written_record() {
+        let home = tempfile::tempdir().unwrap();
+        let panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
+        let owner = panes.acquire(Duration::ZERO).unwrap();
+        let cwd = hide_platform::path::to_wire(home.path()).unwrap();
+        let program = home.path().join("holder-program");
+        std::fs::write(&program, b"not run").unwrap();
+        let source = holders::Source {
+            program,
+            conpty: None,
+            identity: None,
+        };
+        let request = owner.issue("p1", DIGEST).unwrap();
+        let reserved = panes.reserve(&request, "p1", DIGEST, &cwd, None).unwrap();
+        let path = layout::pane_record(&panes.state_dir, "p1");
+        #[cfg(unix)]
+        let records = layout::pane_records(&panes.state_dir);
+        let refusal = std::cell::RefCell::new(None);
+        EVENTS.with(|events| events.borrow_mut().clear());
+
+        let refused = panes
+            .start_reserved(&request, "p1", reserved.incarnation, DIGEST, &source, || {
+                // Refused from here on: the next write is the last one.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o500))
+                        .unwrap();
+                    *refusal.borrow_mut() = Some(());
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    *refusal.borrow_mut() = Some(
+                        std::fs::File::options()
+                            .read(true)
+                            .share_mode(0x1 | 0x2)
+                            .open(&path)
+                            .unwrap(),
+                    );
+                }
+                Ok(StartRequest {
+                    pane: "p1".to_owned(),
+                    program: vec!["never-started".into()],
+                    cwd: home.path().to_owned(),
+                    env: Vec::new(),
+                    size: hide_holder_protocol::Size::checked(24, 80).unwrap(),
+                    theme: hide_holder_protocol::Theme {
+                        foreground: None,
+                        background: None,
+                        cursor: None,
+                        palette: Vec::new(),
+                        appearance: hide_holder_protocol::Appearance::Unknown,
+                    },
+                })
+            })
+            .unwrap_err();
+        drop(refusal.borrow_mut().take());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        // An account that writes past a folder's mode (root) refused nothing.
+        let logged = EVENTS.with(|events| events.borrow().clone());
+        let unwritten: Vec<_> = logged
+            .iter()
+            .filter(|event| event["event"] == "pane_holder.record_unwritten")
+            .collect();
+        if cfg!(unix) && unwritten.is_empty() {
+            return;
+        }
+
+        // The last write and then the start's end were both refused, so the
+        // record stays as written, preparing, and names no holder.
+        assert_eq!(unwritten.len(), 2, "{logged:?}");
+        assert!(unwritten.iter().all(|event| event["phase"] == "before_replace"));
+        let settled = logged
+            .iter()
+            .find(|event| event["event"] == "pane_holder.reservation_failure_unwritten")
+            .unwrap_or_else(|| panic!("no reservation_failure_unwritten in {logged:?}"));
+        assert!(
+            settled["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("could not be written")
+                    || error.contains("before replacement")),
+            "{settled}"
+        );
+        assert!(matches!(refused, StartRefusal::Uncertain(_)), "{refused}");
+        let on_disk = record::read(&path).unwrap().unwrap();
+        assert_eq!(on_disk.phase, Phase::Preparing);
+        assert_eq!(on_disk.spec, reserved.spec);
+        assert!(on_disk.holder.is_none());
+
+        // Writable again, the end it could not write lands.
+        panes.fail_reservation(&on_disk, "the holder did not start").unwrap();
+        assert_eq!(record::read(&path).unwrap().unwrap().phase, Phase::Ended);
     }
 
     /// with-hide/hide#3615: a holder whose process the system will not
