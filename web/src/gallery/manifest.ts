@@ -13,7 +13,7 @@ export const GALLERY = {
   "Radio Group": ["Default", "Focus", "Disabled"],
   "Toggle Group": ["Default", "Hover", "Focus", "Disabled", "Extra Small", "Swatch", "Swatch Hover", "Swatch Focus", "Chip"],
   "Slider": ["Default", "Focus", "Disabled"],
-  "Tabs": ["Default", "Hover", "Focus", "Disabled"],
+  "Tabs": ["Default", "Hover", "Focus", "Disabled", "Nav", "Nav Focus"],
   "Badge": ["Default", "Secondary", "Destructive", "Outline", "Warning", "Success"],
   "Kbd": ["Default", "Group"],
   "Separator": ["Horizontal", "Vertical"],
