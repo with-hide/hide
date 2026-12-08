@@ -181,8 +181,9 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
             jobs={NO_JOBS}
             bot={face}
             // The desktop's empty room: what to hand the bot, over four examples a press posts, or puts in the box while it
-            // cannot send yet, as the desktop's does.
-            empty={<div className="flex py-xl"><DeskEmpty bot={face} onExample={(text) => (connected && box.sends ? sendBot(postBox, text) : setBotDraft(boxKey(postBox), text))} /></div>}
+            // cannot send yet, as the desktop's does. A phone's post names no project yet, so it offers the first tasks
+            // that need none.
+            empty={<div className="flex py-xl"><DeskEmpty bot={face} project={false} onExample={(text) => (connected && box.sends ? sendBot(postBox, text) : setBotDraft(boxKey(postBox), text))} /></div>}
             onMore={() => readOlderRows(bot.id)}
             onOpen={(thread) => openThread(bot.id, thread)}
           />

@@ -11,7 +11,7 @@
 // a dialog over the dimmed shell, the three-part progress above the title,
 // the step's main button at the footer's right with its ⌘↵ keycap.
 
-import { CheckIcon, ChevronRightIcon, FolderInputIcon, FolderPlusIcon, GraduationCapIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, FolderInputIcon, FolderPlusIcon, GraduationCapIcon, MessageSquareIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { create } from "zustand";
 import type { TFunction } from "i18next";
@@ -24,6 +24,11 @@ import { Note, Status } from "./components/settings-rows";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Kbd } from "./components/ui/kbd";
+import { RowButton } from "./components/ui/row-button";
+import { WAYS_CSS, WayPicture, WaySteps } from "./components/first-run-ways";
+import { useSceneTime } from "./components/whats-new-scenes/scene";
+import { botStart, talkToBot, WAY_PRACTICE, WAYS_LOOP_MS, WAYS_STILL_MS, type FirstRunWay } from "./firstRunWays";
+import { useOnScreen } from "./lib/useOnScreen";
 import { agentsToUpdate, failedAgents, firstRunStep, type FailedAgent, firstStartAgent, noAgentInstalled, SUGGESTED_INSTALLS, tileStatus, whatChanges, wizardSteps, type TileStatus, type WizardStep } from "./firstRun";
 import { FirstRunDevices } from "./FirstRunDevices";
 import { offersImport } from "./herdrImportRules";
@@ -36,7 +41,7 @@ import { cn } from "./lib/utils";
 import { NotificationLine, useNotificationControl, usePermission } from "./NotificationControls";
 import { kitUnavailableText, kitWhyText } from "./kitWhy";
 import { kitRefusalLine } from "./settings";
-import { FIRST_CHAPTER, openPractice } from "./practice/channel";
+import { openPractice } from "./practice/channel";
 import { NotOnSystem } from "./settings/AgentRow";
 import { installDocUrl, machineSystem, supportedAgents } from "./settings/agentRows";
 import { useAgentsDemand } from "./settings/useAgentsDemand";
@@ -120,8 +125,9 @@ function Wizard({ actions, step, reopened, desktop }: { actions: Actions; step: 
         data-first-run-mode={reopened ? "setup" : "first_run"}
         showCloseButton={reopened}
         aria-describedby={undefined}
-        // The step's own header sits a small gap under the progress line.
-        className="w-(--size-onboarding-dialog-w) [&_[data-slot=dialog-header]]:gap-sm [&_[data-slot=dialog-header]]:pt-sm [&_[data-slot=dialog-title]]:text-headline"
+        // The step's own header sits a small gap under the progress line; the two ways of working take a wider window, which
+        // grows from the step before it.
+        className="w-(--size-onboarding-dialog-w) transition-[width] duration-500 ease-out motion-reduce:transition-none has-[[data-first-run-ways]]:w-(--size-onboarding-ways-w) [&_[data-slot=dialog-header]]:gap-sm [&_[data-slot=dialog-header]]:pt-sm [&_[data-slot=dialog-title]]:text-headline"
         onKeyDown={onKeyDown}
         // The first run closes only through its steps (B5).
         onEscapeKeyDown={(event) => { if (!reopened) event.preventDefault(); }}
@@ -139,7 +145,7 @@ function Wizard({ actions, step, reopened, desktop }: { actions: Actions; step: 
             <span className="text-caption text-muted-foreground">{t("firstRun.progress", { step: number, total: steps.length })}</span>
           </div>
         ) : null}
-            <BrandOwl key={step} pose={step === "agents" ? "agents" : step === "notifications" ? "devices" : "ai"} className="ml-auto h-(--size-owl-onboarding) w-(--size-owl-onboarding)" />
+            <BrandOwl key={step} pose={step === "agents" ? "agents" : step === "notifications" ? "devices" : "ai"} className={cn("ml-auto h-(--size-owl-onboarding) w-(--size-owl-onboarding)", step === "project" && "frw-owl")} />
           </div>
         {step === "agents" ? (
           <AgentsStep actions={actions} reopened={reopened} desktop={desktop} primary={primary} chosen={chosen} onChoose={choose} onNext={nextAgents} />
@@ -473,12 +479,16 @@ function NotificationsStep({ actions, reopened, primary, onBack, answered, onAns
 }
 
 /**
- * The last step: how to start. Each way is its own button, with no choice to
- * confirm: practice first, which ends the wizard and opens the
- * practice window on the mission flow over the empty Home; Add a project, the views
- * of Add project as they were, whose Back returns here; or Skip for now. Which
- * of the two is on screen is the project draft's view (`""` here), so a reload
- * reopens it.
+ * The last step (operator decision 2026-12-09, Hide Bot thread 60): first the
+ * two ways of working, terminals or a bot, as two cards whose pictures play the
+ * same work, each card the button with no choice to confirm and neither ranked
+ * over the other; then how to start in the way picked: its practice, or Add a
+ * project (its views as they were, the start panel after) for terminals, or
+ * Hide's room at once for the bot. The way picked only decides where the
+ * operator is taken first. It and the project form's view are the draft's
+ * (`first_run_choices.way`, `.project_form.view`), so a reload reopens the
+ * same screen; Help's walk keeps the way to itself. Choose later ends the
+ * wizard to the empty Home.
  */
 function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: boolean; onBack: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -489,6 +499,11 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
   const [host, setHost] = useState<string | null>(null);
   const added = registrations.find((row) => !known.has(row.id) && row.device_id === host) ?? null;
   const [adding, setAdding] = useState(() => !!useShellStore.getState().rest?.ui_state?.first_run_choices?.project_form?.view);
+  // Add a project's views belong to the terminal way, so a draft an older build left there reopens under it.
+  const [way, setWay] = useState<FirstRunWay | null>(() => (reopened ? null : useShellStore.getState().rest?.ui_state?.first_run_choices?.way ?? null) ?? (adding ? "terminal" : null));
+  // The picker comes in once (owl, window, cards); Back from a way shows it again in place.
+  const [intro, setIntro] = useState(way === null);
+  const desk = useShellStore((s) => s.desk);
   // The Devices step was skipped because no machine is listed to add: one line says where they go later.
   const noDevices = useShellStore((s) => {
     const listed = s.rest?.status?.machine_profiles;
@@ -498,19 +513,20 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
     if (reopened) useSetupWalk.getState().close();
     else actions.advanceFirstRun("project");
   };
-  // A Herdr save no Hide Herdr runs is offered as a third way to start (PRD engine-bundle-4-herdr-removal B14).
+  // A Herdr save no Hide Herdr runs is offered under the ways (PRD engine-bundle-4-herdr-removal B14).
   const herdr = useShellStore((s) => {
     const found = s.rest?.status?.herdr_import;
     return found && offersImport(found) ? found.tabs : null;
   });
+  const pick = (next: FirstRunWay | null) => {
+    setWay(next);
+    setIntro(false);
+    if (!reopened) actions.saveFirstRunDraft({ way: next });
+  };
   const showAdding = (next: boolean) => {
     setAdding(next);
     const form = useShellStore.getState().rest?.ui_state?.first_run_choices?.project_form;
     actions.saveFirstRunDraft({ project_form: { ...form, view: next ? "add" : "" } });
-  };
-  const practice = () => {
-    finish();
-    openPractice(FIRST_CHAPTER);
   };
   useEffect(() => {
     if (!added) return;
@@ -523,93 +539,160 @@ function StartStep({ actions, reopened, onBack }: { actions: Actions; reopened: 
     if (kind) useStartPanel.getState().open(false, { projectId: added.id, kind });
     // `finish` reads only the store; the project appearing is the one trigger.
   }, [added?.id]);
-  const skip = (
-    <Button variant="ghost" onClick={finish} data-first-run-skip="true">
-      {t("firstRun.project.skip")}
-    </Button>
-  );
   if (adding) {
     return (
       <>
         <AddProjectViews actions={actions} title={(translate) => translate("firstRun.project.title")} onHost={setHost} draft={{ device: useShellStore.getState().rest?.ui_state?.first_run_choices?.project_device, form: useShellStore.getState().rest?.ui_state?.first_run_choices?.project_form }} onDraft={actions.saveFirstRunDraft} />
         <DialogFooter>
           <Button variant="ghost" onClick={() => showAdding(false)} data-first-run-back="true">{t("firstRun.back")}</Button>
-          {skip}
+          <Button variant="ghost" onClick={finish} data-first-run-skip="true">
+            {t("firstRun.project.skip")}
+          </Button>
         </DialogFooter>
       </>
     );
   }
+  if (way === null) {
+    return (
+      <WaysPicker
+        intro={intro}
+        herdr={herdr}
+        noDevices={noDevices}
+        onPick={pick}
+        onBack={onBack}
+        onLater={finish}
+        onImport={() => {
+          actions.herdrImport("import");
+          finish();
+        }}
+      />
+    );
+  }
+  const bot = way === "bot" ? botStart(desk) : null;
   return (
     <>
       <DialogHeader>
         <DialogTitle>{t("firstRun.start.title")}</DialogTitle>
-        <DialogDescription>{t("firstRun.start.description")}</DialogDescription>
       </DialogHeader>
-      <DialogBody className="flex flex-col gap-sm" data-first-run-start="true">
-        {/* The two ways weigh the same; only the cap keeps the practice's amber, as the sidebar's invitation does. */}
+      <DialogBody className="flex flex-col gap-sm" data-first-run-start={way}>
+        {/* The two ways to start weigh the same; only the cap keeps the practice's amber, as the sidebar's invitation does. */}
         <StartWay
           icon={<GraduationCapIcon />}
           title={t("firstRun.start.practice")}
-          line={t("firstRun.start.practiceNote")}
-          className="border-hairline bg-secondary text-foreground hover:fill-hovered"
-          lineClassName="text-muted-foreground"
-          iconClassName="border-border bg-background text-(--practice-accent-strong)"
-          onClick={practice}
+          line={t(way === "terminal" ? "firstRun.start.practiceTerminal" : "firstRun.start.practiceBot")}
+          iconClassName="text-(--practice-accent-strong)"
+          onClick={() => {
+            finish();
+            openPractice(WAY_PRACTICE[way]);
+          }}
           data-first-run-way="practice"
         />
-        <StartWay
-          icon={<FolderPlusIcon />}
-          title={t("firstRun.start.project")}
-          line={t("firstRun.start.projectNote")}
-          className="border-hairline bg-secondary text-foreground hover:fill-hovered"
-          lineClassName="text-muted-foreground"
-          iconClassName="border-border bg-background text-muted-foreground"
-          onClick={() => showAdding(true)}
-          data-first-run-way="project"
-        />
-        {herdr !== null ? (
+        {way === "terminal" ? (
+          <StartWay icon={<FolderPlusIcon />} title={t("firstRun.start.project")} line={t("firstRun.start.projectNote")} onClick={() => showAdding(true)} data-first-run-way="project" />
+        ) : (
           <StartWay
-            icon={<FolderInputIcon />}
-            title={t("herdrImport.import.title")}
-            line={t("herdrImport.import.note", { count: herdr })}
-            className="border-hairline bg-secondary text-foreground hover:fill-hovered"
-            lineClassName="text-muted-foreground"
-            iconClassName="border-border bg-background text-muted-foreground"
+            icon={<MessageSquareIcon />}
+            title={t("firstRun.start.bot")}
+            line={t(bot === "off" ? "firstRun.start.botOff" : bot === "no_agent" ? "firstRun.start.botNoAgent" : "firstRun.start.botNote")}
+            lineClassName={bot === "no_agent" ? "text-warning" : undefined}
             onClick={() => {
-              actions.herdrImport("import");
               finish();
+              talkToBot(actions);
             }}
-            data-first-run-way="herdr_import"
+            data-first-run-way="bot"
+            data-first-run-bot={bot ?? undefined}
           />
+        )}
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={() => pick(null)} data-first-run-back="true">{t("firstRun.back")}</Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+const WAYS_CLOCK = { loopMs: WAYS_LOOP_MS, stillAt: WAYS_STILL_MS };
+
+/**
+ * The two ways as cards side by side, one under the other where the window is
+ * narrow. Both pictures run on one clock while they are on screen in a window
+ * that shows, and hold their still moment otherwise or with reduced motion.
+ * On its first showing the step comes in as the owl, the wider window, then
+ * each card.
+ */
+function WaysPicker({ intro, herdr, noDevices, onPick, onBack, onLater, onImport }: { intro: boolean; herdr: number | null; noDevices: boolean; onPick: (way: FirstRunWay) => void; onBack: () => void; onLater: () => void; onImport: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const [ref, onScreen] = useOnScreen<HTMLDivElement>();
+  const at = useSceneTime(WAYS_CLOCK, onScreen);
+  return (
+    <>
+      <style>{WAYS_CSS}</style>
+      <DialogHeader>
+        <DialogTitle>{t("firstRun.ways.title")}</DialogTitle>
+        <DialogDescription>{t("firstRun.ways.description")}</DialogDescription>
+      </DialogHeader>
+      <DialogBody className="@container/ways flex flex-col gap-md" data-first-run-ways="true">
+        <div ref={ref} className="grid gap-lg @3xl/ways:grid-cols-2">
+          <WayCard way="terminal" at={at} intro={intro} onPick={onPick} />
+          <WayCard way="bot" at={at} intro={intro} onPick={onPick} />
+        </div>
+        {herdr !== null ? (
+          <p className="flex flex-wrap items-baseline gap-x-sm gap-y-xs text-caption text-muted-foreground" data-first-run-herdr="true">
+            <Button variant="text-link" size="inline" className="gap-xs text-body font-medium text-foreground" onClick={onImport} data-first-run-way="herdr_import">
+              <FolderInputIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />
+              {t("herdrImport.import.title")}
+            </Button>
+            <span className="break-keep">{t("herdrImport.import.note", { count: herdr })}</span>
+          </p>
         ) : null}
         {noDevices ? <Note data-first-run-devices-later="true">{t("firstRun.start.devicesLater")}</Note> : null}
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={onBack} data-first-run-back="true">{t("firstRun.back")}</Button>
         <span className="flex-1" />
-        {skip}
+        <Button variant="ghost" onClick={onLater} data-first-run-skip="true">
+          {t("firstRun.ways.later")}
+        </Button>
       </DialogFooter>
     </>
   );
 }
 
-/** One way to start: a whole-width button with its mark, its name and one line under it. */
-function StartWay({ icon, title, line, className, lineClassName, iconClassName, ...props }: ComponentProps<"button"> & { icon: ReactNode; title: string; line: string; lineClassName: string; iconClassName: string }) {
+/** One way as a card: its picture, its name, who it suits, and the three steps the picture is on. The whole card is the press. */
+function WayCard({ way, at, intro, onPick }: { way: FirstRunWay; at: number; intro: boolean; onPick: (way: FirstRunWay) => void }) {
+  const { t } = useInterfaceTranslation();
   return (
-    <button
-      type="button"
-      className={cn("flex w-full cursor-pointer items-center gap-md rounded-lg border px-md py-sm text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring", className)}
-      {...props}
+    <RowButton
+      className={cn("flex-col items-stretch gap-sm rounded-lg border border-border bg-card p-sm transition-colors hover:border-primary hover:bg-card", intro && "frw-card")}
+      style={intro ? { animationDelay: way === "terminal" ? "0.45s" : "0.6s" } : undefined}
+      onClick={() => onPick(way)}
+      data-first-run-way-card={way}
     >
-      <span className={cn("flex size-(--size-icon-button-standard) shrink-0 items-center justify-center rounded-md border [&_svg]:size-(--size-icon)", iconClassName)} aria-hidden="true">
+      <WayPicture way={way} at={at} />
+      <span className="flex flex-col gap-xxs px-xs">
+        <span className="text-subhead font-semibold text-foreground">{t(way === "terminal" ? "firstRun.ways.terminal" : "firstRun.ways.bot")}</span>
+        <span className="break-keep text-body text-muted-foreground">{t(way === "terminal" ? "firstRun.ways.terminalNote" : "firstRun.ways.botNote")}</span>
+      </span>
+      <span className="px-xs pb-xs">
+        <WaySteps way={way} at={at} />
+      </span>
+    </RowButton>
+  );
+}
+
+/** One way to start: a whole-width row with its mark, its name and one line under it. */
+function StartWay({ icon, title, line, lineClassName, iconClassName, ...props }: ComponentProps<typeof RowButton> & { icon: ReactNode; title: string; line: string; lineClassName?: string; iconClassName?: string }) {
+  return (
+    <RowButton className="gap-md rounded-lg border border-hairline bg-secondary px-md py-sm text-foreground hover:fill-hovered" {...props}>
+      <span className={cn("flex size-(--size-icon-button-standard) shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground [&_svg]:size-(--size-icon)", iconClassName)} aria-hidden="true">
         {icon}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-xxs">
         <span className="text-body font-semibold">{title}</span>
-        <span className={cn("text-caption", lineClassName)}>{line}</span>
+        <span className={cn("break-keep text-caption text-muted-foreground", lineClassName)}>{line}</span>
       </span>
-      <ChevronRightIcon aria-hidden="true" className={cn("size-(--size-icon) shrink-0", lineClassName)} />
-    </button>
+      <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) shrink-0 text-muted-foreground" />
+    </RowButton>
   );
 }
 
