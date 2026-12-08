@@ -1111,3 +1111,33 @@ fn a_fold_past_the_cap_lets_go_of_a_finished_one_first_then_the_oldest() {
     line.unfold(100);
     assert!(!line.folds(100));
 }
+
+/// with-hide/hide#3802: a line records each mission its sessions conduct
+/// once and keeps them in the written index, so a thread still names its
+/// missions after Hide starts again; at [`MAX_THREAD_MISSIONS`] the oldest
+/// finished one makes room, and with none finished a new one is left out.
+#[test]
+fn a_line_keeps_its_missions_across_the_index_and_drops_the_oldest_finished_at_the_cap() {
+    let mut line = full_line(1);
+    let running = |_: &str| false;
+    assert_eq!(line.record_mission("m-1", running), Ok(true));
+    assert_eq!(line.record_mission("m-1", running), Ok(false));
+    assert_eq!(line.record_mission("m-2", running), Ok(true));
+    let read = written(line);
+    assert_eq!(read.missions, ["m-1", "m-2"]);
+
+    let mut full = read;
+    full.missions = (0..MAX_THREAD_MISSIONS).map(|n| format!("m-{n}")).collect();
+    assert_eq!(
+        full.record_mission("m-new", running),
+        Err(MAX_THREAD_MISSIONS),
+        "nothing finished, nothing dropped"
+    );
+    assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
+    let finished = |id: &str| id == "m-4" || id == "m-9";
+    assert_eq!(full.record_mission("m-new", finished), Ok(true));
+    assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
+    assert!(!full.missions.iter().any(|id| id == "m-4"), "the oldest finished goes");
+    assert!(full.missions.iter().any(|id| id == "m-9"));
+    assert_eq!(full.missions.last().map(String::as_str), Some("m-new"));
+}

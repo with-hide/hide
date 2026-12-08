@@ -167,6 +167,9 @@ pub(super) struct ThreadSessionsRead {
     /// line, where its thread does not record it yet (D-14, B10): a session
     /// still waiting may yet be cancelled and go nowhere.
     placed: Vec<(u64, ThreadProject)>,
+    /// A mission a session's card says it conducts, where its thread does
+    /// not record it yet (with-hide/hide#3802).
+    led: Vec<(u64, String)>,
     made: BTreeMap<u64, DeskThreadMade>,
 }
 
@@ -1146,7 +1149,18 @@ impl Runtime {
         };
         let mut seen = Vec::new();
         let mut placed = Vec::new();
+        let mut led = Vec::new();
         for line in lines() {
+            // The missions the line records come first, in the order they
+            // were recorded, whether or not their Conductor still stands.
+            for id in &line.missions {
+                if let Some(mission) = self.snapshot.missions.items.iter().find(|one| one.id == *id)
+                {
+                    made.entry(line.number)
+                        .or_default()
+                        .mission(id, mission.status.open());
+                }
+            }
             for spawned in &line.spawned {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
@@ -1154,6 +1168,11 @@ impl Runtime {
                 made.entry(line.number)
                     .or_default()
                     .card(&found.card, found.row, opened);
+                if let Some(mission) = &found.card.mission
+                    && !line.missions.contains(&mission.id)
+                {
+                    led.push((line.number, mission.id.clone()));
+                }
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
                 // that starts in no registered project names none, one
@@ -1243,6 +1262,7 @@ impl Runtime {
             facts,
             seen,
             placed,
+            led,
             made,
         }
     }
@@ -1259,10 +1279,49 @@ impl Runtime {
             .desk
             .threads
             .sessions_seen(read.seen, read.placed, &self.desk.projects);
+        let led = self.desk_record_missions(read.led);
         let made = self.desk.threads.read_made(read.made);
-        if self.desk.threads.read_spawned(read.facts) || placed || made {
+        if self.desk.threads.read_spawned(read.facts) || placed || led || made {
             self.compose_desk_threads();
         }
+    }
+
+    /// Records on each thread's line the missions its sessions conduct
+    /// (`ThreadLine::record_mission`), saving the index once when any line
+    /// changed; whether one did. A mission Hide no longer holds, or one
+    /// that ended, is what a full line drops.
+    fn desk_record_missions(&mut self, led: Vec<(u64, String)>) -> bool {
+        if led.is_empty() {
+            return false;
+        }
+        let missions = &self.snapshot.missions.items;
+        let finished = |id: &str| {
+            missions
+                .iter()
+                .find(|one| one.id == id)
+                .is_none_or(|one| !one.status.open())
+        };
+        let mut moved = false;
+        for (number, id) in led {
+            let Some(line) = self.desk.threads.line_mut(number) else {
+                continue;
+            };
+            match line.record_mission(&id, finished) {
+                Ok(true) => {
+                    self.desk.threads.bump(number);
+                    moved = true;
+                }
+                Ok(false) => {}
+                Err(cap) => crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.thread_missions_full",
+                    "thread": number, "mission": id, "cap": cap,
+                })),
+            }
+        }
+        if moved {
+            self.desk.threads.save_index();
+        }
+        moved
     }
 
     /// The threads waiting for a seat, in the order they take one: by when
@@ -2314,6 +2373,8 @@ pub(super) struct Opening {
     pub(super) bot: Box<super::seat::SeatBot>,
 }
 #[cfg(test)]
+mod mission_record_tests;
+#[cfg(test)]
 mod parent_rule_tests;
 
 #[cfg(test)]
@@ -2498,6 +2559,7 @@ mod tests {
             spawned: Vec::new(),
             projects: Vec::new(),
             projects_cut: false,
+            missions: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             seen: 0,

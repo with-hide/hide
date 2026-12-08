@@ -179,7 +179,7 @@ mod project_open;
 mod project_settings;
 #[path = "tests/projects.rs"]
 mod projects;
-mod ps;
+pub(crate) mod ps;
 #[path = "tests/pull_requests.rs"]
 mod pull_requests;
 #[path = "tests/read_on_look.rs"]
