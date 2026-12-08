@@ -429,10 +429,8 @@ mod tests {
             struct Writable(std::path::PathBuf);
             impl Drop for Writable {
                 fn drop(&mut self) {
-                    let _ = std::fs::set_permissions(
-                        &self.0,
-                        std::fs::Permissions::from_mode(0o700),
-                    );
+                    let _ =
+                        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
                 }
             }
             // An account that writes past a folder's mode (root) refuses
@@ -472,7 +470,11 @@ mod tests {
         assert_eq!(unwritten["pane"], "p1");
         assert_eq!(unwritten["file"], "pane_record");
         assert_eq!(unwritten["phase"], "before_replace");
-        assert!(unwritten["error"].as_str().is_some_and(|error| !error.is_empty()));
+        assert!(
+            unwritten["error"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty())
+        );
     }
 
     /// with-hide/hide#3615: a holder whose process the system will not

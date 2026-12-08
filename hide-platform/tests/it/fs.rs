@@ -1456,7 +1456,11 @@ fn a_write_waits_for_a_held_file_within_its_bound() {
         options.open(&path).unwrap()
     };
     let write = |bytes: &[u8]| {
-        atomic::write_file_phased(&path, bytes, atomic::WriteOptions::UntilReboot(Access::Private))
+        atomic::write_file_phased(
+            &path,
+            bytes,
+            atomic::WriteOptions::UntilReboot(Access::Private),
+        )
     };
 
     // Let go 150 ms in: the write lands.
@@ -1471,7 +1475,11 @@ fn a_write_waits_for_a_held_file_within_its_bound() {
     assert_eq!(read(&path), "after release");
     assert_eq!(identity::file_id(&path).unwrap(), installed);
     if cfg!(windows) {
-        assert!(started.elapsed() >= Duration::from_millis(100), "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() >= Duration::from_millis(100),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     // Held throughout: on Windows the write gives up within its bound.

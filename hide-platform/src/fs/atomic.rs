@@ -1198,7 +1198,11 @@ mod tests {
             let mut calls = 0;
             let answer = while_held(&file, || {
                 calls += 1;
-                if calls < 3 { Err(refusal(code)) } else { Ok(()) }
+                if calls < 3 {
+                    Err(refusal(code))
+                } else {
+                    Ok(())
+                }
             });
             if cfg!(windows) {
                 answer.unwrap();
