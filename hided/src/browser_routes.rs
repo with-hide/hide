@@ -488,10 +488,14 @@ impl BrowserRoutes {
     /// An image, a PDF or a text file outside every checkout that an agent
     /// of this machine opened, for another machine's view of this one: the
     /// granted file itself and nothing beside it, whole, read now through
-    /// the window that holds its grant (`PageSources::outside_read`). It is
-    /// decided as that view's routes are (`browser_route_source`: the
-    /// display, its load and the agent's open) and waits for the same
-    /// `MAX_OUTSIDE_READS`; an HTML file is routed instead. Past
+    /// the window that holds its grant (`PageSources::outside_read`). It
+    /// waits for the same `MAX_OUTSIDE_READS` as a route's read, and, as a
+    /// route's read does (`serve_file`), decides only once its turn came, in
+    /// the same blocking task as the read: the view still seated and the
+    /// display, its load and the agent's open still current
+    /// (`browser_route_source`), so a tab that closed or moved to another
+    /// load while the read waited reads nothing, whatever other tab keeps
+    /// the window's grant alive. An HTML file is routed instead. Past
     /// `MAX_EXTERNAL_READ_BYTES` it is `too_large`.
     pub async fn read_outside_for_screen(
         &self,
@@ -501,27 +505,31 @@ impl BrowserRoutes {
         load: u64,
         owner: Owner,
     ) -> Result<OutsideBytes, &'static str> {
+        // A view that already ended takes no turn.
         if !matches!(owner, Owner::Screen { .. }) || !self.alive(&owner) {
             return Err("view_unavailable");
         }
-        let pages = Arc::clone(&self.pages);
-        let source =
-            tokio::task::spawn_blocking(move || pages.source(&device, &checkout, &display, load))
-                .await
-                .map_err(|_| "core_unavailable")??
-                .ok_or("view_unavailable")?;
-        let grant = match (source.grant, source.outside_kind) {
-            (Some(grant), Some(ExternalKind::Image | ExternalKind::Pdf | ExternalKind::Text)) => {
-                grant
-            }
-            _ => return Err("view_unavailable"),
-        };
-        let _turn = Arc::clone(&self.outside_reads)
+        let turn = Arc::clone(&self.outside_reads)
             .acquire_owned()
             .await
             .map_err(|_| "read_failed")?;
         let pages = Arc::clone(&self.pages);
+        let screens = self.screens.clone();
         let read = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            if !owner_alive(screens.as_deref(), &owner) {
+                return Err("view_unavailable");
+            }
+            let source = pages
+                .source(&device, &checkout, &display, load)?
+                .ok_or("view_unavailable")?;
+            let grant = match (source.grant, source.outside_kind) {
+                (
+                    Some(grant),
+                    Some(ExternalKind::Image | ExternalKind::Pdf | ExternalKind::Text),
+                ) => grant,
+                _ => return Err("view_unavailable"),
+            };
             pages.outside_read(&grant, None, MAX_EXTERNAL_READ_BYTES)
         })
         .await
@@ -3226,6 +3234,66 @@ mod tests {
             .unwrap()
             .insert(grant.clone(), file.clone());
         assert_eq!(read(2, screen(1, 1)).await.err(), Some("view_unavailable"));
+    }
+
+    // A screen's read that waited for a turn among the outside reads is
+    // decided when its turn comes, not when it was asked: the tab that
+    // authorized it closed meanwhile, so it reads nothing, even though the
+    // window still holds the grant (another tab of the same file keeps it).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_screen_read_waiting_its_turn_reads_nothing_once_its_tab_closed() {
+        let place = tempfile::tempdir().unwrap();
+        let file = place.path().join("notes.txt");
+        std::fs::write(&file, b"first").unwrap();
+        let grant = "f6".repeat(16);
+        let source = BrowserRouteSource {
+            device_id: "host".into(),
+            checkout_path: "/".into(),
+            url: "file:///notes.txt".into(),
+            load: 2,
+            grant: Some(grant.clone()),
+            outside_kind: Some(ExternalKind::Text),
+        };
+        let (routes, pages, _views) = registry(source, &[1]);
+        pages
+            .granted
+            .lock()
+            .unwrap()
+            .insert(grant.clone(), file.clone());
+        let held = Arc::clone(&routes.outside_reads)
+            .acquire_many_owned(MAX_OUTSIDE_READS as u32)
+            .await
+            .unwrap();
+        // Every question the read asks the core from here on.
+        let mut asked = pages.observed.subscribe();
+        asked.mark_unchanged();
+        let waiting = {
+            let routes = Arc::clone(&routes);
+            tokio::spawn(async move {
+                routes
+                    .read_outside_for_screen(
+                        "host".into(),
+                        "/repo".into(),
+                        "d1".into(),
+                        2,
+                        screen(1, 1),
+                    )
+                    .await
+            })
+        };
+        // The read asks the core only once its turn came: its answer before
+        // then would be stale. Nothing is asked while it waits (a second is
+        // far longer than the read takes to reach the wait).
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), asked.changed())
+                .await
+                .is_err(),
+            "decided before its turn"
+        );
+        *pages.source.lock().unwrap() = None;
+        std::fs::write(&file, b"changed after the close").unwrap();
+        drop(held);
+        assert_eq!(waiting.await.unwrap().err(), Some("view_unavailable"));
     }
 
     // A view's pages: this machine's web pages load their address as its
