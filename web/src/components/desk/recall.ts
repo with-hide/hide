@@ -24,21 +24,21 @@ export function recallList(sent: Iterable<Recalled>): Recalled[] {
 }
 
 /**
- * What ↑ or ↓ does in a box with `text` and its selection from `start` to `end`: the place it moves to and the words
- * the box shows then, or null when the key moves the caret as it always does. ↑ calls back the newest message from the
- * box's first line, then each one before it; ↓ on the box's last line goes to the next, and past the newest brings back
- * the words written before the first ↑. A place whose message the box no longer shows (edited, sent, another
+ * What ↑ or ↓ does in a box with `text`: the place it moves to and the words the box shows then, or null when the key
+ * moves the caret as it always does. `onEdgeLine` says whether the caret is on the first line the box draws for ↑, the
+ * last for ↓, a wrapped line counting as one (`caretOnEdgeLine`); it is asked only when there is a message to move to.
+ * ↑ calls back the newest message from the first line, then each one before it; ↓ on the last line goes to the next,
+ * and past the newest brings back the words written before the first ↑. A place whose message the box no longer shows (edited, sent, another
  * conversation) is over, so the next ↑ starts from the newest again with the box's words as the ones to come back to.
  */
-export function recallStep(key: "ArrowUp" | "ArrowDown", box: { text: string; mentions: readonly DeskMention[]; start: number; end: number }, sent: readonly Recalled[], place: RecallPlace | null): { place: RecallPlace | null; show: Recalled } | null {
+export function recallStep(key: "ArrowUp" | "ArrowDown", box: { text: string; mentions: readonly DeskMention[]; onEdgeLine: () => boolean }, sent: readonly Recalled[], place: RecallPlace | null): { place: RecallPlace | null; show: Recalled } | null {
   const held = place !== null && sent[place.index]?.text === box.text ? place : null;
   if (key === "ArrowUp") {
-    if (box.text.slice(0, box.start).includes("\n")) return null;
     const index = held ? held.index - 1 : sent.length - 1;
-    if (index < 0) return null;
+    if (index < 0 || !box.onEdgeLine()) return null;
     return { place: { index, draft: held ? held.draft : { text: box.text, mentions: box.mentions } }, show: sent[index]! };
   }
-  if (!held || box.text.slice(box.end).includes("\n")) return null;
+  if (!held || !box.onEdgeLine()) return null;
   const index = held.index + 1;
   if (index >= sent.length) return { place: null, show: held.draft };
   return { place: { index, draft: held.draft }, show: sent[index]! };

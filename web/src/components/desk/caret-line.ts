@@ -1,0 +1,98 @@
+/**
+ * Where a message box draws its caret, in the lines the operator sees: a line the box wraps is as much a line as one a
+ * line break starts, so only the layout can say which one the caret stands on. A box with chips is measured as it is;
+ * a plain text box draws no element for its words, so they are laid out once more in a hidden copy of it, the
+ * technique caret-position libraries use for a textarea.
+ */
+
+/** Where the caret's line is drawn. A caret on an empty line or beside a chip has no rect of its own, so the node standing after it, or else before it, is measured, whatever kind it is. */
+export function caretRect(range: Range): DOMRect | undefined {
+  const own = range.getClientRects()[0];
+  if (own) return own;
+  const { startContainer: container, startOffset: offset } = range;
+  const beside = range.cloneRange();
+  if (container instanceof Text && offset < container.length) {
+    beside.setEnd(container, offset + 1);
+    return beside.getClientRects()[0];
+  }
+  const after = container instanceof Text ? container.nextSibling : container.childNodes[offset];
+  const node = after ?? (container instanceof Text ? container.previousSibling : container.childNodes[offset - 1]);
+  if (!node) return undefined;
+  beside.selectNode(node);
+  const rects = beside.getClientRects();
+  return after ? rects[0] : rects[rects.length - 1];
+}
+
+/**
+ * The rect that places `caret`'s line for `edge`. Where a line wraps, one place in the words is both the end of a line
+ * and the start of the next, and the page cannot ask which the box draws; the character on the side away from `edge`
+ * is measured, so a place that may be off the edge line leaves the arrow to the caret.
+ */
+function lineRect(caret: Range, edge: "first" | "last"): DOMRect | undefined {
+  const { startContainer: node, startOffset: at } = caret;
+  if (node instanceof Text && (edge === "first" ? at < node.length : at > 0 && node.data[at - 1] !== "\n")) {
+    const character = document.createRange();
+    character.setStart(node, edge === "first" ? at : at - 1);
+    character.setEnd(node, edge === "first" ? at + 1 : at);
+    const rects = character.getClientRects();
+    const rect = rects[edge === "first" ? rects.length - 1 : 0];
+    if (rect) return rect;
+  }
+  return caretRect(caret);
+}
+
+/** Whether `caret` is drawn on the first, or the last, line of the words `words` draws. */
+function drawnOnEdge(words: HTMLElement, caret: Range, edge: "first" | "last"): boolean {
+  const all = document.createRange();
+  all.selectNodeContents(words);
+  const rects = all.getClientRects();
+  const line = rects[edge === "first" ? 0 : rects.length - 1];
+  const own = lineRect(caret, edge);
+  // Words that draw nothing, as in an empty box, are one line.
+  if (!line || !own) return true;
+  return Math.abs(own.top + own.bottom - line.top - line.bottom) < Math.max(own.height, line.height);
+}
+
+/** What decides where a text box breaks its lines. */
+const WRAPPING = ["direction", "font-family", "font-feature-settings", "font-kerning", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-break", "line-height", "overflow-wrap", "padding-left", "padding-right", "tab-size", "text-indent", "text-transform", "white-space", "word-break", "word-spacing"];
+
+/** `drawnOnEdge` for the place `at` in a plain text box's words, on a hidden copy that wraps them as the box does. */
+function textareaOnEdge(box: HTMLTextAreaElement, at: number, edge: "first" | "last"): boolean {
+  const style = getComputedStyle(box);
+  const copy = document.createElement("div");
+  for (const name of WRAPPING) copy.style.setProperty(name, style.getPropertyValue(name));
+  // The width the words have: the box's own, less its borders and the scrollbar it may show.
+  copy.style.width = `${parseFloat(style.width) - (box.offsetWidth - box.clientWidth)}px`;
+  copy.style.boxSizing = "border-box";
+  copy.style.position = "absolute";
+  copy.style.top = "0";
+  copy.style.left = "0";
+  copy.style.visibility = "hidden";
+  copy.dataset.caretCopy = "true";
+  const words = document.createTextNode(box.value);
+  // The break after them draws the empty line that words ending in a line break have.
+  copy.append(words, document.createElement("br"));
+  document.body.append(copy);
+  try {
+    const caret = document.createRange();
+    caret.setStart(words, at);
+    caret.collapse(true);
+    return drawnOnEdge(copy, caret, edge);
+  } finally {
+    copy.remove();
+  }
+}
+
+/**
+ * Whether the caret in `box`, a text box or an editable element, is on the first or the last line it draws. A selection
+ * is read at its start for the first line and at its end for the last; with no selection in the box the answer is no.
+ */
+export function caretOnEdgeLine(box: HTMLElement, edge: "first" | "last"): boolean {
+  if (box instanceof HTMLTextAreaElement) return textareaOnEdge(box, edge === "first" ? box.selectionStart : box.selectionEnd, edge);
+  const selection = document.getSelection();
+  if (!selection || selection.rangeCount === 0) return false;
+  const caret = selection.getRangeAt(0).cloneRange();
+  if (!box.contains(caret.startContainer) || !box.contains(caret.endContainer)) return false;
+  caret.collapse(edge === "first");
+  return drawnOnEdge(box, caret, edge);
+}
