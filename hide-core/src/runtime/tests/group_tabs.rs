@@ -1184,13 +1184,21 @@ fn a_tab_whose_start_no_task_carries_can_be_closed_or_moved() {
     ] {
         let (mut runtime, _) = setup();
         let target = create(&mut runtime, "target", "Starting");
-        group(&mut runtime, "draft", json!({"action":"new_tab","group_id":target}));
+        group(
+            &mut runtime,
+            "draft",
+            json!({"action":"new_tab","group_id":target}),
+        );
         let draft = tabs(&runtime, Some(&target))[0].clone();
         pending_start(&mut runtime, 71, &target, &draft, "unanswered");
         runtime.group_start_failed(71, true);
         assert!(receipt(&runtime, "unanswered").is_pending());
         let mut action = action;
-        action["group_id"] = json!(if request == "move" { Value::Null } else { json!(target) });
+        action["group_id"] = json!(if request == "move" {
+            Value::Null
+        } else {
+            json!(target)
+        });
         if action.get("tab_id").is_some() {
             action["tab_id"] = json!(draft);
         }
@@ -1206,7 +1214,12 @@ fn a_tab_whose_start_no_task_carries_can_be_closed_or_moved() {
         match request {
             "close" => assert!(!published(&runtime).drafts.contains(&draft)),
             "move" => assert!(tabs(&runtime, None).contains(&draft)),
-            _ => assert!(published(&runtime).groups.iter().all(|g| g.id.as_deref() != Some(target.as_str()))),
+            _ => assert!(
+                published(&runtime)
+                    .groups
+                    .iter()
+                    .all(|g| g.id.as_deref() != Some(target.as_str()))
+            ),
         }
         let retry = runtime.prepare_group_start(
             72,
@@ -1216,7 +1229,10 @@ fn a_tab_whose_start_no_task_carries_can_be_closed_or_moved() {
             None,
             false,
         );
-        assert!(retry.is_err(), "{request}: an abandoned claim is launched again");
+        assert!(
+            retry.is_err(),
+            "{request}: an abandoned claim is launched again"
+        );
     }
 }
 
@@ -1226,7 +1242,11 @@ fn a_tab_whose_start_no_task_carries_can_be_closed_or_moved() {
 fn a_confirmation_knows_whether_its_launch_was_an_earlier_runs() {
     let (mut runtime, _) = setup();
     let target = create(&mut runtime, "target", "Starting");
-    group(&mut runtime, "draft", json!({"action":"new_tab","group_id":target}));
+    group(
+        &mut runtime,
+        "draft",
+        json!({"action":"new_tab","group_id":target}),
+    );
     let draft = tabs(&runtime, Some(&target))[0].clone();
     let destination = super::super::group_starts::StartTarget {
         group_id: Some(target.clone()),

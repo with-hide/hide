@@ -418,7 +418,9 @@ impl Runtime {
             ),
             |start| {
                 start.holds_tab(&request.source.tab_id)
-                    || target_tab.as_deref().is_some_and(|tab| start.holds_tab(tab))
+                    || target_tab
+                        .as_deref()
+                        .is_some_and(|tab| start.holds_tab(tab))
             },
         );
         if sole && matches!(request.destination, Destination::NewTab { .. }) {
