@@ -22,8 +22,9 @@ import { AgentLogo } from "./agent-logo";
 import { HideBotFace, MyFace } from "./bot-mark";
 import { StatusMark } from "./status-mark";
 
-const CLAUDE = { id: "claude-code", label: "Claude Code" };
-const CODEX = { id: "codex", label: "Codex" };
+/** The two agents of the example, with the first line each one's terminal shows: product names, the same in every language. */
+const CLAUDE = { id: "claude-code", label: "Claude Code", banner: "✻ Claude Code" };
+const CODEX = { id: "codex", label: "Codex", banner: ">_ Codex" };
 /** The example project and branch both terminals stand in. */
 const PLACE = "~/my-app · main";
 
@@ -138,7 +139,7 @@ function Terminals({ at }: { at: number }) {
       </Rail>
       <span className="frw-work flex min-w-0 flex-1" data-faded={at >= FADED}>
         <Pane agent={CLAUDE} title={t("firstRun.ways.example.task")} focused={!onCodex} className="border-r border-border">
-          <span className="font-semibold text-(--terminal-yellow)">✻ Claude Code</span>
+          <span className="font-semibold text-(--terminal-yellow)">{CLAUDE.banner}</span>
           <span className="truncate text-muted-foreground">{PLACE}</span>
           <Prompt mark=">" words={typed(t("firstRun.ways.example.fix"), at, TYPE_FROM, TYPE_TO)} caret={!onCodex && at < ANSWERED} />
           {at >= ANSWERED ? (
@@ -149,7 +150,7 @@ function Terminals({ at }: { at: number }) {
           ) : null}
         </Pane>
         <Pane agent={CODEX} title={t("firstRun.ways.example.review")} focused={onCodex}>
-          <span className="font-semibold">{">_ Codex"}</span>
+          <span className="font-semibold">{CODEX.banner}</span>
           <span className="truncate text-muted-foreground">{PLACE}</span>
           <Prompt mark="›" words={typed(t("firstRun.ways.example.askReview"), at, REVIEW_FROM, REVIEW_TO)} caret={onCodex && at < REVIEWED} />
           {at >= REVIEWED ? (
