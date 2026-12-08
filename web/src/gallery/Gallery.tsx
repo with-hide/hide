@@ -232,6 +232,8 @@ const renderers: Renderers = {
     "Hover": () => <GalleryTabs state="hover" />,
     "Focus": () => <GalleryTabs state="focus" />,
     "Disabled": () => <GalleryTabs disabled />,
+    "Nav": () => <GalleryTabs variant="nav" />,
+    "Nav Focus": () => <GalleryTabs variant="nav" state="focus" />,
   },
   "Badge": {
     "Default": () => <Badge variant="default">live</Badge>,
@@ -499,15 +501,17 @@ function GalleryOverlayRow({ state }: { state?: "hover" }) {
   );
 }
 
-function GalleryTabs({ disabled, state }: { disabled?: boolean; state?: "hover" | "focus" }) {
+function GalleryTabs({ disabled, state, variant }: { disabled?: boolean; state?: "hover" | "focus"; variant?: "nav" }) {
+  const nav = variant === "nav";
+  const trigger = nav ? "justify-start" : undefined;
   return (
-    <Tabs defaultValue="general">
-      <TabsList aria-label="Settings section">
-        <TabsTrigger value="general">General</TabsTrigger>
-        <TabsTrigger value="appearance" data-gallery-state={state}>
+    <Tabs defaultValue="general" orientation={nav ? "vertical" : "horizontal"}>
+      <TabsList variant={variant} aria-label="Settings section" className={nav ? "w-(--size-settings-nav-w) flex-col items-stretch" : undefined}>
+        <TabsTrigger value="general" className={trigger}>General</TabsTrigger>
+        <TabsTrigger value="appearance" data-gallery-state={state} className={trigger}>
           Appearance
         </TabsTrigger>
-        <TabsTrigger value="devices" disabled={disabled}>
+        <TabsTrigger value="devices" disabled={disabled} className={trigger}>
           Devices
         </TabsTrigger>
       </TabsList>
