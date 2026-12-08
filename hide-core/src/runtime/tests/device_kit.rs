@@ -3004,6 +3004,7 @@ fn a_paired_machine_ready_over_ssh_sends_path_ssh_once() {
         settings_copy: false,
         usage_days: false,
         agent_catalog: false,
+        project_kind: false,
         path: Some(path),
         reason: None,
         update: None,

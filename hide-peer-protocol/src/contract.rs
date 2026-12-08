@@ -637,7 +637,7 @@ pub fn shape() -> Value {
                 "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
             },
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog, Project),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
         },
         "file": {

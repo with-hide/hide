@@ -1854,17 +1854,22 @@ impl Runtime {
     /// the one `repo` names on the child's machine or, with no `repo`, the
     /// caller's own checkout. A Git project keeps both required, since its
     /// agent works in a worktree of its own. A machine the caller cannot
-    /// start on is refused as such before any folder there is judged.
+    /// start on is refused as such before any folder there is judged. A
+    /// paired machine keeps its projects in its own Hide, so a folder of
+    /// one this core lists no project for is judged by the ask answered
+    /// with the place (with-hide/hide#3755).
     pub(super) fn spawn_place(
         &mut self,
         caller: &Context,
         machine: Option<&str>,
         repo: Option<String>,
         branch: Option<&str>,
-    ) -> Result<String, String> {
-        use super::projects::CheckoutKind;
+    ) -> Result<(String, Option<crate::core_calls::ProjectAsk>), String> {
+        use super::CheckoutKind;
         if branch.is_some() {
-            return repo.ok_or_else(|| "invalid_spawn".to_owned());
+            return repo
+                .map(|repo| (repo, None))
+                .ok_or_else(|| "invalid_spawn".to_owned());
         }
         let device = machine.unwrap_or(caller.device_id.as_str());
         if device != caller.device_id {
@@ -1876,12 +1881,25 @@ impl Runtime {
             None if device == caller.device_id => caller.checkout_path.clone(),
             None => return Err("spawn_repo_required".into()),
         };
-        match self.checkout_kind(device, &folder) {
-            Some(CheckoutKind::Folder) => Ok(folder),
-            Some(CheckoutKind::Unread) => Err("spawn_project_loading".into()),
-            Some(CheckoutKind::Unreadable) => Err(crate::coordination::FOLDER_GONE.into()),
-            Some(CheckoutKind::Git) | None => Err("spawn_repo_required".into()),
+        let kind = self.checkout_kind(device, &folder);
+        if kind.is_none() && device != self.node.as_str() {
+            if let Some(ask) = self.project_ask(device, &folder)? {
+                return Ok((folder, Some(ask)));
+            }
+            // A device's projects are listed with its first session; until
+            // then no folder of it can be told unheld.
+            if !self
+                .snapshot
+                .status
+                .remote
+                .iter()
+                .any(|remote| remote.target_id == device && remote.session.is_some())
+            {
+                return Err("spawn_project_loading".into());
+            }
         }
+        CheckoutKind::admit_spawn(kind, &folder)?;
+        Ok((folder, None))
     }
 
     pub(crate) fn prepare_delivery(
@@ -2167,6 +2185,9 @@ impl Runtime {
             // names.
             return Err("reserved_name".into());
         }
+        // A paired machine's folder only its own Hide can judge
+        // (`spawn_place`), asked once the command runs off the lock.
+        let mut folder_ask = None;
         // A Conductor's spawn is one of its mission's workers: refused before
         // the plan is approved or on another machine, and capped in the
         // ledger (PRD software-factory-conductor B4, B11, B12).
@@ -2228,7 +2249,10 @@ impl Runtime {
                     let asked = repo
                         .take()
                         .or_else(|| self.desk_bot_place(&actor, machine.as_deref()));
-                    self.spawn_place(&context, machine.as_deref(), asked, branch.as_deref())?
+                    let (place, ask) =
+                        self.spawn_place(&context, machine.as_deref(), asked, branch.as_deref())?;
+                    folder_ask = ask;
+                    place
                 }
             };
             *repo = Some(place);
@@ -2544,6 +2568,7 @@ impl Runtime {
             command,
         )
         .worded_in(self.interface_language())
+        .judged_there(folder_ask)
         .then(after);
         let prepared = match forced {
             Some(engine) => prepared.forced_through(engine),

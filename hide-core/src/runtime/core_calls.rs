@@ -32,7 +32,7 @@ use crate::address::CoreAddress;
 use crate::coordination::AgentRecord;
 use crate::core_calls::{
     Agent, Asked, Call, CoreItem, CoreLink, Forward, Keeping, Letter, NO_RECIPIENT, Outbox,
-    Outcome, Party, Settle, Taking,
+    Outcome, Party, ProjectAsk, ProjectThere, Settle, Taking,
 };
 use crate::delivery::ledger::{Ledger, State};
 use crate::delivery::worker::{Effect, Proven, Start};
@@ -795,6 +795,56 @@ impl Runtime {
             false => None,
         };
         Ok(Some((forward, start)))
+    }
+
+    /// The ask about `folder` on `device`, when that is a paired machine,
+    /// whose own Hide lists its projects: refused at once where it cannot
+    /// be asked, `update_needed` for a build before the ask.
+    pub(super) fn project_ask(
+        &self,
+        device: &str,
+        folder: &str,
+    ) -> Result<Option<ProjectAsk>, String> {
+        let Some(key) = self
+            .device_registration(device)
+            .and_then(|registration| registration.origin.peer_key())
+        else {
+            return Ok(None);
+        };
+        let peer = self.peer_keyed(key)?;
+        if access::core_standing_there(peer) != Some(access::CoreStanding::Opens) {
+            return Err(MACHINE_NOT_PERMITTED.into());
+        }
+        if !peer.connected {
+            return Err(MACHINE_UNAVAILABLE.into());
+        }
+        if !peer.project_kind {
+            return Err("update_needed".into());
+        }
+        Ok(Some(ProjectAsk {
+            link: self.core_link().ok_or(MACHINE_UNAVAILABLE)?,
+            key: key.to_owned(),
+            folder: folder.to_owned(),
+        }))
+    }
+
+    /// What `command`'s path is among this machine's own projects, for the
+    /// paired machine `key` that opens it and starts an agent here with no
+    /// branch (with-hide/hide#3755).
+    pub(crate) fn core_project(
+        &mut self,
+        key: &str,
+        command: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        access::project_admit(self.peer_keyed(key)?)?;
+        let path = command["path"].as_str().ok_or("invalid_request")?;
+        let node = self.node.to_string();
+        let kind = self.checkout_kind(&node, path).or_else(|| {
+            // Before this machine's own list is read, nothing is unheld.
+            self.projects_loading(&node)
+                .then_some(super::CheckoutKind::Unread)
+        });
+        serde_json::to_value(ProjectThere { kind }).map_err(|_| "invalid_response".to_owned())
     }
 
     /// What of a pane command another core runs for the agent in

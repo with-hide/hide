@@ -57,6 +57,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
     match refusal.split_once(DETAIL) {
         Some((
             code @ ("machine_unknown"
+            | "spawn_repo_required"
             | "keys_not_sent"
             | "send_unconfirmed"
             | "operator_typing"
