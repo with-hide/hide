@@ -4075,7 +4075,8 @@ export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: 
  * run on either way, with how many sessions they run.
  */
 export type DeskThreadEnding = {
-  sessions: { pane_id: string; title: string; mark: RowMark; project: string }[];
+  /** `working`: its work goes on now, which ending it stops, its own turn, what it started or a background task (the core's read). */
+  sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
   missions: { id: string; title: string }[];
   mission_sessions: number;
 };

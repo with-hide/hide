@@ -757,9 +757,9 @@ describe("Hide Bot's room", () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     const ending = {
       sessions: [
-        { pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api" },
-        { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "quiet" as const, project: "shop-api" },
-        { pane_id: "w1:p4", title: "빌드 기다리기", mark: "waiting" as const, project: "shop-api" },
+        { pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api", working: true },
+        { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "quiet" as const, project: "shop-api", working: false },
+        { pane_id: "w1:p4", title: "빌드 기다리기", mark: "waiting" as const, project: "shop-api", working: true },
       ],
       missions: [{ id: "mission-7", title: "결제 모듈 정리" }],
       mission_sessions: 3,
@@ -789,7 +789,7 @@ describe("Hide Bot's room", () => {
 
   it("says the sessions all rest when none of them works", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    const ending = { sessions: [{ pane_id: "w1:p2", title: "결제 로그 정리", mark: "quiet" as const, project: "shop-api" }], missions: [], mission_sessions: 0 };
+    const ending = { sessions: [{ pane_id: "w1:p2", title: "결제 로그 정리", mark: "quiet" as const, project: "shop-api", working: false }], missions: [], mission_sessions: 0 };
     await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
     await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
     await settle();

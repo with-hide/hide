@@ -56,6 +56,8 @@ impl Runtime {
                 title: row.identity_label.clone(),
                 mark: row.mark,
                 project: row.workspace_label.clone(),
+                working: crate::agent_state::turn::has_work_in_progress(row)
+                    || crate::agent_state::axes::progressing(row),
             })
             .collect();
         let handoffs: Vec<&BotWork> = self
@@ -312,6 +314,8 @@ mod tests {
         assert_eq!(panes, [CHILD_PANE, "w1:p3"], "the Conductor is not listed");
         assert_eq!(ending["sessions"][0]["mark"], marks[0]);
         assert_eq!(ending["sessions"][1]["mark"], marks[1]);
+        assert_eq!(ending["sessions"][0]["working"], true, "the first works");
+        assert_eq!(ending["sessions"][1]["working"], false, "the second rests");
         assert_eq!(
             ending["missions"],
             json!([{"id": "mission-1", "title": title}])

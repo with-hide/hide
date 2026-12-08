@@ -2841,6 +2841,10 @@ pub struct DeskThreadEndingSession {
     pub title: String,
     pub mark: crate::agent_state::RowMark,
     pub project: String,
+    /// Its work goes on now, which ending it stops: its own turn, what it
+    /// started, or a background task or checks it waits on
+    /// (`has_work_in_progress`, `progressing`).
+    pub working: bool,
 }
 
 /// A mission a thread handed off, which deleting the thread leaves running.

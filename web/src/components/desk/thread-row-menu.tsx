@@ -183,16 +183,14 @@ export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { 
   );
 }
 
-/** A session at work now: its agent works, or it waits on work it runs, a background job or a child (`waiting`). */
-const workingNow = (mark: DeskThreadEnding["sessions"][number]["mark"]) => mark === "going" || mark === "waiting";
-
 /**
  * The sessions `세션도 끝내기` ends, as the list of what an agent's close takes with it draws them (`SubtreeList`): a
  * summary of how many work now, then each with its row's mark, its title and its project, one at rest dimmed.
  */
 function EndingSessions({ sessions }: { sessions: DeskThreadEnding["sessions"] }) {
   const { t } = useInterfaceTranslation();
-  const working = sessions.filter((session) => workingNow(session.mark)).length;
+  // The core's read of whether each one's work goes on now (`DeskThreadEndingSession.working`), a background task too.
+  const working = sessions.filter((session) => session.working).length;
   const resting = sessions.every((session) => session.mark === "quiet");
   return (
     <>
@@ -217,7 +215,7 @@ function EndingSessions({ sessions }: { sessions: DeskThreadEnding["sessions"] }
               <StatusMark mark={session.mark} />
             </span>
             <span className="min-w-0 truncate text-foreground">{session.title}</span>
-            {workingNow(session.mark) ? <span className="shrink-0 text-subtle-foreground">{t("agents.subtree.working")}</span> : null}
+            {session.working ? <span className="shrink-0 text-subtle-foreground">{t("agents.subtree.working")}</span> : null}
             <span className="ms-auto shrink-0 text-caption text-muted-foreground">{session.project}</span>
           </li>
         ))}
