@@ -759,6 +759,7 @@ describe("Hide Bot's room", () => {
       sessions: [
         { pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api" },
         { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "quiet" as const, project: "shop-api" },
+        { pane_id: "w1:p4", title: "빌드 기다리기", mark: "waiting" as const, project: "shop-api" },
       ],
       missions: [{ id: "mission-7", title: "결제 모듈 정리" }],
       mission_sessions: 3,
@@ -768,10 +769,11 @@ describe("Hide Bot's room", () => {
     await settle();
     await press("[data-menu-item='delete']");
     const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
-    expect(question.textContent).toContain("This thread started 2 sessions");
-    expect(question.querySelector("[data-desk-thread-ending-working]")?.textContent).toBe("Working 1");
+    expect(question.textContent).toContain("This thread started 3 sessions");
+    expect(question.querySelector("[data-desk-thread-ending-working]")?.textContent, "one at work, one waiting on its background job").toBe("Working 2");
     const listed = [...question.querySelectorAll<HTMLElement>("[data-desk-thread-ending-session]")];
-    expect(listed.map((row) => row.dataset.deskThreadEndingSession)).toEqual(["w1:p2", "w1:p3"]);
+    expect(listed.map((row) => row.dataset.deskThreadEndingSession)).toEqual(["w1:p2", "w1:p3", "w1:p4"]);
+    expect(listed[2]!.textContent).toContain("working");
     expect(listed[0]!.textContent).toContain("working");
     expect(listed[1]!.className, "a session at rest is dimmed").toContain("opacity-");
     expect(question.querySelector("[data-desk-thread-ending-missions]")?.textContent).toBe("결제 모듈 정리 mission and its 3 sessions keep going.");
