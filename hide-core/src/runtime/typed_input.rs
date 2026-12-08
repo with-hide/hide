@@ -148,13 +148,15 @@ impl Runtime {
     }
 
     /// The pane a spawn's agent was started in, as the delivery observations
-    /// key it: bare on this machine, in full on a device.
+    /// key it: bare on this machine, in full on a device. The machine is the
+    /// child's (`coordination::spawn_machine`): a spawn that names none runs
+    /// on its caller's, which need not be the core's.
     pub(super) fn spawn_pane_id(&self, spawn: &SpawnRecord) -> Option<String> {
         let pane = spawn.pane.as_deref()?;
-        let node = self.node.as_str();
+        let ledger = self.delivery_ledger.as_ref().ok()?;
         Some(crate::address::pane_for_caller(
-            crate::address::Reader::On(node),
-            spawn.machine.as_deref().unwrap_or(node),
+            crate::address::Reader::On(self.node.as_str()),
+            crate::coordination::spawn_machine(ledger, spawn)?,
             pane,
         ))
     }
@@ -213,6 +215,8 @@ impl Runtime {
         ledger
             .spawns
             .iter()
+            // Before the pane is named, which looks the spawn's caller up.
+            .filter(|spawn| spawn.brief.is_some())
             .filter(|spawn| !matches!(spawn.brief_phase(), BriefPhase::None | BriefPhase::NotTyped))
             .filter(|spawn| self.spawn_pane_id(spawn).as_deref() == Some(pane_id))
             .filter_map(|spawn| spawn.brief.clone())
