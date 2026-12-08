@@ -1154,7 +1154,12 @@ impl Runtime {
             // The missions the line records come first, in the order they
             // were recorded, whether or not their Conductor still stands.
             for id in &line.missions {
-                if let Some(mission) = self.snapshot.missions.items.iter().find(|one| one.id == *id)
+                if let Some(mission) = self
+                    .snapshot
+                    .missions
+                    .items
+                    .iter()
+                    .find(|one| one.id == *id)
                 {
                     made.entry(line.number)
                         .or_default()

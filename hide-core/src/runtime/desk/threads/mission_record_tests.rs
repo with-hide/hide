@@ -19,7 +19,11 @@ fn a_thread_keeps_the_mission_its_session_led_after_another_session_takes_it_ove
     runtime.refresh_desk_jobs();
     assert_eq!(thread_row(&runtime, thread).made.missions, ["m-1"]);
     assert_eq!(
-        runtime.desk.threads.line(thread).map(|line| line.missions.clone()),
+        runtime
+            .desk
+            .threads
+            .line(thread)
+            .map(|line| line.missions.clone()),
         Some(vec!["m-1".to_owned()]),
         "the line records it, so the index written keeps it"
     );

@@ -1137,7 +1137,10 @@ fn a_line_keeps_its_missions_across_the_index_and_drops_the_oldest_finished_at_t
     let finished = |id: &str| id == "m-4" || id == "m-9";
     assert_eq!(full.record_mission("m-new", finished), Ok(true));
     assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
-    assert!(!full.missions.iter().any(|id| id == "m-4"), "the oldest finished goes");
+    assert!(
+        !full.missions.iter().any(|id| id == "m-4"),
+        "the oldest finished goes"
+    );
     assert!(full.missions.iter().any(|id| id == "m-9"));
     assert_eq!(full.missions.last().map(String::as_str), Some("m-new"));
 }
