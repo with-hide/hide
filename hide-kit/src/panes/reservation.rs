@@ -405,10 +405,18 @@ mod tests {
     thread_local! {
         static EVENTS: std::cell::RefCell<Vec<serde_json::Value>> =
             const { std::cell::RefCell::new(Vec::new()) };
+        /// Run when the next record write fails, as it is logged: the moment
+        /// between a refused write and whatever settles it.
+        static ON_UNWRITTEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+            const { std::cell::RefCell::new(None) };
     }
 
     fn remember(event: serde_json::Value) {
+        let unwritten = event["event"] == "pane_holder.record_unwritten";
         EVENTS.with(|events| events.borrow_mut().push(event));
+        if unwritten && let Some(hook) = ON_UNWRITTEN.with(|hook| hook.borrow_mut().take()) {
+            hook();
+        }
     }
 
     /// with-hide/hide#3729: a pane record the system refused to write left
@@ -482,14 +490,16 @@ mod tests {
         );
     }
 
-    /// A start's record refused at its last write before the holder starts
-    /// (the one that names its command) is settled against the record as it
-    /// was written, which the refused write left: the failure is written as
-    /// the start's end when the record can take it, and otherwise logged
-    /// with the write's own error. Settled against the record it meant to
-    /// write, it read "the record changed" and stayed unknown.
-    #[test]
-    fn a_start_whose_last_record_write_is_refused_is_settled_against_the_written_record() {
+    /// What a start whose last record write before its holder starts (the
+    /// one that names its command) was refused left: its answer, the log,
+    /// and the record. The write is refused from inside the start's request
+    /// (a records folder that cannot be written on macOS and Linux, another
+    /// handle holding the record without delete sharing on Windows); with
+    /// `let_go`, the refusal ends as the failed write is logged, before the
+    /// start's failure is settled.
+    fn refuse_the_last_write(
+        let_go: bool,
+    ) -> Option<(StartRefusal, Vec<serde_json::Value>, PaneRecord, PaneRecord)> {
         let home = tempfile::tempdir().unwrap();
         let panes = Panes::open(home.path(), &home.path().join("state"), remember).unwrap();
         let owner = panes.acquire(Duration::ZERO).unwrap();
@@ -506,29 +516,34 @@ mod tests {
         let path = layout::pane_record(&panes.state_dir, "p1");
         #[cfg(unix)]
         let records = layout::pane_records(&panes.state_dir);
-        let refusal = std::cell::RefCell::new(None);
+        let release: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce()>>>> =
+            Default::default();
         EVENTS.with(|events| events.borrow_mut().clear());
 
         let refused = panes
             .start_reserved(&request, "p1", reserved.incarnation, DIGEST, &source, || {
-                // Refused from here on: the next write is the last one.
                 #[cfg(unix)]
-                {
+                let end: Box<dyn FnOnce()> = {
                     use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o500))
-                        .unwrap();
-                    *refusal.borrow_mut() = Some(());
-                }
+                    let mode = |mode| std::fs::Permissions::from_mode(mode);
+                    std::fs::set_permissions(&records, mode(0o500)).unwrap();
+                    let records = records.clone();
+                    Box::new(move || std::fs::set_permissions(&records, mode(0o700)).unwrap())
+                };
                 #[cfg(windows)]
-                {
+                let end: Box<dyn FnOnce()> = {
                     use std::os::windows::fs::OpenOptionsExt;
-                    *refusal.borrow_mut() = Some(
-                        std::fs::File::options()
-                            .read(true)
-                            .share_mode(0x1 | 0x2)
-                            .open(&path)
-                            .unwrap(),
-                    );
+                    let held = std::fs::File::options()
+                        .read(true)
+                        .share_mode(0x1 | 0x2)
+                        .open(&path)
+                        .unwrap();
+                    Box::new(move || drop(held))
+                };
+                if let_go {
+                    ON_UNWRITTEN.with(|hook| *hook.borrow_mut() = Some(end));
+                } else {
+                    *release.borrow_mut() = Some(end);
                 }
                 Ok(StartRequest {
                     pane: "p1".to_owned(),
@@ -546,46 +561,74 @@ mod tests {
                 })
             })
             .unwrap_err();
-        drop(refusal.borrow_mut().take());
-        #[cfg(unix)]
+        // Whichever end the start did not reach is reached here.
+        for end in [
+            ON_UNWRITTEN.with(|hook| hook.borrow_mut().take()),
+            release.borrow_mut().take(),
+        ]
+        .into_iter()
+        .flatten()
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o700)).unwrap();
+            end();
         }
-        // An account that writes past a folder's mode (root) refused nothing.
         let logged = EVENTS.with(|events| events.borrow().clone());
-        let unwritten: Vec<_> = logged
+        // An account that writes past a folder's mode (root) refused nothing.
+        if !logged
             .iter()
-            .filter(|event| event["event"] == "pane_holder.record_unwritten")
-            .collect();
-        if cfg!(unix) && unwritten.is_empty() {
-            return;
+            .any(|event| event["event"] == "pane_holder.record_unwritten")
+        {
+            return None;
         }
+        let on_disk = record::read(&path).unwrap().unwrap();
+        Some((refused, logged, reserved, on_disk))
+    }
 
-        // The last write and then the start's end were both refused, so the
-        // record stays as written, preparing, and names no holder.
+    fn named<'a>(logged: &'a [serde_json::Value], event: &str) -> Vec<&'a serde_json::Value> {
+        logged.iter().filter(|line| line["event"] == event).collect()
+    }
+
+    /// A refusal that ends before the start's failure is settled: the start
+    /// fails, and its record says so. Settled against the record it meant
+    /// to write (its command and version folder, never written), it read
+    /// "the record changed" and stayed unknown.
+    #[test]
+    fn a_start_whose_last_record_write_is_refused_fails_and_ends_its_record() {
+        let Some((refused, logged, reserved, on_disk)) = refuse_the_last_write(true) else {
+            return;
+        };
+        assert!(matches!(&refused, StartRefusal::Failed(_)), "{refused}");
+        assert_eq!(named(&logged, "pane_holder.record_unwritten").len(), 1);
+        assert!(named(&logged, "pane_holder.reservation_failure_unwritten").is_empty());
+        assert_eq!(on_disk.phase, Phase::Ended);
+        assert_eq!(on_disk.incarnation, reserved.incarnation);
+        assert_eq!(on_disk.spec, reserved.spec);
+        assert!(on_disk.holder.is_none());
+    }
+
+    /// A refusal that lasts: the start's end cannot be written either, so
+    /// the record stays as written, preparing and naming no holder, and the
+    /// outcome stays for the caller to settle, logged with the write's own
+    /// error.
+    #[test]
+    fn a_start_whose_record_stays_refused_is_left_as_written_and_unknown() {
+        let Some((refused, logged, reserved, on_disk)) = refuse_the_last_write(false) else {
+            return;
+        };
+        assert!(matches!(&refused, StartRefusal::Uncertain(_)), "{refused}");
+        let unwritten = named(&logged, "pane_holder.record_unwritten");
         assert_eq!(unwritten.len(), 2, "{logged:?}");
         assert!(unwritten.iter().all(|event| event["phase"] == "before_replace"));
-        let settled = logged
-            .iter()
-            .find(|event| event["event"] == "pane_holder.reservation_failure_unwritten")
-            .unwrap_or_else(|| panic!("no reservation_failure_unwritten in {logged:?}"));
+        let settled = named(&logged, "pane_holder.reservation_failure_unwritten");
         assert!(
-            settled["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("could not be written")
-                    || error.contains("before replacement")),
-            "{settled}"
+            settled.len() == 1
+                && settled[0]["error"]
+                    .as_str()
+                    .is_some_and(|error| error.contains("before replacement")),
+            "{logged:?}"
         );
-        assert!(matches!(refused, StartRefusal::Uncertain(_)), "{refused}");
-        let on_disk = record::read(&path).unwrap().unwrap();
         assert_eq!(on_disk.phase, Phase::Preparing);
         assert_eq!(on_disk.spec, reserved.spec);
         assert!(on_disk.holder.is_none());
-
-        // Writable again, the end it could not write lands.
-        panes.fail_reservation(&on_disk, "the holder did not start").unwrap();
-        assert_eq!(record::read(&path).unwrap().unwrap().phase, Phase::Ended);
     }
 
     /// with-hide/hide#3615: a holder whose process the system will not
