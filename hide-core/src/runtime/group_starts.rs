@@ -42,11 +42,26 @@ pub(crate) struct StartIntent {
     pub seen_in_topology: bool,
     #[serde(default)]
     pub effect: Option<crate::start_claim::Effect>,
+    /// The operator closed or moved this start's tab while its outcome was
+    /// unknown and no work carried it: it is failed for good and its claim
+    /// is never launched again, so no second process can start for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub abandoned: bool,
+    /// This core run may have launched the claim. A launch from an earlier
+    /// run ended with that run, so a later confirmation that finds no
+    /// terminal carrying the claim knows none can still appear.
+    #[serde(skip)]
+    pub launched_here: bool,
 }
 
 impl StartIntent {
     pub(crate) fn is_pending(&self) -> bool {
         self.state == StartState::Pending
+    }
+
+    /// Whether this start holds `tab`: its draft or its live tab.
+    pub(crate) fn holds_tab(&self, tab: &str) -> bool {
+        self.draft_tab_id.as_deref() == Some(tab) || self.live_tab_id.as_deref() == Some(tab)
     }
 }
 
@@ -55,6 +70,9 @@ pub(super) struct ActiveStart {
     pub workspace: workspace_view::WorkspaceKey,
     pub key: String,
     explicit_target: bool,
+    /// Its task's worker has answered, failed or succeeded: nothing of this
+    /// run still carries the start.
+    settled: bool,
 }
 
 pub(super) struct TaskStartFocus {
@@ -286,6 +304,9 @@ impl Runtime {
             return Err("agent_start.confirmation_unavailable".into());
         }
         let (key, mut intent, recovery_only) = if let Some((key, existing)) = existing {
+            if existing.abandoned {
+                return Err("This start's tab was closed before it was confirmed. Start the agent again in a new tab.".into());
+            }
             if existing.state == StartState::Pending && active_key.as_deref() != Some(key.as_str())
             {
                 // On startup an unanswered claim is only inspected. The
@@ -432,10 +453,14 @@ impl Runtime {
                     recorded_at: unix_milliseconds(),
                     seen_in_topology: false,
                     effect: None,
+                    abandoned: false,
+                    launched_here: false,
                 },
                 false,
             )
         };
+        // Only a run that is not a pure inspection may launch the claim.
+        intent.launched_here |= !recovery_only;
         let already_ready = intent.state == StartState::Ready;
         if !already_ready {
             intent.state = StartState::Pending;
@@ -479,6 +504,7 @@ impl Runtime {
             workspace,
             key,
             explicit_target: explicit,
+            settled: false,
         });
         self.persist_workspace_views();
         Ok(PreparedStart {
@@ -490,6 +516,7 @@ impl Runtime {
                 agent_already_attempted: already_ready,
                 agent_phase: intent.agent_phase,
                 confirm_only,
+                launched_earlier: !intent.launched_here,
                 effect: intent.effect,
             },
             saved,
@@ -938,14 +965,49 @@ impl Runtime {
                 })
     }
 
+    /// The start a worker of this run still carries in `workspace`: its
+    /// outcome may still arrive here.
+    pub(super) fn carried_start(&self, workspace: &workspace_view::WorkspaceKey) -> Option<String> {
+        self.group_start
+            .as_ref()
+            .filter(|active| !active.settled && active.workspace == *workspace)
+            .map(|active| active.key.clone())
+    }
+
+    /// [`workspace_views::WorkspaceView::release_unanswered_starts`] for
+    /// the operator's close or move of a tab in `workspace`, saved at once.
+    pub(super) fn release_unanswered_starts(
+        &mut self,
+        workspace: &workspace_view::WorkspaceKey,
+        holds: impl Fn(&StartIntent) -> bool,
+    ) {
+        let carried = self.carried_start(workspace);
+        let Some(store) = self.workspace_views.as_mut() else {
+            return;
+        };
+        let Some(view) = store.views.get_mut(&workspace.0, &workspace.1) else {
+            return;
+        };
+        if view
+            .release_unanswered_starts(carried.as_deref(), holds)
+            .is_empty()
+        {
+            return;
+        }
+        store.generation = store.generation.wrapping_add(1);
+        self.persist_workspace_views();
+    }
+
     pub(crate) fn group_start_failed(&mut self, task: u64, uncertain: bool) {
         let Some(active) = self
             .group_start
-            .as_ref()
+            .as_mut()
             .filter(|active| active.task == task)
         else {
             return;
         };
+        active.settled = true;
+        let active = self.group_start.as_ref().expect("matched above");
         if let Some(start) = self
             .workspace_views
             .as_mut()
@@ -980,11 +1042,13 @@ impl Runtime {
     ) {
         let Some(active) = self
             .group_start
-            .as_ref()
+            .as_mut()
             .filter(|active| active.task == task)
         else {
             return;
         };
+        active.settled = true;
+        let active = self.group_start.as_ref().expect("matched above");
         let local = active.workspace.0 == self.node.as_str();
         let follows_local_global = local && !active.explicit_target && should_focus;
         let workspace = active.workspace.clone();
@@ -1128,5 +1192,38 @@ impl Runtime {
             store.generation = store.generation.wrapping_add(1);
         }
         self.persist_workspace_views();
+    }
+}
+
+impl workspace_views::WorkspaceView {
+    /// Retires each pending start that `holds` names and no worker carries
+    /// (`carried` is the one a worker of this run still carries), before the
+    /// operator's close or move of the tab it holds: its outcome can no
+    /// longer arrive through this run, and that tab is the operator's again.
+    /// Failed and abandoned, its claim is never launched again, so no second
+    /// process starts for it; a terminal that still carries the claim is no
+    /// longer hidden as staging and shows as an ordinary tab. The keys it
+    /// retired.
+    pub(crate) fn release_unanswered_starts(
+        &mut self,
+        carried: Option<&str>,
+        holds: impl Fn(&StartIntent) -> bool,
+    ) -> Vec<String> {
+        let mut released = Vec::new();
+        for (key, start) in self.agent_starts.iter_mut() {
+            if start.is_pending() && carried != Some(key.as_str()) && holds(start) {
+                start.state = StartState::Failed;
+                start.abandoned = true;
+                released.push(key.clone());
+            }
+        }
+        if !released.is_empty() {
+            crate::diagnostic!(serde_json::json!({
+                "component": "agent_start",
+                "kind": "agent_start.unanswered_released",
+                "requests": released,
+            }));
+        }
+        released
     }
 }

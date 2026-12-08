@@ -618,6 +618,7 @@ impl Runtime {
         {
             return false;
         }
+        let carried = self.carried_start(&key);
         let view = self
             .workspace_views
             .as_mut()
@@ -632,13 +633,19 @@ impl Runtime {
             );
             return true;
         }
-        if let AgentLayoutAction::Move { tab_id, .. } | AgentLayoutAction::Split { tab_id, .. } =
-            &payload.action
-            && view.agent_starts.values().any(|start| {
-                start.is_pending()
-                    && (start.draft_tab_id.as_ref() == Some(tab_id)
-                        || start.live_tab_id.as_ref() == Some(tab_id))
-            })
+        let moved = match &payload.action {
+            AgentLayoutAction::Move { tab_id, .. } | AgentLayoutAction::Split { tab_id, .. } => {
+                Some(tab_id.clone())
+            }
+            _ => None,
+        };
+        // Only a start a worker still carries holds its tab; any other
+        // pending start of the tab is released once the move is made.
+        if let Some(tab_id) = &moved
+            && carried
+                .as_ref()
+                .and_then(|key| view.agent_starts.get(key))
+                .is_some_and(|start| start.is_pending() && start.holds_tab(tab_id))
         {
             self.set_error(
                 "agent_layout.start_pending",
@@ -702,10 +709,15 @@ impl Runtime {
         let changed = before != *layout;
         let tab = layout.active().map(str::to_owned);
         let tab = tab.filter(|id| !view.agent_groups.drafts.contains(id));
+        let released = moved.is_some_and(|tab_id| {
+            !view
+                .release_unanswered_starts(carried.as_deref(), |start| start.holds_tab(&tab_id))
+                .is_empty()
+        });
         if let Some(request) = request {
             self.remember_split_request(&key, request);
         }
-        if changed {
+        if changed || released {
             self.persist_workspace_views();
         }
         if !resize {

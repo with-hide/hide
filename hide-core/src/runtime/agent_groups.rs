@@ -170,6 +170,7 @@ impl Runtime {
                 })
             };
         }
+        let carried = self.carried_start(&key);
         let Some(store) = self.workspace_views.as_mut() else {
             return false;
         };
@@ -182,6 +183,9 @@ impl Runtime {
                 Action::Create { name, tab_id } => {
                     let group = view.create_agent_group(&name)?;
                     if let Some(tab) = tab_id {
+                        view.release_unanswered_starts(carried.as_deref(), |start| {
+                            start.holds_tab(&tab)
+                        });
                         view.move_agent_to_group(&tab, Some(&group), stamp)?;
                     }
                 }
@@ -200,14 +204,21 @@ impl Runtime {
                     }
                 }
                 Action::Move { tab_id } => {
+                    view.release_unanswered_starts(carried.as_deref(), |start| {
+                        start.holds_tab(&tab_id)
+                    });
                     view.move_agent_to_group(&tab_id, payload.group_id.as_deref(), stamp)?
                 }
-                Action::Dissolve => view.dissolve_agent_group(
-                    payload
+                Action::Dissolve => {
+                    let group = payload
                         .group_id
                         .as_deref()
-                        .ok_or(GroupError::MissingGroup)?,
-                )?,
+                        .ok_or(GroupError::MissingGroup)?;
+                    view.release_unanswered_starts(carried.as_deref(), |start| {
+                        start.group_id.as_deref() == Some(group)
+                    });
+                    view.dissolve_agent_group(group)?
+                }
                 Action::Undo => view.undo_agent_group()?,
                 Action::NewTab { area_id, .. } => {
                     if view.agent_groups.selected != payload.group_id {
@@ -272,6 +283,7 @@ impl Runtime {
     }
 
     fn close_agent_draft(&mut self, key: &super::workspace_view::WorkspaceKey, id: &str) -> bool {
+        let carried = self.carried_start(key);
         let Some(view) = self
             .workspace_views
             .as_mut()
@@ -282,6 +294,9 @@ impl Runtime {
         if !view.agent_groups.drafts.contains(id) {
             return false;
         }
+        view.release_unanswered_starts(carried.as_deref(), |start| {
+            start.draft_tab_id.as_deref() == Some(id)
+        });
         if view
             .agent_starts
             .values()

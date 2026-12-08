@@ -98,6 +98,8 @@ Only a start whose launch dialect uses the Codex kit capability includes that ca
 A default-shell start without that command or a changed, missing or duplicated proof remains unknown with an actionable status check; no cwd, human name or newly observed id substitutes for proof.
 The catalog excludes a pending start's exactly claimed staging tab from display and admission, while retaining its draft reservation; a staging tab that contains unrelated panes stays visible.
 Pending receipts, including those loaded after restart, recover by inspection only; `confirm_only` loads the receipt's original provider and ignores replacement prompt/model choices.
+An inspection in the core run that launched the claim keeps a claim no terminal carries pending, because that launch's answer may still be read; an inspection in a later run that finds no terminal carrying it, or no saved terminal proof, fails the start for certain (`ControlFailure::NeverCreated`), because the engine places a claimed terminal before it answers and the launch's answer ended with its run, so Retry may create once more (with-hide/hide#3729).
+Every other failure of an inspection leaves the receipt pending.
 A failed recovery-worker admission and a refused unzoom after creation retain the pending receipt and its staging reservation rather than permitting another creation.
 A definite failure may retry its stable intent, and a definite agent failure retries the existing pane; an unknown launch is not blindly repeated.
 The answer fills its original group even when hidden, but a late answer does not take focus from a group the operator has since selected.
@@ -106,6 +108,7 @@ No workspace or pane is invented to fill that gap, and an explicit later selecti
 The inline form keeps prompt and picker edits in page memory across navigation and failures, while the durable receipt lets a new page inspect the original effect without recovering or replaying the prompt.
 Tab-bound input uses the stable tab identity rather than group membership; only a definite failed receipt can be retired after its authoritative target changes, allowing a new decision at the current target.
 Pending or unknown starts retain their original intent and target for read-only recovery.
+Only a start a worker of this run still carries holds its tab against move, dissolve and close (`agent_group.start_pending`, `agent_layout.start_pending`, a pane move's `This tab is still starting`); once its task ended without an answer, closing or moving that tab, or dissolving its group, retires the start failed and abandoned (`agent_start.unanswered_released`): its claim is never launched again, even after Undo or a reopen of the closed draft, and a terminal that still carries it stops being hidden as staging and shows as an ordinary tab (with-hide/hide#3729).
 A start may also carry `stay_behind` (the phone's, see The mobile companion): its tab is made without moving the desktop's visible tab or keyboard focus.
 A first prompt is typed once the agent's screen takes input, and goes as the CLI's own argument, in the form its start dialect declares (`LaunchDialect::prompt_form`), only in the cells the one standard of [delivery.md](../../delivery.md#the-input-ladder) proves, read from each agent's declared `input`.
 Start support grants no session reader, resume, fork, sleep, letter or bell capability.

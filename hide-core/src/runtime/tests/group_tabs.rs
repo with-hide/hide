@@ -1140,6 +1140,137 @@ fn a_start_awaiting_confirmation_refuses_move_dissolve_and_draft_close() {
     assert_eq!(ordered_tab_ids(&runtime, &checkout), TABS);
 }
 
+/// A pending start of `draft` in `target` whose task `task` reserved it.
+fn pending_start(runtime: &mut Runtime, task: u64, target: &str, draft: &str, request: &str) {
+    let prepared = runtime
+        .prepare_group_start(
+            task,
+            (crate::node::TEST_NODE, PATH),
+            Some(super::super::group_starts::StartTarget {
+                group_id: Some(target.to_owned()),
+                area_id: "a1".into(),
+                tab_id: Some(draft.to_owned()),
+                add_pane: false,
+            }),
+            Some(request),
+            None,
+            false,
+        )
+        .expect("start reserved");
+    assert_eq!(prepared.saved.try_recv().expect("start saved"), Ok(()));
+}
+
+fn receipt(runtime: &Runtime, request: &str) -> super::super::group_starts::StartIntent {
+    runtime
+        .workspace_views
+        .as_ref()
+        .unwrap()
+        .views
+        .get(crate::node::TEST_NODE, PATH)
+        .unwrap()
+        .agent_starts[request]
+        .clone()
+}
+
+/// A start whose task ended without an answer no longer holds its tab: the
+/// operator closes or moves it, the start is retired failed, and its claim
+/// is never launched again (with-hide/hide#3729).
+#[test]
+fn a_tab_whose_start_no_task_carries_can_be_closed_or_moved() {
+    for (request, action) in [
+        ("close", json!({"action":"close_draft","tab_id":"DRAFT"})),
+        ("move", json!({"action":"move","tab_id":"DRAFT"})),
+        ("dissolve", json!({"action":"dissolve"})),
+    ] {
+        let (mut runtime, _) = setup();
+        let target = create(&mut runtime, "target", "Starting");
+        group(&mut runtime, "draft", json!({"action":"new_tab","group_id":target}));
+        let draft = tabs(&runtime, Some(&target))[0].clone();
+        pending_start(&mut runtime, 71, &target, &draft, "unanswered");
+        runtime.group_start_failed(71, true);
+        assert!(receipt(&runtime, "unanswered").is_pending());
+        let mut action = action;
+        action["group_id"] = json!(if request == "move" { Value::Null } else { json!(target) });
+        if action.get("tab_id").is_some() {
+            action["tab_id"] = json!(draft);
+        }
+        group(&mut runtime, request, action);
+        assert!(
+            runtime.snapshot().status.last_error.is_none(),
+            "{request}: {:?}",
+            runtime.snapshot().status.last_error
+        );
+        let after = receipt(&runtime, "unanswered");
+        assert!(!after.is_pending(), "{request}");
+        assert!(after.abandoned, "{request}");
+        match request {
+            "close" => assert!(!published(&runtime).drafts.contains(&draft)),
+            "move" => assert!(tabs(&runtime, None).contains(&draft)),
+            _ => assert!(published(&runtime).groups.iter().all(|g| g.id.as_deref() != Some(target.as_str()))),
+        }
+        let retry = runtime.prepare_group_start(
+            72,
+            (crate::node::TEST_NODE, PATH),
+            None,
+            Some("unanswered"),
+            None,
+            false,
+        );
+        assert!(retry.is_err(), "{request}: an abandoned claim is launched again");
+    }
+}
+
+/// A start whose launch belongs to an earlier core run is confirmed as one;
+/// within the run that launched it, it is not.
+#[test]
+fn a_confirmation_knows_whether_its_launch_was_an_earlier_runs() {
+    let (mut runtime, _) = setup();
+    let target = create(&mut runtime, "target", "Starting");
+    group(&mut runtime, "draft", json!({"action":"new_tab","group_id":target}));
+    let draft = tabs(&runtime, Some(&target))[0].clone();
+    let destination = super::super::group_starts::StartTarget {
+        group_id: Some(target.clone()),
+        area_id: "a1".into(),
+        tab_id: Some(draft.clone()),
+        add_pane: false,
+    };
+    pending_start(&mut runtime, 71, &target, &draft, "restarted");
+    runtime.group_start_failed(71, true);
+    let confirm = |runtime: &mut Runtime, task| {
+        runtime
+            .prepare_group_start(
+                task,
+                (crate::node::TEST_NODE, PATH),
+                Some(destination.clone()),
+                Some("restarted"),
+                None,
+                true,
+            )
+            .expect("confirmation")
+            .request
+    };
+    let same_run = confirm(&mut runtime, 72);
+    assert!(same_run.recovery_only && !same_run.launched_earlier);
+    runtime.group_start_failed(72, true);
+    // A restart: the receipt comes back from its saved form, no task runs.
+    let store = runtime.workspace_views.as_mut().unwrap();
+    store.views = serde_json::from_value(serde_json::to_value(&store.views).unwrap()).unwrap();
+    runtime.group_start = None;
+    let later_run = confirm(&mut runtime, 73);
+    assert!(later_run.recovery_only && later_run.launched_earlier);
+    // While its confirmation runs, the start still holds its tab.
+    group(
+        &mut runtime,
+        "close-carried",
+        json!({"action":"close_draft","group_id":target,"tab_id":draft}),
+    );
+    assert!(runtime.snapshot().status.last_error.is_some());
+    assert!(published(&runtime).drafts.contains(&draft));
+    runtime.group_start_failed(73, false);
+    let settled = receipt(&runtime, "restarted");
+    assert!(!settled.is_pending() && !settled.abandoned);
+}
+
 #[test]
 fn a_late_start_fills_its_original_draft_once_without_changing_the_visible_group() {
     let (mut runtime, _) = setup();
