@@ -35,7 +35,8 @@
 //! temporary file is renamed over the path. The displaced file is then under
 //! that side name, and step 4 runs on it as above; putting it back is a rename
 //! of the side name over the path, done only while the path still holds this
-//! save's bytes, so a third writer's file is kept beside it instead. Every
+//! save's bytes: when a third writer has replaced the path meanwhile, its
+//! file stays at the path and the second writer's stays beside it. Every
 //! change written into the original file is still seen, since the side name
 //! is the same file. What this loses that the exchange does not: a writer
 //! that replaces the whole file (a rename over the path) in the moment

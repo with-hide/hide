@@ -106,13 +106,19 @@ fn a_write_that_lands_between_the_check_and_the_exchange_is_kept() {
 }
 
 /// A third writer that renames over the path while this save puts the second
-/// writer's file back: the swap back then displaces the third writer's file,
+/// writer's file back. Where the filesystem exchanges (the test's own temp
+/// folder on a local disk), the swap back displaces the third writer's file,
 /// which has to survive beside the path rather than be removed as this save's
-/// own leftover.
+/// own leftover. Where it cannot (temp folder on NFS), the save takes the
+/// link-and-rename path, which leaves the third writer's file at the path
+/// and the second writer's beside it, as
+/// `without_the_exchange_a_third_writer_before_the_put_back_keeps_its_file`
+/// asserts; either way nothing is lost.
 #[test]
 fn a_third_writer_during_the_swap_back_keeps_its_file() {
     let f = fixture("a.txt", "old");
     let path = f.checkout.join("a.txt");
+    let mut fell_back = false;
     let error = save_observed(
         f.root.dir(),
         Path::new("a.txt"),
@@ -125,23 +131,28 @@ fn a_third_writer_during_the_swap_back_keeps_its_file() {
                 fs::write(&staged, "third").unwrap();
                 fs::rename(&staged, &path).unwrap();
             }
-            SaveStage::BeforeReplace => {}
+            SaveStage::BeforeReplace => fell_back = true,
         },
     )
     .unwrap_err();
+    let (at_path, beside) = if fell_back {
+        ("third", "theirs")
+    } else {
+        ("theirs", "third")
+    };
     assert_eq!(error.code, ErrorCode::Conflict);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "theirs");
+    assert_eq!(fs::read_to_string(&path).unwrap(), at_path);
     // The conflict names the revision now at the path, so Keep Editing can
     // adopt it instead of conflicting on every later save.
     assert_eq!(
         error.actual_revision.as_deref(),
-        Some(revision_of(b"theirs").as_str())
+        Some(revision_of(at_path.as_bytes()).as_str())
     );
     let kept: Vec<String> = leftovers(&f.checkout)
         .iter()
         .map(|name| fs::read_to_string(f.checkout.join(name)).unwrap())
         .collect();
-    assert_eq!(kept, vec!["third".to_owned()], "{error:?}");
+    assert_eq!(kept, vec![beside.to_owned()], "{error:?}");
 }
 
 /// Editors that save by rename replace the inode rather than writing it.
