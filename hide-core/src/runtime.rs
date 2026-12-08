@@ -50,6 +50,7 @@ mod control_lane;
 mod core_calls;
 pub(crate) mod delivery;
 mod desk;
+pub(crate) use desk::thread_end::SessionsEnd;
 mod detail;
 mod device_analytics;
 mod device_catalog;

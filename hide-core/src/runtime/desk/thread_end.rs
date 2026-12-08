@@ -14,24 +14,76 @@
 use serde_json::json;
 
 use super::super::Runtime;
+use std::collections::HashMap;
+
 use crate::coordination::Command as AgentCommand;
 use crate::coordination::started::BotWork;
-use crate::delivery::Actor;
-use crate::delivery::HIDE_THREAD_ROLE;
+use crate::delivery::worker::Prepared;
+use crate::delivery::{Actor, Command, HIDE_THREAD_ROLE};
 use crate::model::{
     DeskThreadEnding, DeskThreadEndingSession, DeskThreadKeptMission, SidebarAgentSnapshot,
 };
 
+/// How long one session's end may take before its delete answers that it
+/// did not end: its registration ends, then its pane closes on its machine.
+const END_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The ends a `세션도 끝내기` prepared under the lock, which the delete's
+/// answer runs off it (`DeskThreadAnswer::settle`), one after another.
+pub(crate) struct SessionsEnd {
+    thread: u64,
+    runs: Vec<(String, Option<Prepared>)>,
+    pending: Pending,
+    handle: Option<super::jobs::DeskHandle>,
+}
+
+type Pending = std::sync::Arc<std::sync::Mutex<HashMap<String, u64>>>;
+
+impl SessionsEnd {
+    /// Ends each session, then lets the thread's own registration end once
+    /// none waits to be ended again; `desk_thread_sessions_not_ended` when
+    /// one did not end, which stays pending for the same press to end again.
+    pub(crate) fn run(self) -> Result<(), String> {
+        let thread = self.thread;
+        let mut failed = 0_usize;
+        for (id, prepared) in self.runs {
+            let ended = match prepared {
+                Some(prepared) => prepared.run(END_WAIT).map(drop),
+                None => Err("delivery_unavailable".to_owned()),
+            };
+            match ended {
+                Ok(()) => {
+                    lock(&self.pending).remove(&id);
+                }
+                Err(code) => {
+                    failed += 1;
+                    crate::diagnostic!(json!({
+                        "component": "desk", "kind": "desk.thread_session_end_failed",
+                        "thread": thread, "agent_id": id, "code": code,
+                    }));
+                }
+            }
+        }
+        if let Some(handle) = self.handle {
+            handle.apply(move |runtime| runtime.desk_release_left_thread_end(thread));
+        }
+        if failed > 0 {
+            return Err("desk_thread_sessions_not_ended".into());
+        }
+        Ok(())
+    }
+}
+
 impl Runtime {
-    /// The sessions thread `thread` started itself that run now, each with
-    /// the sidebar row that shows it, in the order the ledger keeps them:
-    /// what `세션도 끝내기` ends. A session it handed off (a mission's
-    /// Conductor) is not among them, nor what its sessions delegated, nor a
-    /// start that has not registered yet, which has no row to show.
+    /// The sessions thread `thread` started itself that run now and that it
+    /// still keeps, each with the sidebar row that shows it, in the order the
+    /// ledger keeps them: what `세션도 끝내기` ends. One that conducts a
+    /// mission is the operator's from then (`bot_work_kept`), as is a
+    /// session it handed off; neither is among them, nor what its sessions
+    /// delegated, nor a start that has not registered yet, which has no row.
     fn desk_thread_own_sessions(&self, thread: u64) -> Vec<(&BotWork, &SidebarAgentSnapshot)> {
-        self.hide_started
-            .bot_work
-            .iter()
+        self.bot_work_kept()
+            .into_iter()
             .filter(|work| work.thread == thread && work.intent.is_some())
             .filter(|work| work.agent_id.is_some() && work.session.is_some())
             .filter_map(|work| {
@@ -60,38 +112,44 @@ impl Runtime {
                     || crate::agent_state::axes::progressing(row),
             })
             .collect();
-        let handoffs: Vec<&BotWork> = self
-            .hide_started
-            .bot_handoffs
+        // What it leaves running: the sessions at or below one that conducts
+        // a mission, and the ones it handed off with what they delegated.
+        let kept: Vec<&BotWork> = self.bot_work_kept();
+        let started = &self.hide_started;
+        let missions_work: Vec<&BotWork> = started
+            .bot_work
             .iter()
-            .filter(|work| work.thread == thread)
+            .filter(|work| {
+                work.thread == thread && !kept.iter().any(|own| std::ptr::eq(*own, *work))
+            })
+            .chain(
+                started
+                    .bot_handoffs
+                    .iter()
+                    .filter(|work| work.thread == thread),
+            )
             .collect();
-        if sessions.is_empty() && handoffs.is_empty() {
+        if sessions.is_empty() && missions_work.is_empty() {
             return None;
         }
-        // The missions the thread's handoffs conduct, by the Conductor's
-        // registration, each once and only while it runs.
         let mut missions: Vec<DeskThreadKeptMission> = Vec::new();
-        for agent in handoffs
-            .iter()
-            .filter(|work| work.intent.is_some())
-            .filter_map(|work| work.agent_id.as_deref())
-        {
-            for mission in self.missions.book.missions.iter().filter(|mission| {
-                mission.status.open() && mission.conductor.agent_id.as_deref() == Some(agent)
-            }) {
-                if !missions.iter().any(|kept| kept.id == mission.id) {
-                    missions.push(DeskThreadKeptMission {
-                        id: mission.id.clone(),
-                        title: mission.title().to_owned(),
-                    });
-                }
+        for mission in self.missions.book.missions.iter().filter(|mission| {
+            mission.status.open()
+                && missions_work
+                    .iter()
+                    .any(|work| super::parent::work_conducts(work, &mission.conductor))
+        }) {
+            if !missions.iter().any(|kept| kept.id == mission.id) {
+                missions.push(DeskThreadKeptMission {
+                    id: mission.id.clone(),
+                    title: mission.title().to_owned(),
+                });
             }
         }
         Some(DeskThreadEnding {
             sessions,
             missions,
-            mission_sessions: u32::try_from(handoffs.len()).unwrap_or(u32::MAX),
+            mission_sessions: u32::try_from(missions_work.len()).unwrap_or(u32::MAX),
         })
     }
 
@@ -108,24 +166,56 @@ impl Runtime {
             .flatten()
     }
 
-    /// The registrations `세션도 끝내기` ends for thread `thread`, read
-    /// before the thread leaves.
-    pub(super) fn desk_thread_session_ids(&self, thread: u64) -> Vec<String> {
+    /// The registrations `세션도 끝내기` ends for thread `thread`: while it is
+    /// there, the sessions its row lists; once it left, the ones an earlier
+    /// press could not end, which the same press ends again.
+    pub(super) fn desk_thread_session_ids(&self, thread: u64, listed: bool) -> Vec<String> {
+        if !listed {
+            return self.desk_thread_unended(thread).collect();
+        }
         self.desk_thread_own_sessions(thread)
             .into_iter()
             .filter_map(|(work, _)| work.agent_id.clone())
             .collect()
     }
 
-    /// Ends `agents`, the sessions deleted thread `thread` started, as its
-    /// parent: each runs `hide agent end`'s own command, one after another
-    /// on a thread of its own, off the lock the delete holds. The thread has
-    /// left by then, so its identity may end these registrations and no
+    /// The sessions of thread `thread` an earlier `세션도 끝내기` did not end.
+    pub(super) fn desk_thread_unended(&self, thread: u64) -> impl Iterator<Item = String> {
+        let mut unended: Vec<String> = lock(&self.desk.sessions_ending)
+            .iter()
+            .filter(|(_, of)| **of == thread)
+            .map(|(id, _)| id.clone())
+            .collect();
+        unended.sort();
+        unended.into_iter()
+    }
+
+    /// `스레드만 지우기` after a `세션도 끝내기` that did not end them all:
+    /// those sessions run on as the operator's own, and the thread's own
+    /// registration may end.
+    pub(super) fn desk_thread_keep_unended(&mut self, thread: u64) {
+        let had = {
+            let mut pending = lock(&self.desk.sessions_ending);
+            let before = pending.len();
+            pending.retain(|_, of| *of != thread);
+            pending.len() != before
+        };
+        // Only a hold of its own is let go: a left thread's end on its way
+        // holds the same mark.
+        if had {
+            self.desk_release_left_thread_end(thread);
+        }
+    }
+
+    /// Prepares the end of `agents`, the sessions deleted thread `thread`
+    /// started, as its parent: each `hide agent end`'s own command, which
+    /// the delete's answer runs off the lock ([`SessionsEnd`]). The thread
+    /// has left by then, so its identity may end these registrations and no
     /// other ([`Self::desk_left_thread_ends_its_session`]), and its own
     /// registration's end waits until they answered, since a parent ended
-    /// first could end none of them. A refusal is logged with the
-    /// registration it left running, whose row then still shows it.
+    /// first could end none of them.
     pub(super) fn desk_thread_end_sessions(&mut self, thread: u64, agents: Vec<String>) {
+        self.desk.sessions_end = None;
         if agents.is_empty() {
             return;
         }
@@ -133,58 +223,44 @@ impl Runtime {
             "component": "desk", "kind": "desk.thread_sessions_ending",
             "thread": thread, "agents": agents,
         }));
-        #[cfg(test)]
-        self.desk.sessions_ended.extend(agents.iter().cloned());
-        let failed = move |id: &str, code: &str| {
-            crate::diagnostic!(json!({
-                "component": "desk", "kind": "desk.thread_session_end_failed",
-                "thread": thread, "agent_id": id, "code": code,
-            }));
-        };
-        let Some(handle) = self.desk.handle.clone() else {
-            return agents.iter().for_each(|id| failed(id, "desk_unavailable"));
-        };
         let role = format!("{HIDE_THREAD_ROLE}:{thread}");
-        let mut runs = Vec::with_capacity(agents.len());
-        for id in agents {
-            match self.hide_delivery(&role) {
-                Ok(delivery) => runs.push((delivery, id)),
-                Err(code) => failed(&id, &code),
-            }
-        }
-        if runs.is_empty() {
-            return;
-        }
-        let ending = std::sync::Arc::clone(&self.desk.sessions_ending);
-        lock(&ending).extend(runs.iter().map(|(_, id)| id.clone()));
+        let runs = agents
+            .into_iter()
+            .map(|id| {
+                let prepared = self
+                    .hide_delivery(&role)
+                    .ok()
+                    .map(|(client, authority, actor)| {
+                        Prepared::new(
+                            client,
+                            authority,
+                            actor,
+                            None,
+                            Command::Agents {
+                                command: AgentCommand::End {
+                                    id: id.clone(),
+                                    actor: None,
+                                    keep_pane: false,
+                                },
+                            },
+                        )
+                    });
+                (id, prepared)
+            })
+            .collect::<Vec<_>>();
+        lock(&self.desk.sessions_ending).extend(runs.iter().map(|(id, _)| (id.clone(), thread)));
         self.desk_hold_left_thread_end(thread);
-        let ids: Vec<String> = runs.iter().map(|(_, id)| id.clone()).collect();
-        let held = std::sync::Arc::clone(&ending);
-        let spawned = std::thread::Builder::new()
-            .name("hide-core-desk-thread-sessions-end".into())
-            .spawn(move || {
-                for ((client, authority, actor), id) in runs {
-                    let command = AgentCommand::End {
-                        id: id.clone(),
-                        actor: None,
-                        keep_pane: false,
-                    };
-                    if let Err(code) = crate::coordination::run(client, authority, actor, command) {
-                        failed(&id, &code);
-                    }
-                    lock(&held).remove(&id);
-                }
-                handle.apply(move |runtime| runtime.desk_release_left_thread_end(thread));
-            });
-        if spawned.is_err() {
-            let mut ending = lock(&ending);
-            for id in &ids {
-                ending.remove(id);
-                failed(id, "thread_unavailable");
-            }
-            drop(ending);
-            self.desk_release_left_thread_end(thread);
-        }
+        self.desk.sessions_end = Some(SessionsEnd {
+            thread,
+            runs,
+            pending: std::sync::Arc::clone(&self.desk.sessions_ending),
+            handle: self.desk.handle.clone(),
+        });
+    }
+
+    /// The end the last call prepared, for its answer to run off the lock.
+    pub(crate) fn desk_take_sessions_end(&mut self) -> Option<SessionsEnd> {
+        self.desk.sessions_end.take()
     }
 
     /// Whether `mutation` is a Hide Bot thread that left ending a session it
@@ -211,11 +287,11 @@ impl Runtime {
             && self.desk_installed()
             && self.desk.threads.known()
             && !self.desk_thread_exists(thread)
-            && lock(&self.desk.sessions_ending).contains(id)
+            && lock(&self.desk.sessions_ending).get(id) == Some(&thread)
             && ledger
                 .agents
                 .iter()
-                .find(|record| &record.id == id && !record.ended)
+                .find(|record| &record.id == id)
                 .and_then(|record| record.parent.as_deref())
                 .and_then(|parent| crate::coordination::resolve_actor(ledger, parent))
                 .is_some_and(|parent| parent.same_identity(actor))
@@ -229,19 +305,25 @@ fn lock<T>(held: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use serde_json::json;
 
     use super::super::parent::tests::{Bot, CHILD_PANE};
     use super::super::thread_call::tests::{call, rows};
-    use crate::coordination::started::tests::{Child, pane_on, spawn};
+    use crate::coordination::started::tests::{Child, pane_on, register, spawn};
+    use crate::delivery::Actor;
+    use crate::delivery::ledger::Ledger;
     use crate::model::TurnEnd;
+    use crate::runtime::Runtime;
 
     const NODE: &str = "test-node";
 
     /// Thread 1 with two sessions of its own, the first at work and the
-    /// second at rest, and a mission's Conductor it handed off: its row and
-    /// the mission's title.
-    fn thread_with_a_mission(fixture: &mut Bot) -> (serde_json::Value, String) {
+    /// second at rest, and a session it handed off; `conductor` names the
+    /// one a mission's Conductor is, by its pane. Its row and the mission's
+    /// title.
+    fn thread_with_a_mission(fixture: &mut Bot, conductor: &str) -> (serde_json::Value, String) {
         let child = fixture.child.clone();
         let second = fixture.second("w1:p3");
         let origin = fixture
@@ -267,35 +349,51 @@ mod tests {
             at,
         )
         .unwrap();
-        let conductor = fixture.ledger.agents.last().unwrap().id.clone();
         fixture.install();
+        let id = fixture
+            .ledger
+            .agents
+            .iter()
+            .find(|agent| agent.actor.pane_id == conductor)
+            .unwrap()
+            .id
+            .clone();
         let mut mission = crate::missions::tests::mission();
-        mission.conductor.agent_id = Some(conductor.clone());
+        mission.conductor.agent_id = Some(id);
         let title = mission.title().to_owned();
         fixture.runtime.missions.book.missions.push(mission);
-        let conducting = pane_on(NODE, "w1:p4", "w1:p4");
+        let handed = pane_on(NODE, "w1:p4", "w1:p4");
         fixture.lay(&[
             (CHILD_PANE, &child, None, 1),
             ("w1:p3", &second, Some(TurnEnd::Done), 1),
-            ("w1:p4", &conducting, None, 1),
+            ("w1:p4", &handed, None, 1),
         ]);
         fixture.runtime.compose_desk_sections();
         let row = rows(&fixture.runtime)
             .into_iter()
             .find(|row| row["number"] == 1)
             .expect("thread 1's row");
-        assert_eq!(row["running"], 3, "its two sessions and the Conductor run");
+        assert_eq!(row["running"], 3, "its two sessions and the handed one run");
         (row, title)
     }
 
+    fn panes(ending: &serde_json::Value) -> Vec<&str> {
+        ending["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|session| session["pane_id"].as_str().unwrap())
+            .collect()
+    }
+
     /// The question names what `세션도 끝내기` ends: the thread's own
-    /// sessions with the marks their rows wear, never the Conductor of the
-    /// mission it handed off, which it names as staying.
+    /// sessions with the marks their rows wear and whether each works, never
+    /// the Conductor of the mission it handed off, which it names as staying.
     #[test]
     fn a_thread_s_row_lists_its_own_sessions_and_the_mission_it_leaves() {
         let root = tempfile::tempdir().unwrap();
         let mut fixture = Bot::new(root.path());
-        let (row, title) = thread_with_a_mission(&mut fixture);
+        let (row, title) = thread_with_a_mission(&mut fixture, "w1:p4");
         let marks: Vec<_> = fixture
             .runtime
             .snapshot
@@ -305,13 +403,11 @@ mod tests {
             .map(|agent| serde_json::to_value(agent.mark).unwrap())
             .collect();
         let ending = &row["ending"];
-        let panes: Vec<&str> = ending["sessions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|session| session["pane_id"].as_str().unwrap())
-            .collect();
-        assert_eq!(panes, [CHILD_PANE, "w1:p3"], "the Conductor is not listed");
+        assert_eq!(
+            panes(ending),
+            [CHILD_PANE, "w1:p3"],
+            "the Conductor is not listed"
+        );
         assert_eq!(ending["sessions"][0]["mark"], marks[0]);
         assert_eq!(ending["sessions"][1]["mark"], marks[1]);
         assert_eq!(ending["sessions"][0]["working"], true, "the first works");
@@ -323,49 +419,173 @@ mod tests {
         assert_eq!(ending["mission_sessions"], 1);
     }
 
-    /// `세션도 끝내기` is the delete itself: one call ends the thread's own
-    /// sessions, and only those, while `스레드만 지우기` ends none.
+    /// A session the thread started under itself that came to conduct a
+    /// mission is the operator's from then (review round 1, R1): it is
+    /// neither listed to end nor ended, and the question names its mission.
     #[test]
-    fn deleting_a_thread_with_its_sessions_ends_its_own_sessions_in_the_same_call() {
-        for end_sessions in [true, false] {
-            let root = tempfile::tempdir().unwrap();
-            let mut fixture = Bot::new(root.path());
-            thread_with_a_mission(&mut fixture);
-            let id = |pane: &str| {
-                fixture
-                    .ledger
-                    .agents
-                    .iter()
-                    .find(|agent| agent.actor.pane_id == pane)
-                    .unwrap()
-                    .id
-                    .clone()
+    fn a_session_of_the_thread_that_conducts_a_mission_is_left_with_its_mission() {
+        let root = tempfile::tempdir().unwrap();
+        let mut fixture = Bot::new(root.path());
+        let (row, title) = thread_with_a_mission(&mut fixture, "w1:p3");
+        let ending = &row["ending"];
+        assert_eq!(panes(ending), [CHILD_PANE], "the Conductor is not listed");
+        assert_eq!(
+            ending["missions"],
+            json!([{"id": "mission-1", "title": title}])
+        );
+        assert_eq!(
+            ending["mission_sessions"], 2,
+            "the Conductor and the handed one"
+        );
+        assert_eq!(
+            fixture.runtime.desk_thread_session_ids(1, true),
+            [fixture
+                .ledger
+                .agents
+                .iter()
+                .find(|agent| agent.actor.pane_id == CHILD_PANE)
+                .unwrap()
+                .id
+                .clone()],
+            "the delete ends only the session it listed"
+        );
+    }
+
+    /// A runtime with a delivery worker over a ledger where thread 1 started
+    /// sessions in `panes` under itself and one it handed off (`w1:p9`), each
+    /// with its row; the shared runtime, the worker kept alive, and the ids.
+    #[allow(clippy::type_complexity)]
+    fn worked(
+        root: &std::path::Path,
+        panes: &[&str],
+    ) -> (
+        Arc<Mutex<Runtime>>,
+        (
+            crate::delivery::worker::Worker,
+            std::sync::mpsc::Receiver<super::super::worker::Order>,
+        ),
+        Vec<String>,
+    ) {
+        let (mut runtime, received) = super::super::thread_call::tests::started(root);
+        assert!(super::super::tests::say(
+            &mut runtime,
+            json!({"text": "fix it"})
+        ));
+        let node = runtime.node.as_str().to_owned();
+        let thread = Actor::desk_thread(1, &node);
+        let mut ledger = Ledger::default();
+        let origin = register(&mut ledger, &thread);
+        let mut rows = Vec::new();
+        for (index, pane) in panes.iter().chain(&["w1:p9"]).enumerate() {
+            let delegated = index < panes.len();
+            let at = Child {
+                machine: &node,
+                pane,
+                session: pane,
             };
-            let (first, second) = (id(CHILD_PANE), id("w1:p3"));
-            let runtime = &mut fixture.runtime;
-            assert_eq!(
-                call(
-                    runtime,
-                    json!({"delete": {"thread": 1, "end_sessions": end_sessions}})
-                ),
-                Ok(json!({"thread": 1}))
-            );
-            let expected = if end_sessions {
-                vec![first, second]
-            } else {
-                Vec::new()
-            };
-            assert_eq!(
-                runtime.desk.sessions_ended, expected,
-                "end_sessions {end_sessions}"
-            );
-            // Asked again, the thread is gone and nothing more is ended.
-            call(
-                runtime,
-                json!({"delete": {"thread": 1, "end_sessions": end_sessions}}),
+            let branch = format!("s{index}");
+            spawn(&mut ledger, &thread, &origin, delegated, None, &branch, at).unwrap();
+            let mut row = crate::sidebar::project_agents(
+                serde_json::from_value(json!({"agents": [{
+                    "pane_id": pane, "agent": "claude", "agent_status": "idle",
+                    "state_change_seq": 1,
+                }]}))
+                .unwrap(),
             )
-            .unwrap();
-            assert_eq!(runtime.desk.sessions_ended, expected);
+            .agents
+            .remove(0);
+            row.lineage_session = pane_on(&node, pane, pane).session;
+            rows.push(row);
+        }
+        let ids = ledger
+            .agents
+            .iter()
+            .skip(1)
+            .map(|agent| agent.id.clone())
+            .collect();
+        let path = root.join("delivery.json");
+        crate::delivery::store::save(&path, &ledger).unwrap();
+        runtime.hide_started = crate::coordination::started::hide_started(&ledger);
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        runtime.snapshot.navigator.agents = rows;
+        runtime.compose_desk_sections();
+        let shared = Arc::new(Mutex::new(runtime));
+        let (worker, client) = crate::delivery::worker::Worker::store(
+            Arc::downgrade(&shared),
+            crate::handle::ChangeNotifier::noop(),
+            path,
+        )
+        .unwrap();
+        shared.lock().unwrap().install_delivery_client(client);
+        (shared, (worker, received), ids)
+    }
+
+    /// A delete as hided runs it: the call under the lock, its answer off it.
+    fn delete(shared: &Mutex<Runtime>, end_sessions: bool) -> Result<serde_json::Value, String> {
+        let call = json!({"delete": {"thread": 1, "end_sessions": end_sessions}});
+        let call: crate::model::DeskThreadCall = serde_json::from_value(call).unwrap();
+        let (answered, ending) = {
+            let mut runtime = shared.lock().unwrap();
+            let answered =
+                runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
+            (answered, runtime.desk_take_sessions_end())
+        };
+        answered.and_then(|(value, _, saving)| {
+            crate::DeskThreadAnswer::new(value, saving, ending).settle()
+        })
+    }
+
+    fn live(shared: &Mutex<Runtime>, id: &str) -> bool {
+        shared
+            .lock()
+            .unwrap()
+            .delivery_state()
+            .unwrap()
+            .agents
+            .iter()
+            .any(|agent| agent.id == id && !agent.ended)
+    }
+
+    /// `세션도 끝내기` is the delete itself, through the core's own authority
+    /// (review round 1, R3): the thread's sessions' registrations end, the
+    /// one it handed off runs on. This core has no engine to close their
+    /// panes, so the answer says they did not all end (R2), and the same
+    /// press ends them again; `스레드만 지우기` then leaves them be.
+    #[test]
+    fn deleting_a_thread_with_its_sessions_ends_them_and_says_when_one_did_not_end() {
+        let root = tempfile::tempdir().unwrap();
+        let (shared, _worker, ids) = worked(root.path(), &["w1:p2", "w1:p3"]);
+        let (first, second, handed) = (&ids[0], &ids[1], &ids[2]);
+        assert_eq!(
+            delete(&shared, true),
+            Err("desk_thread_sessions_not_ended".into()),
+            "no pane closed with no engine"
+        );
+        assert!(
+            !live(&shared, first) && !live(&shared, second),
+            "their registrations ended"
+        );
+        assert!(live(&shared, handed), "the handed-off session runs on");
+        let unended: Vec<String> = shared.lock().unwrap().desk_thread_unended(1).collect();
+        assert_eq!(unended.len(), 2, "both wait to be ended again");
+
+        assert_eq!(
+            delete(&shared, true),
+            Err("desk_thread_sessions_not_ended".into()),
+            "pressed again once the thread left, it ends them again"
+        );
+        assert_eq!(delete(&shared, false), Ok(json!({"thread": 1})));
+        assert_eq!(shared.lock().unwrap().desk_thread_unended(1).count(), 0);
+    }
+
+    /// `스레드만 지우기` ends nothing: every session the thread started runs on.
+    #[test]
+    fn deleting_a_thread_only_leaves_its_sessions_running() {
+        let root = tempfile::tempdir().unwrap();
+        let (shared, _worker, ids) = worked(root.path(), &["w1:p2", "w1:p3"]);
+        assert_eq!(delete(&shared, false), Ok(json!({"thread": 1})));
+        for id in &ids {
+            assert!(live(&shared, id), "{id} runs on");
         }
     }
 
@@ -376,7 +596,7 @@ mod tests {
     fn a_deleted_thread_may_end_only_the_sessions_its_delete_handed_it() {
         let root = tempfile::tempdir().unwrap();
         let mut fixture = Bot::stored(root.path());
-        thread_with_a_mission(&mut fixture);
+        thread_with_a_mission(&mut fixture, "w1:p4");
         let id = |pane: &str| {
             fixture
                 .ledger
@@ -392,8 +612,9 @@ mod tests {
         let ledger = fixture.ledger.clone();
         let runtime = &mut fixture.runtime;
         // As the delete's run holds them while it ends them.
-        super::lock(&runtime.desk.sessions_ending).extend([first.clone(), conductor.clone()]);
-        let may = |runtime: &crate::runtime::Runtime, id: &str| {
+        super::lock(&runtime.desk.sessions_ending)
+            .extend([(first.clone(), 1), (conductor.clone(), 1)]);
+        let may = |runtime: &Runtime, id: &str| {
             let end = crate::coordination::Mutation::End {
                 id: id.to_owned(),
                 actor: None,
@@ -402,13 +623,15 @@ mod tests {
         };
         assert!(!may(runtime, &first), "not while the thread is there");
         call(runtime, json!({"delete": {"thread": 1}})).unwrap();
+        super::lock(&runtime.desk.sessions_ending)
+            .extend([(first.clone(), 1), (conductor.clone(), 1)]);
         assert!(may(runtime, &first), "a session its delete handed it");
         assert!(!may(runtime, &second), "not one its delete did not hand it");
         assert!(
             !may(runtime, &conductor),
             "never the Conductor it handed off"
         );
-        let other = crate::delivery::Actor::desk_thread(2, NODE);
+        let other = Actor::desk_thread(2, NODE);
         let end = crate::coordination::Mutation::End {
             id: first.clone(),
             actor: None,

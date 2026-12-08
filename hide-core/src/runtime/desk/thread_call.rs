@@ -878,10 +878,13 @@ impl Runtime {
             return Err("thread_not_found");
         }
         // `세션도 끝내기`: the sessions its row listed, read before the thread
-        // leaves, end in this same event (with-hide/hide#3784).
-        let ending = if end_sessions && listed {
-            self.desk_thread_session_ids(thread)
+        // leaves, end in this same event (with-hide/hide#3784); asked again
+        // once it left, the ones that did not end are ended again, and
+        // `스레드만 지우기` then leaves them running.
+        let ending = if end_sessions {
+            self.desk_thread_session_ids(thread, listed)
         } else {
+            self.desk_thread_keep_unended(thread);
             Vec::new()
         };
         // The line is gone from every list now; its file follows its index
@@ -894,9 +897,9 @@ impl Runtime {
                 "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
                 "end_sessions": end_sessions,
             }));
-            self.desk_thread_end_sessions(thread, ending);
             self.compose_desk_sections();
         }
+        self.desk_thread_end_sessions(thread, ending);
         Ok(saving)
     }
 
@@ -1179,7 +1182,10 @@ pub(super) mod tests {
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_let_go(loaded);
         // As hided does, off the lock: the answer once its files are on disk.
-        answered.and_then(|(value, _, saving)| crate::DeskThreadAnswer::new(value, saving).settle())
+        let ending = runtime.desk_take_sessions_end();
+        answered.and_then(|(value, _, saving)| {
+            crate::DeskThreadAnswer::new(value, saving, ending).settle()
+        })
     }
 
     pub(in crate::runtime::desk) fn rows(runtime: &Runtime) -> Vec<Value> {

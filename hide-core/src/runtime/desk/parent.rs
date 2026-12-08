@@ -163,14 +163,7 @@ impl Runtime {
         let conducts = |work: &BotWork| {
             conductors
                 .iter()
-                .any(|conductor| match conductor.agent_id.as_deref() {
-                    Some(id) => work.agent_id.as_deref() == Some(id),
-                    None => {
-                        conductor.actor.pane_id == work.pane_id
-                            && work.session.is_some()
-                            && work.session == conductor.actor.session
-                    }
-                })
+                .any(|conductor| work_conducts(work, conductor))
         };
         let by_id: HashMap<&str, &BotWork> = work
             .iter()
@@ -481,9 +474,13 @@ impl Runtime {
             .insert(thread);
     }
 
-    /// Lets the held end of thread `thread`'s registration go, and ends it
-    /// now if the thread left, without waiting for the next ledger.
+    /// Lets the held end of thread `thread`'s registration go once none of
+    /// its sessions waits to be ended again, and ends it now if the thread
+    /// left, without waiting for the next ledger.
     pub(super) fn desk_release_left_thread_end(&mut self, thread: u64) -> bool {
+        if self.desk_thread_unended(thread).next().is_some() {
+            return false;
+        }
         let_go(&self.desk.parent.ending, thread);
         if let Ok(ledger) = self.delivery_ledger.clone() {
             self.desk_end_left_threads(&ledger);
@@ -1484,6 +1481,19 @@ pub(super) enum SessionCallOf {
 
 /// Thread `number`'s end is no longer under way, so the next install may
 /// try it again.
+/// Whether `work` is `conductor`'s session: by its registration, or before
+/// the mission holds one, by its pane and session.
+pub(super) fn work_conducts(work: &BotWork, conductor: &crate::missions::Conductor) -> bool {
+    match conductor.agent_id.as_deref() {
+        Some(id) => work.agent_id.as_deref() == Some(id),
+        None => {
+            conductor.actor.pane_id == work.pane_id
+                && work.session.is_some()
+                && work.session == conductor.actor.session
+        }
+    }
+}
+
 fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
     ending
         .lock()

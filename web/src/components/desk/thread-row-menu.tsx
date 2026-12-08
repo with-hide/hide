@@ -22,6 +22,9 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 
+/** Why a delete's question stays: the thread was not deleted, or it was and a session it started did not end. */
+type DeleteFailure = "thread" | "sessions";
+
 /** What a thread's menu offers. */
 export type ThreadRowAction = "open" | "read" | "unread" | "quote" | "reference" | "copy" | "stop" | "cancel" | "delete";
 
@@ -54,13 +57,13 @@ export function threadRowMenu(row: ThreadMenuRow, t: ReturnType<typeof useInterf
  * asks does not wait for a seat.
  */
 export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => void): { select: (row: ThreadMenuRow, action: ThreadRowAction) => void; dialog: ReactNode } {
-  const [deleting, setDeleting] = useState<{ row: ThreadMenuRow; busy: boolean; failed: boolean; ask: number } | null>(null);
+  const [deleting, setDeleting] = useState<{ row: ThreadMenuRow; busy: boolean; failed: DeleteFailure | null; ask: number } | null>(null);
   const deleteAsks = useRef(0);
   const confirmDelete = (endSessions: boolean) => {
     if (!deleting || deleting.busy) return;
     const { row } = deleting;
     const ask = ++deleteAsks.current;
-    setDeleting({ row, busy: true, failed: false, ask });
+    setDeleting({ row, busy: true, failed: null, ask });
     // `세션도 끝내기` is the same one call: the core ends the sessions the row listed (issue 3784).
     void callDeskThreads({ delete: { thread: row.number, end_sessions: endSessions } }).then((answer) => {
       // The answer says only the question this press was made in (review round 2, C8): one closed since, the same
@@ -68,7 +71,11 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
       const mine = (now: { ask: number } | null) => now?.ask === ask;
       if (!answer.ok) {
         useShellStore.getState().noteDiagnostic(`desk thread delete: ${answer.code}`);
-        return setDeleting((now) => (mine(now) ? { row, busy: false, failed: true, ask } : now));
+        // The thread is gone and a session it started did not end (review round 1, R2): the question stays and says
+        // so, where 세션도 끝내기 again ends what is left and 스레드만 지우기 leaves it running.
+        const failed: DeleteFailure = answer.code === "desk_thread_sessions_not_ended" ? "sessions" : "thread";
+        if (failed === "sessions" && useUiStore.getState().deskRoom.thread === row.number) actions.deskCloseSession();
+        return setDeleting((now) => (mine(now) ? { row, busy: false, failed, ask } : now));
       }
       setDeleting((now) => (mine(now) ? null : now));
       // Its pane at the right closes here at once; another window's closes when its page reads the thread gone.
@@ -99,10 +106,10 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
       case "cancel":
         return cancel?.(row.number);
       case "delete":
-        return setDeleting({ row, busy: false, failed: false, ask: 0 });
+        return setDeleting({ row, busy: false, failed: null, ask: 0 });
     }
   };
-  const dialog = <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? false} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />;
+  const dialog = <ThreadDeleteDialog row={deleting?.row ?? null} busy={deleting?.busy ?? false} failed={deleting?.failed ?? null} onConfirm={confirmDelete} onClose={() => setDeleting(null)} />;
   return { select, dialog };
 }
 
@@ -136,7 +143,7 @@ async function copyFirstPost(actions: Actions, row: ThreadMenuRow): Promise<void
  * (12-08)`, design A); a mission it handed off runs on either way, and the question says so. The window stays until the
  * core answers, so a refusal is said here.
  */
-export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { row: ThreadMenuRow | null; busy: boolean; failed: boolean; onConfirm: (endSessions: boolean) => void; onClose: () => void }) {
+export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { row: ThreadMenuRow | null; busy: boolean; failed: DeleteFailure | null; onConfirm: (endSessions: boolean) => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
   const sessions = row?.ending?.sessions ?? [];
   const choice = sessions.length > 0;
@@ -159,7 +166,11 @@ export function ThreadDeleteDialog({ row, busy, failed, onConfirm, onClose }: { 
               {choice ? <p className="break-keep text-caption text-muted-foreground">{t("deskBots.threadDelete.endNote")}</p> : null}
             </div>
           ) : null}
-          {failed ? <Note tone="error" data-desk-thread-delete-failed="true">{t("deskBots.threadDelete.failed")}</Note> : null}
+          {failed ? (
+            <Note tone="error" data-desk-thread-delete-failed={failed}>
+              {t(failed === "sessions" ? "deskBots.threadDelete.sessionsFailed" : "deskBots.threadDelete.failed")}
+            </Note>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel>{t("deskBots.delete.cancel")}</AlertDialogCancel>
             {choice ? (
@@ -191,7 +202,8 @@ function EndingSessions({ sessions }: { sessions: DeskThreadEnding["sessions"] }
   const { t } = useInterfaceTranslation();
   // The core's read of whether each one's work goes on now (`DeskThreadEndingSession.working`), a background task too.
   const working = sessions.filter((session) => session.working).length;
-  const resting = sessions.every((session) => session.mark === "quiet");
+  // None works now: they all rest, a finished one not read yet among them (review round 1, R6).
+  const resting = working === 0;
   return (
     <>
       <p className="flex flex-wrap items-center gap-x-sm gap-y-xxs text-caption text-subtle-foreground">
