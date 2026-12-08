@@ -70,6 +70,12 @@ type Screen = {
   /** When the operator last pressed in its view, and when it last handed an address to this computer's browser. */
   pressedAt: number;
   openedAt: number;
+  /**
+   * Until when its page may write the clipboard once without holding the
+   * keyboard: Help's Copy diagnostics, asked in this window's shell, whose
+   * menu keeps the keyboard there (issue 3786); 0 for none.
+   */
+  copyUntil: number;
 };
 
 export type RemoteScreensDeps = {
@@ -190,8 +196,12 @@ export class RemoteScreens {
     });
     ipcMain.handle(REMOTE_CLIPBOARD_CHANNEL, (event: IpcMainInvokeEvent, text: unknown) => {
       const screen = this.screenOf(event);
-      // A screen writes the clipboard only while it shows and holds the keyboard, as a page in front would.
-      if (!screen || !screen.visible || !screen.view.webContents.isFocused() || typeof text !== "string" || text.length > MAX_SEND_BYTES) return false;
+      // A screen writes the clipboard only while it shows and holds the keyboard, as a page in front would,
+      // or once for a copy the operator asked of it from this window's shell.
+      if (!screen || !screen.visible || typeof text !== "string" || text.length > MAX_SEND_BYTES) return false;
+      const asked = screen.copyUntil >= (this.deps.now?.() ?? Date.now());
+      if (!screen.view.webContents.isFocused() && !asked) return false;
+      screen.copyUntil = 0;
       clipboard.writeText(text);
       return true;
     });
@@ -374,7 +384,7 @@ export class RemoteScreens {
   commandWhenShown(device: string, id: string): void {
     const screen = this.screens.get(device);
     if (screen?.visible && screen.state === "shown") {
-      screen.view.webContents.send(REMOTE_MENU_CHANNEL, id);
+      this.handCommand(screen, id);
       return;
     }
     this.held = { device, id, until: (this.deps.now?.() ?? Date.now()) + HELD_COMMAND_MS };
@@ -385,7 +395,13 @@ export class RemoteScreens {
     if (!held || held.device !== screen.device || screen.state !== "shown") return;
     this.held = null;
     if ((this.deps.now?.() ?? Date.now()) > held.until || screen.view.webContents.isDestroyed()) return;
-    screen.view.webContents.send(REMOTE_MENU_CHANNEL, held.id);
+    this.handCommand(screen, held.id);
+  }
+
+  /** Hands the shell's command to the page; a copy it asked may write the clipboard once within `HELD_COMMAND_MS`. */
+  private handCommand(screen: Screen, id: string): void {
+    if (id === "copy_diagnostics") screen.copyUntil = (this.deps.now?.() ?? Date.now()) + HELD_COMMAND_MS;
+    screen.view.webContents.send(REMOTE_MENU_CHANNEL, id);
   }
 
   /** An app-menu command while a screen shows goes to that screen (B20); true when one took it. */
@@ -435,7 +451,7 @@ export class RemoteScreens {
     // The window's own color until the page paints, so a screen never flashes white.
     view.setBackgroundColor(this.deps.background);
     view.setVisible(false);
-    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, buttons: 0, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0 };
+    const screen: Screen = { device, key, view, socket: null, visible: true, state: "opening", shownAt: 0, name: null, display: null, buttons: 0, bounds: { x: 0, y: 0, width: 0, height: 0 }, source: null as unknown as RemoteSource, pressedAt: 0, openedAt: 0, copyUntil: 0 };
     screen.source = this.sourceFor(screen);
     this.guard(screen);
     this.watchShell(window);
