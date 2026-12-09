@@ -141,7 +141,7 @@ it("washes each post its dot says to read, not one at work, read or open, and dr
   ];
   await act(async () => root.render(<TooltipProvider><DeskThreadList rows={rows} more={false} open={8} jobs={{}} empty={null} onMore={() => {}} onOpen={() => {}} /></TooltipProvider>));
   const drawn = [...document.querySelectorAll<HTMLElement>("[data-desk-thread-row]")];
-  const washed = drawn.filter((row) => row.classList.contains("bg-unread")).map((row) => row.dataset.deskThreadRow);
+  const washed = drawn.filter((row) => row.classList.contains("unread-wash")).map((row) => row.dataset.deskThreadRow);
   expect(washed).toEqual(["2", "3", "4"]);
   expect(drawn.find((row) => row.dataset.deskThreadRow === "8")!.classList.contains("bg-selected")).toBe(true);
   expect(drawn.find((row) => row.dataset.deskThreadRow === "6")!.querySelector("[data-desk-thread-text]")!.className).toContain("font-semibold");

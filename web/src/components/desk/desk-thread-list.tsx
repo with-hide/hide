@@ -51,7 +51,8 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
  * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
  * My post never dims. A post whose dot says to read, its reply or its question not read, stands on a faint lavender
- * wash (`bg-unread`, `waitsToBeRead`; with-hide/hide issue 3819), under the selection's fill and the pointer's.
+ * wash (`unread-wash`, `waitsToBeRead`; with-hide/hide issue 3819), laid over the pointer's fill, never on the open
+ * thread's post.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -79,7 +80,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   const author = row.opener;
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(waitsToBeRead(row) && "bg-unread", "hover:bg-accent"))}
+      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(waitsToBeRead(row) && "unread-wash", "hover:bg-accent"))}
       data-desk-thread-row={row.number}
       // The room's place, kept by its foot (`useConversationFoot`) while a thread or another bot is open, is this row.
       data-scroll-anchor={`t${row.number}`}

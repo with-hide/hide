@@ -94,14 +94,26 @@
 }
 
 /*
- * A bot room's post with a reply or a question no window has read (with-hide/hide issue 3819): a faint lavender wash, the
- * bot tile's lavender at 6%, the share the operator picked on 2026-12-09 (Doop IU3tK-WzHi, frame 00iBWW-gwt, option
- * 1), the same in Dark and Light. A mix written here, never `bg-bot-lavender/6`, whose fallback for a WebView with no
- * color-mix() (the phone's iOS 15) is the lavender at full strength; with none, such a WebView draws no wash and the
- * post still reads unread by its bold words and its dot.
+ * A bot room's post its thread's dot says to read (with-hide/hide issue 3819): a faint lavender wash, the bot tile's
+ * lavender at 6%, the share the operator picked on 2026-12-09 (Doop IU3tK-WzHi, frame 00iBWW-gwt, option 1), the same
+ * in Dark and Light. A layer of the lavender at that opacity under the row's content, not a color-mix(): the phone's
+ * iOS 15 WebView has none, and Tailwind's fallback for one (`bg-selected`, `bg-bot-lavender/6`) is the colour at full
+ * strength. The row is its own stacking context, so the layer sits over the row's hover fill and under its words.
  */
-@theme inline {
-  --color-unread: color-mix(in oklab, var(--bot-lavender) 6%, transparent);
+@layer utilities {
+  .unread-wash {
+    isolation: isolate;
+  }
+  /* Flat, never nested under the class: iOS 15 reads no CSS nesting either. */
+  .unread-wash::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background-color: var(--bot-lavender);
+    opacity: 0.06;
+  }
 }
 
 /*
