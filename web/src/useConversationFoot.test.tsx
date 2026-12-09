@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { act, useRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forgetScrolls, keepScroll, scrollToItem } from "./conversationScroll";
+import { useConversationFoot } from "./useConversationFoot";
+
+// jsdom has no layout or ResizeObserver. Model the browser boundary, including clamping after a height change;
+// MutationObserver and the production hook are real. Expectations come from docs/ui-behavior/desk.md.
+let height: number, client: number, top: number;
+let root: Root, host: HTMLDivElement, box: HTMLDivElement;
+let resize: (target: Element) => void;
+let held: { current: boolean };
+function Conversation({ queue = false }: { queue?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  held = useConversationFoot(ref, "test:conversation", true);
+  return <div ref={(node) => {
+    ref.current = node;
+    if (!node) return;
+    box = node;
+    Object.defineProperties(node, {
+      scrollHeight: { configurable: true, get: () => height },
+      clientHeight: { configurable: true, get: () => client },
+      scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = Math.max(0, Math.min(value, height - client)); } },
+    });
+  }} tabIndex={0}><ol data-testid="messages"><li data-scroll-anchor="one">답변</li></ol>{queue && <ol data-testid="queue"><li>다음 요청</li></ol>}</div>;
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  height = 1000; client = 200; top = 0;
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  const observers = new Set<{ callback: () => void; targets: Set<Element> }>();
+  vi.stubGlobal("ResizeObserver", class {
+    entry: { callback: () => void; targets: Set<Element> };
+    constructor(callback: () => void) { this.entry = { callback, targets: new Set() }; observers.add(this.entry); }
+    observe(target: Element) { this.entry.targets.add(target); }
+    unobserve(target: Element) { this.entry.targets.delete(target); }
+    disconnect() { observers.delete(this.entry); }
+  });
+  resize = (target) => { for (const observer of observers) if (observer.targets.has(target)) observer.callback(); };
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); forgetScrolls(); });
+const draw = (queue = false) => act(async () => root.render(<Conversation queue={queue} />));
+const scroll = () => box.dispatchEvent(new Event("scroll"));
+
+it("follows a newly inserted waiting list and its later growth without a resize of the original list", async () => {
+  await draw(); expect(top).toBe(800);
+  height += 80; await draw(true); expect(top).toBe(880);
+  height += 53; resize(box.lastElementChild!); expect(top).toBe(933);
+  height += 52; resize(box.lastElementChild!); expect(top).toBe(985);
+  height -= 185; await draw(false); expect(top).toBe(800);
+});
+
+it("keeps following after an automatic shrink and restoration without operator input", async () => {
+  await draw();
+  height = 200; box.scrollTop = top; // Browser clamps while content is briefly short.
+  height = 1000; scroll(); resize(box.firstElementChild!);
+  expect(held.current).toBe(true); expect(top).toBe(800);
+});
+
+it.each(["wheel", "key", "drag", "touch"])("lets the operator leave with %s and follows again at the end", async (way) => {
+  await draw();
+  if (way === "wheel") box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+  if (way === "key") box.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+  if (way === "drag") box.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  if (way === "touch") {
+    box.dispatchEvent(new TouchEvent("touchstart", { touches: [{ clientY: 100 } as Touch], bubbles: true }));
+    box.dispatchEvent(new TouchEvent("touchmove", { touches: [{ clientY: 200 } as Touch], bubbles: true }));
+  }
+  box.scrollTop = 500; scroll();
+  window.dispatchEvent(new Event("pointerup"));
+  height += 100; resize(box.firstElementChild!);
+  expect(top).toBe(500);
+  box.scrollTop = height; scroll(); height += 100; resize(box.firstElementChild!);
+  expect(top).toBe(1000);
+});
+
+it("holds a remembered item through automatic movement until the operator scrolls", async () => {
+  keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await draw();
+  const item = box.querySelector<HTMLElement>("li")!;
+  item.getBoundingClientRect = () => ({ top: 500 - top, bottom: 600 - top } as DOMRect);
+  resize(box.firstElementChild!); expect(top).toBe(500);
+  box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(500);
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+  box.scrollTop = 300; scroll(); resize(box.firstElementChild!); expect(top).toBe(300);
+});
+
+it("does not take editing or composition keys as conversation scrolling", async () => {
+  await draw();
+  const input = document.createElement("textarea"); box.firstElementChild!.append(input);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+  box.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", isComposing: true, bubbles: true }));
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
+});
+
+it("lets several small upward wheel steps leave the end without snapping back", async () => {
+  await draw();
+  for (let step = 1; step <= 8; step += 1) {
+    box.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true }));
+    box.scrollTop -= 10; scroll(); expect(top).toBe(800 - step * 10);
+  }
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(720);
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true }));
+  box.scrollTop = 880; scroll(); expect(top).toBe(900);
+});
+
+it("releases a remembered item when the operator drags downward", async () => {
+  keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await draw();
+  const item = box.querySelector<HTMLElement>("li")!;
+  item.getBoundingClientRect = () => ({ top: 400 - top, bottom: 500 - top } as DOMRect);
+  resize(box.firstElementChild!); expect(top).toBe(400);
+  box.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true }));
+  box.scrollTop = 500; scroll(); window.dispatchEvent(new Event("pointerup"));
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(500);
+});
+
+it.each([false, true])("allows an explicit find/quote/question jump when a remembered position is %s", async (remembered) => {
+  if (remembered) keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await draw();
+  const item = box.querySelector<HTMLElement>("li")!;
+  item.getBoundingClientRect = () => ({ top: 400 - top, bottom: 500 - top } as DOMRect);
+  resize(box.firstElementChild!);
+  item.scrollIntoView = () => { box.scrollTop = 250; scroll(); };
+  scrollToItem(item, { block: "center" });
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(250);
+});
+
+it("does not release following for a stationary press or right click on content", async () => {
+  await draw();
+  const item = box.querySelector<HTMLElement>("li")!;
+  for (const button of [0, 2]) {
+    item.dispatchEvent(new MouseEvent("pointerdown", { button, bubbles: true }));
+    height = 200; box.scrollTop = top; height = 1000; scroll();
+    window.dispatchEvent(new Event("pointerup"));
+    expect(top).toBe(800);
+  }
+});
+
+it("lets a nested code block take its own wheel input without releasing the conversation", async () => {
+  await draw();
+  const code = document.createElement("pre"); box.firstElementChild!.append(code);
+  code.style.overflowY = "auto";
+  Object.defineProperties(code, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } });
+  code.scrollTop = 100;
+  code.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true }));
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
+});

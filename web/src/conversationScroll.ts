@@ -10,6 +10,14 @@ export const KEPT_SCROLLS = 32;
 
 const kept = new Map<string, ScrollPlace>();
 
+/** An explicit jump (find, quote or question), distinct from a browser's layout-driven scrolling. */
+export const CONVERSATION_NAVIGATE = "conversation-navigate";
+
+export function scrollToItem(item: HTMLElement, options: ScrollIntoViewOptions): void {
+  item.dispatchEvent(new Event(CONVERSATION_NAVIGATE, { bubbles: true }));
+  item.scrollIntoView(options);
+}
+
 /** Remembers where `key`'s conversation was left: `null` at its foot, which is where one never left starts too. */
 export function keepScroll(key: string, place: ScrollPlace | null): void {
   kept.delete(key);

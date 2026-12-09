@@ -1,6 +1,8 @@
 // Bringing a conversation's lit place into view, the one way a session's conversation and a Hide Bot conversation do
 // it: a find's hit, a pressed question's sentence.
 
+import { scrollToItem } from "../../conversationScroll";
+
 /** A lit message stands where it was brought once it has not moved for this many frames. */
 const LIT_STILL_FRAMES = 3;
 /** The most frames a lit message is brought to the middle again while the rows on its way are measured, about a second. */
@@ -22,7 +24,7 @@ export function bringToMiddle(target: () => HTMLElement | null): () => void {
       const top = found.getBoundingClientRect().top;
       if (top === last) still += 1;
       else {
-        found.scrollIntoView({ block: "center" });
+        scrollToItem(found, { block: "center" });
         last = found.getBoundingClientRect().top;
         still = 0;
       }
