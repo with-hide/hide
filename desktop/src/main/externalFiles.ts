@@ -246,6 +246,8 @@ type Remembered = GrantedFile & {
   seen: number;
   /** Whether a sync has named it since it was last handed out. */
   named: boolean;
+  /** Whether any sync ever named it, so a tab stood on it once. */
+  known: boolean;
   /** When it was last handed out. */
   at: number;
   /** Held while awake, with an HTML page's session slot (`externalPartition`, null for any other viewer); null while asleep. */
@@ -354,7 +356,7 @@ export class ExternalFiles {
     }
     const id = randomBytes(16).toString("hex");
     const name = path.basename(real);
-    const held: Remembered = { id, name, kind, real, folder: path.dirname(real), seen: now, named: false, at: now, awake: null };
+    const held: Remembered = { id, name, kind, real, folder: path.dirname(real), seen: now, named: false, known: false, at: now, awake: null };
     if (!this.rouse(held)) return null;
     this.files.set(id, held);
     this.forgetPastCap();
@@ -423,6 +425,7 @@ export class ExternalFiles {
    * to sleep; false, with nothing changed, when either cannot be had.
    */
   private rouse(held: Remembered): boolean {
+    this.releaseOrphans();
     const slot = held.kind === "html" ? this.freeSlot() : null;
     const awake = [...this.files.values()].filter((other) => other.awake && other !== held);
     const sleeper = awake.length < MAX_AWAKE_FILES ? null : awake.filter((other) => !this.shown.has(other.id)).sort((a, b) => a.seen - b.seen)[0];
@@ -433,6 +436,27 @@ export class ExternalFiles {
     if (sleeper) this.sleep(sleeper);
     held.awake = { slot };
     return true;
+  }
+
+  /**
+   * Lets go of every grant no sync ever named once its grace is over: an open
+   * that never became a tab (the core refused it, or it was lost), which
+   * would otherwise wait for the next sync to go and meanwhile put a tab's
+   * file to sleep, or be remembered in its place. A grant that was a tab's
+   * waits for the sync that leaves it out, as before.
+   */
+  private releaseOrphans(): void {
+    const now = this.now();
+    const gone: LetGo[] = [];
+    for (const held of [...this.files.values()]) {
+      if (held.known || now - held.at < UNNAMED_GRANT_GRACE_MS) continue;
+      this.drop(held);
+      const slot = held.awake?.slot ?? null;
+      if (slot !== null) this.clearing.add(slot);
+      this.log("external.released", { grant: held.id, kind: held.kind });
+      gone.push({ id: held.id, slot, asleep: false });
+    }
+    if (gone.length > 0) this.letGoListener(gone);
   }
 
   /** Puts `held` to sleep: its grant reads nothing and its page goes, its tab staying as it was. */
@@ -504,6 +528,7 @@ export class ExternalFiles {
       if (shown.has(held.id)) held.seen = now;
       if (named.has(held.id)) {
         held.named = true;
+        held.known = true;
         continue;
       }
       if (!held.named && now - held.at < UNNAMED_GRANT_GRACE_MS) continue;
@@ -667,7 +692,7 @@ export class ExternalFiles {
     const files = parsed.files.sort((a, b) => b.seen - a.seen).slice(0, MAX_REMEMBERED_FILES);
     for (const { id, kind, path: real, seen } of files) {
       // Not handed out now, so the first sync that names the core's tabs forgets one no tab stands on.
-      this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: true, at: 0, awake: null });
+      this.files.set(id, { id, name: path.basename(real), kind, real, folder: path.dirname(real), seen, named: true, known: true, at: 0, awake: null });
     }
     this.log("external.remembered", { files: this.files.size, skipped: parsed.skipped + parsed.files.length - files.length });
   }

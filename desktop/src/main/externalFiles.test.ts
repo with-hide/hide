@@ -525,3 +525,32 @@ describe("ExternalFiles wakes on a file system that stops answering", () => {
     }
   });
 });
+
+describe("ExternalFiles opens that never became a tab", () => {
+  it("lets go of a grant no sync ever named once its grace is over, before it puts a tab's file to sleep", () => {
+    const clock = { now: 1 };
+    const files = remembered({ now: () => clock.now });
+    const tabs = Array.from({ length: MAX_AWAKE_FILES - 1 }, (_, n) => {
+      clock.now += 1;
+      return files.grant(path.join(root, `orphans/tab-${n}.txt`), "text")!;
+    });
+    files.keep(new Set(tabs.map(({ id }) => id)));
+    // An open the core refused: granted, never a tab.
+    const refused = files.grant(path.join(root, "orphans/refused.txt"), "text")!;
+    clock.now += UNNAMED_GRANT_GRACE_MS;
+    files.grant(path.join(root, "orphans/next.txt"), "text");
+    expect(files.get(refused.id)).toBeUndefined();
+    for (const { id } of tabs) expect(files.get(id)?.awake).not.toBeNull();
+  });
+
+  it("keeps a tab's grant opened again even when no sync names it yet, as a sync that leaves it out decides", () => {
+    const clock = { now: 1 };
+    const files = remembered({ now: () => clock.now });
+    const shown = files.grant(path.join(root, "orphans/shown.txt"), "text")!;
+    files.keep(new Set([shown.id]));
+    expect(files.grant(path.join(root, "orphans/shown.txt"), "text")).toEqual(shown);
+    clock.now += UNNAMED_GRANT_GRACE_MS;
+    files.grant(path.join(root, "orphans/other.txt"), "text");
+    expect(files.get(shown.id)).toBeDefined();
+  });
+});
