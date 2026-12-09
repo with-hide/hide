@@ -651,12 +651,17 @@ impl Runtime {
                 .and_then(|turn| turn.since_unix_ms)
                 .or(row.changed_at_unix_ms)
                 .unwrap_or_default();
+            // What it asks in the words its own row's second line says
+            // (`detail`), so the thread's line and the session's row read
+            // alike (with-hide/hide#3838); a native question names no hook
+            // message.
             let line = match human {
                 Some(turn) => turn.place.clone(),
                 None => row
                     .asked
                     .as_ref()
                     .map(|asked| asked.command.clone())
+                    .or_else(|| row.detail.clone())
                     .or_else(|| row.message.clone())
                     .unwrap_or_default(),
             };
@@ -2287,7 +2292,10 @@ pub(super) mod tests {
     fn a_thread_asking_for_its_sessions_prompt_shows_that_prompt_over_its_box() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        bot.row(asking);
+        bot.row(|row| {
+            asking(row);
+            row.detail = Some("Pick the signing key".into());
+        });
         let (tag, _) = bot.sends().pop().expect("woke");
         ended(&mut bot.runtime, 0, tag);
         assert_eq!(bot.state(), DeskThreadState::Asking);
@@ -2299,6 +2307,10 @@ pub(super) mod tests {
             .and_then(|section| section.asks.first().cloned())
             .expect("its 내 차례 line");
 
+        assert!(
+            matches!(&line.ask, DeskThreadAskKind::Session { line, .. } if line == "Pick the signing key"),
+            "in its row's own words: {line:?}"
+        );
         let page = super::super::tests::page(&bot.runtime);
         assert_eq!(page.question, Some(line), "the tray shows the line");
         assert!(!page.question_folds, "a session's call is never folded");
