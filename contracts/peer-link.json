@@ -53,7 +53,8 @@
       "settings",
       "store",
       "usage",
-      "catalog"
+      "catalog",
+      "project"
     ],
     "items": [
       "agent",
@@ -437,7 +438,9 @@
       "usage_days",
       "notice_lines",
       "notice_state",
-      "agent_catalog"
+      "agent_catalog",
+      "project_kind",
+      "peer_update"
     ],
     "fields": [
       "build",
@@ -454,6 +457,12 @@
       "update"
     ],
     "frames": {
+      "auto_match": {
+        "fields": [
+          "on"
+        ],
+        "since": 1
+      },
       "beat": {
         "fields": [],
         "since": 1
@@ -475,6 +484,13 @@
           "started"
         ],
         "since": 1
+      },
+      "updates": {
+        "fields": [
+          "auto_match",
+          "takes"
+        ],
+        "since": 1
       }
     },
     "framing": 1,
@@ -494,7 +510,19 @@
       "oldest"
     ],
     "magic": "HIDEPEER",
-    "max_bytes": 16384
+    "max_bytes": 16384,
+    "takes": [
+      "auto",
+      "manual",
+      "source"
+    ],
+    "update_not_started": [
+      "none_newer",
+      "check_failed",
+      "download_failed",
+      "manual",
+      "install_failed"
+    ]
   },
   "key": {
     "bytes": 32,

@@ -67,6 +67,7 @@ import { resendKey, STAGE_LOST } from "./resendKey";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
+import { examplePost, exampleProject } from "./deskExamples";
 import { ROW_FACE, ThreadAsks } from "./components/desk/thread-asks";
 import { threadRunningWork, type RunningItem } from "./components/desk/running-work";
 import { useThreadTray } from "./components/desk/thread-tray";
@@ -348,6 +349,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const agent = deskChosenAgent(selection, desk?.agents ?? NO_AGENTS);
   const canSend = deskBoxSends(agent) && !(threads?.unreadable ?? false);
+  // Which first tasks the empty room offers: about a project once Hide lists one (`deskExamples.ts`).
+  const hasProject = useShellStore((s) => catalogWorkspaces(s.rest).length > 0);
   const post = useThreadSend({
     thread: null,
     bot: named ? botId : null,
@@ -493,7 +496,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 failure={listFailure}
                 open={open}
                 jobs={byId}
-                empty={<DeskEmpty bot={bot} onExample={(text) => (canSend ? send({ text, mentions: [] }) : setDraft({ text, mentions: [] }))} />}
+                empty={<DeskEmpty bot={bot} project={hasProject} onExample={(words) => { const example = examplePost(words, exampleProject(useShellStore.getState().rest, bot ?? null)); if (canSend) send(example); else setDraft(example); }} />}
                 filtered={filter !== null && rows.length === 0 && !empty ? { onClear: () => actions.deskBotFilter(botId, null) } : null}
                 onMore={() => loadOlder()}
                 found={roomHit && rows.some((row) => row.number === roomHit.thread) ? roomHit : null}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import table from "../../contracts/notice-surfaces.json";
-import type { ConnectionRequestLine } from "./agentScope";
+import type { ConnectionRequestLine, PeerUpdateLine } from "./agentScope";
 import { botGroupTurn } from "./threadTabs";
 import { botTileDot, botTiles } from "./deskBots";
 import { tileCounts } from "./devices";
@@ -31,11 +31,11 @@ const contract = table as unknown as { surfaces: { surface: string }[]; kinds: {
 
 const LOCAL = "local";
 const PEER = "other";
-const OWN = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you", desk_reads: "done", connection_requests: "needs_you" } as const;
+const OWN = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you", desk_reads: "done", connection_requests: "needs_you", peer_updates: "needs_you" } as const;
 
 /** What the core sends with one item in it: this Mac's scope, its sections, a paired machine's work and the phone's frames. */
 type World = {
-  scope?: { groups?: { needs_you: number; done: number }; mission_asks?: string[]; automation_asks?: string[]; automation_looks?: string[]; desk_asks?: number[]; desk_reads?: number[]; connection_requests?: ConnectionRequestLine[] };
+  scope?: { groups?: { needs_you: number; done: number }; mission_asks?: string[]; automation_asks?: string[]; automation_looks?: string[]; desk_asks?: number[]; desk_reads?: number[]; connection_requests?: ConnectionRequestLine[]; peer_updates?: PeerUpdateLine[] };
   missions?: Mission[];
   automations?: Automation[];
   desk?: Partial<DeskThreadsSection>;
@@ -52,7 +52,7 @@ type World = {
 const listed = noticeItem;
 
 /** What the screens of one kind's item are derived from: the item's family, which says the surfaces a screen derives for it. */
-type Fixture = { family: "agent" | "mission" | "automation" | "thread" | "connection" | "peer"; world: World };
+type Fixture = { family: "agent" | "mission" | "automation" | "thread" | "connection" | "peer_update" | "peer"; world: World };
 
 function mission(id: string, status: Mission["status"], asks: Mission["asks"]): Mission {
   return { id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: LOCAL, status, scope: "pr", cap: 4, exempt: false, strength: null, conductor: null, nodes: [{ key: "fix", title: "Fix it", kind: "change", depends_on: [], status: "working", attention: { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } }], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: status === "running" ? null : 2, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, asks } as unknown as Mission;
@@ -158,6 +158,15 @@ const FIXTURES: Record<string, () => Fixture> = {
   bot_thread_read_while_off: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false),
   // One request waiting: the core names it on its own scope alone, and no phone frame carries it.
   connection_request: () => ({ family: "connection", world: { scope: { groups: { needs_you: 1, done: 0 }, connection_requests: [{ id: "r1", line: "r1", name: "claude-code", since_unix_ms: 1 }] }, notices: [listed("connection_request", { kind: "request", device: LOCAL, id: "r1" }, "needs_you")] } }),
+  // An update this computer asked of a paired machine that did not happen: the core names it on its own scope alone, and
+  // no phone frame carries it (issue 3786).
+  peer_update_failed: () => ({
+    family: "peer_update",
+    world: {
+      scope: { groups: { needs_you: 1, done: 0 }, peer_updates: [{ device_id: PEER, name: "Other", update: "update_download_failed", since_unix_ms: 1 }] },
+      notices: [listed("peer_update_failed", { kind: "peer_update", device: LOCAL, peer: PEER }, "needs_you")],
+    },
+  }),
   peer_agent_turn: () => ({ family: "peer", world: { peer: { needs_you: 1, done: 0, rows: [{ id: "w1:p1", group: "needs_you", mark: "turn" }] } } }),
   // The paired machine tells its mission's line beside its agent rows (`peer_work::told`), which the core lists under it.
   peer_own_line: () => ({
@@ -257,6 +266,7 @@ const SURFACES: Record<Fixture["family"], readonly string[]> = {
   automation: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile", "phone"],
   thread: ["sidebar", "tasks", "missions", "phone_missions", "row_mark", "bot_tile", "device_tile", "phone"],
   connection: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile", "phone"],
+  peer_update: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile", "phone"],
   peer: ["sidebar", "tasks", "missions", "phone_missions", "bot_tile", "device_tile"],
 };
 

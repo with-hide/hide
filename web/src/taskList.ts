@@ -154,9 +154,9 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
   return { total: open.filter((entry) => entry.device === null).length, groups, resting: [], rests: [], cleanup: [], archived: [] };
 }
 
-/** The automation an item is about; null for a mission's, a Hide Bot thread's or a connection request's. */
+/** The automation an item is about; null for a mission's, a Hide Bot thread's, a connection request's or a paired machine's update. */
 function automationOf(own: OwnAsk): string | null {
-  return own.kind === "mission" || own.kind === "desk" || own.kind === "desk_read" || own.kind === "connection" ? null : own.ask.automation.id;
+  return own.kind === "mission" || own.kind === "desk" || own.kind === "desk_read" || own.kind === "connection" || own.kind === "peer_update" ? null : own.ask.automation.id;
 }
 
 /**

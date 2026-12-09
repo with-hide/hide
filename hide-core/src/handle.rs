@@ -1519,6 +1519,20 @@ impl Core {
         lock_recover(&self.runtime).core_catalog(key, timed_out)
     }
 
+    /// What a path is among this machine's own projects, for the paired
+    /// machine `key` that asked its core (with-hide/hide#3755). A refusal
+    /// is a delivery refusal string (`coordination::split_refusal`).
+    pub fn core_project(
+        &self,
+        key: &str,
+        command: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.core_project") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_project(key, command)
+    }
+
     /// `hide agent profile` for a caller on `device`: the change planned
     /// under the lock, which the daemon then runs off this thread
     /// (`agent_profiles::Prepared::run`). A refusal is a delivery refusal

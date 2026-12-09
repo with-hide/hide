@@ -32,6 +32,27 @@ fn active(machine: &PeerMachine) -> bool {
 }
 
 impl Runtime {
+    /// The updates this machine asked of a paired machine's app that did
+    /// not happen, as 내 차례 lines on the core's own machine
+    /// (with-hide/hide#3786): the one way an update of another machine
+    /// reaches it. True when they moved.
+    pub(super) fn note_peer_update_failures(&mut self) -> bool {
+        let failed = self
+            .snapshot
+            .navigator
+            .peers
+            .iter()
+            .filter_map(|peer| {
+                let update = peer.update.filter(|update| update.app_failed())?;
+                Some((peer.device_id.clone(), peer.name.clone(), update))
+            })
+            .collect();
+        let now = super::unix_milliseconds();
+        self.agent_scope_cache
+            .note_peer_updates(self.node.as_str(), now, failed)
+            && self.refresh_agent_scopes()
+    }
+
     /// Takes what the machine under `key` told of its own work, or forgets
     /// it: the machine tells no more, since its stream ended (D-50). The
     /// daemon hands on a list only from a machine it opened a stream to,

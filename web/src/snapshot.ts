@@ -2434,7 +2434,9 @@ export type FirstRunStep = "agents" | "devices" | "notifications" | "project" | 
 
 export type FirstRun = { version: number; step: FirstRunStep };
 export type FirstRunProjectForm = { view?: "add" | "clone" | "create" | ""; url?: string; parent?: string; name?: string };
-export type FirstRunChoices = { agents?: string[] | null; /** Null until a device row is checked or unchecked (PRD wsl-device B1). */ devices?: string[] | null; project_device?: string | null; project_form?: FirstRunProjectForm; notifications_answered?: boolean };
+/** The two ways of working the last step offers; the chosen one only decides where the wizard takes the operator first. */
+export type FirstRunWay = "terminal" | "bot";
+export type FirstRunChoices = { agents?: string[] | null; /** Null until a device row is checked or unchecked (PRD wsl-device B1). */ devices?: string[] | null; project_device?: string | null; project_form?: FirstRunProjectForm; notifications_answered?: boolean; /** Null until a way is pressed, and again after Back to the picker. */ way?: FirstRunWay | null };
 export type MachineProfileRefusal = "no_consent" | "invalid_target" | "discovery_pending" | "device_limit";
 
 /** A machine the first-run Devices step offers: an ssh config Host, or this PC's WSL. */
@@ -4670,6 +4672,8 @@ export type SnapshotRest = {
     devices?: Device[];
     /** The Hides this machine is paired with, as its daemon settled them (`peer_machines`); absent while there are none. */
     peers?: import("./pairing").Peer[];
+    /** How this machine's own Hide takes an update and whether it keeps itself matched to the machines that open it (hide-core `OwnUpdates`, issue 3786); absent before its daemon told. */
+    own_updates?: { takes: "auto" | "manual" | "source"; auto_match: boolean };
     /** The panes other machines' work runs in on this machine, by guest (hide-core `guest_panes`); absent while there are none. */
     guest_panes?: GuestPanes[];
     /** Each connected machine this one opens, with its own Needs You and Done (hide-core `peer_work`); absent while none told any. */

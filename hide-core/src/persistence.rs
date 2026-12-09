@@ -1126,19 +1126,10 @@ pub fn save(
     )
     .map(|_| ())
     .map_err(|error| {
-        let phase = match error {
-            hide_platform::fs::atomic::DurableWriteError::BeforeReplace { .. } => "before_replace",
-            hide_platform::fs::atomic::DurableWriteError::ReplacementUncertain { .. } => {
-                "replacement_uncertain"
-            }
-            hide_platform::fs::atomic::DurableWriteError::ReplacedNotDurable { .. } => {
-                "replaced_not_durable"
-            }
-        };
         crate::diagnostic!(serde_json::json!({
             "component": "ui_state",
             "kind": "ui_state.durable_save_failed",
-            "phase": phase,
+            "phase": error.phase(),
         }));
         "UI state persistence could not be confirmed".to_owned()
     })

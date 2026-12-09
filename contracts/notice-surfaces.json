@@ -517,6 +517,24 @@
         "app_badge": null,
         "device_tile": "needs_you"
       }
+    },
+    {
+      "kind": "peer_update_failed",
+      "says": "An update this computer asked of a paired machine that did not happen",
+      "shows": {
+        "sidebar": "needs_you",
+        "tasks": "needs_you",
+        "row_mark": null,
+        "bot_tile": null,
+        "automation_count": null,
+        "missions": null,
+        "phone_missions": null,
+        "phone": null,
+        "phone_tab": null,
+        "push": null,
+        "app_badge": "counted",
+        "device_tile": "needs_you"
+      }
     }
   ],
   "known_gaps": []

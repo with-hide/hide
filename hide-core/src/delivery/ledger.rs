@@ -322,6 +322,18 @@ impl Letter {
         }
     }
 
+    /// Whether a retry of this letter with `--force` reads its recipient's
+    /// composer, and may then force it: it still waits to be taken. A letter
+    /// its recipient was handed, and one that is no longer pending, answers a
+    /// retry as it stands.
+    ///
+    /// `forced` is no part of it. The core reads the composer by this answer
+    /// before the store applies it, and the doorbell drops `forced` in
+    /// between, while neither fact here comes back for the same recipient.
+    pub(crate) fn waits_for_intake(&self) -> bool {
+        self.state == State::Pending && !self.handed
+    }
+
     /// Whether a bell is rung for this letter while its recipient is awake,
     /// at rest or at work: every kind but `progress`, which is news and
     /// never the reason a turn starts, `--now` or not. A progress letter

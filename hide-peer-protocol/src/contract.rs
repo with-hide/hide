@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::build::{self, BuildFile, FileMessage};
 use crate::core::{self, Agent, Ask, CoreMessage, Item, Party};
 use crate::event::{self, Acked, Event};
-use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange};
+use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange, Takes};
 use crate::launch::{
     self, BoxFull, EndMode, FromNode, HandedTo, Installation, Position, Ready, ToNode,
 };
@@ -103,6 +103,8 @@ fn hello_frames() -> Vec<HelloFrame> {
             HelloFrame::Grant { .. }
             | HelloFrame::Update
             | HelloFrame::UpdateAnswer { .. }
+            | HelloFrame::Updates { .. }
+            | HelloFrame::AutoMatch { .. }
             | HelloFrame::Beat => {}
         }
     }
@@ -118,6 +120,11 @@ fn hello_frames() -> Vec<HelloFrame> {
             reason: Some(String::new()),
         },
         HelloFrame::Beat,
+        HelloFrame::Updates {
+            takes: Takes::Auto,
+            auto_match: true,
+        },
+        HelloFrame::AutoMatch { on: true },
     ]
 }
 
@@ -579,6 +586,8 @@ pub fn shape() -> Value {
             "link_fields": fields(&sample_hello.link),
             "frames": messages(&HelloFrame::TYPES, &hello_frames()),
             "grant_states": names!(GrantState: None, Pending, Active, Paused, Revoked),
+            "takes": names!(Takes: Auto, Manual, Source),
+            "update_not_started": hello::not_started::ALL,
         },
         "streams": {
             "header_bytes": stream::HEADER_BYTES,
@@ -637,7 +646,7 @@ pub fn shape() -> Value {
                 "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
             },
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog, Project),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
         },
         "file": {

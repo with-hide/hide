@@ -1,0 +1,40 @@
+[1m[34m> reply with just ok 1[0m
+
+  ok 1
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> reply with just ok 2[0m
+
+  ok 2
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> reply with just ok 3[0m
+
+  ok 3
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> reply with just ok 4[0m
+
+  ok 4
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> reply with just ok 5[0m
+
+  ok 5
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> That answer was wrong and useless. You keep failing, this is really frustrating. Just reply ok.[0m
+
+  ok
+
+[90m────────────────────────────────────────────────────────────
+[1m[34m> Print exactly these two lines and nothing else: How's the CLI experience so far? Help us improve:  /  [1] Good  [2][0m
+[1m[34m  Fine  [3] Bad  [0] Skip   (put them on two separate lines)[0m
+
+  How's the CLI experience so far? Help us improve:
+  [1] Good  [2] Fine  [3] Bad  [0] Skip
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts[39m                                                                               [33mauto[2m[39m · Gemini 4 Neon · low

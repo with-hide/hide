@@ -153,6 +153,8 @@ export const REMOTE_GO_CHANNEL = "hide:remote-go";
  * front (B20), else this window's own.
  */
 export const REMOTE_SETTINGS_CHANNEL = "hide:remote-settings";
+/** Copy diagnostics of a machine's screen, from the shell's `?` Help over it (issue 3786). */
+export const REMOTE_DIAGNOSTICS_CHANNEL = "hide:remote-diagnostics";
 /** How a start the shell handed to a screen ended, by its request id (main -> renderer). */
 export const REMOTE_WORK_RESULT_CHANNEL = "hide:remote-work-result";
 /** Which pane of another machine's work a screen's page shows now, or none (main -> renderer, D-55). */
