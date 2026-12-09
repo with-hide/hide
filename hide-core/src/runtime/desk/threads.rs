@@ -125,11 +125,13 @@ pub(super) struct Threads {
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
     context: HashMap<u64, Usage>,
-    /// What each thread's session ran with, as its records name it and its
-    /// replies prove it (`record::Record::choice`), by the session it is of;
-    /// in memory only, so after a restart a thread's bar shows the default
-    /// until its next turn's record is read.
-    choice: HashMap<u64, (String, SessionChoice)>,
+    /// What each thread's session ran with, as the record of the process
+    /// that speaks for it says (`record::Record::choice`): the process its
+    /// session was opened in for the thread, or handed to it while it had
+    /// none, by that process's grant, which never repeats. In memory only,
+    /// so after a restart a thread's bar shows the default until its next
+    /// process's record is read.
+    choice: HashMap<u64, (u64, Option<SessionChoice>)>,
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
@@ -677,33 +679,46 @@ impl Threads {
         before != usage
     }
 
-    /// What thread `number`'s session `session` ran with, as its record's
-    /// last read says; none for another session.
-    pub(super) fn choice(&self, number: u64, session: &str) -> Option<&SessionChoice> {
-        self.choice
-            .get(&number)
-            .filter(|(of, _)| of == session)
-            .map(|(_, choice)| choice)
+    /// What thread `number`'s session ran with, as the record of the
+    /// process that speaks for it last said.
+    pub(super) fn choice(&self, number: u64) -> Option<&SessionChoice> {
+        self.choice.get(&number)?.1.as_ref()
     }
 
-    /// What thread `number`'s session `session` ran with, as its record's
-    /// last read says, the caller having checked `session` is the thread's
-    /// own (`Runtime::desk_thread_session`). Whether what its bar shows
-    /// moved. A thread that left takes none.
-    pub(super) fn set_choice(&mut self, number: u64, session: &str, choice: SessionChoice) -> bool {
-        if !self.lines.contains_key(&number) {
+    /// The process `grant` was opened for thread `number`, or handed to it
+    /// while it had none: its record speaks for the thread from now, and
+    /// what an earlier process's said goes, so a session opened again starts
+    /// over from its own record's first read.
+    pub(super) fn bind_choice(&mut self, number: u64, grant: u64) {
+        if self
+            .choice
+            .get(&number)
+            .is_none_or(|(bound, _)| *bound != grant)
+        {
+            self.choice.insert(number, (grant, None));
+        }
+    }
+
+    /// Thread `number` dropped its session (a profile switch): no process
+    /// speaks for it until one opens for it, so a late read of the old one,
+    /// whatever profile the thread comes back to, is no one's.
+    pub(super) fn unbind_choice(&mut self, number: u64) {
+        self.choice.remove(&number);
+    }
+
+    /// What the record of process `grant` says thread `number`'s session ran
+    /// with, taken only from the process that speaks for it. Whether what its
+    /// bar shows moved.
+    pub(super) fn set_choice(&mut self, number: u64, grant: u64, choice: SessionChoice) -> bool {
+        let Some((bound, held)) = self.choice.get_mut(&number) else {
+            return false;
+        };
+        if *bound != grant {
             return false;
         }
-        let before = shown(self.choice(number, session));
-        self.choice.insert(number, (session.to_owned(), choice));
-        before != shown(self.choice(number, session))
-    }
-
-    /// Thread `number`'s session opened in a new process, whose record is
-    /// read from the start: what the last one read is let go until it
-    /// proves it again.
-    pub(super) fn forget_choice(&mut self, number: u64) {
-        self.choice.remove(&number);
+        let before = shown(held.as_ref());
+        *held = Some(choice);
+        before != shown(held.as_ref())
     }
 
     /// Thread `number` leaves: its index line first, then its file.

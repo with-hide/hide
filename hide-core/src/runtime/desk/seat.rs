@@ -204,13 +204,12 @@ pub(super) enum SeatReport {
         thread: u64,
         usage: Usage,
     },
-    /// What the model and the effort of the session `session` the process
-    /// `grant` runs for `thread` are, as its records name them and its
-    /// replies prove them.
+    /// What the model and the effort of the session the process `grant`
+    /// runs for `thread` are, as its records name them and its replies prove
+    /// them.
     Choice {
         grant: u64,
         thread: u64,
-        session: String,
         choice: hide_session::thread::SessionChoice,
     },
     /// The process `grant` ended, and why. `turn` is the turn that ends
@@ -808,16 +807,15 @@ impl SeatWorker {
             }
             SeatOrder::Choice { grant, choice } => {
                 // A choice of a process the seat already ended is no one's.
-                if let Some(running) = self
+                if let Some(thread) = self
                     .running
                     .as_ref()
                     .filter(|running| running.grant == grant)
-                    && let Some(thread) = running.thread
+                    .and_then(|running| running.thread)
                 {
                     self.tell(SeatReport::Choice {
                         grant,
                         thread,
-                        session: running.session_id.clone(),
                         choice,
                     });
                 }

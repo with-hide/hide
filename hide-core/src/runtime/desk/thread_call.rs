@@ -760,8 +760,7 @@ impl Runtime {
                     model: line.model.clone(),
                     effort: line.effort.clone(),
                 },
-                self.desk_thread_session(thread)
-                    .and_then(|session| self.desk.threads.choice(thread, session)),
+                self.desk.threads.choice(thread),
             ),
             head: DeskThreadHeadSnapshot {
                 item: body.head.item,
@@ -2792,7 +2791,6 @@ pub(super) mod tests {
             let told = |grant, thread, choice| SeatReport::Choice {
                 grant,
                 thread,
-                session: "claude-session".into(),
                 choice,
             };
 

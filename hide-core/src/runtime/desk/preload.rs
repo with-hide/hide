@@ -188,6 +188,9 @@ impl Runtime {
             return;
         }
         held.thread = Some(thread);
+        // A process its box opened is handed to the thread: its record
+        // speaks for the thread from now; one still opening does once open.
+        let handed = held.grant.filter(|_| held.host.open);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.seat_started",
@@ -195,6 +198,9 @@ impl Runtime {
             "thread": thread,
             "preloaded": true,
         }));
+        if let Some(grant) = handed {
+            self.desk.threads.bind_choice(thread, grant);
+        }
     }
 
     /// Bot `bot` is being deleted: the seats its boxes, its new post's and
@@ -818,18 +824,20 @@ mod tests {
             }),
             effort: None,
         };
-        assert!(runtime.desk_report(super::super::worker::Report::Seat(
-            seat,
-            SeatReport::Choice {
-                grant: 501,
-                thread,
-                session: "claude-ahead".into(),
-                choice: super::super::tests::session_choice(
-                    json!({"model": "claude-opus-5-5"}),
-                    json!({"model": {"after": true}}),
-                ),
-            },
-        )));
+        let told = |runtime: &mut Runtime, model: &str| {
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::Choice {
+                    grant: 501,
+                    thread,
+                    choice: super::super::tests::session_choice(
+                        json!({"model": model}),
+                        json!({"model": {"after": true}}),
+                    ),
+                },
+            ))
+        };
+        assert!(told(&mut runtime, "claude-opus-5-5"));
         assert_eq!(choice(&runtime), proved, "the untold session's own read");
         done(&mut runtime, seat);
         assert_eq!(
@@ -844,6 +852,56 @@ mod tests {
             "the session told with its first message loads again"
         );
         assert_eq!(choice(&runtime), proved, "kept once the session is told");
+    }
+
+    /// with-hide/hide#3823, review round 3: a session a profile switch
+    /// dropped proves nothing again, even when the thread comes back to the
+    /// profile its process still runs in before the turn ends: the process
+    /// no longer speaks for the thread, and only one opened for it does.
+    #[test]
+    fn a_dropped_untold_session_proves_nothing_after_switching_away_and_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        super::super::profiles::tests::listed(
+            &mut runtime,
+            vec![super::super::profiles::tests::profile(
+                AdapterId::CLAUDE,
+                "p-work",
+                "work",
+            )],
+        );
+        typing(&mut runtime, json!({}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        let tag = open.tag;
+        opened(&mut runtime, seat, tag, "claude-ahead", 502);
+        let thread = post(&mut runtime, "다음 주 일정만 다시 알려줘");
+        let told = |runtime: &mut Runtime, model: &str| {
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::Choice {
+                    grant: 502,
+                    thread,
+                    choice: super::super::tests::session_choice(
+                        json!({"model": model}),
+                        json!({"model": {"after": true}}),
+                    ),
+                },
+            ))
+        };
+        assert!(told(&mut runtime, "claude-opus-5-5"));
+        assert!(runtime.desk.threads.choice(thread).is_some());
+        for profile in ["p-work", "default"] {
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": thread, "profile": profile})
+            ));
+            assert_eq!(runtime.desk.threads.choice(thread), None, "{profile}");
+            assert!(!told(&mut runtime, "claude-sonnet-5-5"), "{profile}");
+        }
+        done(&mut runtime, seat);
+        assert_eq!(runtime.desk.threads.choice(thread), None, "after the turn");
     }
 
     /// Mission-132 (found in the candidate run): the session a bot's box

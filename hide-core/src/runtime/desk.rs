@@ -2608,24 +2608,6 @@ impl Runtime {
         true
     }
 
-    /// The session thread `thread` runs or continues with: the one it keeps
-    /// to load again, else the one its seat's process opened for it in its
-    /// own profile and has not told the guide yet (a preloaded post's, or
-    /// one whose first message was a command), which an ordinary turn that
-    /// ends done makes the kept one. What its session ran with is this
-    /// session's alone.
-    pub(super) fn desk_thread_session(&self, thread: u64) -> Option<&str> {
-        let line = self.desk.threads.line(thread)?;
-        if let Some(session) = line.session.as_deref() {
-            return Some(session);
-        }
-        let held = self.desk.seats.get(self.desk.seats.of(thread)?)?;
-        held.untold
-            .as_ref()
-            .filter(|_| held.profile == line.profile)
-            .map(|(_, session)| session.as_str())
-    }
-
     /// Thread `thread` of `agent` switched to the profile `profile` from its
     /// box (mission-132), refused while a bot cannot take it: its next turn
     /// opens a new session in that profile's account, carrying the
@@ -2658,6 +2640,7 @@ impl Runtime {
         line.session = None;
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Profile { id, name });
+        self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
     }
@@ -3418,9 +3401,8 @@ impl Runtime {
                     if new {
                         self.desk.threads.set_context(thread, None);
                     }
-                    // The process's own record read says what the session
-                    // runs with, from the start.
-                    self.desk.threads.forget_choice(thread);
+                    // This process's record speaks for the thread from now.
+                    self.desk.threads.bind_choice(thread, grant);
                     self.forget_stopped(thread);
                     if resume_failed {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
@@ -3725,16 +3707,11 @@ impl Runtime {
                 return true;
             }
             SeatReport::Choice {
+                grant,
                 thread,
-                session,
                 choice,
-                ..
             } => {
-                // A read of a session the thread no longer runs or continues
-                // with (one a profile switch dropped) is no one's.
-                if self.desk_thread_session(thread) != Some(session.as_str())
-                    || !self.desk.threads.set_choice(thread, &session, choice)
-                {
+                if !self.desk.threads.set_choice(thread, grant, choice) {
                     return false;
                 }
                 // The thread's page carries it, read again once its row
