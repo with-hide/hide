@@ -3663,10 +3663,10 @@ pub(super) mod tests {
         runtime.delivery_ledger = Ok(Arc::new(Ledger::default()));
         runtime.snapshot.navigator.agents = vec![
             session_row("p0", "s-other", false, false),
-            session_row("p7", "s-a", true, false),
+            session_row("p7", "s-a", false, true),
         ];
         runtime.refresh_desk_jobs();
-        assert_eq!(thread_row(&runtime, thread).state, DeskThreadState::Asking);
+        assert_eq!(thread_row(&runtime, thread).state, DeskThreadState::Working);
         assert_eq!(runtime.desk_pane_thread("p7"), Some(thread));
         assert_eq!(runtime.desk_pane_thread("p0"), None);
         let read = serde_json::from_value(json!({"thread": thread})).unwrap();
@@ -3685,7 +3685,7 @@ pub(super) mod tests {
                 tab["card"]["state"].clone(),
                 tab["card"]["activity"].clone()
             ),
-            (json!("open"), json!("asking"))
+            (json!("open"), json!("working"))
         );
         assert!(tab["card"]["title"].is_string());
         assert_eq!(kept(&runtime), ("p7".to_owned(), "s-a".to_owned()));

@@ -2170,7 +2170,9 @@ impl Runtime {
         let Some((ask, _)) = self.desk_thread_ask(line, facts) else {
             return PageQuestion::default();
         };
-        let folds = held.as_ref().is_some_and(|held| held.id == ask.id);
+        // The pick is the held question itself, not one that only shares
+        // its id (a session's call is named by when it asked).
+        let folds = held.as_ref() == Some(&ask);
         PageQuestion {
             question: Some(ask),
             folds,
