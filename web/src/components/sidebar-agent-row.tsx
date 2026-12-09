@@ -41,6 +41,7 @@ import { Badge } from "./ui/badge";
 import { Keycap } from "./ui/keycap";
 import { Hint } from "./ui/tooltip";
 import { useUiStore } from "../ui";
+import { leftSession } from "../deskRoom";
 
 /**
  * A control on the right of a sidebar row that waits for the pointer: its
@@ -386,7 +387,7 @@ function RowChevron({ agent, tree, returnFocus }: { agent: AgentRow; tree: Sideb
 
 /** Whether the session of `paneId` is open beside Desk, which is in front (PRD desk-2-ui B4): its rows read as selected and say so. */
 export function useBesideDesk(paneId: string): boolean {
-  return useUiStore((s) => s.screen?.kind === "desk" && s.deskRoom.session === paneId);
+  return useUiStore((s) => s.screen?.kind === "desk" && leftSession(s.deskRoom) === paneId);
 }
 
 /** The first line of a row's hint while its session is open beside Desk (B4). */
