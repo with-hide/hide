@@ -2075,10 +2075,20 @@ impl Runtime {
         let opening =
             self.desk_opening(&preload::DeskBox::Thread(thread), agent, profile.as_deref());
         // A process in another profile than the thread's is not its: the
-        // runner ends it and opens one in the thread's (mission-132).
-        let open = self.desk.seats.get(seat).is_some_and(|seat| {
+        // runner ends it and opens one in the thread's (mission-132). Nor is
+        // one that no longer speaks for the thread, whose session a profile
+        // switch dropped, whatever profile the thread came back to: it ends
+        // here, so every turn runs in a process opened for its thread.
+        let held = self.desk.seats.get(seat).filter(|seat| {
             seat.host.open && seat.thread == Some(thread) && seat.profile == profile
         });
+        let open = held.is_some_and(|seat| {
+            seat.grant
+                .is_some_and(|grant| self.desk.threads.speaks(thread, grant))
+        });
+        if held.is_some() && !open {
+            self.order(Order::Seat(seat, SeatOrder::End));
+        }
         let (carried, recent) = if open {
             (None, hide_desk::Recent::default())
         } else {

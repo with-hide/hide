@@ -699,6 +699,13 @@ impl Threads {
         }
     }
 
+    /// Whether process `grant` speaks for thread `number`.
+    pub(super) fn speaks(&self, number: u64, grant: u64) -> bool {
+        self.choice
+            .get(&number)
+            .is_some_and(|(bound, _)| *bound == grant)
+    }
+
     /// Thread `number` dropped its session (a profile switch): no process
     /// speaks for it until one opens for it, so a late read of the old one,
     /// whatever profile the thread comes back to, is no one's.

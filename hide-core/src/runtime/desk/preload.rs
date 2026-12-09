@@ -902,6 +902,53 @@ mod tests {
         }
         done(&mut runtime, seat);
         assert_eq!(runtime.desk.threads.choice(thread), None, "after the turn");
+
+        // The next message does not run in the process the switch dropped:
+        // the seat ends it before the message goes, so the runner opens one
+        // for the thread, whose record speaks for it from then on.
+        orders(&received);
+        reply(&mut runtime, thread, "이번 주도 알려줘");
+        let sent = orders(&received);
+        let at =
+            |found: &dyn Fn(&SeatOrder) -> bool| sent.iter().position(|(_, order)| found(order));
+        let end = at(&|order| matches!(order, SeatOrder::End)).expect("the dropped process ends");
+        let send = at(&|order| matches!(order, SeatOrder::Send(send) if send.thread == thread))
+            .expect("the message goes");
+        assert!(end < send, "it ends before the message goes");
+        let SeatOrder::Send(next) = &sent[send].1 else {
+            unreachable!()
+        };
+        assert!(
+            next.carried.is_some(),
+            "a new session carries the conversation"
+        );
+        let tag = next.tag;
+        opened(&mut runtime, seat, tag, "claude-next", 503);
+        assert!(
+            !told(&mut runtime, "claude-sonnet-5-5"),
+            "the old process stays no one's"
+        );
+        assert!(runtime.desk_report(Report::Seat(
+            seat,
+            SeatReport::Choice {
+                grant: 503,
+                thread,
+                choice: super::super::tests::session_choice(
+                    json!({"model": "claude-fable-5-2"}),
+                    json!({"model": {"after": true}}),
+                ),
+            },
+        )));
+        assert_eq!(
+            runtime
+                .desk
+                .threads
+                .choice(thread)
+                .and_then(|choice| choice.get(hide_session::thread::Field::Model))
+                .map(|ran| ran.name.as_str()),
+            Some("claude-fable-5-2"),
+            "the new process's reply proves its model"
+        );
     }
 
     /// Mission-132 (found in the candidate run): the session a bot's box
