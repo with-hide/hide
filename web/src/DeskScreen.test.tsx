@@ -2238,6 +2238,69 @@ describe("Hide Bot's room", () => {
     expect(shown.at(-1)?.getAttribute("data-scroll-anchor"), "its card is brought into view").toBe("3");
   });
 
+  // Operator 2026-12-10: the tray opens the body after the last operator message before its question,
+  // even if a reminder or a bot question card now carries the ask id. Approval cards still open themselves.
+  it.each(["question", "bot", "approval"] as const)("opens the turn's body for %s, keeping approval on its card", async (kind) => {
+    const first = { ...newest, id: 2, text: "이전 본문" };
+    const user: DeskItem = { kind: "user", id: 3, text: "새 본문을 확인할게요", at_ms: 0, mentions: [] };
+    const bodyReply = { ...newest, id: 4, text: "확인할 본문입니다" };
+    const card: DeskItem = { kind: "ask", id: 6, question: "이 내용을 진행할까요?", choices: ["네", "아니요"], session: null, at_ms: 0, answer: null };
+    const reminder = { ...newest, id: 7, text: "위에꺼를 확인하고 알려주세요" };
+    const laterUser: DeskItem = { ...user, id: 8, text: "추가 질문" };
+    const after = { ...newest, id: 9, text: "나중 답글" };
+    const item = kind === "question" ? 7 : 6;
+    const ask: DeskThreadAsk["ask"] = kind === "approval" ? { kind, card: "edit" } : { kind, line: "이 내용을 진행할까요?" };
+    const question = { id: `desk:1:${item}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([first, user, bodyReply, card, reminder, laterUser, after], { question }));
+    await press(`${OPEN} [data-desk-thread-ask='${question.id}']`);
+    await settle();
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe(kind === "approval" ? "6" : "4");
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-ask-row='${question.id}']`)?.getAttribute("data-lit")).toBe("true");
+    expect(sent("desk_ask_fold")).toEqual([]);
+  });
+
+  it.each(["question", "bot"] as const)("opens the first reply to the initial post for %s and starts over on another press", async (kind) => {
+    const bodyReply = { ...newest, id: 2, text: "처음 확인할 본문" };
+    const card: DeskItem = { kind: "ask", id: 3, question: "진행할까요?", choices: [], session: null, at_ms: 0, answer: null };
+    const question = { id: `desk:1:${kind === "bot" ? 3 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind, line: "진행할까요?" } };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([bodyReply, card, newest], { question }));
+    for (let pressAgain = 0; pressAgain < 2; pressAgain += 1) {
+      shown.length = 0;
+      await press(`${OPEN} [data-desk-thread-ask='${question.id}']`);
+      await settle();
+      expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe("2");
+    }
+  });
+
+  it.each(["question", "bot"] as const)("reads back past a held %s to find the first reply after the operator", async (kind) => {
+    const bodyReply = { ...newest, id: 4, text: "확인할 본문입니다" };
+    const user: DeskItem = { kind: "user", id: 3, text: "확인할 내용을 보여줘", at_ms: 0, mentions: [] };
+    const card: DeskItem = { kind: "ask", id: 9, question: "진행할까요?", choices: [], session: null, at_ms: 0, answer: null };
+    const question = { id: `desk:1:${kind === "bot" ? 9 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind, line: "진행할까요?" } };
+    const pages: Record<number, { items: DeskItem[]; more: boolean }> = {
+      9: { items: [{ ...newest, id: 7, text: "중간 답글" }], more: true },
+      7: { items: [user, bodyReply], more: true },
+    };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = { ...pageOf(thread([card, newest]), rev), question, gone_threads: [] };
+      return { ok: true, value: one.read.before === undefined ? { ...page, more: true } : { ...page, ...pages[one.read.before] } };
+    };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([card, newest]));
+    await press(`${OPEN} [data-desk-thread-ask='${question.id}']`);
+    for (let page = 0; page < 3; page += 1) await settle();
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe("4");
+    expect(threadCalls.made.filter((call) => "read" in (call as DeskThreadCall) && (call as { read: { before?: number } }).read.before !== undefined)).toEqual([{ read: { thread: 1, before: 9 } }, { read: { thread: 1, before: 7 } }]);
+  });
+
   // PR 3739 review: the tray's row stays lit while the card it went to is lit, and goes out however that light ends,
   // here taken over by a quote pressed before the card's fill faded (a test window plays no animation to its end).
   it("lights the tray's question until the card it went to is no longer lit, a quote pressed meanwhile ending it", async () => {
