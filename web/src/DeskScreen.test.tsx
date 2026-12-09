@@ -1017,14 +1017,14 @@ describe("Hide Bot's room", () => {
     const made = { outputs: [view("draft", false), view("notes", true)].map((output) => ({ ...output, project: "w-repo" })), pulls: [pull] };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([], { row: { made } }));
-    const toggle = () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-panel]`)!;
-    expect(toggle().dataset.deskThreadPanel).toBe("closed");
+    const toggle = () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-toggle]`)!;
+    expect(toggle().dataset.deskThreadToggle).toBe("closed");
     // Two Views and one pull request.
     expect(toggle().textContent).toBe("3");
     expect(document.body.querySelector("[data-thread-list]")).toBeNull();
 
-    await press(`${OPEN} [data-desk-thread-panel]`);
-    expect(toggle().dataset.deskThreadPanel).toBe("open");
+    await press(`${OPEN} [data-desk-thread-toggle]`);
+    expect(toggle().dataset.deskThreadToggle).toBe("open");
     expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-tool-column='list'] [data-thread-list]")).not.toBeNull();
     expect(document.body.querySelector(OPEN), "the thread stays at the right").not.toBeNull();
     expect([...document.body.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["views", "pulls"]);
@@ -1040,7 +1040,7 @@ describe("Hide Bot's room", () => {
     expect([...document.body.querySelectorAll("[data-desk-tab-panel] [data-thread-views-card]")].map((card) => card.getAttribute("data-thread-views-card"))).toEqual(["draft"]);
 
     // Folded, the PR chip opens the left again with the list at its PRs, unfolded.
-    await press(`${OPEN} [data-desk-thread-panel]`);
+    await press(`${OPEN} [data-desk-thread-toggle]`);
     expect(useUiStore.getState().deskRoom.left).toBeNull();
     await press(`${OPEN} [data-desk-thread-pulls]`);
     expect(document.body.querySelector("[data-thread-list-group='pulls']")?.getAttribute("data-thread-list-open")).toBe("true");
@@ -1071,7 +1071,7 @@ describe("Hide Bot's room", () => {
     expect(head()?.textContent).toBe("To look at·draft.md");
     // The head's panel toggle wears the green dot for it, the views chip being gone (operator decision 2026-12-09, thread #66).
     expect(document.body.querySelector(`${OPEN} [data-desk-views]`)).toBeNull();
-    expect(document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-panel]`)?.dataset.deskThreadPanelDot).toBe("look");
+    expect(document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-toggle]`)?.dataset.deskThreadToggleDot).toBe("look");
     await act(async () => head()!.click());
     expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "output", id: "draft" });
     // Looked at: the line goes.
@@ -1168,7 +1168,7 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-tab], ${OPEN} [role=tablist]`)).toBeNull();
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-title]`)?.textContent).toBe("#1 first post");
     expect(document.body.querySelectorAll(`${OPEN} [data-desk-thread-head-row]`)).toHaveLength(1);
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-head-row='1'] [data-desk-thread-panel]`)).not.toBeNull();
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-head-row='1'] [data-desk-thread-toggle]`)).not.toBeNull();
     // The two sessions standing, in the order the thread started them, each with its sidebar row's mark, named as one.
     const marks = () => document.body.querySelector<HTMLElement>("[data-desk-thread-workspace] [data-desk-thread-workspace-marks]")!;
     expect([...marks().querySelectorAll("[data-desk-thread-workspace-mark]")].map((mark) => [mark.getAttribute("data-desk-thread-workspace-mark"), mark.getAttribute("data-mark")])).toEqual([["intent-1", "going"], ["intent-2", "turn"]]);

@@ -370,7 +370,7 @@ export function ThreadPanelToggle({ open, count, asks, unseen, onToggle }: { ope
   const label = [t(open ? "desk.opened.shut" : "desk.opened.open"), asks ? t("desk.opened.waits") : unseen ? t("desk.outputs.unseen") : null].filter(Boolean).join(" · ");
   return (
     <Hint label={label}>
-      <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control-compact) shrink-0 gap-xxs px-xs font-mono text-caption tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-panel={open ? "open" : "closed"} data-desk-thread-panel-dot={asks ? "turn" : unseen ? "look" : undefined}>
+      <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control-compact) shrink-0 gap-xxs px-xs font-mono text-caption tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-toggle={open ? "open" : "closed"} data-desk-thread-toggle-dot={asks ? "turn" : unseen ? "look" : undefined}>
         <span className="relative flex">
           <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
           {asks ? <StatusMark mark="turn" className="absolute -top-xxs -right-xxs" /> : unseen ? <UnseenMark className="absolute -top-xxs -right-xxs" /> : null}

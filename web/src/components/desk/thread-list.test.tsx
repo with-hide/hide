@@ -11,7 +11,7 @@ import { ThreadList, type ThreadListActions } from "./thread-list";
 // The list column of a thread's left as the design draws it (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi
 // page rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C).
 
-let roots: Root[] = [];
+const roots: Root[] = [];
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();

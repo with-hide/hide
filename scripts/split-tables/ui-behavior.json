@@ -172,6 +172,20 @@
       "sections": []
     },
     {
+      "name": "hide-bot-thread-list",
+      "title": "A Hide Bot thread's list",
+      "code": [
+        "web/src/threadList.ts",
+        "web/src/components/desk/thread-list.tsx",
+        "web/src/components/desk/thread-views.tsx",
+        "web/src/components/desk/desk-thread-panel.tsx",
+        "web/src/deskRoom.ts",
+        "web/src/DeskScreen.tsx",
+        "web/src/components/desk/desk-room.tsx"
+      ],
+      "sections": []
+    },
+    {
       "name": "external-connections",
       "title": "Outside connections: Settings › 외부 연결, Settings › 봇, a bot's 외부 연결 part and post authors",
       "code": [

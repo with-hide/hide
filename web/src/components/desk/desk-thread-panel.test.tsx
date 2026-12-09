@@ -76,20 +76,20 @@ it("keeps the phone's two rows: ‹, the face, #n and title, 파일; then 작업
 it("draws the panel toggle with the list's count, PanelLeftOpen or PanelLeftClose, and the orange dot over the green one", async () => {
   const toggled: string[] = [];
   const closed = await render(<ThreadPanelToggle open={false} count={14} asks unseen onToggle={() => toggled.push("toggle")} />);
-  const button = closed.querySelector<HTMLElement>("[data-desk-thread-panel]")!;
-  expect(button.dataset.deskThreadPanel).toBe("closed");
+  const button = closed.querySelector<HTMLElement>("[data-desk-thread-toggle]")!;
+  expect(button.dataset.deskThreadToggle).toBe("closed");
   expect(button.textContent).toBe("14");
   expect(button.querySelector(".lucide-panel-left-open")).not.toBeNull();
-  expect(button.dataset.deskThreadPanelDot).toBe("turn");
+  expect(button.dataset.deskThreadToggleDot).toBe("turn");
   await act(async () => button.click());
   expect(toggled).toEqual(["toggle"]);
   const open = await render(<ThreadPanelToggle open count={3} asks={false} unseen onToggle={() => undefined} />);
-  const shown = open.querySelector<HTMLElement>("[data-desk-thread-panel]")!;
+  const shown = open.querySelector<HTMLElement>("[data-desk-thread-toggle]")!;
   expect(shown.getAttribute("aria-expanded")).toBe("true");
   expect(shown.querySelector(".lucide-panel-left-close")).not.toBeNull();
-  expect(shown.dataset.deskThreadPanelDot).toBe("look");
+  expect(shown.dataset.deskThreadToggleDot).toBe("look");
   const quiet = await render(<ThreadPanelToggle open={false} count={2} asks={false} unseen={false} onToggle={() => undefined} />);
-  expect(quiet.querySelector<HTMLElement>("[data-desk-thread-panel]")!.dataset.deskThreadPanelDot).toBeUndefined();
+  expect(quiet.querySelector<HTMLElement>("[data-desk-thread-toggle]")!.dataset.deskThreadToggleDot).toBeUndefined();
 });
 
 it("leads 작업공간 ↗ with a mark per session, lists each by name and state, and goes to the session pressed", async () => {

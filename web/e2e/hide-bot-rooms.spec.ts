@@ -130,7 +130,7 @@ test("a room with no thread shows its bot's face over four first tasks about the
   }
 });
 
-test("a thread's head gathers the file a session opened in its second row, with no session tabs, and a session's chip opens it at the left with the thread staying at the right and coming back with it (PRD Hide Bot 2 B47; final.html ⑥⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread's head is one row whose panel toggle opens the left with the file a session opened in its list, with no session tabs, and a session's chip opens it at the left with the thread staying at the right and coming back with it (PRD Hide Bot 2 B47; operator decisions 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 860 });
   const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", true, true);
@@ -146,12 +146,16 @@ test("a thread's head gathers the file a session opened in its second row, with 
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
 
-    // No session tabs: the head is two rows, its second gathering the View the live session opened after `작업공간 ↗`.
-    await expect(thread.locator("[data-desk-thread-tab], [role=tablist]")).toHaveCount(0);
-    await expect(thread.locator("[data-desk-thread-head-row]")).toHaveCount(2);
-    const made = thread.locator("[data-desk-thread-head-row='2'] [data-desk-shelf-made]");
-    await expect(made).toBeVisible();
-    await expect(made).toContainText("1");
+    // No session tabs and no views chip: the head is one row, its panel toggle at the left end counting the list's lines
+    // and wearing the green dot for the View not looked at yet (operator decision 2026-12-09, thread #66).
+    await expect(thread.locator("[data-desk-thread-tab], [role=tablist], [data-desk-views]")).toHaveCount(0);
+    await expect(thread.locator("[data-desk-thread-head-row]")).toHaveCount(1);
+    const toggle = thread.locator("[data-desk-thread-toggle]");
+    await expect(toggle).toHaveAttribute("data-desk-thread-toggle-dot", "look");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-desk-thread-toggle", "open");
+    const list = page.locator("[data-desk-tab-panel] [data-desk-tool-column='list'] [data-thread-list]");
+    await expect(list.locator("[data-thread-list-view]")).toHaveText([/install-check\.md/]);
     await screenshot(page, "hide-bot-rooms-shelf");
 
     // The reply's one session chip opens that session at the room's left; the thread stays at the right.
@@ -202,7 +206,7 @@ async function mission(agent: AgentRunner, args: string[]): Promise<void> {
   expect(ran.out.trim().split("\n").at(-1) ?? "", args.join(" ")).toContain('"ok":true');
 }
 
-test("a thread's session that leads a mission puts its chip in the thread head's second row, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+test("a thread's session that leads a mission puts its chip in the thread head's row and its line in the thread's list, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", true);
@@ -235,8 +239,14 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
     await screenshot(page, "hide-bot-rooms-mission-map");
 
-    // The head's second row draws the mission as its Conductor's pane head does, its chip named by the mission.
-    await expect(thread.locator("[data-desk-thread-head-row='2'] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+    // The head's one row draws the mission's chip, named by the mission; pressed, the list stands at its line (operator
+    // decision 2026-12-09, thread #66), the map staying in the left's content.
+    const chip = thread.locator("[data-desk-thread-chips] [data-mission-chip]");
+    await expect(chip).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+    await chip.click();
+    const missionLine = page.locator("[data-desk-tab-panel] [data-thread-list-group='missions'] [data-thread-list-mission]");
+    await expect(missionLine).toBeVisible();
+    await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
 
     // A node pressed on the map opens only its summary beside the map; nothing else moves.
     const node = page.locator('[data-desk-tab-panel] [data-mission-map] [data-mission-node="notes"]');
@@ -247,10 +257,13 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(page.locator("[data-desk-left-session]")).toHaveCount(0);
     await expect(thread).toBeVisible();
 
-    // Its 대화 opens the worker at the left on its conversation, the thread staying at the right.
+    // Its 대화 opens the worker at the left on its conversation, the thread staying at the right, and the list holds it
+    // under the mission's line, never again in 작업 (mission-141 decisions D-A, D-B).
     await summary.locator("[data-node-conversation]").click();
     await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${live}"] [data-desk-thread-panel="${live}"]`)).toBeVisible();
     await expect(thread).toBeVisible();
+    await expect(page.locator(`[data-thread-list-group='missions'] [data-thread-list-session="${live}"]`)).toBeVisible();
+    await expect(page.locator(`[data-thread-list-group='work'] [data-thread-list-session="${live}"]`)).toHaveCount(0);
 
     // Back to the map by 개요's row, its 터미널 opens the worker at the left on its terminal, never the Workspace.
     await page.locator("[data-desk-thread-close]").click();
