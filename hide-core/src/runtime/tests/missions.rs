@@ -7632,7 +7632,9 @@ fn a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first(
         .unwrap();
     assert_eq!(human.place, "GitHub");
 
-    // A worker no longer at work on its node asks through the mission no more.
+    // A worker no longer at work on its node asks through the mission no
+    // more, and is no longer held out of the lift (one rule,
+    // `NodeStatus::asks_for_its_worker`).
     command(
         &mut runtime,
         "sender",

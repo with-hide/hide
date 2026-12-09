@@ -6102,7 +6102,7 @@ impl Runtime {
         missions
             .iter()
             .flat_map(|mission| mission.nodes())
-            .filter(|node| node.status == NodeStatus::Working)
+            .filter(|node| node.status.asks_for_its_worker())
             .filter_map(|node| records.get(node.agent_id.as_deref()?))
             .map(|record| record.pane_on(self.node.as_str()))
             .collect()

@@ -1,6 +1,6 @@
 # Ownership: work Hide AI, a tool, a Hide Bot thread or a mission keeps
 
-- Code: `hide-core/src/agent_state/axes.rs`, `hide-core/src/runtime/tests/tool_work.rs`, `hide-core/src/runtime/memory_promotion.rs`, `hide-core/src/coordination/started.rs`, `hide-core/src/agent_state/tally/scope.rs`, `hide-core/src/runtime/desk/parent.rs`
+- Code: `hide-core/src/agent_state/axes.rs`, `hide-core/src/agent_state/escalation.rs`, `hide-core/src/runtime/mission_asks.rs`, `hide-core/src/runtime/tests/tool_work.rs`, `hide-core/src/runtime/memory_promotion.rs`, `hide-core/src/coordination/started.rs`, `hide-core/src/agent_state/tally/scope.rs`, `hide-core/src/runtime/desk/parent.rs`
 - Index: [status-model.md](../status-model.md)
 
 ## Work Hide AI does for a home
@@ -72,7 +72,7 @@ Everything a mission asks of the operator stands on the mission's one 내 차례
 The core decides it once, as the mission view's `asks` (`runtime/mission_asks.rs::asks_of`), the first asked first: the open decision the Conductor asked, whether the Conductor works or rests (C1); no Conductor holding a planning or running mission (`takeover`); the safety net; the letters and Hide's notices to the Conductor only the operator can let through (`conductor_letters`); a raise only the operator settles; a node worker's own block or person's turn, the escalation of its row (`worker_blocked`, `human_turn`), left out where it is only its letter the held letters already say; and a ready pull request left to the operator to merge (`merge`).
 An open decision asks first: while it waits, no Conductor and the safety net wait behind its answer.
 The device's scope names the mission in `mission_asks` and counts it once in its Needs You number while `asks` holds anything (`publish_mission_asks`), and the sidebar's, the Overview's and the 태스크 list's row, the Missions tool, the map's 내 차례 and the phone all draw that list and work none of it out again: the row leads with the first ask in the Missions list's words (`missionAskText`) and counts the rest with the next named (`외 N건 (<the next ask>)`).
-The Conductor's own row stands in Needs You only for its own question, approval, person's turn or unread error, or a delegated child outside the mission: the core lays no mission decision or raise on it, and a node worker's escalation is not lifted onto it (`escalation::lift`, `Runtime::mission_worker_panes`); a checker's escalation still is.
+The Conductor's own row stands in Needs You only for its own question, approval, person's turn or unread error, or a delegated child outside the mission: the core lays no mission decision or raise on it, and the escalation of the worker of a node in progress is not lifted onto it, while any other delegated row's still is, a checker's and the worker of a node already done or dropped among them (Where a raise stands below).
 A working worker left as its own root when its Conductor's pane is gone is still its mission's work: its row stands out of Needs You as a delegated row does for as long as it is one, a block's grace included (`mission_carried`), and its declared step, or its block once the same 60-second grace is over, is its mission's ask (`escalation::own`, `BlockedChildren::observe`), while the mission already asks to be taken over, so one demand is one row.
 A decision answered from the map leaves the row at once while the answer is on its way (the map's banner says it as sent), as it does when the Conductor clears it or the mission ends, and a new one replaces it ([ARCHITECTURE.md: Conductor missions](../ARCHITECTURE.md#conductor-missions)).
 A node's gate (PRD mission-human-gate) asks through that same decision: once the Conductor shows its screens (`hide mission gate <node> --show`) or the node's own finish lines (its criteria, the check command, its defects) are met, before its CI and checkers, the core puts the gate's question on the mission (`<what to look at> 확인하고 알려 주세요`, with `계속 진행` and `고칠 점 있음`), so it stands on the mission's row as any decision does and adds no status, mark or colour; a gate not yet reached is in no count, badge, notice or row, a closed or cancelled mission's gate asks nothing, and no gate is ever passed by waiting ([ARCHITECTURE.md: Conductor missions](../ARCHITECTURE.md#conductor-missions)).
@@ -88,6 +88,21 @@ An attention that reached the operator (PRD mission-node-simple D-05, B14) is on
 The mission's row reads `<node> · <why>` for it (`<node> · <what to look at> · <why>` for a gate), and it is lifted when the attention goes, whoever or whatever settled it.
 The row's buttons are `확인하기`, led by `지휘 다시 열기` while no Conductor holds the mission and by `터미널로 이동` for a safety net its Conductor holds; it opens the mission's map, and a toast or a push alone never stands in for it (PRD mission-node-simple D-19, [delivery.md](../delivery.md#missions)).
 A mission's ask is not a row question and not one of the six escalation causes of Delegated escalation, and adds no status, mark, colour or group.
+
+## Where a raise stands
+
+A raise stands on exactly one row, so one thing is counted once, whatever its cause (the six escalation causes of Delegated escalation, an observer's warning nobody read within the hour among them).
+Three rows can hold it, and the row's own place decides which:
+
+| The raising row | Where its raise stands |
+| --- | --- |
+| The worker of a node in progress (`NodeStatus::asks_for_its_worker`, read by `Runtime::mission_worker_panes` for `escalation::lift` and by `mission_asks::asks_of`) | the mission's one 내 차례 row, as the mission's ask (`worker_blocked`, `human_turn`); never the Conductor's row |
+| Any other delegated row: a checker, the worker of a node that is done, dropped or not begun, a child outside the mission | its lineage root's row, as a raised ask that names it (`escalation::lift`) |
+| A row no parent answers for: a root, a row started beside its caller | its own row |
+
+The mission's ask holds a node's worker only while the node is in progress, so a worker of any other node would raise to nothing if it were left out of the lift; one rule sets both, and neither lists the case twice.
+A delegated row is only Working or Seen, so a raise never calls from the row that raised it: the line of 내 차례 is its root's, and the notifier reads that one line ([row-presentation.md: One notifier, five rules](row-presentation.md#one-notifier-five-rules)).
+Regression owners: `a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first` in `runtime/tests/missions.rs` (a worker of a node in progress asks the mission and is held out of the lift, then dropped it is not), `a_mission_workers_raise_is_never_lifted_onto_its_root` (a row held out of the lift, and the same row lifted to its root without being held) and `an_unread_observer_warning_on_a_delegated_row_stands_on_its_lineage_root` in `agent_state/escalation.rs`, `a_node_asks_for_its_worker_only_while_it_works` in `missions.rs`, and `an_unread_observer_warning_raises_a_row_no_parent_answers_for_to_itself` in `agent_state/escalation.rs`.
 
 ## A handed plan step adds no status
 
