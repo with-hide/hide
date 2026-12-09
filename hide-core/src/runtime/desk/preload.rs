@@ -902,6 +902,11 @@ mod tests {
         }
         done(&mut runtime, seat);
         assert_eq!(runtime.desk.threads.choice(thread), None, "after the turn");
+        assert_eq!(
+            runtime.desk.threads.line(thread).unwrap().session,
+            None,
+            "the dropped session is not kept to load again"
+        );
 
         // The next message does not run in the process the switch dropped:
         // the seat ends it before the message goes, so the runner opens one
@@ -918,6 +923,7 @@ mod tests {
         let SeatOrder::Send(next) = &sent[send].1 else {
             unreachable!()
         };
+        assert_eq!(next.resume, None, "the dropped session is not loaded again");
         assert!(
             next.carried.is_some(),
             "a new session carries the conversation"
