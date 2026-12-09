@@ -20,8 +20,11 @@ export type DeskThreadCall =
   | { cancel: { thread: number } }
   /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
   | { stop: { thread: number } }
-  /** `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's. */
-  | { delete: { thread: number } }
+  /**
+   * `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's,
+   * or with `end_sessions` (`세션도 끝내기`) the ones its row's `ending` lists end in the same call (issue 3784).
+   */
+  | { delete: { thread: number; end_sessions?: boolean } }
   /** Which of `threads` have no thread now, at most `DESK_THREAD_GONE_MAX` a call (review round 3, C3). */
   | { gone: { threads: number[] } }
   | { bot_create: DeskBotEdit }

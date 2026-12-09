@@ -163,14 +163,7 @@ impl Runtime {
         let conducts = |work: &BotWork| {
             conductors
                 .iter()
-                .any(|conductor| match conductor.agent_id.as_deref() {
-                    Some(id) => work.agent_id.as_deref() == Some(id),
-                    None => {
-                        conductor.actor.pane_id == work.pane_id
-                            && work.session.is_some()
-                            && work.session == conductor.actor.session
-                    }
-                })
+                .any(|conductor| work_conducts(work, conductor))
         };
         let by_id: HashMap<&str, &BotWork> = work
             .iter()
@@ -469,6 +462,32 @@ impl Runtime {
     /// registration per thread that ever ran. Only while every thread's
     /// line is known, so a thread is never taken for gone before its index
     /// is read.
+    /// Holds the end of thread `thread`'s registration while `세션도 끝내기`
+    /// ends its sessions as their parent (`thread_end.rs`), which a parent
+    /// ended first would refuse.
+    pub(super) fn desk_hold_left_thread_end(&self, thread: u64) {
+        self.desk
+            .parent
+            .ending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(thread);
+    }
+
+    /// Lets the held end of thread `thread`'s registration go once none of
+    /// its sessions waits to be ended again, and ends it now if the thread
+    /// left, without waiting for the next ledger.
+    pub(super) fn desk_release_left_thread_end(&mut self, thread: u64) -> bool {
+        if self.desk_thread_unended(thread).next().is_some() {
+            return false;
+        }
+        let_go(&self.desk.parent.ending, thread);
+        if let Ok(ledger) = self.delivery_ledger.clone() {
+            self.desk_end_left_threads(&ledger);
+        }
+        false
+    }
+
     fn desk_end_left_threads(&self, ledger: &crate::delivery::ledger::Ledger) {
         for (number, prepared) in self.desk_left_thread_ends(ledger) {
             let held = std::sync::Arc::clone(&self.desk.parent.ending);
@@ -1462,6 +1481,19 @@ pub(super) enum SessionCallOf {
 
 /// Thread `number`'s end is no longer under way, so the next install may
 /// try it again.
+/// Whether `work` is `conductor`'s session: by its registration, or before
+/// the mission holds one, by its pane and session.
+pub(super) fn work_conducts(work: &BotWork, conductor: &crate::missions::Conductor) -> bool {
+    match conductor.agent_id.as_deref() {
+        Some(id) => work.agent_id.as_deref() == Some(id),
+        None => {
+            conductor.actor.pane_id == work.pane_id
+                && work.session.is_some()
+                && work.session == conductor.actor.session
+        }
+    }
+}
+
 fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
     ending
         .lock()
@@ -1563,8 +1595,8 @@ pub(super) mod tests {
         pub(in crate::runtime::desk) runtime: Runtime,
         received: Receiver<Order>,
         pub(in crate::runtime::desk) ledger: Ledger,
-        thread: Actor,
-        child: Actor,
+        pub(in crate::runtime::desk) thread: Actor,
+        pub(in crate::runtime::desk) child: Actor,
         /// The grant thread 1's process in seat 0 acts under.
         pub(in crate::runtime::desk) grant: u64,
     }
@@ -1576,7 +1608,7 @@ pub(super) mod tests {
 
         /// [`Bot::new`] over threads its store keeps on disk under `root`,
         /// which [`Bot::restart`] reads back.
-        fn stored(root: &std::path::Path) -> Self {
+        pub(in crate::runtime::desk) fn stored(root: &std::path::Path) -> Self {
             Self::of(super::super::thread_call::tests::started(root))
         }
 
@@ -1663,7 +1695,7 @@ pub(super) mod tests {
         }
 
         /// The ledger as the core installs it.
-        fn install(&mut self) {
+        pub(in crate::runtime::desk) fn install(&mut self) {
             let ledger = Arc::new(self.ledger.clone());
             self.runtime.hide_started = crate::coordination::started::hide_started(&ledger);
             self.runtime.delivery_ledger = Ok(Arc::clone(&ledger));
@@ -1717,7 +1749,7 @@ pub(super) mod tests {
         }
 
         /// A second session of thread 1 in `pane`, as the ledger starts it.
-        fn second(&mut self, pane: &'static str) -> Actor {
+        pub(in crate::runtime::desk) fn second(&mut self, pane: &'static str) -> Actor {
             let origin = self
                 .ledger
                 .agents
@@ -1753,7 +1785,10 @@ pub(super) mod tests {
         }
 
         /// The rows as [`Bot::ends`] lays them, with no pass after.
-        fn lay(&mut self, rows: &[(&str, &Actor, Option<crate::model::TurnEnd>, u64)]) {
+        pub(in crate::runtime::desk) fn lay(
+            &mut self,
+            rows: &[(&str, &Actor, Option<crate::model::TurnEnd>, u64)],
+        ) {
             self.runtime.snapshot.navigator.agents = rows
                 .iter()
                 .map(|(pane, actor, end, turn)| {

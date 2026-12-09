@@ -217,16 +217,30 @@ impl ExecAsk {
 pub struct DeskThreadAnswer {
     value: serde_json::Value,
     saving: Vec<crate::latest_file::Written>,
+    /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
+    /// on disk (with-hide/hide#3784).
+    ending: Option<crate::runtime::SessionsEnd>,
 }
 
 impl DeskThreadAnswer {
-    pub(crate) fn new(value: serde_json::Value, saving: Vec<crate::latest_file::Written>) -> Self {
-        Self { value, saving }
+    pub(crate) fn new(
+        value: serde_json::Value,
+        saving: Vec<crate::latest_file::Written>,
+        ending: Option<crate::runtime::SessionsEnd>,
+    ) -> Self {
+        Self {
+            value,
+            saving,
+            ending,
+        }
     }
 
-    /// Blocks until every write is on disk, never on the owner thread, and
-    /// answers the call's value; `desk_thread_unsaved` when one failed or
-    /// took past the disk wait, which the same call asked again writes anew.
+    /// Blocks until every write is on disk and every session the call ends
+    /// answered, never on the owner thread, and answers the call's value;
+    /// `desk_thread_unsaved` when a write failed or took past the disk wait,
+    /// which the same call asked again writes anew, and
+    /// `desk_thread_sessions_not_ended` when a session did not end, which the
+    /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
         for written in &self.saving {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
@@ -235,6 +249,9 @@ impl DeskThreadAnswer {
                 }));
                 return Err("desk_thread_unsaved".into());
             }
+        }
+        if let Some(ending) = self.ending {
+            ending.run()?;
         }
         Ok(self.value)
     }
@@ -1118,12 +1135,15 @@ impl Core {
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_call(call, surface);
             runtime.desk_thread_let_go(loaded);
-            answered?
+            let ending = runtime.desk_take_sessions_end();
+            let (value, changed, saving) = answered?;
+            (value, changed, (saving, ending))
         };
         if changed {
             notify_change(self);
         }
-        Ok(DeskThreadAnswer::new(value, saving))
+        let (saving, ending) = saving;
+        Ok(DeskThreadAnswer::new(value, saving, ending))
     }
 
     /// `hide thread list|read` (D-05) and an outside connection's `hide bot

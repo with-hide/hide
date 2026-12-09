@@ -1653,9 +1653,16 @@ fn current(
                     // Only the core's code-owned callers
                     // hold this authority; neither has a pane to
                     // re-check. A Hide Bot thread that left still ends
-                    // its own registration, and nothing else.
+                    // its own registration, and the sessions its delete's
+                    // `세션도 끝내기` handed it, and nothing else.
                     if !guard.code_owned_authority_current(&authority.caller, actor)
                         && !guard.desk_left_thread_ends_itself(
+                            &authority.caller,
+                            actor,
+                            mutation,
+                            candidate,
+                        )
+                        && !guard.desk_left_thread_ends_its_session(
                             &authority.caller,
                             actor,
                             mutation,

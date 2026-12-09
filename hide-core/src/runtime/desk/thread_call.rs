@@ -150,7 +150,7 @@ impl Runtime {
             }
             DeskThreadCall::Delete(delete) => {
                 let saving = self
-                    .desk_thread_delete(delete.thread)
+                    .desk_thread_delete(delete.thread, delete.end_sessions)
                     .map_err(str::to_owned)?;
                 Ok((json!({"thread": delete.thread}), true, saving))
             }
@@ -846,12 +846,12 @@ impl Runtime {
         });
     }
 
-    /// A post that waits for a seat, taken back whole (B24): its thread
-    /// leaves, and its files are held for the box.
     /// A thread deleted for good from its row's right-click: its seat and
     /// its conversation go at once, a turn under way stopped, as a bot's
     /// delete takes its threads (`desk_threads_leave`); the sessions it
-    /// started run on as the operator's own, a mission stays as it is, and
+    /// started run on as the operator's own, or with `end_sessions` end in
+    /// the same event as `hide agent end` ends each (`thread_end.rs`,
+    /// with-hide/hide#3784), a mission stays as it is either way, and
     /// its bot and that bot's Memory stay. The answer waits for the index
     /// without its line and the removal of its file (review round 1, C1),
     /// and the same delete asked again, after a write failed or took too
@@ -859,6 +859,7 @@ impl Runtime {
     fn desk_thread_delete(
         &mut self,
         thread: u64,
+        end_sessions: bool,
     ) -> Result<Vec<crate::latest_file::Written>, &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -876,6 +877,16 @@ impl Runtime {
         if !listed && (thread == 0 || thread >= self.desk.threads.next_number()) {
             return Err("thread_not_found");
         }
+        // `세션도 끝내기`: the sessions its row listed, read before the thread
+        // leaves, end in this same event (with-hide/hide#3784); asked again
+        // once it left, the ones that did not end are ended again, and
+        // `스레드만 지우기` then leaves them running.
+        let ending = if end_sessions {
+            self.desk_thread_session_ids(thread, listed)
+        } else {
+            self.desk_thread_keep_unended(thread);
+            Vec::new()
+        };
         // The line is gone from every list now; its file follows its index
         // line as a swept thread's does.
         let saving = self
@@ -884,9 +895,11 @@ impl Runtime {
         if listed {
             crate::diagnostic!(json!({
                 "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
+                "end_sessions": end_sessions,
             }));
             self.compose_desk_sections();
         }
+        self.desk_thread_end_sessions(thread, ending);
         Ok(saving)
     }
 
@@ -1169,7 +1182,10 @@ pub(super) mod tests {
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_let_go(loaded);
         // As hided does, off the lock: the answer once its files are on disk.
-        answered.and_then(|(value, _, saving)| crate::DeskThreadAnswer::new(value, saving).settle())
+        let ending = runtime.desk_take_sessions_end();
+        answered.and_then(|(value, _, saving)| {
+            crate::DeskThreadAnswer::new(value, saving, ending).settle()
+        })
     }
 
     pub(in crate::runtime::desk) fn rows(runtime: &Runtime) -> Vec<Value> {
