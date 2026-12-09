@@ -358,8 +358,9 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-grow");
   try {
-    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
+    // Desk's box first; the session then opens at the room's left, over Desk's chat (operator decision 2026-12-09).
+    const scopes = [async () => page.locator("[data-desk-chat-column]"), async () => { await openBesideHideBot(page, desk.pane); return panel; }];
     const height = async (input: ReturnType<Page["locator"]>) => (await input.boundingBox())!.height;
     const lines = async (count: number) => {
       for (let line = 0; line < count; line += 1) {
@@ -367,7 +368,8 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
         await page.keyboard.insertText(`line ${line}`);
       }
     };
-    for (const scope of [page.locator("[data-desk-chat-column]"), panel]) {
+    for (const open of scopes) {
+      const scope = await open();
       const input = scope.locator("[data-desk-composer-input]");
       await input.click();
       await page.keyboard.insertText("first");
@@ -405,10 +407,12 @@ test("past the composer's cap the caret's line stays in view after Shift+Enter, 
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: desk.daemon.origin });
-    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
-    // Desk's box draws a picked session as a chip; the session's text box holds its words.
-    for (const [scope, chips] of [[page.locator("[data-desk-chat-column]"), 1], [panel, 0]] as const) {
+    // Desk's box draws a picked session as a chip; the session's text box holds its words. Desk's box first; the session
+    // then opens at the room's left, over Desk's chat (operator decision 2026-12-09).
+    const scopes = [[async () => page.locator("[data-desk-chat-column]"), 1], [async () => { await openBesideHideBot(page, desk.pane); return panel; }, 0]] as const;
+    for (const [open, chips] of scopes) {
+      const scope = await open();
       const input = scope.locator("[data-desk-composer-input]");
       // The words end where the caret stands, so its line shows when less than half a line is left under the view.
       const endShows = () => expect.poll(() => input.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop < parseFloat(getComputedStyle(box).lineHeight) / 2)).toBe(true);

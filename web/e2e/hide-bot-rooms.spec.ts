@@ -224,8 +224,8 @@ test("a thread's session that leads a mission puts its chip in the thread head's
 
     // The node's worker is the other pane's agent.
     const [other] = engine.panes;
-    const listed = JSON.parse((await agent!(["agent", "list"])).out.trim().split("\n").at(-1) ?? "{}") as { value: { items: { id: string; pane: string }[] } };
-    const worker = listed.value.items.find((one) => one.pane === other)!.id;
+    const shown = JSON.parse((await agent!(["agent", "show", other!])).out.trim().split("\n").at(-1) ?? "{}") as { value: { id: string } };
+    const worker = shown.value.id;
     await mission(agent!, ["mission", "node", "notes", "--status", "working", "--agent-id", worker]);
 
     // A press on the row opens thread 1 at the right with the mission map at the left.
