@@ -1126,9 +1126,9 @@ pub(crate) fn gap_pull(
         })
         .collect();
     if matches!(point, PullPoint::TurnEnd)
-        && !due
-            .iter()
-            .any(|letter| ledger.rings(letter, |recipient| asking && recipient.same_identity(actor)))
+        && !due.iter().any(|letter| {
+            ledger.rings(letter, |recipient| asking && recipient.same_identity(actor))
+        })
     {
         return Ok(Intake::default());
     }
@@ -4202,7 +4202,10 @@ mod tests {
         assert!(ledger.rings(&news, |_| false) && ledger.wakes(&news, |_| false));
 
         let other = send(&mut ledger, &c, &a, "other", "body", "progress", None, 3).unwrap();
-        assert!(!ledger.awaited(&other, |_| true), "a waits on no answer of c");
+        assert!(
+            !ledger.awaited(&other, |_| true),
+            "a waits on no answer of c"
+        );
         assert!(!ledger.rings(&other, |_| false) && !ledger.wakes(&other, |_| false));
         // Sent before a asks c: it rings once a waits on c's answer.
         send(&mut ledger, &a, &c, "later", "body", "request", None, 4).unwrap();

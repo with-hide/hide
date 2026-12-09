@@ -382,7 +382,8 @@ impl Runtime {
             return false;
         };
         let mut budget = ends_left(&self.snapshot.ui_state.agent_sleep);
-        let letters = crate::agent_sleep::PaneSessions::letters(&ledger, |actor| self.turn_asks(actor));
+        let letters =
+            crate::agent_sleep::PaneSessions::letters(&ledger, |actor| self.turn_asks(actor));
         let conductors = crate::agent_sleep::PaneSessions::conductors(&ledger, &self.missions.book);
         let mut on_screen: HashMap<Option<String>, HashSet<String>> = HashMap::new();
         let mut changed = false;

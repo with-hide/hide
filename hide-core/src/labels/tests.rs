@@ -6864,15 +6864,31 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
     let parent = Some(AsksAnswered::Parent);
     let letters = [
         // The parent's request, under a title that is not its name.
-        ("hide 앱 모바일 출시 계획", ("agent-7", "request", false), parent),
+        (
+            "hide 앱 모바일 출시 계획",
+            ("agent-7", "request", false),
+            parent,
+        ),
         // A reviewer's reply answers the child's request to it, not what
         // the child asked the operator through its parent.
-        ("review-push-quiet", ("review-push-quiet", "reply", false), None),
+        (
+            "review-push-quiet",
+            ("review-push-quiet", "reply", false),
+            None,
+        ),
         // The parent's progress letter, under the title its next task gave it.
-        ("모바일 앱 데스크톱 유사 UI", ("agent-7", "progress", false), None),
+        (
+            "모바일 앱 데스크톱 유사 UI",
+            ("agent-7", "progress", false),
+            None,
+        ),
         // The parent's progress the doorbell rang as the answer the child
         // waited on (`Ledger::awaited`): an answer, whatever its kind.
-        ("모바일 앱 데스크톱 유사 UI", ("agent-7", "progress", true), parent),
+        (
+            "모바일 앱 데스크톱 유사 UI",
+            ("agent-7", "progress", true),
+            parent,
+        ),
         // A sender showing the parent's name on the line is not the parent.
         ("agent-7", ("agent-9", "reply", false), None),
         // The operator marked a person's turn done: a report, theirs.

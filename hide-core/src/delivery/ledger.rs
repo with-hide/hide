@@ -381,9 +381,9 @@ impl Ledger {
         let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) else {
             return false;
         };
-        self.agents
-            .iter()
-            .any(|record| record.id == to && !record.ended && record.parent.as_deref() == Some(from))
+        self.agents.iter().any(|record| {
+            record.id == to && !record.ended && record.parent.as_deref() == Some(from)
+        })
     }
 }
 

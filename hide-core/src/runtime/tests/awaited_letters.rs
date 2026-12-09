@@ -34,7 +34,11 @@ fn worker_reads(runtime: &mut Runtime, wait: Waiting) {
 /// recipient waits on.
 fn verdict(runtime: &Runtime, id: &str) -> Result<bool, Hold> {
     let ledger = runtime.delivery_state().unwrap();
-    let letter = ledger.letters.iter().find(|letter| letter.id == id).unwrap();
+    let letter = ledger
+        .letters
+        .iter()
+        .find(|letter| letter.id == id)
+        .unwrap();
     runtime
         .delivery_letter_verdict(letter, unix_milliseconds() + MINUTE)
         .map(|(_, answers)| answers)
@@ -121,7 +125,11 @@ fn a_letter_its_recipient_waits_on_no_answer_of_or_a_menu_holds_stays_as_it_was(
     worker_reads(&mut runtime, Waiting::Nothing);
     let progress = letter(&mut runtime, WORKER, "progress");
     let request = letter(&mut runtime, WORKER, "request");
-    assert_eq!(verdict(&runtime, &progress), Err(Hold::Rides), "asks nothing");
+    assert_eq!(
+        verdict(&runtime, &progress),
+        Err(Hold::Rides),
+        "asks nothing"
+    );
     assert_eq!(verdict(&runtime, &request), Ok(false));
 
     worker_reads(&mut runtime, Waiting::PlanApproval);
@@ -135,7 +143,11 @@ fn a_letter_its_recipient_waits_on_no_answer_of_or_a_menu_holds_stays_as_it_was(
     worker_reads(&mut runtime, Waiting::Question);
     let from_other = letter_from(&mut runtime, OTHER, WORKER, "progress");
     let asked_by_other = letter_from(&mut runtime, OTHER, WORKER, "request");
-    assert_eq!(verdict(&runtime, &from_other), Err(Hold::Rides), "no parent");
+    assert_eq!(
+        verdict(&runtime, &from_other),
+        Err(Hold::Rides),
+        "no parent"
+    );
     assert_eq!(
         verdict(&runtime, &asked_by_other),
         Err(Hold::AwaitingOperator)
@@ -161,7 +173,13 @@ fn a_letter_from_the_agent_a_request_waits_on_answers_it_and_is_belled() {
     });
     let answer = letter(&mut runtime, WORKER, "progress");
     let ledger = runtime.delivery_state().unwrap();
-    let find = |id: &str| ledger.letters.iter().find(|letter| letter.id == id).unwrap();
+    let find = |id: &str| {
+        ledger
+            .letters
+            .iter()
+            .find(|letter| letter.id == id)
+            .unwrap()
+    };
     assert!(!find(&asked).waiting_answer, "the request's wait ended");
     assert_eq!(find(&answer).answers.as_deref(), Some(asked.as_str()));
     assert_eq!(verdict(&runtime, &answer), Ok(true));

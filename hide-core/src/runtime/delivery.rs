@@ -187,9 +187,8 @@ impl DeliveryTurn {
             turn: agent
                 .turn
                 .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent)),
-            question: crate::agent_state::agent_turn::native_user_turn(agent).is_some_and(
-                |turn| turn.kind == hide_session::turns::UserTurnKind::Question,
-            ),
+            question: crate::agent_state::agent_turn::native_user_turn(agent)
+                .is_some_and(|turn| turn.kind == hide_session::turns::UserTurnKind::Question),
         }
     }
 }
@@ -3139,9 +3138,10 @@ impl Runtime {
         letter: &crate::delivery::ledger::Letter,
     ) -> crate::delivery::doorbell::Patience {
         crate::delivery::doorbell::Patience {
-            answers: self.delivery_ledger.as_ref().is_ok_and(|ledger| {
-                ledger.awaited(letter, |recipient| self.turn_asks(recipient))
-            }),
+            answers: self
+                .delivery_ledger
+                .as_ref()
+                .is_ok_and(|ledger| ledger.awaited(letter, |recipient| self.turn_asks(recipient))),
             ..crate::delivery::doorbell::Patience::of(letter)
         }
     }

@@ -2239,6 +2239,13 @@
                             "default": null,
                             "description": "Set when the wait for an answer ended without one; null otherwise."
                         },
+                        "answers": {
+                            "description": "The `request` or `block` letter whose answer this one is, when it is no reply: its recipient waited on its sender's answer to that letter when it was sent, and that wait ended with it as a reply ends it (`mailbox::answer_waits`). Absent on every other letter; an older build drops the field at its next save.",
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
                         "bell_attempts": {
                             "default": null,
                             "format": "uint8",
@@ -2490,6 +2497,7 @@
                         "hook_confirmed",
                         "waiting_answer",
                         "reply_to",
+                        "answers",
                         "created_at_unix_ms",
                         "finished_at_unix_ms",
                         "bell_errors",
@@ -2852,6 +2860,13 @@
                     "default": null,
                     "description": "Set when the wait for an answer ended without one; null otherwise."
                 },
+                "answers": {
+                    "description": "The `request` or `block` letter whose answer this one is, when it is no reply: its recipient waited on its sender's answer to that letter when it was sent, and that wait ended with it as a reply ends it (`mailbox::answer_waits`). Absent on every other letter; an older build drops the field at its next save.",
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
                 "bell_attempts": {
                     "default": null,
                     "format": "uint8",
@@ -3103,6 +3118,7 @@
                 "hook_confirmed",
                 "waiting_answer",
                 "reply_to",
+                "answers",
                 "created_at_unix_ms",
                 "finished_at_unix_ms",
                 "bell_errors",
@@ -13490,7 +13506,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:63727dfd8a4a61d7d560d60fb0f905a5bbda8c523b43f63aa044c57eb214e894",
+    "digest": "sha256:a7eaec36a6e464791d5865c7145300c432002f5767392a6531e16058286cc6cb",
     "envelopes": {
         "access": {
             "answer": "value",

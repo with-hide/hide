@@ -748,9 +748,10 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
             letter.bell_sent = rung;
             letter.handed = handed;
         });
-        let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
-            runtime.turn_asks(actor)
-        });
+        let waits = crate::agent_sleep::PaneSessions::letters(
+            &runtime.delivery_state().unwrap(),
+            |actor| runtime.turn_asks(actor),
+        );
         assert_eq!(
             waits.holds(&worker),
             holds,
@@ -766,7 +767,8 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
         letter.handed = false;
         letter.kind = "progress".into();
     });
-    let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
+    let waits =
+        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
             runtime.turn_asks(actor)
         });
     assert!(!waits.holds(&worker));
@@ -803,7 +805,8 @@ fn a_bell_for_an_older_letter_ends_the_hold_of_the_letters_it_names() {
     let holds = |runtime: &Runtime| {
         crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
             runtime.turn_asks(actor)
-        }).holds(&worker)
+        })
+        .holds(&worker)
     };
     assert!(holds(&runtime), "both letters wait");
     // A bell for another session in the pane, or for another pane, names
@@ -1199,7 +1202,10 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     letter_from(&mut runtime, WORKER, LEAD, "report");
     assert_eq!(marks(&runtime), ["agent-2"]);
     letter(&mut runtime, WORKER, "progress");
-    assert!(marks(&runtime).is_empty(), "the answer its request waits on");
+    assert!(
+        marks(&runtime).is_empty(),
+        "the answer its request waits on"
+    );
 }
 
 /// Letters that land in one save are read in the order they were sent: a
