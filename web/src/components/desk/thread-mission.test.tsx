@@ -6,6 +6,7 @@ import { createActions } from "../../actions";
 import { clientI18n } from "../../i18n/translator";
 import type { Mission, SnapshotRest } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { useUiStore } from "../../ui";
 import { TooltipProvider } from "../ui/tooltip";
 import { useThreadMission } from "./thread-mission";
 
@@ -45,7 +46,7 @@ const asking = mission({
 
 type Answers = { mission: string; text: string; at_unix_ms: number }[];
 function Harness({ actions, asking = ["mission-140"], made = ["mission-140"], answers = [] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[]; answers?: Answers }) {
-  const { ask, foot } = useThreadMission(asking, made, answers, actions);
+  const { ask, foot } = useThreadMission(7, asking, made, answers, actions);
   return <TooltipProvider><div data-ask="">{ask}</div><div data-foot="">{foot}</div></TooltipProvider>;
 }
 
@@ -142,4 +143,23 @@ it("keeps a finished mission's report and pull requests past the head's eight ch
   const end = host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']");
   expect(end?.querySelector("[data-thread-mission-report]")).not.toBeNull();
   expect(end?.querySelector("[data-thread-mission-pulls='1']")).not.toBeNull();
+});
+
+it("lists the files and pages the question shows, and a press opens one beside the thread without leaving it", async () => {
+  // Operator decision 2026-12-09: the mission screen's own list, and a press in the thread names the thread, open or closed.
+  const view = (kind: "file" | "browser", label: string, closed = false) => ({ device_id: "mac", checkout_path: "/repo", display_id: `d-${label}`, view: `t-${label}`, kind, label, by: "conductor" as const, closed });
+  const shown = { ...asking, decision_views: [view("file", "plan.md"), view("browser", "screens", true)] };
+  const { sent, host } = await mount(shown);
+  const rows = [...host.querySelectorAll("[data-thread-mission-ask='mission-140'] [data-mission-banner-view]")] as HTMLButtonElement[];
+  expect(rows.map((row) => row.getAttribute("data-mission-banner-view"))).toEqual(["d-plan.md", "d-screens"]);
+  expect(rows[1]!.getAttribute("data-linked-view-state")).toBe("closed");
+  const screen = useUiStore.getState().screen;
+
+  for (const row of rows) await act(async () => row.click());
+  expect(sent).toEqual([
+    { schema_version: 2, kind: "mission_view_reopen", payload: { mission: "mission-140", key: 3, view: "t-plan.md", thread: 7 } },
+    { schema_version: 2, kind: "mission_view_reopen", payload: { mission: "mission-140", key: 3, view: "t-screens", thread: 7 } },
+  ]);
+  expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false });
+  expect(useUiStore.getState().screen).toEqual(screen);
 });

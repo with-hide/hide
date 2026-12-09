@@ -10,10 +10,11 @@ import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
 import { PR_LOOK } from "../../prMark";
 import { machineName } from "../../screenMachine";
-import type { DeskThreadRow, Mission } from "../../snapshot";
+import type { DeskThreadRow, LinkedView, Mission } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { threadMissions, threadMissionView, type ThreadMissionView } from "../../threadMission";
 import { MissionTakeOver } from "../../MissionTakeOver";
+import { DecisionViews } from "../../MissionDecision";
 import { ThreadMessage } from "../conversation/thread-message";
 import { Elapsed } from "../elapsed";
 import { KindIcon } from "../kind-mark";
@@ -42,7 +43,7 @@ import { AuthorFace } from "./post-author";
  * as sent until the core's own answer stands for it (`usePressedAnswer`), as the mission's banner does, and only on the
  * mission it was made on.
  */
-export function useThreadMission(asking: readonly string[], recorded: readonly string[], answers: readonly ThreadAnswer[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
+export function useThreadMission(thread: number, asking: readonly string[], recorded: readonly string[], answers: readonly ThreadAnswer[], actions: Actions): { ask: ReactNode; foot: ReactNode } {
   const { t } = useInterfaceTranslation();
   const kept = useShellStore((s) => (s.rest?.missions?.failed ? null : s.rest?.missions?.items));
   const { slot: mission, ended } = threadMissions(asking, recorded, kept);
@@ -67,6 +68,7 @@ export function useThreadMission(asking: readonly string[], recorded: readonly s
     <ThreadMissionAsk
       key={`${mission.id}:${view.key}`}
       mission={mission}
+      thread={thread}
       decision={shown.decision}
       others={shown.others}
       device={device}
@@ -127,11 +129,13 @@ function missionName(mission: Mission): string {
 }
 
 /**
- * ① The card over the thread's box: `미션이 묻는 것 · M140 · 방금`, the decision with its choices (a press sends one)
- * and `직접 답하기`, then each other thing the mission asks as the map draws it.
+ * ① The card over the thread's box: `미션이 묻는 것 · M140 · 방금`, the decision with the files and pages it shows
+ * (opened beside the thread, operator decision 2026-12-09), its choices (a press sends one) and `직접 답하기`, then
+ * each other thing the mission asks as the map draws it.
  */
-export function ThreadMissionAsk({ mission, decision, others, device, actions, onSend, onOpen }: {
+export function ThreadMissionAsk({ mission, thread, decision, others, device, actions, onSend, onOpen }: {
   mission: Mission;
+  thread: number;
   decision: AnswerView | null;
   others: readonly TurnItem[];
   device: string | null;
@@ -150,7 +154,7 @@ export function ThreadMissionAsk({ mission, decision, others, device, actions, o
         {/* While the mission's device does not answer, the wait is not counted on (B35). */}
         {since !== null && !mission.stale ? <><span aria-hidden="true" className="text-muted-foreground">·</span><Elapsed since={since} className="shrink-0 text-muted-foreground tabular-nums" /></> : null}
       </div>
-      {decision ? <DecisionPart mission={mission} view={decision} device={device} onSend={onSend} /> : null}
+      {decision ? <DecisionPart mission={mission} view={decision} device={device} onSend={onSend} onView={(linked) => actions.openLinkedView(mission.id, { key: decision.key }, linked, thread)} /> : null}
       {others.length > 0 ? (
         <div className="flex min-w-0 flex-col gap-xs" data-thread-mission-others={others.map((item) => item.kind).join(" ")}>
           {others.map((item, index) => item.kind === "takeover" && !item.net ? (
@@ -167,8 +171,8 @@ export function ThreadMissionAsk({ mission, decision, others, device, actions, o
   );
 }
 
-/** The decision: its question, why, the choices as rows (the recommended one marked `추천`), and `직접 답하기`. */
-function DecisionPart({ mission, view, device, onSend }: { mission: Mission; view: AnswerView; device: string | null; onSend: (answer: { option: number } | { text: string }, text: string) => void }) {
+/** The decision: its question, why, what it shows to look at, the choices as rows (the recommended one marked `추천`), and `직접 답하기`. */
+function DecisionPart({ mission, view, device, onSend, onView }: { mission: Mission; view: AnswerView; device: string | null; onSend: (answer: { option: number } | { text: string }, text: string) => void; onView: (linked: LinkedView) => void }) {
   const { t } = useInterfaceTranslation();
   const [writing, setWriting] = useState(false);
   const [draft, setDraft] = useState("");
@@ -192,6 +196,7 @@ function DecisionPart({ mission, view, device, onSend }: { mission: Mission; vie
     <>
       <p className="min-w-0 break-keep text-body text-foreground" data-thread-mission-question="true">{mission.decision}</p>
       {mission.question?.why ? <p className="min-w-0 break-keep text-caption text-muted-foreground">{mission.question.why}</p> : null}
+      {mission.decision_views?.length ? <DecisionViews views={mission.decision_views} onOpen={onView} /> : null}
       {view.options.length > 0 ? (
         <ul className="flex min-w-0 flex-col gap-xs" aria-label={mission.decision ?? undefined}>
           {view.options.map((option, index) => {

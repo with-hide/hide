@@ -34,6 +34,7 @@ use crate::desk::{DeskSlot, MAX_THREAD_DESKS, ThreadDesk};
 use crate::model::{BrowserViewInventoryRow, DeskViewSnapshot, DetailItem};
 use crate::runtime::Runtime;
 use crate::runtime::documents::OpenRequestFields;
+use crate::runtime::mission_views::KeptOpenRefusal;
 use crate::runtime::view_areas::LayoutRefusal;
 use crate::runtime::workspace_view::WorkspaceKey;
 use crate::view_layout::{
@@ -573,29 +574,18 @@ impl Runtime {
                 checkout_id,
                 path,
                 device_id,
+                preview,
+                beside,
                 source,
-                ..
-            } if crate::view_layout::page_of_file(&path, source).is_some() => {
-                // A refusal sets the error the window shows, a change too.
-                let _ = self.desk_open_file_page(
+            } => {
+                // A refused open sets the error the window shows, a change too.
+                self.desk_open_file_or_page(
                     &workspace_id,
                     &checkout_id,
                     device_id.as_deref(),
                     &path,
-                    None,
+                    (source, preview, beside),
                 );
-                true
-            }
-            OpenPayload::File {
-                workspace_id,
-                checkout_id,
-                path,
-                preview,
-                beside,
-                ..
-            } => {
-                // A refused open sets the error the window shows, a change too.
-                self.desk_open_file(&workspace_id, &checkout_id, &path, preview, beside);
                 true
             }
             OpenPayload::Card { card } => {
@@ -626,6 +616,80 @@ impl Runtime {
                 true
             }
         }
+    }
+
+    /// The file `path` of the checkout `workspace_id`/`checkout_id` in front
+    /// of the desk in front, for the operator's press: an HTML file as its
+    /// page (`desk_open_file_page`, `named` the machine the press named)
+    /// unless `source` asks for its text (`view_layout::page_of_file`), any
+    /// other in the file view (`desk_open_file`, `preview` and `beside` as
+    /// the press asked). A refusal is the error the window shows.
+    fn desk_open_file_or_page(
+        &mut self,
+        workspace_id: &str,
+        checkout_id: &str,
+        named: Option<&str>,
+        path: &str,
+        (source, preview, beside): (bool, bool, bool),
+    ) {
+        if crate::view_layout::page_of_file(path, source).is_some() {
+            let _ = self.desk_open_file_page(workspace_id, checkout_id, named, path, None);
+        } else {
+            self.desk_open_file(workspace_id, checkout_id, path, preview, beside);
+        }
+    }
+
+    /// A View a mission's question or done node links, pressed in the Hide
+    /// Bot thread `thread` (`mission_view_reopen` naming it): it opens on
+    /// that thread's desk, brought in front, and the window stays on the
+    /// thread (operator decision 2026-12-09). The open View it stands for
+    /// (`kept_display`) opens there as a session's View does
+    /// (`desk_open_output`); a closed one opens from what its link kept, a
+    /// file (a diff's too, since a desk has no diff tab) or a page from its
+    /// checkout. A refusal of the desk itself is the error the window shows.
+    pub(in crate::runtime) fn desk_open_linked(
+        &mut self,
+        thread: u64,
+        place: &WorkspaceKey,
+        display_id: &str,
+        kept: Option<&crate::view_layout::KeptView>,
+    ) -> Result<(), KeptOpenRefusal> {
+        let slot = DeskSlot::Thread(thread);
+        if !self.separate_view_areas() || (self.desk.front != slot && !self.set_front_desk(slot)) {
+            return Err(KeptOpenRefusal::Refused);
+        }
+        let (workspace_id, checkout_id) = self
+            .agent_workspace_ids(place)
+            .ok_or(KeptOpenRefusal::CheckoutGone)?;
+        if let Some(id) = self
+            .kept_display(place, Some(display_id), kept)
+            .map(|display| display.id.clone())
+        {
+            self.desk_open_output(place.clone(), &id, None);
+            return Ok(());
+        }
+        let kept = kept.ok_or(KeptOpenRefusal::NotKept)?;
+        match kept.kind {
+            DisplayKind::File | DisplayKind::Diff => self.desk_open_file_or_page(
+                &workspace_id,
+                &checkout_id,
+                Some(&place.0),
+                &kept.address,
+                (false, false, false),
+            ),
+            DisplayKind::Browser => {
+                let origin = ViewOrigin {
+                    device_id: place.0.clone(),
+                    path: place.1.clone(),
+                };
+                let desk = self.front_desk_key();
+                let page = self.desk_place_page(desk, &kept.address, Some(origin));
+                self.show_page_refused(page)
+                    .map_err(KeptOpenRefusal::Page)?;
+            }
+            DisplayKind::External | DisplayKind::Card => return Err(KeptOpenRefusal::NotKept),
+        }
+        Ok(())
     }
 
     /// The outside file `file` in front of the desk `key`, as an operator's
