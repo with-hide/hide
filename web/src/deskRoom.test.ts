@@ -112,6 +112,12 @@ describe("Desk's room", () => {
     expect(roomWidths(1600, 0, stored, true)).toEqual({ session: 520, view: 700, viewMax: 1080, panelCovers: false, sessionFloats: false });
     expect(roomWidths(1000, 0, stored, true)).toEqual({ session: 520, view: 480, viewMax: 480, panelCovers: false, sessionFloats: false });
     expect(roomWidths(800, 0, stored, true)).toMatchObject({ session: 520, view: 280, panelCovers: true, sessionFloats: true });
+    // A 720 window with a 340 sidebar, a thread open in the room (verify round 1 V1): with the desk shown, the thread
+    // gives way to its floor and the desk's floor fits beside it over the sidebar; with none shown, the thread keeps the room.
+    const fresh = { view_width: null, session_width: null };
+    expect(roomWidths(380, 340, fresh, true, true)).toMatchObject({ session: 360, view: 360, panelCovers: false });
+    expect(roomWidths(380, 340, fresh, true)).toMatchObject({ session: 380 });
+    expect(roomWidths(380, 0, fresh, true, true)).toMatchObject({ session: 360, panelCovers: true });
   });
 
   it("opens Desk's desk first over the sidebar up to the window's margin, and keeps a dragged width (Doop ③-다)", () => {
