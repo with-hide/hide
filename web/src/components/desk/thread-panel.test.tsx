@@ -873,7 +873,7 @@ it("takes a file dragged anywhere over the panel into its box, lighting only the
   await vi.waitFor(() => expect(container.querySelector('[data-desk-attachment="ready"]')?.textContent).toContain("mini-login.log"));
 
   const asleep = await mount(job, <p data-wake="true">wake</p>);
-  const panel = asleep.container.querySelector("[data-desk-thread-toggle]")!;
+  const panel = asleep.container.querySelector("[data-desk-thread-panel]")!;
   const refused = new Event("dragover", { bubbles: true, cancelable: true });
   Object.defineProperty(refused, "dataTransfer", { value: { types: ["Files"], files: [], dropEffect: "none" } });
   await act(async () => { panel.dispatchEvent(refused); });
