@@ -2475,15 +2475,18 @@ impl Runtime {
             return;
         }
         let untold = held.untold.take_if(|(untold, _)| *untold == agent);
-        let opened_in = held.profile.clone();
+        // A thread switched to another profile keeps nothing of the session
+        // its old one opened (mission-132), whatever profile it came back
+        // to: only a process that still speaks for the thread is kept.
+        let speaks = held
+            .grant
+            .is_some_and(|grant| self.desk.threads.speaks(thread, grant));
+        if !speaks {
+            return;
+        }
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return;
         };
-        // A thread switched to another profile keeps nothing of the session
-        // its old one opened (mission-132).
-        if line.profile != opened_in {
-            return;
-        }
         let mut changed = false;
         if let Some((_, session)) = untold {
             line.session = Some(session);
