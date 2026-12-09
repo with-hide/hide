@@ -2820,8 +2820,8 @@ describe("Hide Bot's room", () => {
   });
 
   // Operator decision 2026-12-09 (thread #66): a session a thread names opens at the room's left and the thread stays at
-  // the right; Escape folds the left, the thread staying.
-  it("opens a session a thread's chip names at the left, keeps the thread at the right, and folds the left alone on Escape (D-09, B2, B21)", async () => {
+  // the right; Escape stays the session's, and the left's ✕ folds it, the thread staying.
+  it("opens a session a thread's chip names at the left, keeps the thread at the right and Escape the session's, and folds the left alone on ✕ (D-09, B2, B21)", async () => {
     // `fixer` runs in the sidebar but Desk did not start it: it has no card until its conversation opens.
     const row = { pane_id: "w1:p2", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
     const card: DeskJob = { id: "pane:w1:p2", pane_id: "w1:p2", title: "fixer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
@@ -2852,14 +2852,16 @@ describe("Hide Bot's room", () => {
     const remove = installKeyboard(createActions(() => true));
     const escape = () => act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     try {
-      expect(useUiStore.getState().escapeLayers).toHaveLength(1);
+      expect(useUiStore.getState().escapeLayers).toHaveLength(0);
       await escape();
-      expect(useUiStore.getState().deskRoom).toMatchObject({ thread: thread0, left: null });
-      expect(document.body.querySelector(OPEN)).not.toBeNull();
-      expect(document.body.querySelector("[data-desk-tab-panel]")).toBeNull();
+      expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p2");
     } finally {
       remove();
     }
+    await press("[data-desk-left-strip] [data-desk-panel-close]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: thread0, left: null });
+    expect(document.body.querySelector(OPEN)).not.toBeNull();
+    expect(document.body.querySelector("[data-desk-tab-panel]")).toBeNull();
   });
 
   // Expected answers are feedback 2's frame K (가, 다) and the mission brief.

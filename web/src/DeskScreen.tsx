@@ -747,9 +747,10 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
   const onRecords = useCallback((thread: number, records: readonly DeskRecord[]) => setThreadRecords((was) => (was?.thread === thread && was.records === records ? was : { thread, records })), []);
   const session = place.left?.session ?? null;
   const side = rightSide(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false);
-  // The session beside Desk covers nothing, so it is no Escape layer and Escape never closes it (keyboard.ts). The desk dims the rest and Escape hides it first; it is where the operator works, so it
-  // covers nothing for the close chords, and ⌘W closes its tab (B6).
-  useEscapeLayer(shown, () => actions.deskHideDesk(), false, true);
+  // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
+  // it (keyboard.ts); its `✕`, the dim and ⌘E do. The desk's tabs dim the rest and Escape hides them first; they are
+  // where the operator works, so they cover nothing for the close chords, and ⌘W closes a tab (B6).
+  useEscapeLayer(shown && session === null, () => actions.deskHideDesk(), false, true);
   // The keyboard goes back to the card or chip that opened the desk.
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {

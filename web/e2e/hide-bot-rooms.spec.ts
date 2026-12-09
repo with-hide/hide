@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { startRooms, type AgentRunner } from "./hide-bot-stack";
-import { held } from "./chords";
+import { chord, held } from "./chords";
 import { chooseTheme, screenshot } from "./wire";
 
 // PRD Hide Bot 2 (Doop drawings ①, ④, ⑦, ⑬, tabs.html) on an isolated engine
@@ -12,9 +12,11 @@ import { chooseTheme, screenshot } from "./wire";
 // at once (B4, B7, B21; drawing ⑪; mission-134 decisions 8, 12); and a thread that
 // started sessions keeps `답글 n` at the strip's left while its session tabs
 // slide under it, the chosen one sliding into sight (B39), gathers what its
-// sessions opened on one line under the replies tab (B47), and opens a chip of
-// a session it did not start as a quick view whose `‹` steps back to the
-// thread, whose `✕` goes to 개요, and Escape does neither (B23, B24). The stack runs no Hide Bot agent: the
+// sessions opened on one line under the replies tab (B47), and opens a session
+// its chip names at the room's left, the thread staying at the right, each
+// thread keeping what its left showed (operator decision 2026-12-09, thread
+// #66); a mission node on the map opens only its summary, whose 대화 and 터미널
+// open the worker at the left. The stack runs no Hide Bot agent: the
 // thread and the spawns it made are written into the stack's state before it
 // starts, as the core keeps them; both panes run the stand-in agent, and the
 // thread's live session opens a file from its own pane as a real agent's
@@ -128,10 +130,10 @@ test("a room with no thread shows its bot's face over four first tasks about the
   }
 });
 
-test("a thread's head gathers the file a session opened in its second row, with no session tabs, and another session's chip opens as a quick view that steps back (PRD Hide Bot 2 B23, B24, B47; final.html ⑥⑦) @platform", async ({ page }) => {
+test("a thread's head gathers the file a session opened in its second row, with no session tabs, and a session's chip opens it at the left with the thread staying at the right and coming back with it (PRD Hide Bot 2 B47; final.html ⑥⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 860 });
-  const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", true);
+  const { engine, daemon, agent } = await startRooms(page, "hide-bot-rooms-thread", true, true);
   try {
     const [other] = engine.panes;
     // The live session opens a file as an agent does, while the operator is in Hide Bot's room.
@@ -152,24 +154,39 @@ test("a thread's head gathers the file a session opened in its second row, with 
     await expect(made).toContainText("1");
     await screenshot(page, "hide-bot-rooms-shelf");
 
-    // A chip of a session the thread did not start opens as a quick view, naming the thread it came from.
-    // The reply's one session chip, drawn with that session's own name.
+    // The reply's one session chip opens that session at the room's left; the thread stays at the right.
     await thread.locator("[data-desk-session-chip]").click();
-    const crumb = page.locator("[data-desk-quick-crumb]");
-    await expect(crumb).toBeVisible();
-    await expect(crumb.locator("[data-desk-quick-back]")).toContainText("#1");
-    await expect(page.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
-    await screenshot(page, "hide-bot-rooms-quick");
+    const left = page.locator(`[data-desk-tab-panel] [data-desk-left-session="${other}"]`);
+    await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
+    await expect(thread).toBeVisible();
+    await screenshot(page, "hide-bot-rooms-left-session");
 
-    // Escape never steps back or closes (operator decision 2026-12-04): `‹` goes to the thread whose chip opened it,
-    // and the thread's `✕` to 개요.
-    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
+    // ⌘J shows its terminal in its place and brings the conversation back, the thread staying; Escape stays the session's.
+    await left.locator("[data-desk-composer-input]").click();
+    await page.keyboard.press(chord("desk_terminal"));
+    await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${other}"] .xterm-screen`)).toBeVisible();
+    await expect(thread).toBeVisible();
+    await page.keyboard.press(chord("desk_terminal"));
+    await expect(left.locator("[data-desk-composer-input]")).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(crumb).toBeVisible();
-    await crumb.locator("[data-desk-quick-back]").click();
-    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
-    await expect(crumb).toHaveCount(0);
-    await page.keyboard.press("Escape");
+    await expect(left).toBeVisible();
+
+    // Thread 2, opened from ⌘K, has nothing at its left; back on thread 1 the session stands there again.
+    const openThread = async (title: string, number: number) => {
+      await page.keyboard.press(chord("search"));
+      const palette = page.locator('[data-palette="Search"]');
+      await palette.locator("[data-palette-input]").fill(title);
+      await palette.locator(`[data-palette-row="thread:${number}"]`).click();
+      await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
+    };
+    await openThread("릴리스 노트", 2);
+    await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
+    await openThread("1.3.1 릴리스", 1);
+    await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
+
+    // The left's ✕ folds it alone; the thread's ✕ goes to 개요.
+    await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
+    await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
     await page.locator("[data-desk-thread-close]").click();
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
@@ -185,8 +202,8 @@ async function mission(agent: AgentRunner, args: string[]): Promise<void> {
   expect(ran.out.trim().split("\n").at(-1) ?? "", args.join(" ")).toContain('"ok":true');
 }
 
-test("a thread's session that leads a mission puts its chip in the thread head's second row, and 개요's mission row opens the thread with the mission beside (PRD Hide Bot 2 B47, B50; final.html ⑦) @platform", async ({ page }) => {
-  test.setTimeout(150_000);
+test("a thread's session that leads a mission puts its chip in the thread head's second row, 개요's mission row opens the thread with the mission beside, and a node pressed on the map opens only its summary, whose 대화 and 터미널 open the worker at the left (PRD Hide Bot 2 B47, B50; final.html ⑦; operator decision 2026-12-09) @platform", async ({ page }) => {
+  test.setTimeout(180_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { daemon, engine, agent } = await startRooms(page, "hide-bot-rooms-mission", true);
   try {
@@ -205,15 +222,45 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(row.locator("[data-desk-glance-thread]")).toContainText("#1");
     await screenshot(page, "hide-bot-rooms-glance-mission");
 
-    // A press on the row opens thread 1, whose Conductor lives in the Workspace, with the mission map beside.
+    // The node's worker is the other pane's agent.
+    const [other] = engine.panes;
+    const listed = JSON.parse((await agent!(["agent", "list"])).out.trim().split("\n").at(-1) ?? "{}") as { value: { items: { id: string; pane: string }[] } };
+    const worker = listed.value.items.find((one) => one.pane === other)!.id;
+    await mission(agent!, ["mission", "node", "notes", "--status", "working", "--agent-id", worker]);
+
+    // A press on the row opens thread 1 at the right with the mission map at the left.
     await row.click();
     const thread = page.locator('[data-hide-bot-thread="1"]');
     await expect(thread).toBeVisible();
-    await expect(page.locator("[data-mission-map]")).toBeVisible();
+    await expect(page.locator("[data-desk-tab-panel] [data-mission-map]")).toBeVisible();
     await screenshot(page, "hide-bot-rooms-mission-map");
 
     // The head's second row draws the mission as its Conductor's pane head does, its chip named by the mission.
     await expect(thread.locator("[data-desk-thread-head-row='2'] [data-pane-mission-chip]")).toHaveAttribute("aria-label", /1\.3\.1 릴리스/);
+
+    // A node pressed on the map opens only its summary beside the map; nothing else moves.
+    const node = page.locator('[data-desk-tab-panel] [data-mission-map] [data-mission-node="notes"]');
+    const summary = page.locator('[data-desk-tab-panel] [data-mission-panel="notes"]');
+    await node.click();
+    await expect(summary).toBeVisible();
+    await expect(page.locator("[data-desk-tab-panel] [data-desk-left]")).toHaveAttribute("data-desk-left", "views");
+    await expect(page.locator("[data-desk-left-session]")).toHaveCount(0);
+    await expect(thread).toBeVisible();
+
+    // Its 대화 opens the worker at the left on its conversation, the thread staying at the right.
+    await summary.locator("[data-node-conversation]").click();
+    await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${other}"] [data-desk-thread-panel="${other}"]`)).toBeVisible();
+    await expect(thread).toBeVisible();
+
+    // Back to the map by 개요's row, its 터미널 opens the worker at the left on its terminal, never the Workspace.
+    await page.locator("[data-desk-thread-close]").click();
+    await row.click();
+    await expect(thread).toBeVisible();
+    await node.click();
+    await summary.locator("[data-node-terminal]").click();
+    await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${other}"] .xterm-screen`)).toBeVisible();
+    await expect(thread).toBeVisible();
+    await expect(page.locator("[data-desk-screen]")).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
