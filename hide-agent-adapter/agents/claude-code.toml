@@ -59,9 +59,9 @@ usage = "{CLAUDE_CONFIG_DIR}/.credentials.json"
 mcp = { default = "~/.claude.json", profile = "{CLAUDE_CONFIG_DIR}/.claude.json" }
 mcp_format = "claude"
 [screen]
-version = "2026.11.30.1"
+version = "2026.12.09.1"
 min_engine_version = 2
-updated_at = "2026-11-30T00:00:00Z"
+updated_at = "2026-12-09T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_working"
@@ -182,6 +182,40 @@ all = [
   { contains = ["Accessing workspace:"] },
   { contains = ["Quick safety check"] },
   { contains = ["Yes, I trust this folder"] },
+]
+
+# Added by Hide: Claude Code's two screens for a session that began under
+# another account than the one signed in now (2.1.339 and 2.1.340, captured
+# in the operator's panes after the signed-in account changed,
+# with-hide/hide#3841). Nothing goes on until a person picks the account,
+# which no agent answers for them. The menu is read by its title and choices
+# on lines of their own and its key line as the last line of the screen; the
+# notice by its line at column zero, where Claude Code draws its own notices,
+# and the prompt box's placeholder under it, which only its own failed send
+# draws: an answer quoting either is indented and has the prompt box below
+# it. The notice outranks `live_prompt_box`, whose prompt box it shares.
+[[screen.rules]]
+id = "account_mismatch_menu"
+state = "blocked"
+priority = 990
+region = "bottom_non_empty_lines(16)"
+visible_blocker = true
+all = [
+  { regex = ['(?m)^\s*This session belongs to another account\s*$'] },
+  { regex = ['(?m)^\s*(?:❯\s*)?Exit Claude Code\s*$'] },
+  { regex = ['(?m)^\s*(?:❯\s*)?Change login\s*$'] },
+  { regex = ['(?:^|\n)[ \t]*Enter\s+to\s+confirm\s+·\s+Esc\s+to\s+exit[ \t]*(?:\n[ \t]*)*\z'] },
+]
+
+[[screen.rules]]
+id = "account_mismatch_notice"
+state = "blocked"
+priority = 990
+region = "bottom_non_empty_lines(14)"
+visible_blocker = true
+all = [
+  { regex = ['(?m)^∷\s+This\s+session\s+belongs\s+to\s+another\s+account,\s+so\s+nothing\s+was\s+sent\.'] },
+  { line_regex = ['^❯\s*Once fixed, resend your message\s*$'] },
 ]
 
 [[screen.rules]]
