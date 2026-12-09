@@ -1,6 +1,6 @@
 # Questions and a person's turn
 
-- Code: `hide-core/src/links/agent_asks.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/tests/open_asks.rs`, `hide-core/src/runtime/tests/agent_asks.rs`, `hide-core/src/runtime/tests/human_turn.rs`, `web/src/components/folded-asks.tsx`, `web/src/missions.ts`
+- Code: `hide-core/src/agent_state/escalation.rs`, `web/src/askSubject.ts`, `hide-core/src/links/agent_asks.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/tests/open_asks.rs`, `hide-core/src/runtime/tests/agent_asks.rs`, `hide-core/src/runtime/tests/human_turn.rs`, `web/src/components/folded-asks.tsx`, `web/src/missions.ts`
 - Index: [status-model.md](../status-model.md)
 
 ### A plan waiting for review is a question
@@ -11,6 +11,15 @@ The agent's own question, any other demand and a working agent come first: the p
 The same rule holds for a device's rows.
 A mission decision and a mission node's raise are never laid on a row: they are asks of the mission's one 내 차례 row ([ownership.md: A mission adds no status](ownership.md)), so no row carries a plan review and a mission decision together.
 Input an agent has not confirmed follows the same path, laid on the pane rather than a session, since a child that never took its brief may have no session yet: `{cause: "input_unconfirmed", input: "brief" | "letter", spent, held}`, worded on its row `보낸 글이 들어갔는지 모름 · 터미널에서 확인` (`mission.turn.cause.input_unconfirmed`, the same words as a stuck mission worker's cause; a phone push keeps `브리프 확인 안 됨` or `편지 확인 안 됨`), `브리프 못 받음` or `편지 못 받음` only when a composer read saw the text still there (`held`), and `· 재시도 다 씀` once its typings are spent (`agents.input.*`); the core lays it only once no parent can clear the screen ([delivery.md: Input an agent did not take](../delivery.md#input-an-agent-did-not-take)), and a delegated child's ask rises to its root as the fifth escalation cause.
+
+### A parent that rests without answering its child
+
+A parent that stopped on a question of its own while a child it delegated waits on its answer says so on its 내 차례 line, never the parent's remaining work (operator decision 2026-12-09, mission-142; the line `검증 2라운드와 병합이 아직 남았습니다` told the operator neither who was stuck nor what to press).
+The core lays `ask_subject` `{cause: "child_unanswered", child}` on the parent's row (`escalation::lay_unanswered`, on every projection after the lift, before the row's values are derived), and the row's line, its `ask`, the pane band, a notice and the phone's push all word that one value (`agentSessions.ask.childUnanswered`: `답하지 않고 멈춤 · <child> 질문 · 열어서 답하게 하기`, the fixed words first so a narrow row that cuts a long child title still says what happened); the row is the parent's, so its title says who, and pressing it opens the parent, which is where the answer is asked for.
+A child waits when it stopped on a question of its own (`escalation::waits_on_answer`, the fact the doorbell's watch reads too) and no letter of the parent reached it since the question began (a letter still held is none); the child that asked first is named.
+It replaces the parent's words only for a parent that rests on a question of its own: a parent at work, one holding an approval, a plan review, a person's turn or any other question of the core, and a child that is blocked or whose input Hide typed and it did not confirm, keep their own ask.
+A device's rows are read by that device against its own letters, so a row of another machine carries what that machine laid.
+Regression owners: `a_parent_resting_while_its_child_waits_on_it_asks_with_the_child_unanswered`, `the_child_unanswered_wording_replaces_no_other_ask` and `the_oldest_waiting_child_is_named_and_a_stale_wording_goes` in `agent_state/escalation.rs`, and the wording tests in `web/src/askSubject.test.ts` and `web/src/mobile/serviceWorker.test.ts`.
 
 ### A question laid on a row stays read
 

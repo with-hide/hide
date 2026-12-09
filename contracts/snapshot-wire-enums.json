@@ -97,7 +97,7 @@
   "device_switch_step": ["checking", "starting", "pairing", "connecting", "projects"],
   "request_verb": ["answer", "blocked", "fix", "review", "stopped", "result", "working", "waiting", "idle"],
   "user_turn_kind": ["plan_approval", "question"],
-  "ask_subject_cause": ["plan_review", "mission_decision", "mission_attention", "input_unconfirmed", "human_turn", "open_ask"],
+  "ask_subject_cause": ["plan_review", "mission_decision", "mission_attention", "input_unconfirmed", "human_turn", "open_ask", "child_unanswered"],
   "human_kind": ["auth", "permission", "install"],
   "review_decision": ["review_required", "changes_requested", "approved"],
   "pr_reviewer_state": ["changes_requested", "approved", "requested", "commented", "dismissed"],

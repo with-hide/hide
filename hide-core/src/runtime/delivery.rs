@@ -3291,15 +3291,7 @@ impl Runtime {
                 // (`AskSubject::InputUnconfirmed`), but it is Hide's, which
                 // its own notice already told the parent, not one the target
                 // asked.
-                let asking = row.is_some_and(|row| {
-                    row.demand == "question"
-                        && row.turn.phase != crate::model::TurnPhase::Working
-                        && !row.blocked
-                        && !matches!(
-                            row.ask_subject,
-                            Some(crate::model::AskSubject::InputUnconfirmed { .. })
-                        )
-                });
+                let asking = row.is_some_and(crate::agent_state::escalation::waits_on_answer);
                 // Resting: on work in progress that will move it on: its row's
                 // proven wait (children, subagents, a background task, its
                 // pull request's checks, a reply being made,
