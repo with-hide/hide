@@ -6299,7 +6299,10 @@ mod tests {
         // answer it waits on.
         let (sender, recipient) = {
             let guard = bell.runtime.lock().unwrap();
-            (observed(&guard, "sender"), observed(&guard, "recipient").actor)
+            (
+                observed(&guard, "sender"),
+                observed(&guard, "recipient").actor,
+            )
         };
         bell.client
             .submit(
@@ -6321,7 +6324,10 @@ mod tests {
             )
             .unwrap();
         let answer = bell.send_kind("answer", "progress", false, false);
-        recipient_reads(&mut bell.runtime.lock().unwrap(), Some(Waiting::PlanApproval));
+        recipient_reads(
+            &mut bell.runtime.lock().unwrap(),
+            Some(Waiting::PlanApproval),
+        );
         *bell.screen.lock().unwrap() = PLAN_MENU.into();
         let start = now();
         let mut doorbell = Doorbell::default();

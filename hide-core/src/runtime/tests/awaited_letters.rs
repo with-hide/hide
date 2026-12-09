@@ -282,7 +282,11 @@ fn a_reply_wakes_a_sleeping_child_only_when_its_letter_waited() {
 /// The letter `id` answers, as the store keeps it.
 fn answers(runtime: &Runtime, id: &str) -> Option<String> {
     let ledger = runtime.delivery_state().unwrap();
-    let letter = ledger.letters.iter().find(|letter| letter.id == id).unwrap();
+    let letter = ledger
+        .letters
+        .iter()
+        .find(|letter| letter.id == id)
+        .unwrap();
     letter.answers.clone()
 }
 
