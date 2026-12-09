@@ -208,8 +208,10 @@ pub struct ThreadReading {
     pub absent: &'static [(ThreadPart, CapabilityAbsence)],
 }
 
-/// The parts of a thread every agent's same-scenario sample is checked for
-/// (`hide-session/tests/it/thread.rs`).
+/// The parts of a thread every agent's samples are checked for
+/// (`hide-session/tests/it/thread.rs`): the first three in the sample of the
+/// same task, the model and the effort in the sample of the same one-word
+/// reply (docs/adr/0026-session-threads.md, What a reply ran with).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ThreadPart {
     /// An image the operator attached or the agent read.
@@ -218,10 +220,27 @@ pub enum ThreadPart {
     FileChange,
     /// A command with its output and how it ended.
     CommandOutput,
+    /// The model a reply ran with, named by a record the reply follows.
+    Model,
+    /// The effort a reply ran with, named by a record the reply follows.
+    Effort,
 }
 
 impl ThreadPart {
-    pub const ALL: [Self; 3] = [Self::Image, Self::FileChange, Self::CommandOutput];
+    pub const ALL: [Self; 5] = [
+        Self::Image,
+        Self::FileChange,
+        Self::CommandOutput,
+        Self::Model,
+        Self::Effort,
+    ];
+}
+
+impl ThreadReading {
+    /// Whether the agent's records show `part`: it is not declared absent.
+    pub fn shows(&self, part: ThreadPart) -> bool {
+        !self.absent.iter().any(|(absent, _)| *absent == part)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

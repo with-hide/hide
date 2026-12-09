@@ -158,7 +158,7 @@ export function useRunWords(mission: Mission, paneId: string | null | undefined,
   // Neither value is no proof of a launch, so a profile alone does not make one speak.
   const proven = session && (session.launch_model || session.launch_effort);
   const launch = proven ? { launch_model: session.launch_model ? ran.model(session.launch_model) : null, launch_effort: session.launch_effort, profile: ran.profile } : null;
-  return runLabel(runWords(launch, plannedRun(plan, planned), { auto: t("mission.auto"), defaultModel: t("conductor.defaultModel") }), t);
+  return runLabel(runWords(launch, plannedRun(plan, planned), { auto: t("mission.auto"), defaultModel: t("desk.bar.default") }), t);
 }
 
 function runLabel(run: ReturnType<typeof runWords>, t: TFunction<"translation">): RunLabel | null {
@@ -197,11 +197,11 @@ export function useNodeRun(mission: Mission, node: MissionNode): { run: RunLabel
   const launched = node.launched ?? null;
   const ran = useItemNames(node.machine ?? mission.device_id, launched?.agent, launched?.profile ?? null);
   const plan = useItemNames(mission.device_id, node.worker?.agent, node.worker?.profile ? { id: node.worker.profile } : null);
-  const worker = nodeRun(node, ran, plan, { auto: t("mission.auto"), defaultModel: t("conductor.defaultModel") });
+  const worker = nodeRun(node, ran, plan, { auto: t("mission.auto"), defaultModel: t("desk.bar.default") });
   const run = worker ? runLabel(worker.run, t) : null;
   if (!worker || !run) return null;
   // The card's worker row names the model alone (PRD mission-destination D-51): the launched one, the CLI's default when the launch named none, else the plan's.
-  return { run, agent: worker.agent, model: worker.from === "launch" ? (worker.model ?? t("conductor.defaultModel")) : worker.model };
+  return { run, agent: worker.agent, model: worker.from === "launch" ? (worker.model ?? t("desk.bar.default")) : worker.model };
 }
 
 /** A run's words, which truncate, before its planned mark, which never does, so a planned model never reads as launched. */

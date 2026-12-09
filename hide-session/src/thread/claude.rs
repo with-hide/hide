@@ -74,11 +74,13 @@ fn record(record: &Value, thread: &mut Thread) {
             thread.skip("program_notice");
             return;
         }
-        if let Some(model) = message["model"].as_str() {
-            thread.named_model(model);
+        match message["model"].as_str() {
+            Some(model) => thread.named_model(model),
+            None => thread.model_unnamed(),
         }
-        if let Some(effort) = record["effort"].as_str() {
-            thread.named_effort(effort);
+        match record["effort"].as_str() {
+            Some(effort) => thread.named_effort(effort),
+            None => thread.effort_unnamed(),
         }
     }
     let cwd = record["cwd"].as_str().unwrap_or_default();

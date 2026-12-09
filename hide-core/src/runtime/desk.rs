@@ -255,6 +255,10 @@ struct CatalogAgent {
     /// (mission-132), so a change of the machine's list composes the bar
     /// again.
     profiles: Option<Vec<crate::model::DeskAgentProfileSnapshot>>,
+    /// The model each entry of its model list runs as where that differs,
+    /// as Hide AI's read of its list says (`model_runs`), so a new read
+    /// composes the bar again.
+    runs: BTreeMap<String, String>,
 }
 
 /// What of the catalog decides which agents' commands are read and when:
@@ -2071,10 +2075,20 @@ impl Runtime {
         let opening =
             self.desk_opening(&preload::DeskBox::Thread(thread), agent, profile.as_deref());
         // A process in another profile than the thread's is not its: the
-        // runner ends it and opens one in the thread's (mission-132).
-        let open = self.desk.seats.get(seat).is_some_and(|seat| {
+        // runner ends it and opens one in the thread's (mission-132). Nor is
+        // one that no longer speaks for the thread, whose session a profile
+        // switch dropped, whatever profile the thread came back to: it ends
+        // here, so every turn runs in a process opened for its thread.
+        let held = self.desk.seats.get(seat).filter(|seat| {
             seat.host.open && seat.thread == Some(thread) && seat.profile == profile
         });
+        let open = held.is_some_and(|seat| {
+            seat.grant
+                .is_some_and(|grant| self.desk.threads.speaks(thread, grant))
+        });
+        if held.is_some() && !open {
+            self.order(Order::Seat(seat, SeatOrder::End));
+        }
         let (carried, recent) = if open {
             (None, hide_desk::Recent::default())
         } else {
@@ -2461,15 +2475,18 @@ impl Runtime {
             return;
         }
         let untold = held.untold.take_if(|(untold, _)| *untold == agent);
-        let opened_in = held.profile.clone();
+        // A thread switched to another profile keeps nothing of the session
+        // its old one opened (mission-132), whatever profile it came back
+        // to: only a process that still speaks for the thread is kept.
+        let speaks = held
+            .grant
+            .is_some_and(|grant| self.desk.threads.speaks(thread, grant));
+        if !speaks {
+            return;
+        }
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return;
         };
-        // A thread switched to another profile keeps nothing of the session
-        // its old one opened (mission-132).
-        if line.profile != opened_in {
-            return;
-        }
         let mut changed = false;
         if let Some((_, session)) = untold {
             line.session = Some(session);
@@ -2636,6 +2653,7 @@ impl Runtime {
         line.session = None;
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Profile { id, name });
+        self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
     }
@@ -3403,6 +3421,8 @@ impl Runtime {
                     if new {
                         self.desk.threads.set_context(thread, None);
                     }
+                    // This process's record speaks for the thread from now.
+                    self.desk.threads.bind_choice(thread, grant);
                     self.forget_stopped(thread);
                     if resume_failed {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
@@ -3706,6 +3726,20 @@ impl Runtime {
                 }
                 return true;
             }
+            SeatReport::Choice {
+                grant,
+                thread,
+                choice,
+            } => {
+                if !self.desk.threads.set_choice(thread, grant, choice) {
+                    return false;
+                }
+                // The thread's page carries it, read again once its row
+                // moves.
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+                return true;
+            }
             SeatReport::AttachmentsGone { tag } => {
                 // No agent received the message, and sending it again would
                 // meet the same gone file: it stays in the conversation, its
@@ -3946,6 +3980,7 @@ impl Runtime {
                 .map(|(id, label)| DeskChoiceSnapshot {
                     id: id.clone(),
                     label: label.clone(),
+                    runs: None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -4049,7 +4084,14 @@ impl Runtime {
                         agent.signed_in
                     },
                     login_command: id.login_command(),
-                    models: known.models,
+                    models: known
+                        .models
+                        .into_iter()
+                        .map(|model| DeskChoiceSnapshot {
+                            runs: agent.runs.get(&model.id).cloned(),
+                            ..model
+                        })
+                        .collect(),
                     efforts: known.efforts,
                     profiles: agent.profiles,
                 }
@@ -4085,6 +4127,10 @@ impl Runtime {
                         .is_some_and(|agent| agent.enabled),
                     signed_in: self.catalog_provider(row.id).and_then(signed_in),
                     profiles: self.desk_agent_profiles(id),
+                    runs: self
+                        .catalog_provider(row.id)
+                        .map(|provider| provider.model_runs.clone())
+                        .unwrap_or_default(),
                 }
             })
             .collect()
@@ -5001,6 +5047,26 @@ mod tests {
     static GRANTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
 
     /// A session of `adapter` opened in seat 0; its process's grant.
+    /// What a session's records say it ran with, read from its first
+    /// record: `choice` names, its replies falling as `replied`.
+    pub(super) fn session_choice(
+        choice: Value,
+        replied: Value,
+    ) -> hide_session::thread::SessionChoice {
+        let page: hide_session::thread::ThreadPage = serde_json::from_value(json!({
+            "updates": [], "start": {"position": 0, "incarnation": "f"},
+            "before": null, "end": {"position": 1, "incarnation": "f"},
+            "more": false, "skipped": {}, "choice": choice, "replied": replied,
+        }))
+        .expect("a page");
+        let mut session = hide_session::thread::SessionChoice::default();
+        session.take(
+            hide_session::Agent::Claude,
+            &hide_session::thread::PageChoice::of(&page),
+        );
+        session
+    }
+
     pub(super) fn opened(runtime: &mut Runtime, adapter: AdapterId) -> u64 {
         opened_in(runtime, 0, adapter)
     }

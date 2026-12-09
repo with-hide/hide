@@ -188,6 +188,9 @@ impl Runtime {
             return;
         }
         held.thread = Some(thread);
+        // A process its box opened is handed to the thread: its record
+        // speaks for the thread from now; one still opening does once open.
+        let handed = held.grant.filter(|_| held.host.open);
         crate::diagnostic!(json!({
             "component": "desk",
             "kind": "desk.seat_started",
@@ -195,6 +198,9 @@ impl Runtime {
             "thread": thread,
             "preloaded": true,
         }));
+        if let Some(grant) = handed {
+            self.desk.threads.bind_choice(thread, grant);
+        }
     }
 
     /// Bot `bot` is being deleted: the seats its boxes, its new post's and
@@ -797,6 +803,42 @@ mod tests {
         let turn = &live(&runtime)["threads"][thread.to_string()];
         assert_eq!(turn.get("loading"), None, "its process is open: 생각 중");
         assert_eq!(row(&runtime, thread)["state"], "thinking");
+        // with-hide/hide#3823, review round 2: the turn's first call reads
+        // the record, which proves the model before the session is kept to
+        // load again; the turn's last read moves nothing, and the bar keeps
+        // what the session ran with.
+        let choice = |runtime: &Runtime| {
+            let read = crate::model::DeskThreadRead {
+                thread: Some(thread),
+                ..Default::default()
+            };
+            runtime
+                .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+                .expect("the thread's page")
+                .choice
+        };
+        let proved = crate::model::ThreadChoice {
+            model: Some(crate::model::ChoiceValue {
+                value: "claude-opus-5-5".into(),
+                from: crate::model::ChoiceFrom::Replied,
+            }),
+            effort: None,
+        };
+        let told = |runtime: &mut Runtime, model: &str| {
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::Choice {
+                    grant: 501,
+                    thread,
+                    choice: super::super::tests::session_choice(
+                        json!({"model": model}),
+                        json!({"model": {"after": true}}),
+                    ),
+                },
+            ))
+        };
+        assert!(told(&mut runtime, "claude-opus-5-5"));
+        assert_eq!(choice(&runtime), proved, "the untold session's own read");
         done(&mut runtime, seat);
         assert_eq!(
             runtime
@@ -808,6 +850,110 @@ mod tests {
                 .as_deref(),
             Some("claude-ahead"),
             "the session told with its first message loads again"
+        );
+        assert_eq!(choice(&runtime), proved, "kept once the session is told");
+    }
+
+    /// with-hide/hide#3823, review round 3: a session a profile switch
+    /// dropped proves nothing again, even when the thread comes back to the
+    /// profile its process still runs in before the turn ends: the process
+    /// no longer speaks for the thread, and only one opened for it does.
+    #[test]
+    fn a_dropped_untold_session_proves_nothing_after_switching_away_and_back() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        super::super::profiles::tests::listed(
+            &mut runtime,
+            vec![super::super::profiles::tests::profile(
+                AdapterId::CLAUDE,
+                "p-work",
+                "work",
+            )],
+        );
+        typing(&mut runtime, json!({}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        let tag = open.tag;
+        opened(&mut runtime, seat, tag, "claude-ahead", 502);
+        let thread = post(&mut runtime, "다음 주 일정만 다시 알려줘");
+        let told = |runtime: &mut Runtime, model: &str| {
+            runtime.desk_report(Report::Seat(
+                seat,
+                SeatReport::Choice {
+                    grant: 502,
+                    thread,
+                    choice: super::super::tests::session_choice(
+                        json!({"model": model}),
+                        json!({"model": {"after": true}}),
+                    ),
+                },
+            ))
+        };
+        assert!(told(&mut runtime, "claude-opus-5-5"));
+        assert!(runtime.desk.threads.choice(thread).is_some());
+        for profile in ["p-work", "default"] {
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": thread, "profile": profile})
+            ));
+            assert_eq!(runtime.desk.threads.choice(thread), None, "{profile}");
+            assert!(!told(&mut runtime, "claude-sonnet-5-5"), "{profile}");
+        }
+        done(&mut runtime, seat);
+        assert_eq!(runtime.desk.threads.choice(thread), None, "after the turn");
+        assert_eq!(
+            runtime.desk.threads.line(thread).unwrap().session,
+            None,
+            "the dropped session is not kept to load again"
+        );
+
+        // The next message does not run in the process the switch dropped:
+        // the seat ends it before the message goes, so the runner opens one
+        // for the thread, whose record speaks for it from then on.
+        orders(&received);
+        reply(&mut runtime, thread, "이번 주도 알려줘");
+        let sent = orders(&received);
+        let at =
+            |found: &dyn Fn(&SeatOrder) -> bool| sent.iter().position(|(_, order)| found(order));
+        let end = at(&|order| matches!(order, SeatOrder::End)).expect("the dropped process ends");
+        let send = at(&|order| matches!(order, SeatOrder::Send(send) if send.thread == thread))
+            .expect("the message goes");
+        assert!(end < send, "it ends before the message goes");
+        let SeatOrder::Send(next) = &sent[send].1 else {
+            unreachable!()
+        };
+        assert_eq!(next.resume, None, "the dropped session is not loaded again");
+        assert!(
+            next.carried.is_some(),
+            "a new session carries the conversation"
+        );
+        let tag = next.tag;
+        opened(&mut runtime, seat, tag, "claude-next", 503);
+        assert!(
+            !told(&mut runtime, "claude-sonnet-5-5"),
+            "the old process stays no one's"
+        );
+        assert!(runtime.desk_report(Report::Seat(
+            seat,
+            SeatReport::Choice {
+                grant: 503,
+                thread,
+                choice: super::super::tests::session_choice(
+                    json!({"model": "claude-fable-5-2"}),
+                    json!({"model": {"after": true}}),
+                ),
+            },
+        )));
+        assert_eq!(
+            runtime
+                .desk
+                .threads
+                .choice(thread)
+                .and_then(|choice| choice.get(hide_session::thread::Field::Model))
+                .map(|ran| ran.name.as_str()),
+            Some("claude-fable-5-2"),
+            "the new process's reply proves its model"
         );
     }
 

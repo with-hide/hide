@@ -16,7 +16,7 @@ import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
 import { boxKey, botSendFits, selectBot, sendBot, type BotBox } from "./botThreads";
 import { Composer } from "./layout";
-import type { DeskAgent, DeskAgentId, DeskContextUsage } from "../snapshot";
+import type { DeskAgent, DeskAgentId, DeskContextUsage, ThreadChoice } from "../snapshot";
 import type { PhoneBot } from "./protocol";
 import { setBotDraft, usePhone } from "./store";
 import { attachIn, removeFile, retryFile, useBoxFiles } from "./uploads";
@@ -58,11 +58,11 @@ function namedAgent(id: DeskAgentId, model: string | null, effort: string | null
 /**
  * The agent bar a bot's box carries, the desktop's own (`DeskAgentBar`) at the phone's size (operator 2026-12-07,
  * mission-135): a room's picks the agent, its profile, model and effort the bot's next post takes; a thread's keeps
- * its agent. `pickFirst` and `sends` are the desktop's judgments (`deskChosenAgent`, `deskBoxSends`): with no agent chosen
+ * its agent and shows what its session ran with by the session bar's rule (`choice`). `pickFirst` and `sends` are the desktop's judgments (`deskChosenAgent`, `deskBoxSends`): with no agent chosen
  * the box asks for one before a send, and with one the core takes no message to now send waits, the bar saying why. A
  * computer that takes no pick from the phone sends no agents: its bar shows the names alone.
  */
-export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null }): BotBar {
+export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice }): BotBar {
   const { t } = useInterfaceTranslation();
   const agents = usePhone((s) => s.bots?.agents);
   if ("bot" in target) {
@@ -80,7 +80,7 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     if (!bot.agent) return OLDER;
     return { ...OLDER, bar: <DeskAgentBar size="phone" agents={[namedAgent(bot.agent, bot.model, bot.effort)]} selection={{ agent: bot.agent, model: bot.model, effort: bot.effort }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
   }
-  const { thread, selection } = target;
+  const { thread, selection, choice } = target;
   if (agents && selection) {
     // A thread whose agent the computer no longer offers draws no bar, as the desktop's does not.
     const chosen = deskChosenAgent(selection, agents);
@@ -88,7 +88,7 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     return {
       pickFirst: false,
       sends: deskBoxSends(chosen),
-      bar: <DeskAgentBar size="phone" fixed agents={agents} selection={selection} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />,
+      bar: <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />,
     };
   }
   if (!target.agent) return OLDER;
