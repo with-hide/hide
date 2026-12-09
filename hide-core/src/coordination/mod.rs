@@ -7531,9 +7531,12 @@ mod tests {
                 .unwrap()
                 .id
         };
-        let waiting = send(&mut ledger, &other, &parent.actor, "waiting");
+        // The child writes to the parent and the parent asks `other`, so no
+        // letter is taken as the answer to another's request
+        // (`mailbox::answer_waits`).
+        let waiting = send(&mut ledger, &child.actor, &parent.actor, "waiting");
         let asked = send(&mut ledger, &parent.actor, &other, "asked");
-        let taken = send(&mut ledger, &other, &parent.actor, "taken");
+        let taken = send(&mut ledger, &child.actor, &parent.actor, "taken");
         {
             let letter = ledger.letters.iter_mut().find(|l| l.id == waiting).unwrap();
             letter.bell_attempts = Some(3);

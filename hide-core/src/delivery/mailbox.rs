@@ -399,45 +399,66 @@ fn send_written(
     Ok(letter)
 }
 
-/// Takes `letter`, being sent, as the answer to the newest `request` or
-/// `block` its recipient sent its sender that still waits on one and that
-/// its sender has been given (docs/delivery/letters-while-working.md, A
-/// letter from the agent it waits on): that wait ends as a reply ends it,
-/// and the letter names it (`Letter::answers`), which keeps it ringing and
-/// waking as the answer. A letter its sender has not been given yet is none
-/// it can answer, and keeps waiting; a reply answers its own original.
+/// Takes `letter`, being sent, as the answer its recipient waits on from
+/// its sender, and a letter its sender already sent its recipient as the
+/// answer to this one (docs/delivery/letters-while-working.md, A letter
+/// from the agent it waits on). Each answer names the letter it answers
+/// (`Letter::answers`), which keeps it ringing and waking as that answer.
+///
+/// - `letter` answers the newest `request` or `block` its recipient sent
+///   its sender that still waits on an answer;
+/// - a `request` or `block`, sent while a letter of its recipient's to its
+///   sender still waits for its sender's intake, has that letter as its
+///   answer, unless the letter already answers another.
+///
+/// A reply answers its own original. A wait ends as a reply ends it when
+/// the asked agent was given the letter, and otherwise as its deadline ends
+/// it: the letter stays pending, so the asked agent still receives it
+/// ([`end_answered`]).
 fn answer_waits(ledger: &mut Ledger, letter: &mut Letter, now: u64) {
-    if letter.answered().is_some() {
-        return;
-    }
-    let Some(answered) = ledger
-        .open_waits(&letter.recipient, &letter.sender)
-        .filter(|waiting| !waiting.waits_for_intake())
-        .last()
-        .map(|waiting| waiting.id.clone())
-    else {
-        return;
-    };
-    if end_with_answer(ledger, &answered, now).is_ok() {
+    if letter.answered().is_none()
+        && let Some(answered) = ledger
+            .open_waits(&letter.recipient, &letter.sender)
+            .last()
+            .map(|waiting| waiting.id.clone())
+        && let Some(waiting) = ledger
+            .letters
+            .iter_mut()
+            .find(|waiting| waiting.id == answered)
+    {
+        let read = !waiting.waits_for_intake();
+        let report = end_answered(waiting, read, now);
+        end_report_watches(ledger, report);
         letter.answers = Some(answered);
+    }
+    if letter.waiting_answer
+        && let Some(earlier) = ledger.letters.iter_mut().rev().find(|earlier| {
+            earlier.waits_for_intake()
+                && earlier.answered().is_none()
+                && earlier.sender.same_identity(&letter.recipient)
+                && earlier.recipient.same_identity(&letter.sender)
+        })
+    {
+        earlier.answers = Some(letter.id.clone());
+        // Its recipient was not given it yet: it stays pending for it.
+        letter.waiting_answer = false;
     }
 }
 
-/// Ends the wait of letter `id` for its answer, which has come: the answer
-/// is proof the letter was read, so it is taken in, and a reader that had
-/// not confirmed it yet (a Hide Bot thread whose turn has not ended) is
-/// never handed it again.
-fn end_with_answer(ledger: &mut Ledger, id: &str, now: u64) -> Result<(), String> {
-    let original = ledger
-        .letters
-        .iter_mut()
-        .find(|letter| letter.id == id)
-        .ok_or("letter_unavailable")?;
-    original.waiting_answer = false;
-    let report = record_intake(original, now);
-    original.finished_at_unix_ms.get_or_insert(now);
-    end_report_watches(ledger, report);
-    Ok(())
+/// Ends `waiting`'s wait for its answer, which has come. One its recipient
+/// was given (`read`) is taken in, since the answer is proof it was read,
+/// so a reader that had not confirmed it yet (a Hide Bot thread whose turn
+/// has not ended) is never handed it again, and it finishes; one it was not
+/// given stays pending for it. Returns the pair whose report watch the
+/// intake ends.
+fn end_answered(waiting: &mut Letter, read: bool, now: u64) -> Option<(Actor, Actor)> {
+    waiting.waiting_answer = false;
+    if !read {
+        return None;
+    }
+    let report = record_intake(waiting, now);
+    waiting.finished_at_unix_ms.get_or_insert(now);
+    report
 }
 
 /// Marks letter `id` as one sent with `--now`, and with `--force` when
@@ -623,7 +644,13 @@ pub fn apply_in(
                 stored.immediate = true;
                 reply = stored.clone();
             }
-            end_with_answer(ledger, id, now)?;
+            let original = ledger
+                .letters
+                .iter_mut()
+                .find(|letter| letter.id == *id)
+                .ok_or("letter_unavailable")?;
+            let report = end_answered(original, true, now);
+            end_report_watches(ledger, report);
             Ok(json!(reply))
         }
         Command::Ack { id } | Command::Cancel { id } => {
@@ -4185,20 +4212,24 @@ mod tests {
         }
     }
 
-    /// A letter answers only a request its sender was given, and rings for
-    /// a recipient that waits on its sender's answer whenever it waits: one
-    /// still to be given to its sender, and one sent after the letter. A
-    /// progress letter to an agent that waits on no answer of its sender
-    /// rings no bell and wakes no one, as before.
+    /// A letter is the answer its recipient waits on from its sender whenever
+    /// it waits: a request its sender was not given yet is answered and
+    /// stays pending for it, and a letter sent before its recipient asked
+    /// answers the request it then sends, while one already taken in answers
+    /// nothing; each rings and wakes as that answer. A progress letter to an
+    /// agent that waits on no answer of its sender rings no bell and wakes
+    /// no one, as before.
     #[test]
-    fn a_letter_rings_while_its_recipient_waits_on_its_sender_and_answers_only_a_request_it_was_given()
-     {
+    fn a_letter_answers_the_wait_of_its_recipient_on_its_sender_whenever_it_waits() {
         let (a, b, c) = (actor("a"), actor("b"), actor("c"));
         let mut ledger = Ledger::default();
         let unread = send(&mut ledger, &a, &b, "ask", "body", "request", None, 1).unwrap();
         let news = send(&mut ledger, &b, &a, "news", "body", "progress", None, 2).unwrap();
-        assert_eq!(news.answers, None, "b was not given the request yet");
-        assert!(letter_of(&ledger, &unread.id).waiting_answer);
+        assert_eq!(news.answers.as_deref(), Some(unread.id.as_str()));
+        let asked = letter_of(&ledger, &unread.id);
+        assert!(!asked.waiting_answer, "its wait ended");
+        assert_eq!(asked.state, State::Pending, "b still receives it");
+        assert!(asked.open() && asked.finished_at_unix_ms.is_none());
         assert!(ledger.rings(&news, |_| false) && ledger.wakes(&news, |_| false));
 
         let other = send(&mut ledger, &c, &a, "other", "body", "progress", None, 3).unwrap();
@@ -4207,10 +4238,27 @@ mod tests {
             "a waits on no answer of c"
         );
         assert!(!ledger.rings(&other, |_| false) && !ledger.wakes(&other, |_| false));
-        // Sent before a asks c: it rings once a waits on c's answer.
-        send(&mut ledger, &a, &c, "later", "body", "request", None, 4).unwrap();
+        // Still waiting for a when a asks c: it is that request's answer.
+        let later = send(&mut ledger, &a, &c, "later", "body", "request", None, 4).unwrap();
+        assert!(!later.waiting_answer && later.state == State::Pending);
+        let other = letter_of(&ledger, &other.id).clone();
+        assert_eq!(other.answers.as_deref(), Some(later.id.as_str()));
         assert!(ledger.rings(&other, |_| false) && ledger.wakes(&other, |_| false));
-        assert_eq!(letter_of(&ledger, &other.id).answers, None);
+        // One a took in answers nothing a asks after it.
+        let taken = send(&mut ledger, &c, &a, "taken", "body", "progress", None, 5).unwrap();
+        apply(
+            &mut ledger,
+            &a,
+            None,
+            &Command::Confirm {
+                ids: vec![taken.id.clone()],
+            },
+            5,
+        )
+        .unwrap();
+        let again = send(&mut ledger, &a, &c, "again", "body", "request", None, 6).unwrap();
+        assert!(again.waiting_answer);
+        assert_eq!(letter_of(&ledger, &taken.id).answers, None);
         ledger.validate().unwrap();
     }
 

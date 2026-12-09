@@ -115,9 +115,10 @@ pub struct Letter {
     pub reply_to: Option<String>,
     /// The `request` or `block` letter whose answer this one is, when it is
     /// no reply: its recipient waited on its sender's answer to that letter
-    /// when it was sent, and that wait ended with it as a reply ends it
-    /// (`mailbox::answer_waits`). Absent on every other letter; an older
-    /// build drops the field at its next save.
+    /// when it was sent, or began to while this one still waited for its
+    /// intake, and that wait ended with it (`mailbox::answer_waits`). Absent
+    /// on every other letter; an older build drops the field at its next
+    /// save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
     pub created_at_unix_ms: u64,
@@ -326,9 +327,9 @@ impl Ledger {
     /// bell, its hold or a wake is, so a letter sent before its recipient
     /// began to wait is answered as soon as it waits. It waits when
     ///
-    /// - the letter is that answer already: a reply, or a letter its send
-    ///   took as the answer to a `request` or `block` its recipient had sent
-    ///   its sender ([`Letter::answered`]);
+    /// - the letter is that answer already: a reply, or a letter taken as
+    ///   the answer to a `request` or `block` between the two
+    ///   ([`Letter::answered`]);
     /// - its recipient's `request` or `block` to its sender still waits on
     ///   an answer; or
     /// - its recipient is a delegated child of its sender, the registration
