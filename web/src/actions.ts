@@ -2673,9 +2673,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * or in the `결과` of done node `node` (issue 2637): an open one
      * comes forward as any View does; a closed one is opened again by the
      * core from what its link kept, its checkout brought forward, in one
-     * event.
+     * event. Pressed in Hide Bot thread `thread`, open or closed, it opens on
+     * that thread's desk beside it and the screen stays on the thread
+     * (operator decision 2026-12-09): the same event names the thread.
      */
-    openLinkedView(missionId: string, owner: { key: number } | { node: string }, view: import("./snapshot").LinkedView) {
+    openLinkedView(missionId: string, owner: { key: number } | { node: string }, view: import("./snapshot").LinkedView, thread?: number) {
+      if (thread !== undefined) {
+        ui().setDeskRoom(showDesk);
+        return dispatch({ schema_version: 2, kind: "mission_view_reopen", payload: { mission: missionId, ...owner, view: view.view, thread } });
+      }
       if (!view.closed) return this.openViewAt(view.device_id, view.checkout_path, view.display_id);
       const project = catalogWorkspaces(rest()).find((row) => row.device_id === view.device_id && row.checkouts.some((checkout) => checkout.path === view.checkout_path));
       const checkout = project?.checkouts.find((row) => row.path === view.checkout_path);

@@ -45,8 +45,8 @@ use crate::view_layout::{Display, DisplayKind, KeptView};
 /// How deep an opener's parents are walked to find the node's worker.
 const LINEAGE_LIMIT: usize = 32;
 
-/// Why a row's View did not open (`Runtime::open_kept_view`), which each
-/// owner words with its own codes.
+/// Why a row's View did not open (`Runtime::open_kept_view`,
+/// `Runtime::desk_open_linked`), which each owner words with its own codes.
 pub(super) enum KeptOpenRefusal {
     /// The row's checkout is not registered any more.
     CheckoutGone,
@@ -631,12 +631,15 @@ impl Runtime {
     /// naming its link by `view` (`ViewLink::token`): an open View takes
     /// its area, and a closed one
     /// opens again from what the link kept, as the View of the agent that
-    /// had it open, if one did (`open_kept_view`). Whether it is open now.
+    /// had it open, if one did (`open_kept_view`). Pressed in a Hide Bot
+    /// thread, it opens on that thread's desk instead (`desk_open_linked`).
+    /// Whether it is open now.
     fn reopen_linked_view(
         &mut self,
         id: &str,
         owner: &LinkOwner,
         view: &str,
+        thread: Option<u64>,
     ) -> Result<(ViewLink, bool), &'static str> {
         let mission = self.missions.book.get(id).ok_or("mission_unknown")?;
         let link = owner_links(mission, owner)
@@ -649,9 +652,13 @@ impl Runtime {
             .cloned()
             .ok_or("mission_view_unknown")?;
         let place = (link.device_id.clone(), link.checkout_path.clone());
-        let open = self
-            .open_kept_view(&place, Some(&link.display_id), link.kept.as_ref())
-            .map_err(|refusal| match refusal {
+        let open = match thread {
+            Some(thread) => self
+                .desk_open_linked(thread, &place, &link.display_id, link.kept.as_ref())
+                .map(|()| true),
+            None => self.open_kept_view(&place, Some(&link.display_id), link.kept.as_ref()),
+        }
+        .map_err(|refusal| match refusal {
                 KeptOpenRefusal::CheckoutGone => "mission_view_checkout_gone",
                 KeptOpenRefusal::NotKept => "mission_view_not_kept",
                 KeptOpenRefusal::Page(refusal) => {
@@ -676,6 +683,7 @@ impl Runtime {
             node,
             view,
             request_id,
+            thread,
         } = payload;
         let owner = match (key, node) {
             (Some(key), None) => LinkOwner::Question(key),
@@ -702,7 +710,7 @@ impl Runtime {
             }));
             return false;
         }
-        let outcome = self.reopen_linked_view(&mission, &owner, &view);
+        let outcome = self.reopen_linked_view(&mission, &owner, &view, thread);
         if let Err(code) = outcome {
             crate::diagnostic!(json!({
                 "component": "missions", "kind": "mission.view_reopen_refused",
