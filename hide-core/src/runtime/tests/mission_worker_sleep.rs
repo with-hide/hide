@@ -1195,9 +1195,17 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     // progress letter, and loses it to the answer its request waits on.
     let mut runtime = live(session("w-order:t1", Some("working")));
     letter_from(&mut runtime, WORKER, LEAD, "report");
-    letter(&mut runtime, WORKER, "reply");
-    letter(&mut runtime, WORKER, "progress");
+    let reply = letter(&mut runtime, WORKER, "reply");
+    let progress = letter(&mut runtime, WORKER, "progress");
     assert_eq!(marks(&runtime), ["agent-2"]);
+    // Taken in first: a letter still waiting for the child when it asks
+    // would be its request's answer at once (`mailbox::answer_waits`).
+    for id in [&reply, &progress] {
+        edit_letter(&mut runtime, id, |letter| {
+            letter.state = State::Delivered;
+            letter.hook_confirmed = Some(true);
+        });
+    }
     letter_from(&mut runtime, WORKER, LEAD, "request");
     letter_from(&mut runtime, WORKER, LEAD, "report");
     assert_eq!(marks(&runtime), ["agent-2"]);
