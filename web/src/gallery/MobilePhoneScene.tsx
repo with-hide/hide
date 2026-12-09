@@ -48,7 +48,7 @@ const CATALOG = {
 const BOT_THREAD = 12;
 const BOT_NOW = Date.UTC(2026, 11, 5, 9, 0);
 const PHONE_BOT: PhoneBot = { id: "deploy", name: "Deploy", default: false, look: { animal: "fox", color: "teal" }, agent: "claude", model: "Opus 5.5", effort: "High", unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false };
-const BOT_ROW: PhoneThreadRow = { number: BOT_THREAD, bot: "deploy", at_unix_ms: BOT_NOW - 600_000, last_at_unix_ms: BOT_NOW - 60_000, last_reply_at_unix_ms: BOT_NOW - 60_000, agent: "claude", title: "1.3.2 서명 확인해 줘", files: 0, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "done", mark_read: false, blocked: null, rev: 3, line: { kind: "text", text: "서명이 맞아요." } };
+const BOT_ROW: PhoneThreadRow = { number: BOT_THREAD, bot: "deploy", at_unix_ms: BOT_NOW - 600_000, last_at_unix_ms: BOT_NOW - 60_000, last_reply_at_unix_ms: BOT_NOW - 60_000, agent: "claude", title: "1.3.2 서명 확인해 줘", files: 0, replies: 1, sessions: 0, state: "done", wait: null, unread: true, mark: "done", mark_read: false, blocked: null, rev: 3, line: { kind: "text", text: "서명이 맞아요." } };
 /**
  * The bot's room (`phone-bot-room`): a thread at rest and one whose turn runs, whose reply bar keeps the face's agent
  * logo while it says the working line (mission-135).
