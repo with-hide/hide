@@ -4,8 +4,8 @@
 // posted, each with my face, `나` and when, the words and the files it
 // carried, then its reply bar: the bot's face with the status and agent,
 // the reply count, the last reply's time and Hide AI's line about it.
-// Posts minutes apart group, a day's caption heads its first post and `새 글 N`
-// the first one with an unread reply. The rows are the core's
+// Posts minutes apart group, a day's caption heads its first post, and a post
+// with a reply or a question not read yet stands on a faint wash. The rows are the core's
 // (`desk_threads`); a press on the reply bar alone opens the thread at the
 // right, so the row's words stay there to select and copy.
 
@@ -18,7 +18,7 @@ import { StatusMark } from "../status-mark";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, writerOf } from "../../deskThreads";
+import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, waitsToBeRead, writerOf } from "../../deskThreads";
 import type { DeskJob, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
@@ -50,7 +50,8 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
  * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
- * My post never dims.
+ * My post never dims. A post whose dot says to read, its reply or its question not read, stands on a faint lavender
+ * wash (`bg-unread`, `waitsToBeRead`; with-hide/hide issue 3819), under the selection's fill and the pointer's.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -78,7 +79,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   const author = row.opener;
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : "hover:bg-accent")}
+      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(waitsToBeRead(row) && "bg-unread", "hover:bg-accent"))}
       data-desk-thread-row={row.number}
       // The room's place, kept by its foot (`useConversationFoot`) while a thread or another bot is open, is this row.
       data-scroll-anchor={`t${row.number}`}
@@ -353,9 +354,6 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
     );
   }
   if (rows.length === 0 && !more) return <>{empty}</>;
-  // `새 글 N` stands over the first post with a reply not read yet and counts them all.
-  const firstUnread = rows.findIndex((row) => row.unread);
-  const unread = rows.filter((row) => row.unread).length;
   return (
     <PicturePreview>
     <div ref={list} className="flex min-w-0 flex-col pb-md" aria-label={t("desk.list.label")} data-desk-thread-list={rows.length}>
@@ -368,14 +366,12 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
       {rows.map((row, index) => {
         const before = index > 0 ? rows[index - 1]! : null;
         const day = before === null || !sameDay(before.at_unix_ms, row.at_unix_ms);
-        const fresh = index === firstUnread;
         // A post groups under the one before only when the same writer wrote both: the operator, or the same automation.
         const sameWriter = before !== null && writerOf(before) === writerOf(row);
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
-            {fresh ? <RuleLine align="start" tone="new" className="px-xl py-sm" data-desk-thread-new={String(unread)}>{t("desk.list.newPosts", { count: unread })}</RuleLine> : null}
-            <ThreadListRow row={row} size={size} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
+            <ThreadListRow row={row} size={size} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
           </Fragment>
         );
       })}
