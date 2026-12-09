@@ -1,11 +1,12 @@
 //! A letter from the agent its recipient waits on
 //! (docs/delivery/letters-while-working.md): whatever its kind, it rings at
-//! rest over the recipient's own question, wakes the recipient asleep, keeps
-//! it awake and drops its report's sleep, and is taken as the answer. The
-//! recipient waits on its sender when it is the sender's delegated child and
-//! its turn asks (the incident of mission-142, 2026-12-09: a Codex verifier
-//! whose question call held every letter of its Conductor), or when its own
-//! `request` or `block` to the sender waits on the answer.
+//! rest over the recipient's own question or plan approval, wakes the
+//! recipient asleep, keeps it awake and drops its report's sleep, and is
+//! taken as the answer. The recipient waits on its sender when it is the
+//! sender's delegated child and its turn asks (the incident of mission-142,
+//! 2026-12-09: a Codex CLI verifier whose turn made a question call and ended
+//! with a report, read as asking, held every letter of its Conductor), or
+//! when its own `request` or `block` to the sender waits on the answer.
 
 use super::mission_worker_sleep::{
     LEAD, MINUTE, WORKER, actor, edit_letter, letter, letter_from, live, marks, origins, phase,
@@ -101,9 +102,9 @@ fn a_parents_letter_sent_before_its_child_asked_is_belled_once_it_asks() {
     assert!(kept_awake(&runtime));
 }
 
-/// What stays as it was: a child asking nothing, a plan approval (its menu
-/// would take the typed keys), a prompt on the screen, a writer that is not
-/// the child's parent, and a child's progress to its parent.
+/// What stays as it was: a child asking nothing, a prompt on the screen, a
+/// writer that is not the child's parent, and a child's progress to its
+/// parent; a plan approval of the child's own is answered as its question is.
 #[test]
 fn a_letter_its_recipient_waits_on_no_answer_of_or_a_menu_holds_stays_as_it_was() {
     let mut runtime = live(session_with(
@@ -132,13 +133,12 @@ fn a_letter_its_recipient_waits_on_no_answer_of_or_a_menu_holds_stays_as_it_was(
     );
     assert_eq!(verdict(&runtime, &request), Ok(false));
 
+    // A plan approval of its own is an ask its parent answers too; the
+    // composer read right before typing keeps a menu from taking the keys
+    // (`doorbell`'s `an_answer_over_a_menu_is_held_by_the_composer_read_and_typed_once_the_composer_shows`).
     worker_reads(&mut runtime, Waiting::PlanApproval);
-    assert_eq!(
-        verdict(&runtime, &progress),
-        Err(Hold::AwaitingOperator),
-        "a plan approval's menu"
-    );
-    assert_eq!(verdict(&runtime, &request), Err(Hold::AwaitingOperator));
+    assert_eq!(verdict(&runtime, &progress), Ok(true), "a plan approval");
+    assert_eq!(verdict(&runtime, &request), Ok(true));
 
     worker_reads(&mut runtime, Waiting::Question);
     let from_other = letter_from(&mut runtime, OTHER, WORKER, "progress");
@@ -218,4 +218,79 @@ fn a_parents_answer_to_a_reported_child_that_asks_drops_its_report_sleep() {
     worker_reads(&mut runtime, Waiting::Question);
     letter(&mut runtime, WORKER, "progress");
     assert!(marks(&runtime).is_empty());
+}
+
+/// The reply `from` writes to letter `id` with `hide letter reply`, as the
+/// store keeps it.
+fn reply(runtime: &mut Runtime, from: &str, id: &str) -> String {
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let reply = crate::delivery::mailbox::apply(
+        &mut ledger,
+        &actor(from),
+        None,
+        &crate::delivery::Command::Reply {
+            id: id.into(),
+            intent: format!("reply-{id}"),
+            body: "Noted".into(),
+            now: false,
+        },
+        unix_milliseconds(),
+    )
+    .unwrap();
+    runtime.publish_delivery(Arc::new(ledger), true);
+    reply["id"].as_str().unwrap().to_owned()
+}
+
+/// A reply answers a wait only when its original waited on one: the
+/// parent's reply to its child's report leaves the report's sleep and rings
+/// as a reply does, while its reply to the child's request is that
+/// request's answer.
+#[test]
+fn a_reply_is_an_answer_only_to_a_letter_that_waited() {
+    let mut runtime = live(session("w-order:t1", Some("idle")));
+    worker_reads(&mut runtime, Waiting::Nothing);
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    assert_eq!(marks(&runtime), ["agent-2"]);
+    let to_report = reply(&mut runtime, LEAD, &report);
+    assert_eq!(marks(&runtime), ["agent-2"], "a reply to a report");
+    assert_eq!(answers(&runtime, &to_report), None);
+    assert_eq!(verdict(&runtime, &to_report), Ok(false));
+    taken(&mut runtime, &to_report);
+
+    let asked = letter_from(&mut runtime, WORKER, LEAD, "request");
+    let answer = reply(&mut runtime, LEAD, &asked);
+    assert_eq!(answers(&runtime, &answer).as_deref(), Some(asked.as_str()));
+    assert_eq!(verdict(&runtime, &answer), Ok(true));
+}
+
+/// Asleep, a child is woken by the reply to its request, which it waits
+/// on, and not by the reply to its report, which it does not.
+#[test]
+fn a_reply_wakes_a_sleeping_child_only_when_its_letter_waited() {
+    let mut runtime = sleepers(&[WORKER]);
+    let report = letter_from(&mut runtime, WORKER, LEAD, "report");
+    let to_report = reply(&mut runtime, LEAD, &report);
+    runtime.drive_letter_wakes();
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Sleeping));
+    taken(&mut runtime, &to_report);
+    let asked = letter_from(&mut runtime, WORKER, LEAD, "request");
+    reply(&mut runtime, LEAD, &asked);
+    assert!(runtime.drive_letter_wakes());
+    assert_eq!(phase(&runtime, WORKER), Some(SleepPhase::Waking));
+}
+
+/// The letter `id` answers, as the store keeps it.
+fn answers(runtime: &Runtime, id: &str) -> Option<String> {
+    let ledger = runtime.delivery_state().unwrap();
+    let letter = ledger.letters.iter().find(|letter| letter.id == id).unwrap();
+    letter.answers.clone()
+}
+
+/// Letter `id` was taken in by its recipient: a letter taken in answers
+/// nothing its recipient asks after it.
+fn taken(runtime: &mut Runtime, id: &str) {
+    edit_letter(runtime, id, |letter| {
+        letter.state = State::Delivered;
+        letter.hook_confirmed = Some(true);
+    });
 }

@@ -411,12 +411,14 @@ fn send_written(
 ///   sender still waits for its sender's intake, has that letter as its
 ///   answer, unless the letter already answers another.
 ///
-/// A reply answers its own original. A wait ends as a reply ends it when
+/// A reply answers its own original, and only while it waited
+/// (`Command::Reply`). A wait ends as a reply ends it when
 /// the asked agent was given the letter, and otherwise as its deadline ends
 /// it: the letter stays pending, so the asked agent still receives it
 /// ([`end_answered`]).
 fn answer_waits(ledger: &mut Ledger, letter: &mut Letter, now: u64) {
-    if letter.answered().is_none()
+    if letter.reply_to.is_none()
+        && letter.answered().is_none()
         && let Some(answered) = ledger
             .open_waits(&letter.recipient, &letter.sender)
             .last()
@@ -642,6 +644,18 @@ pub fn apply_in(
                     .find(|stored| stored.id == reply.id)
             {
                 stored.immediate = true;
+                reply = stored.clone();
+            }
+            // A reply is the answer to its original only while the original
+            // waited on one: a reply to a report or a progress letter answers
+            // no wait, so it wakes no one (`Ledger::awaited`).
+            if original.waiting_answer
+                && let Some(stored) = ledger
+                    .letters
+                    .iter_mut()
+                    .find(|stored| stored.id == reply.id)
+            {
+                stored.answers = Some(id.clone());
                 reply = stored.clone();
             }
             let original = ledger

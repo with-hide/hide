@@ -137,11 +137,6 @@ pub(crate) struct ProjectedTurn {
     pub took_input_at_unix_ms: Option<u64>,
     /// When the turn last rested, while it rests (`AgentTurn::rested_at_unix_ms`).
     pub rested_at_unix_ms: Option<u64>,
-    /// What `turn.operator_wait` waits on is the agent's own question, a
-    /// question call its session read holds (`agent_turn::native_user_turn`),
-    /// which leaves its composer free for a typed answer; not a plan
-    /// approval, whose menu would take typed keys.
-    pub question: bool,
 }
 
 impl ProjectedTurn {
@@ -168,39 +163,26 @@ impl ProjectedTurn {
     }
 }
 
-/// One agent's turn as the core made it, for its pane's observation.
-pub(crate) struct DeliveryTurn {
-    pub pane: String,
-    pub seq: Option<u64>,
-    pub turn: crate::agent_state::agent_turn::AgentTurn,
-    /// [`ProjectedTurn::question`].
-    pub question: bool,
-}
-
-impl DeliveryTurn {
-    /// `agent`'s turn: the one the core laid on it, else one made from what
-    /// it carries.
-    pub(crate) fn of(pane: String, agent: &crate::sidebar::SessionAgentPayload) -> Self {
-        Self {
-            pane,
-            seq: agent.state_change_seq,
-            turn: agent
-                .turn
-                .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent)),
-            question: crate::agent_state::agent_turn::native_user_turn(agent)
-                .is_some_and(|turn| turn.kind == hide_session::turns::UserTurnKind::Question),
-        }
-    }
-}
-
 /// Each agent's turn as the core made it (`agent_state::agent_turn`), by the
 /// agent's pane id in `payload`, which must already carry the hook's and the
 /// session read's facts and the turn laid with them.
-pub(crate) fn delivery_turns(payload: &SessionSnapshotPayload) -> Vec<DeliveryTurn> {
+pub(crate) fn delivery_turns(
+    payload: &SessionSnapshotPayload,
+) -> Vec<(
+    String,
+    Option<u64>,
+    crate::agent_state::agent_turn::AgentTurn,
+)> {
     payload
         .agents
         .iter()
-        .filter_map(|agent| Some(DeliveryTurn::of(agent.pane_id.clone()?, agent)))
+        .filter_map(|agent| {
+            let pane = agent.pane_id.as_deref()?;
+            let turn = agent
+                .turn
+                .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent));
+            Some((pane.to_owned(), agent.state_change_seq, turn))
+        })
         .collect()
 }
 
@@ -636,16 +618,16 @@ impl Runtime {
         &mut self,
         device: &str,
         pass: ObservedPass,
-        turns: impl IntoIterator<Item = DeliveryTurn>,
+        turns: impl IntoIterator<
+            Item = (
+                String,
+                Option<u64>,
+                crate::agent_state::agent_turn::AgentTurn,
+            ),
+        >,
     ) {
         let local = device == self.node.as_str();
-        for DeliveryTurn {
-            pane,
-            seq,
-            turn,
-            question,
-        } in turns
-        {
+        for (pane, seq, turn) in turns {
             // A device's panes in the local payload carry no hook facts of
             // their own; the device's coordinator lays them.
             let key = if local {
@@ -680,7 +662,6 @@ impl Runtime {
                 started_at_unix_ms: crate::agent_state::agent_turn::row_time(&turn.shown),
                 took_input_at_unix_ms: turn.took_input_at_unix_ms,
                 rested_at_unix_ms: turn.rested_at_unix_ms,
-                question,
             });
         }
     }
@@ -3972,7 +3953,11 @@ pub(crate) mod tests {
         }))
         .unwrap();
         agent.hook = Some(hook).into();
-        let turn = DeliveryTurn::of(observation.raw_pane_id.clone(), &agent);
+        let turn = (
+            observation.raw_pane_id.clone(),
+            observation.state_change_seq,
+            crate::agent_state::agent_turn::AgentTurn::unkept(&agent),
+        );
         let node = runtime.node.clone();
         let pass = ObservedPass(observation_generation);
         runtime.lay_delivery_turns(node.as_str(), pass, [turn]);
@@ -4028,7 +4013,6 @@ pub(crate) mod tests {
                 started_at_unix_ms: kept.and_then(|kept| kept.started_at_unix_ms),
                 took_input_at_unix_ms: kept.and_then(|kept| kept.took_input_at_unix_ms),
                 rested_at_unix_ms: kept.and_then(|kept| kept.rested_at_unix_ms),
-                question: wait == Some(Waiting::Question),
             });
             self
         }

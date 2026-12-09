@@ -204,7 +204,8 @@ pub(crate) struct Patience {
     /// right before the bell decides instead of the draft and quiet clocks.
     pub forced: bool,
     /// Its recipient waits on its sender's answer (`Ledger::awaited`): a
-    /// question of the agent's own does not hold it, since it is the answer.
+    /// question or plan approval of the agent's own does not hold it, since
+    /// it is the answer.
     pub answers: bool,
 }
 
@@ -373,17 +374,16 @@ pub(crate) fn unheld_turn(observation: &Observation) -> Result<&ProjectedTurn, H
 }
 
 /// The turn of a pane whose agent waits on the answer a letter brings, and
-/// where it stands for that letter: its own question (a question call it
-/// made, which leaves its composer free) is answered by typing the letter,
-/// so the turn works or rests as its activity says. A plan approval stays
-/// held: the menu it waits at would take the typed keys
-/// (docs/delivery/letters-while-working.md, A letter from the agent it
-/// waits on).
+/// where it stands for that letter: the question or plan approval of its
+/// own the turn waits on is what the letter answers, so the turn works or
+/// rests as its activity says. What would take the typed keys still holds
+/// the bell: a prompt on the screen (`unheld_turn` reads it first), the
+/// engine's own blocked prompt (`takes_keys`), and a menu over the composer,
+/// which the composer read right before typing finds (`Hold::ComposerUnreadable`;
+/// docs/delivery/letters-while-working.md, A letter from the agent it waits
+/// on).
 fn answered_turn(observation: &Observation) -> Result<(&ProjectedTurn, TurnPhase), Hold> {
     let projected = observation.projected_turn().ok_or(Hold::Unprojected)?;
-    if !projected.question {
-        return Err(Hold::AwaitingOperator);
-    }
     let phase = match projected.turn.activity {
         crate::agent_state::AgentActivity::Working => TurnPhase::Working,
         crate::agent_state::AgentActivity::Stopped => TurnPhase::Resting,
@@ -2709,40 +2709,42 @@ mod tests {
     }
 
     /// docs/delivery/letters-while-working.md, A letter from the agent it
-    /// waits on: a letter that answers what its recipient waits on is belled
-    /// over the agent's own question at rest, where typing it is the answer,
-    /// and waits as any letter while the agent works; a plan approval, whose
-    /// menu would take the typed keys, and a prompt on the screen still hold
-    /// it.
+    /// waits on: a letter that answers what its recipient waits on is not
+    /// held by the agent's own question or plan approval, a plan approval
+    /// read with no native question being the wait a session read alone
+    /// gives, and waits as any letter while the agent works; a prompt on the
+    /// screen still holds it. A menu over the composer is the composer read's
+    /// to hold, right before typing
+    /// (`an_answer_over_a_menu_is_held_by_the_composer_read_and_typed_once_the_composer_shows`).
     #[test]
-    fn an_answer_is_belled_over_the_agents_own_question_but_never_into_a_plan_menu_or_a_prompt() {
+    fn an_answer_is_belled_over_the_agents_own_wait_but_never_into_a_prompt() {
         let answer = Patience {
             answers: true,
             ..WAITED
         };
         for status in ["idle", "done"] {
+            for wait in [Waiting::Question, Waiting::PlanApproval] {
+                let mut pane = at_rest("codex");
+                pane.engine(status);
+                pane.reads(wait);
+                assert_eq!(
+                    judge(&pane, WAITED, NOW),
+                    Err(Hold::AwaitingOperator),
+                    "{status} {wait:?}"
+                );
+                assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status} {wait:?}");
+            }
             let mut pane = at_rest("codex");
             pane.engine(status);
-            pane.reads(Waiting::Question);
-            assert_eq!(
-                judge(&pane, WAITED, NOW),
-                Err(Hold::AwaitingOperator),
-                "{status}"
-            );
-            assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status}");
-            pane.reads(Waiting::PlanApproval);
-            assert_eq!(
-                judge(&pane, answer, NOW),
-                Err(Hold::AwaitingOperator),
-                "{status}"
-            );
             pane.reads(Waiting::Nothing);
             assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status}");
         }
-        let mut pane = at_rest("codex");
-        pane.engine("blocked");
-        pane.reads(Waiting::Question);
-        assert_eq!(judge(&pane, answer, NOW), Err(Hold::Blocked), "a prompt");
+        for wait in [Waiting::Question, Waiting::PlanApproval] {
+            let mut pane = at_rest("codex");
+            pane.engine("blocked");
+            pane.reads(wait);
+            assert_eq!(judge(&pane, answer, NOW), Err(Hold::Blocked), "{wait:?}");
+        }
         let mut pane = at_rest("codex");
         pane.engine("working");
         pane.turn_started(NOW - 1_000);
@@ -6280,6 +6282,61 @@ mod tests {
         bell.pass(&mut doorbell, start + 500 + RETRY_FIRST_MS);
         assert_eq!(bell.typed().len(), 1);
     }
+
+    /// A letter that answers its recipient's wait is let past the plan
+    /// approval its recipient waits at, and yet the menu that covers the
+    /// composer is never typed into: the composer read right before the bell
+    /// finds no composer and holds it, and the bell goes once the composer
+    /// shows again (docs/delivery/letters-while-working.md, A letter from the
+    /// agent it waits on).
+    #[test]
+    fn an_answer_over_a_menu_is_held_by_the_composer_read_and_typed_once_the_composer_shows() {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed, recipient_reads};
+        let bell = Bell::start(json!({}));
+        bell.ack(&bell.letter);
+        // The recipient asks the sender, so the sender's next letter is the
+        // answer it waits on.
+        let (sender, recipient) = {
+            let guard = bell.runtime.lock().unwrap();
+            (observed(&guard, "sender"), observed(&guard, "recipient").actor)
+        };
+        bell.client
+            .submit(
+                Effect::Command {
+                    authority: authority(&recipient),
+                    actor: recipient,
+                    target: Some(Box::new(sender)),
+                    command: Box::new(Command::Send {
+                        target: "sender".into(),
+                        intent: "ask".into(),
+                        body: "which file?".into(),
+                        kind: "request".into(),
+                        now: false,
+                        force: false,
+                    }),
+                    language: crate::model::InterfaceLanguage::English,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let answer = bell.send_kind("answer", "progress", false, false);
+        recipient_reads(&mut bell.runtime.lock().unwrap(), Some(Waiting::PlanApproval));
+        *bell.screen.lock().unwrap() = PLAN_MENU.into();
+        let start = now();
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty(), "nothing is typed into the menu");
+        assert_eq!(doorbell.held.get(&answer), Some(&Hold::ComposerUnreadable));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        bell.pass(&mut doorbell, start + RETRY_FIRST_MS);
+        let typed = bell.typed();
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed[0]["text"], "🦉 Codex progress: private · hide inbox");
+    }
+
+    /// A plan approval's menu as it covers the composer.
+    const PLAN_MENU: &str = "  Implement this plan?\r\n\r\n  1. Yes, implement this plan\r\n  2. No, stay in Plan mode\r\n";
 
     /// One bell names every letter waiting at its recipient, so letters
     /// behind the one the bell was tried for are held for the screen that

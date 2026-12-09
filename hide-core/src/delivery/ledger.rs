@@ -113,12 +113,12 @@ pub struct Letter {
     pub hook_confirmed: Option<bool>,
     pub waiting_answer: bool,
     pub reply_to: Option<String>,
-    /// The `request` or `block` letter whose answer this one is, when it is
-    /// no reply: its recipient waited on its sender's answer to that letter
-    /// when it was sent, or began to while this one still waited for its
-    /// intake, and that wait ended with it (`mailbox::answer_waits`). Absent
-    /// on every other letter; an older build drops the field at its next
-    /// save.
+    /// The `request` or `block` letter whose answer this one is: its
+    /// recipient waited on its sender's answer to that letter when it was
+    /// sent, or began to while this one still waited for its intake, and
+    /// that wait ended with it (`mailbox::answer_waits`); for a reply, its
+    /// original when the original still waited. Absent on every other
+    /// letter; an older build drops the field at its next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
     pub created_at_unix_ms: u64,
@@ -324,28 +324,21 @@ impl Ledger {
     /// Whether `letter`'s recipient waits on its sender's answer, read now
     /// (docs/delivery/letters-while-working.md, A letter from the agent it
     /// waits on): one wait, whatever the letter's kind, judged whenever its
-    /// bell, its hold or a wake is, so a letter sent before its recipient
-    /// began to wait is answered as soon as it waits. It waits when
+    /// bell, its hold or a wake is. It waits when
     ///
-    /// - the letter is that answer already: a reply, or a letter taken as
-    ///   the answer to a `request` or `block` between the two
-    ///   ([`Letter::answered`]);
-    /// - its recipient's `request` or `block` to its sender still waits on
-    ///   an answer; or
+    /// - the letter is the answer to a `request` or `block` its recipient
+    ///   sent its sender ([`Letter::answered`]): linked when the wait and
+    ///   the letter first met, at the later of their two sends
+    ///   (`mailbox::answer_waits`), or a reply to such a letter; or
     /// - its recipient is a delegated child of its sender, the registration
     ///   that answers for it, and its own turn stands asking: `asking` says
     ///   that of an agent, as the core reads its turn (the runtime's
     ///   `operator_wait`). A caller that reads no turn passes `|_| false`.
     ///
-    /// The cheaper facts are read first: the letter's own field, then the
-    /// recipient's turn and its registration, and only then the letters.
+    /// The letter's own field is read first, then the recipient's turn and
+    /// its registration.
     pub(crate) fn awaited(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
-        letter.answered().is_some()
-            || (asking(&letter.recipient) && self.answers_for(letter))
-            || self
-                .open_waits(&letter.recipient, &letter.sender)
-                .next()
-                .is_some()
+        letter.answered().is_some() || (asking(&letter.recipient) && self.answers_for(letter))
     }
 
     /// Whether a bell rings for `letter` while its recipient is awake: one
@@ -424,11 +417,11 @@ impl Letter {
         self.forced || self.kind != "progress"
     }
 
-    /// The waiting letter this one is the answer to: a reply's original
-    /// (`reply_to`), or the `request` or `block` its send answered
-    /// (`answers`).
+    /// The `request` or `block` this letter is the answer to (`answers`):
+    /// a reply names one only when its original still waited on it, so a
+    /// reply to a report or a progress letter answers no wait.
     pub(crate) fn answered(&self) -> Option<&str> {
-        self.answers.as_deref().or(self.reply_to.as_deref())
+        self.answers.as_deref()
     }
 
     /// Whether this letter wakes its recipient when Hide put it to sleep:
