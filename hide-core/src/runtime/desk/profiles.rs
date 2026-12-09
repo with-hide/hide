@@ -266,14 +266,14 @@ pub(in crate::runtime::desk) mod tests {
             })
         };
         assert!(told(&mut runtime));
-        assert!(runtime.desk.threads.choice(1).is_some());
+        assert!(runtime.desk.threads.choice(1, "claude-session").is_some());
         for profile in ["p-work", "default"] {
             assert!(event(
                 &mut runtime,
                 "desk_select",
                 json!({"thread": 1, "profile": profile})
             ));
-            assert_eq!(runtime.desk.threads.choice(1), None, "{profile}");
+            assert_eq!(runtime.desk_thread_session(1), None, "{profile}");
             assert!(!told(&mut runtime), "{profile}");
             assert_eq!(
                 super::super::tests::page(&runtime).choice,

@@ -797,6 +797,40 @@ mod tests {
         let turn = &live(&runtime)["threads"][thread.to_string()];
         assert_eq!(turn.get("loading"), None, "its process is open: 생각 중");
         assert_eq!(row(&runtime, thread)["state"], "thinking");
+        // with-hide/hide#3823, review round 2: the turn's first call reads
+        // the record, which proves the model before the session is kept to
+        // load again; the turn's last read moves nothing, and the bar keeps
+        // what the session ran with.
+        let choice = |runtime: &Runtime| {
+            let read = crate::model::DeskThreadRead {
+                thread: Some(thread),
+                ..Default::default()
+            };
+            runtime
+                .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+                .expect("the thread's page")
+                .choice
+        };
+        let proved = crate::model::ThreadChoice {
+            model: Some(crate::model::ChoiceValue {
+                value: "claude-opus-5-5".into(),
+                from: crate::model::ChoiceFrom::Replied,
+            }),
+            effort: None,
+        };
+        assert!(runtime.desk_report(super::super::worker::Report::Seat(
+            seat,
+            SeatReport::Choice {
+                grant: 501,
+                thread,
+                session: "claude-ahead".into(),
+                choice: super::super::tests::session_choice(
+                    json!({"model": "claude-opus-5-5"}),
+                    json!({"model": {"after": true}}),
+                ),
+            },
+        )));
+        assert_eq!(choice(&runtime), proved, "the untold session's own read");
         done(&mut runtime, seat);
         assert_eq!(
             runtime
@@ -809,6 +843,7 @@ mod tests {
             Some("claude-ahead"),
             "the session told with its first message loads again"
         );
+        assert_eq!(choice(&runtime), proved, "kept once the session is told");
     }
 
     /// Mission-132 (found in the candidate run): the session a bot's box

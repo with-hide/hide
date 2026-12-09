@@ -760,7 +760,8 @@ impl Runtime {
                     model: line.model.clone(),
                     effort: line.effort.clone(),
                 },
-                self.desk.threads.choice(thread),
+                self.desk_thread_session(thread)
+                    .and_then(|session| self.desk.threads.choice(thread, session)),
             ),
             head: DeskThreadHeadSnapshot {
                 item: body.head.item,

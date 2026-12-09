@@ -677,11 +677,9 @@ impl Threads {
         before != usage
     }
 
-    /// What thread `number`'s session ran with, as its records say: only
-    /// the thread's own session's, so evidence of a session it dropped (a
-    /// profile switch, a session that could not be resumed) is no one's.
-    pub(super) fn choice(&self, number: u64) -> Option<&SessionChoice> {
-        let session = self.lines.get(&number)?.session.as_deref()?;
+    /// What thread `number`'s session `session` ran with, as its record's
+    /// last read says; none for another session.
+    pub(super) fn choice(&self, number: u64, session: &str) -> Option<&SessionChoice> {
         self.choice
             .get(&number)
             .filter(|(of, _)| of == session)
@@ -689,20 +687,16 @@ impl Threads {
     }
 
     /// What thread `number`'s session `session` ran with, as its record's
-    /// last read says; taken only while `session` is the thread's own, so a
-    /// read of a process the thread let go changes nothing. Whether what its
-    /// bar shows moved.
+    /// last read says, the caller having checked `session` is the thread's
+    /// own (`Runtime::desk_thread_session`). Whether what its bar shows
+    /// moved. A thread that left takes none.
     pub(super) fn set_choice(&mut self, number: u64, session: &str, choice: SessionChoice) -> bool {
-        let own = self
-            .lines
-            .get(&number)
-            .is_some_and(|line| line.session.as_deref() == Some(session));
-        if !own {
+        if !self.lines.contains_key(&number) {
             return false;
         }
-        let before = shown(self.choice(number));
+        let before = shown(self.choice(number, session));
         self.choice.insert(number, (session.to_owned(), choice));
-        before != shown(self.choice(number))
+        before != shown(self.choice(number, session))
     }
 
     /// Thread `number`'s session opened in a new process, whose record is
