@@ -838,6 +838,9 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
     let blocked = agent_blocked(&agent);
+    // A screen only a person ends says what stopped the agent, ahead of the
+    // label's sentence about the turn before it.
+    let stop = screen_asks(&agent).map(|asks| crate::model::AskSubject::Screen { asks });
     let user_turn = crate::agent_state::native_user_turn(&agent);
     let workspace_label = non_empty(agent.workspace_label.as_deref())
         .or_else(|| {
@@ -976,9 +979,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         message,
         user_turn,
         asked: agent.hook_asked.clone(),
-        // A screen only a person ends says what stopped the agent, ahead of
-        // the label's sentence about the turn before it.
-        ask_subject: screen_asks(&agent).map(|asks| crate::model::AskSubject::Screen { asks }),
+        ask_subject: stop,
         laid_since_unix_ms: None,
         laid_lead: None,
         blocked_since_unix_ms: None,
@@ -1654,7 +1655,7 @@ mod tests {
             agents.agents[0].screen_asks = asks;
             project_agents(agents).agents.remove(0)
         };
-        let subject = AskSubject::Screen {
+        let subject = crate::model::AskSubject::Screen {
             asks: Asks::AnotherAccount,
         };
 
