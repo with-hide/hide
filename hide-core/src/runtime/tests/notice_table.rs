@@ -666,15 +666,16 @@ fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
         super::missions::command(&mut runtime, "sender", step).unwrap();
     }
     runtime.open_test_desk();
-    let thread = runtime.test_thread();
+    // A thread of its own: the seat's thread has work and never leaves.
+    let thread = runtime.test_new_thread();
     runtime.test_thread_mission(thread, "mission-1");
     let mission = runtime.missions.book.get_mut("mission-1").unwrap();
     let reason = crate::missions::AttentionReason::ConductorFailed;
     assert!(!crate::runtime::mission_health::raise(mission, "fix", reason, None, 1).is_empty());
     runtime.save_missions();
-    // Newer threads that ask too push the oldest, with no work of its own,
-    // past the newest rows and the live rows.
-    let others = crate::model::DESK_THREAD_ROWS + crate::model::DESK_LIVE_ROWS;
+    // Newer threads that ask too push it, with no work of its own, past the
+    // newest rows and the live rows, beside the seat's thread.
+    let others = crate::model::DESK_THREAD_ROWS + crate::model::DESK_LIVE_ROWS - 1;
     runtime.test_question_threads(others);
     runtime.snapshot_delta_payload(0);
     let section = runtime.snapshot.desk_threads.as_deref().unwrap();
