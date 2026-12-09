@@ -1098,8 +1098,9 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const quietLine = !paused && !held;
   const answering = live !== null;
   const lineNotice = blocked ? t(`desk.panel.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(row.agent) ?? "" }) : reply.notice;
-  // The thread's question, read or not, stands over its box until answered or folded (final.html 4), as a session's does;
-  // while a session's stands there, the box says the bot passes the answer on (`desk.panel.replyAsk`).
+  // What the thread asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
+  // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
+  // answer on (`desk.panel.replyAsk`).
   const question = page?.question ?? null;
   const holds = (item: number) => page !== null && (item === page.head.item || items.some((one) => one.id === item));
   // A find over this thread's whole record (`DeskFindBar`): a hit on a reply before the held ones reads back to it,
@@ -1133,8 +1134,10 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
   const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
-    question, head: trayHead, items, more: page?.more ?? false, earlier, work,
+    question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => openThreadSession(actions, thread, pane, open, true),
+    // The mission's own card stands over the box (`threadMission.ask`), which the tray leaves its question to.
+    onMission: null,
     onOpen: openRunning, face: ROW_FACE,
     onMissing: (id) => useShellStore.getState().noteDiagnostic(`desk thread question: ${id} names no item`),
   });

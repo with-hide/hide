@@ -38,4 +38,11 @@ describe("deskAskLine", () => {
     expect(deskAskLine({ ask: { kind: "mission", mission: "mission-140", title: "제보 8건", line: "바깥 파일을 어디까지 보여 줄까요?" } }, t)).toBe("M140 · 바깥 파일을 어디까지 보여 줄까요?");
     expect(deskAskLine({ ask: { kind: "mission", mission: "imported", title: "제보 8건" } }, t)).toBe("제보 8건 · 미션이 묻는 것");
   });
+
+  // with-hide/hide issue 3838: a session's call stands in the thread's tray too; a letter it left unanswered has no line.
+  it("names a session and what it asks, or the session alone for a letter left unanswered", () => {
+    const t = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+    expect(deskAskLine({ ask: { kind: "session", name: "outside-files", line: "계정을 고르세요" } }, t)).toBe("outside-files · 계정을 고르세요");
+    expect(deskAskLine({ ask: { kind: "session", name: "outside-files", line: "" } }, t)).toBe("outside-files");
+  });
 });

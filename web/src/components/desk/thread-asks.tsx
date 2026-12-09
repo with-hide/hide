@@ -128,7 +128,7 @@ export function ThreadAsks<C extends RunningChild = AgentRow>({ asks, onGo, onSe
       lit={lit === ask.id}
       gone={gone.has(ask.id)}
       onGo={() => onGo(ask)}
-      onAway={onSet ? () => putAway(ask) : null}
+      onAway={onSet && !ask.untilAnswered ? () => putAway(ask) : null}
       onBack={() => bringBack(ask.id)}
     />
   );

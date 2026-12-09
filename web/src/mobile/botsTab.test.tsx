@@ -846,6 +846,26 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
   }
 });
 
+// with-hide/hide issue 3838: whatever the thread asks stands in its tray, the value its dot reads: a session's call, which opens nothing
+// on the phone (B40), and a mission's question, which opens its mission page, there being no mission card over the phone's box.
+it.each([
+  { ask: { kind: "session" as const, name: "outside-files", line: "Choose which account to continue with" }, words: "outside-files · Choose which account to continue with", opens: null },
+  { ask: { kind: "mission" as const, mission: "m7", title: "Ship 1.3.1", line: "Merge now?" }, words: "Ship 1.3.1 · Merge now?", opens: "m7" },
+])("lists what a thread asks in its tray, its $ask.kind's press opening $opens", async ({ ask, words, opens }) => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), question: { id: "desk:12:9", since_unix_ms: NOW - 30_000, ask } } satisfies PhoneThreadPage });
+    expect(q("[data-phone-bot-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
+    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    expect(store.usePhone.getState().missionOpen ?? null).toBe(opens);
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws no tray over a thread's box for a computer that sends none of its lines", async () => {
   const { q, serve, click, answer, unmount } = await connect();
   try {
