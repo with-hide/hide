@@ -425,7 +425,7 @@ export class ExternalFiles {
    * to sleep; false, with nothing changed, when either cannot be had.
    */
   private rouse(held: Remembered): boolean {
-    this.releaseOrphans();
+    this.releaseOrphans(held);
     const slot = held.kind === "html" ? this.freeSlot() : null;
     const awake = [...this.files.values()].filter((other) => other.awake && other !== held);
     const sleeper = awake.length < MAX_AWAKE_FILES ? null : awake.filter((other) => !this.shown.has(other.id)).sort((a, b) => a.seen - b.seen)[0];
@@ -443,13 +443,14 @@ export class ExternalFiles {
    * that never became a tab (the core refused it, or it was lost), which
    * would otherwise wait for the next sync to go and meanwhile put a tab's
    * file to sleep, or be remembered in its place. A grant that was a tab's
-   * waits for the sync that leaves it out, as before.
+   * waits for the sync that leaves it out, as before; `waking`, the file
+   * being opened again or woken now, is not let go.
    */
-  private releaseOrphans(): void {
+  private releaseOrphans(waking: Remembered): void {
     const now = this.now();
     const gone: LetGo[] = [];
     for (const held of [...this.files.values()]) {
-      if (held.known || now - held.at < UNNAMED_GRANT_GRACE_MS) continue;
+      if (held === waking || held.known || now - held.at < UNNAMED_GRANT_GRACE_MS) continue;
       this.drop(held);
       const slot = held.awake?.slot ?? null;
       if (slot !== null) this.clearing.add(slot);

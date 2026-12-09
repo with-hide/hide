@@ -543,6 +543,22 @@ describe("ExternalFiles opens that never became a tab", () => {
     for (const { id } of tabs) expect(files.get(id)?.awake).not.toBeNull();
   });
 
+  it("wakes an open retried after its grace, whose grant no sync named, rather than letting it go", async () => {
+    const clock = { now: 1 };
+    const files = remembered({ now: () => clock.now });
+    const retried = file("orphans/retried.txt", "retried");
+    const first = files.grant(retried, "text")!;
+    for (let n = 0; n < MAX_AWAKE_FILES; n += 1) {
+      clock.now += 1;
+      files.grant(path.join(root, `orphans/before-retry-${n}.txt`), "text");
+    }
+    expect(files.get(first.id)?.awake).toBeNull();
+    clock.now += UNNAMED_GRANT_GRACE_MS;
+    expect(files.grant(retried, "text")).toEqual(first);
+    expect(files.get(first.id)?.awake).not.toBeNull();
+    expect(await files.read(first.id)).toEqual({ bytes: new Uint8Array(Buffer.from("retried")) });
+  });
+
   it("keeps a tab's grant opened again even when no sync names it yet, as a sync that leaves it out decides", () => {
     const clock = { now: 1 };
     const files = remembered({ now: () => clock.now });
