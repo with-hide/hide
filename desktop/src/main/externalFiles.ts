@@ -76,6 +76,17 @@ export const PAGE_SLOTS = MAX_AWAKE_FILES + 8;
 /** How long a change waits before the remembered files are written, so a burst of them is one write. */
 export const REMEMBER_DELAY_MS = 1_000;
 /**
+ * Wakes judging their files at once: what it counts is the file system work
+ * a wake started and that has not answered, which a file system that stops
+ * answering (a network folder gone away) would otherwise pile up. A judge
+ * that outlives `WAKE_JUDGE_MS` answers its tab as unreadable and still
+ * counts until the file system answers; past the cap a wake answers its tab
+ * as unreadable at once, and showing the tab again tries again.
+ */
+export const MAX_WAKES_JUDGING = 8;
+/** How long a wake waits for its file to be judged before its tab says the file cannot be read. */
+export const WAKE_JUDGE_MS = 10_000;
+/**
  * How long a grant no sync has named yet is kept: the shell learns of it only
  * from the click's answer, so a sync it sent before then cannot name it, and
  * one whose open never reached the core is let go after this.
@@ -301,6 +312,8 @@ export class ExternalFiles {
   private shown: ReadonlySet<string> = new Set();
   /** Wakes under way, so a tab shown twice judges its file once. */
   private readonly waking = new Map<string, Promise<WakeAnswer>>();
+  /** File system work wakes started that has not answered (`MAX_WAKES_JUDGING`). */
+  private judging = 0;
   private writing: ReturnType<typeof setTimeout> | null = null;
   private letGoListener: (gone: LetGo[]) => void = () => undefined;
 
@@ -374,7 +387,23 @@ export class ExternalFiles {
   }
 
   private async wakeAsleep(held: Remembered): Promise<WakeAnswer> {
-    const failure = await judgeAgain(held);
+    if (this.judging >= MAX_WAKES_JUDGING) {
+      this.log("external.wake_failed", { grant: held.id, kind: held.kind, reason: "busy" });
+      return { failure: "unreadable" };
+    }
+    this.judging += 1;
+    const judged = judgeAgain(held).finally(() => {
+      this.judging -= 1;
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((done) => {
+      timer = setTimeout(() => done("late"), WAKE_JUDGE_MS);
+    });
+    const failure = await Promise.race([judged, late]).finally(() => clearTimeout(timer));
+    if (failure === "late") {
+      this.log("external.wake_failed", { grant: held.id, kind: held.kind, reason: "late" });
+      return { failure: "unreadable" };
+    }
     // Forgotten, or woken by an open, while the file was judged.
     if (this.files.get(held.id) !== held) return { failure: "gone" };
     if (held.awake) return { awake: true };
@@ -427,11 +456,7 @@ export class ExternalFiles {
     this.forgot(oldest.map((held) => held.id));
   }
 
-  /**
-   * Forgets `held`. A wake still judging it is let go with it, so what is
-   * waited on stays bounded by the files remembered even where the file
-   * system never answers; its late answer finds the file gone.
-   */
+  /** Forgets `held`, and a wake still judging it, whose late answer finds the file gone. */
   private drop(held: Remembered): void {
     this.files.delete(held.id);
     this.waking.delete(held.id);
@@ -514,9 +539,9 @@ export class ExternalFiles {
    * since the open is not followed elsewhere.
    */
   async read(id: string): Promise<ExternalRead> {
-    const held = await this.awakeHeld(id);
-    if ("failure" in held) return held;
-    const awake = held.awake;
+    const woken = await this.awakeHeld(id);
+    if ("failure" in woken) return woken;
+    const { held, awake } = woken;
     const read = await this.readFile(held, held.real, (stat) => {
       if (held.kind === "text" && stat.size > MAX_EXTERNAL_TEXT_BYTES) return { preview_only: true };
       if (stat.size > MAX_EXTERNAL_BYTES) return { failure: "too_large" };
@@ -543,8 +568,9 @@ export class ExternalFiles {
    * never had, reads nothing (`grant_gone`).
    */
   async readPart(id: string, file: string | null, limit: number): Promise<{ bytes: Uint8Array; total: number } | { failure: string }> {
-    const held = await this.awakeHeld(id);
-    if ("failure" in held) return held;
+    const woken = await this.awakeHeld(id);
+    if ("failure" in woken) return woken;
+    const { held, awake } = woken;
     let target = held.real;
     if (file !== null) {
       const parts = file.split("/");
@@ -553,7 +579,6 @@ export class ExternalFiles {
       if (reached === null) return { failure: "outside_folder" };
       target = reached;
     }
-    const awake = held.awake;
     const read = await this.readFile(held, target, (stat) => Math.min(stat.size, limit));
     if (!this.stillAwake(held, awake)) return { failure: "grant_gone" };
     if ("total" in read) return read;
@@ -565,18 +590,21 @@ export class ExternalFiles {
    * a read of it began, so a read that outlived the file's sleep or its tab
    * gives nothing of what it read.
    */
-  private stillAwake(held: Remembered, awake: Remembered["awake"]): boolean {
+  private stillAwake(held: Remembered, awake: NonNullable<Remembered["awake"]>): boolean {
     if (this.files.get(held.id) === held && held.awake === awake) return true;
     this.log("external.read_dropped", { grant: held.id, kind: held.kind });
     return false;
   }
 
-  /** The awake file `id` names, woken if it slept, or why there is nothing to read. */
-  private async awakeHeld(id: string): Promise<Remembered | { failure: string }> {
+  /**
+   * The awake file `id` names, woken if it slept, with the waking a read of
+   * it holds to (`stillAwake`), or why there is nothing to read.
+   */
+  private async awakeHeld(id: string): Promise<{ held: Remembered; awake: NonNullable<Remembered["awake"]> } | { failure: string }> {
     const woken = await this.wake(id);
     if ("failure" in woken) return { failure: woken.failure === "gone" ? "grant_gone" : woken.failure };
     const held = this.files.get(id);
-    return held?.awake ? held : { failure: "grant_gone" };
+    return held?.awake ? { held, awake: held.awake } : { failure: "grant_gone" };
   }
 
   /**

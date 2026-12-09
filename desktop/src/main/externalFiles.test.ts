@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
-  ExternalFiles, MAX_ASLEEP_FILES, MAX_AWAKE_FILES, MAX_EXTERNAL_TEXT_BYTES, MAX_REMEMBERED_FILES, PAGE_SLOTS, UNNAMED_GRANT_GRACE_MS,
+  ExternalFiles, MAX_ASLEEP_FILES, MAX_AWAKE_FILES, MAX_EXTERNAL_TEXT_BYTES, MAX_REMEMBERED_FILES, MAX_WAKES_JUDGING, PAGE_SLOTS, UNNAMED_GRANT_GRACE_MS, WAKE_JUDGE_MS,
   agentOpen, clickedRoute, externalPartition, externalRoute, outsideFilesPath, outsideFilesStore, parseRemembered, type LetGo,
 } from "./externalFiles";
 
@@ -486,6 +486,42 @@ describe("ExternalFiles reads that outlive the file's waking", () => {
       expect(await reading).toEqual({ failure: "grant_gone" });
       expect(log).toHaveBeenCalledWith("external.read_dropped", { grant: notes.id, kind: "text" });
       opened.mockRestore();
+    }
+  });
+});
+
+describe("ExternalFiles wakes on a file system that stops answering", () => {
+  it("answers a tab as unreadable once its judge is late, and starts no more judges than the cap until the file system answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const clock = { now: 1 };
+      const log = vi.fn();
+      const files = remembered({ log, now: () => clock.now });
+      const hung = Array.from({ length: MAX_WAKES_JUDGING + 1 }, (_, n) => files.grant(path.join(root, `hung/f${n}.txt`), "text")!);
+      const healthy = files.grant(file("hung-healthy.txt", "fine"), "text")!;
+      for (let n = 0; n < MAX_AWAKE_FILES; n += 1) {
+        clock.now += 1;
+        files.grant(path.join(root, `hung-filler/f${n}.txt`), "text");
+      }
+      const answers: (() => void)[] = [];
+      const realpath = fsp.realpath;
+      const judged = vi.spyOn(fsp, "realpath").mockImplementation(((target: string) =>
+        // The file system answers at last that the file is not there, with no further work to wait on.
+        target.includes(`${path.sep}hung${path.sep}`) ? new Promise((_, fail) => answers.push(() => fail(Object.assign(new Error("gone"), { code: "ENOENT" })))) : realpath(target)) as typeof fsp.realpath);
+      const waiting = hung.slice(0, MAX_WAKES_JUDGING).map(({ id }) => files.wake(id));
+      // Past the cap a wake answers at once, without touching the file system.
+      expect(await files.wake(hung[MAX_WAKES_JUDGING]!.id)).toEqual({ failure: "unreadable" });
+      expect(log).toHaveBeenCalledWith("external.wake_failed", { grant: hung[MAX_WAKES_JUDGING]!.id, kind: "text", reason: "busy" });
+      await vi.advanceTimersByTimeAsync(WAKE_JUDGE_MS);
+      expect(await Promise.all(waiting)).toEqual(Array(MAX_WAKES_JUDGING).fill({ failure: "unreadable" }));
+      // The late judges still count until the file system answers them.
+      expect(await files.wake(healthy.id)).toEqual({ failure: "unreadable" });
+      for (const answer of answers) answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await files.wake(healthy.id)).toEqual({ awake: true });
+      judged.mockRestore();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
