@@ -380,7 +380,7 @@ describe("Find on Hide Bot's screen", () => {
       expect(document.activeElement).toBe(document.querySelector("[data-side-box]"));
 
       // The keyboard in the session at the left, the thread staying at the right: the session's own find, by its thread's generation.
-      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false } } });
+      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } } });
       document.querySelector<HTMLElement>("[data-left-box]")!.focus();
       act(() => actions.openFind());
       expect(bar()?.dataset.findBar).toBe("session:w1:p2");

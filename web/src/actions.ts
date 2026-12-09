@@ -104,7 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { closeSide as closeDeskSession, deskShown, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { clearFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, deskShown, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3221,6 +3221,46 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** The desk's `⤢` (B40). */
     deskToggleExpanded() {
       ui().setDeskRoom(toggleDeskExpanded);
+    },
+
+    /** The thread head's panel toggle (operator decision 2026-12-09, thread #66): the left opens on the thread's list, or folds. */
+    deskToggleList() {
+      if (ui().deskRoom.thread === null) return diagnostic("desk list: no thread at the right");
+      ui().setDeskRoom(toggleLeft);
+    },
+
+    /** A thread head's mission or PR chip: the left opens with the thread's list at that line. */
+    deskRevealInList(item: ListReveal) {
+      if (ui().deskRoom.thread === null) return diagnostic("desk list: no thread at the right");
+      ui().setDeskRoom((room) => revealInList(room, item));
+    },
+
+    /** The thread's list scrolled to what a chip asked for. */
+    deskListRevealed() {
+      ui().setDeskRoom(takeReveal);
+    },
+
+    /** `×` on a line of the thread's list (decision D-C): the line leaves the list, kept with the thread's left (`listKey`). */
+    deskListClear(key: string) {
+      ui().setDeskRoom((room) => clearFromList(room, key));
+    },
+
+    /** `볼 것 N` or `이전 N개 ›` on the thread's list: 볼 것 all, as picture cards, in the left's content. */
+    deskShowViews() {
+      ui().setDeskRoom(showViews);
+    },
+
+    /**
+     * A browser tab pressed on the thread's list: that tab in front on the thread's desk, which the left's content shows;
+     * the desk is the front Workspace on Hide Bot's screen, so the core takes the focus there.
+     */
+    deskFocusTab(displayId: string) {
+      const room = ui().deskRoom;
+      const desk = deskWorkspaceOf(rest(), deskThread(room));
+      if (!desk) return diagnostic("desk list: no desk to focus a tab on");
+      ui().setDeskRoom(showDesk);
+      ui().setViewFocusRequest({ workspace: workspaceKey(desk), displayId, from: null });
+      dispatch({ schema_version: 2, kind: "view_layout", payload: viewLayoutPayload(desk, { action: "focus", display_id: displayId }) });
     },
 
     /**

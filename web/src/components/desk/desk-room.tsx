@@ -201,14 +201,19 @@ function useRoomWidth() {
  * floating at the right side's left edge, or at the window's right edge with
  * nothing at the right, with its shadow; while it shows, the chat and the
  * sidebar dim and a press there folds it. The two edges drag the left's and
- * the right side's widths (`view_width`, `session_width`).
+ * the right side's widths (`view_width`, `session_width`). In a room too
+ * narrow for the left's floor beside the side's, a side with a `strip` (a
+ * thread's) shrinks to it and the left takes the rest (operator decision
+ * 2026-12-09, thread #66, frame 2 좁은 창).
  */
-export function DeskRoom({ chat, side = null, glance = false, panel = null, expanded = false, widths, onDim, onWidth }: {
+export function DeskRoom({ chat, side = null, glance = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth }: {
   chat: ReactNode;
   /** What stands at the right: a thread, the bot settings or an automation, or 한눈에 (`glance`), at `session_width`. */
   side?: ReactNode;
   glance?: boolean;
   panel?: ReactNode;
+  /** What the side shrinks to while the left takes a narrow room, `‹` bringing it back; none for a side that does not shrink. */
+  strip?: ReactNode;
   /** The desk covers Desk's chat whole (`⤢`, PRD desk-own-desk B40). */
   expanded?: boolean;
   /** The widths the core keeps; null until the operator drags one. */
@@ -219,7 +224,7 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, expa
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
-  const placed = roomWidths(available, reach, widths, side !== null, panel !== null);
+  const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null);
   // The desk moves without changing size when the session beside it opens,
   // closes or changes width, which no resize of a page's slot reports: each
   // render of the room places the desk's pages again, at most once a frame,
@@ -240,8 +245,9 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, expa
           tabIndex={-1}
           {...{ [ESCAPE_PLACE]: "true" }}
           data-desk-find-scope="side"
+          data-desk-side-strip={placed.stripped ? "true" : undefined}
         >
-          {side}
+          {placed.stripped ? strip : side}
         </aside>
       ) : null}
       {panel !== null ? (
@@ -262,7 +268,7 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, expa
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
       ) : null}
-      {side !== null ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
+      {side !== null && !placed.stripped ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
       {guide !== null ? (
         <div className="pointer-events-none absolute inset-y-0 z-40 flex w-sm justify-center" style={{ right: guide - EDGE_HALF }} data-desk-guide="true">
           <DividerGrip />

@@ -18,7 +18,7 @@ it("names the thread whose replies the window draws, and again to a new connecti
   const remove = installShownThread((thread) => sent.push(thread));
   room({});
   // A session at the left leaves the thread's replies at the right (operator decision 2026-12-09, thread #66).
-  room({ left: { session: { pane: "w1:p1", terminal: false }, tree: null, expanded: false } });
+  room({ left: { session: { pane: "w1:p1", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } });
   room({});
   room({ settings: { id: "hide" } });
   room({});

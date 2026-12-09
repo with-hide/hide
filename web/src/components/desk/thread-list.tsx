@@ -1,0 +1,218 @@
+// The list column of a Hide Bot thread's left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
+// rDxwRPDU0I, frames 1, 4, 5; mission-141 decisions D-A, D-B, D-C): 볼 것, 미션, 작업, PR, 브라우저 as `threadList`
+// placed them, each line opening what it names in the left's content. It decides nothing about a session's state: a
+// row draws the mark and the words its line carries.
+
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, GlobeIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { DeskOutput } from "../../desk";
+import { useInterfaceTranslation } from "../../i18n/client";
+import { cn } from "../../lib/utils";
+import { missionCounts, missionNumber } from "../../missions";
+import { pullLabel } from "../../codeHost";
+import type { ListReveal } from "../../deskRoom";
+import type { SessionPull, ViewDisplaySnapshot } from "../../snapshot";
+import { FOLD_LINES, type ListMission, type ListSession, type ThreadListModel } from "../../threadList";
+import { PrMark } from "../pr-mark";
+import { StatusMark } from "../status-mark";
+import { Button } from "../ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { RowButton, RowOverlayButton } from "../ui/row-button";
+import { Hint } from "../ui/tooltip";
+import { UnseenMark } from "./desk-job-card";
+import { ViewMark } from "./output-shelf";
+
+/** What a line of the list does when pressed, and what the left shows now, which its line wears as picked. */
+export type ThreadListActions = {
+  /** A 볼 것 line: that View in the content (`openOutput`), which the core then counts as looked at. */
+  onView: (output: DeskOutput) => void;
+  /** `×` on a 볼 것 line: its View closes, which takes it off every list; the file stays (decision D-C). */
+  onViewClose: (output: DeskOutput) => void;
+  /** `볼 것 N` or `이전 N개 ›`: 볼 것 all in the content. */
+  onViewsAll: () => void;
+  /** A mission's line: its map in the content. */
+  onMission: (mission: string) => void;
+  /** A session's row: it in the content, its record when its pane is gone. */
+  onSession: (pane: string) => void;
+  /** `×` on an ended session's row (decision D-C). */
+  onClear: (pane: string) => void;
+  /** `⋯ › 작업공간에서 크게 보기`. */
+  onWorkspace: (pane: string) => void;
+  /** `⋯ › 세션 끝내기…`, the row menus' close with its confirmation. */
+  onEnd: (pane: string) => void;
+  onPull: (pull: SessionPull) => void;
+  /** A browser tab of the thread's desk: that tab in front. */
+  onBrowser: (display: ViewDisplaySnapshot) => void;
+  /** The list scrolled to what a head chip asked for (`reveal`). */
+  onRevealed: () => void;
+};
+
+/** What the content shows, so its line reads as picked. */
+export type ListPicked = { session: string | null; views: boolean };
+
+const GROUP_HEAD = "flex h-(--size-sidebar-line) min-w-0 items-center gap-xs px-xs text-caption text-muted-foreground";
+const LINE = "h-(--size-sidebar-line) rounded-sm text-caption";
+
+export function ThreadList({ model, picked, reveal, actions }: { model: ThreadListModel; picked: ListPicked; reveal: ListReveal | null; actions: ThreadListActions }) {
+  const { t } = useInterfaceTranslation();
+  const column = useRef<HTMLElement>(null);
+  const [pullsOpen, setPullsOpen] = useState(false);
+  useEffect(() => {
+    if (reveal === null) return;
+    if (reveal === "pulls") setPullsOpen(true);
+    const selector = reveal === "pulls" ? "[data-thread-list-group='pulls']" : `[data-thread-list-mission='${CSS.escape(reveal.mission)}']`;
+    column.current?.querySelector(selector)?.scrollIntoView({ block: "nearest" });
+    actions.onRevealed();
+  }, [reveal, actions]);
+  return (
+    <nav ref={column} aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list={model.count}>
+      {model.views ? (
+        <section className="flex flex-col" data-thread-list-group="views">
+          <RowButton className={cn(GROUP_HEAD, "rounded-sm", picked.views && "bg-accent")} aria-pressed={picked.views} onClick={actions.onViewsAll} data-thread-list-views-all={model.views.total}>
+            <span className="min-w-0 flex-1 truncate">{t("desk.opened.views")}</span>
+            <span className="shrink-0 font-mono tabular-nums">{model.views.total}</span>
+          </RowButton>
+          {model.views.lines.map((output) => <ViewLine key={output.id} output={output} actions={actions} />)}
+          {model.views.older > 0 ? (
+            <RowButton className={cn(LINE, "pl-lg text-muted-foreground")} onClick={actions.onViewsAll} data-thread-list-older={model.views.older}>
+              {t("desk.opened.older", { count: model.views.older })}
+              <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+            </RowButton>
+          ) : null}
+        </section>
+      ) : null}
+      {model.missions.length > 0 ? (
+        <section className="flex flex-col" data-thread-list-group="missions">
+          <p className={GROUP_HEAD}>{t("desk.opened.missions")}</p>
+          {model.missions.map((one) => <MissionLines key={one.mission.id} entry={one} picked={picked} actions={actions} />)}
+        </section>
+      ) : null}
+      {model.work.length > 0 ? (
+        <section className="flex flex-col" data-thread-list-group="work">
+          <p className={GROUP_HEAD}>{t("desk.opened.work")}</p>
+          {model.work.map((session) => <SessionLine key={session.pane} session={session} picked={picked.session === session.pane} actions={actions} />)}
+        </section>
+      ) : null}
+      {model.pulls.length > 0 ? (
+        <Folded group="pulls" label={t("desk.opened.pulls")} count={model.pulls.length} open={pullsOpen} onOpen={setPullsOpen}>
+          {(all) => (all ? model.pulls : model.pulls.slice(0, FOLD_LINES)).map((pull) => (
+            <RowButton key={pull.url} className={cn(LINE, "pl-lg")} onClick={() => actions.onPull(pull)} data-thread-list-pull={pull.number}>
+              <PrMark state={pull.state} label={pullLabel(pull)} stale={pull.stale} />
+              <span className="min-w-0 flex-1 truncate text-foreground">{pull.title}</span>
+            </RowButton>
+          ))}
+        </Folded>
+      ) : null}
+      {model.browser.length > 0 ? (
+        <BrowserGroup displays={model.browser} actions={actions} />
+      ) : null}
+    </nav>
+  );
+}
+
+function BrowserGroup({ displays, actions }: { displays: readonly ViewDisplaySnapshot[]; actions: ThreadListActions }) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <Folded group="browser" label={t("desk.opened.browser")} count={displays.length} open={open} onOpen={setOpen}>
+      {(all) => (all ? displays : displays.slice(0, FOLD_LINES)).map((display) => (
+        <RowButton key={display.id} className={cn(LINE, "pl-lg")} onClick={() => actions.onBrowser(display)} data-thread-list-browser={display.id}>
+          <GlobeIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate text-foreground" title={display.url ?? display.label}>{display.title || display.label}</span>
+        </RowButton>
+      ))}
+    </Folded>
+  );
+}
+
+/**
+ * A group folded to one line, `PR 9 ›`, as the design keeps the groups that grow long at the foot (frame 2, 많아지면 접기):
+ * unfolded, its first `FOLD_LINES` lines, then `모두 보기` for the rest.
+ */
+function Folded({ group, label, count, open, onOpen, children }: { group: string; label: string; count: number; open: boolean; onOpen: (open: boolean) => void; children: (all: boolean) => ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  const [all, setAll] = useState(false);
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <section className="flex flex-col" data-thread-list-group={group} data-thread-list-open={open ? "true" : undefined}>
+      <RowButton className={cn(GROUP_HEAD, "rounded-sm")} aria-expanded={open} onClick={() => onOpen(!open)} data-thread-list-fold={group}>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="shrink-0 font-mono tabular-nums">{count}</span>
+        <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      </RowButton>
+      {open ? children(all) : null}
+      {open && !all && count > FOLD_LINES ? (
+        <Button variant="text" size="inline" className="self-start py-xxs pl-lg text-caption" onClick={() => setAll(true)} data-thread-list-more={group}>{t("desk.opened.more")}</Button>
+      ) : null}
+    </section>
+  );
+}
+
+/** A 볼 것 line: the green dot while not looked at, dimmed once looked at, and `×`, which takes it off the list (decision D-C). */
+function ViewLine({ output, actions }: { output: DeskOutput; actions: ThreadListActions }) {
+  const { t } = useInterfaceTranslation();
+  const unseen = !output.seen;
+  return (
+    <div className={cn("group relative flex min-w-0 items-center gap-xs px-xs", LINE)} data-thread-list-view={output.id} data-thread-list-view-unseen={unseen ? "true" : undefined}>
+      <RowOverlayButton className="rounded-sm" aria-label={unseen ? `${output.label} · ${t("desk.outputs.unseen")}` : output.label} onClick={() => actions.onView(output)} />
+      <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center">{unseen ? <UnseenMark /> : null}</span>
+      <span className="pointer-events-none relative flex shrink-0 items-center"><ViewMark output={output} /></span>
+      <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate", unseen ? "text-foreground" : "text-muted-foreground")}>{output.label}</span>
+      <Hint label={t("desk.opened.close")}>
+        <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${t("desk.opened.close")}: ${output.label}`} onClick={() => actions.onViewClose(output)} data-thread-list-view-close={output.id}><XIcon /></Button>
+      </Hint>
+    </div>
+  );
+}
+
+/** A mission's line (`M141 · 1/3`, its map in the content), and under it, indented, its Conductor and the workers opened here (D-A, D-B). */
+function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: ThreadListActions }) {
+  const { mission, sessions } = entry;
+  const { done, total } = missionCounts(mission);
+  const number = missionNumber(mission.id);
+  return (
+    <>
+      <RowButton className={cn(LINE, "pl-lg")} title={mission.title} onClick={() => actions.onMission(mission.id)} data-thread-list-mission={mission.id}>
+        <span className="shrink-0 font-mono text-foreground">{number ?? mission.title}</span>
+        <span aria-hidden="true" className="text-muted-foreground">·</span>
+        <span className="shrink-0 font-mono tabular-nums text-subtle-foreground">{done}/{total}</span>
+        {number ? <span className="min-w-0 flex-1 truncate text-muted-foreground">{mission.title}</span> : null}
+      </RowButton>
+      {sessions.map((session) => <SessionLine key={session.pane} session={session} picked={picked.session === session.pane} indent actions={actions} />)}
+    </>
+  );
+}
+
+/**
+ * A session's row (frame 5): its mark and name, and its state in the task list's words at the right. A session that
+ * runs has no close; `⋯` holds `작업공간에서 크게 보기` and `세션 끝내기…`. An ended one is dimmed, its press opening
+ * its record, and `×` clears it from this list.
+ */
+function SessionLine({ session, picked, indent = false, actions }: { session: ListSession; picked: boolean; indent?: boolean; actions: ThreadListActions }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs", indent ? "pl-xl" : "pl-xs", LINE, picked && "bg-accent", session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"}>
+      <RowOverlayButton className="rounded-sm" aria-label={[session.name, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
+      <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center"><StatusMark mark={session.mark} read={session.read} /></span>
+      <span className="pointer-events-none relative min-w-0 flex-1 truncate text-foreground">{session.name}</span>
+      {session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
+      {session.ended ? (
+        <Hint label={t("desk.opened.clear")}>
+          <Button variant="row-action" size="icon-xs" className="relative" aria-label={`${t("desk.opened.clear")}: ${session.name}`} onClick={() => actions.onClear(session.pane)} data-thread-list-clear={session.pane}><XIcon /></Button>
+        </Hint>
+      ) : (
+        <DropdownMenu>
+          <Hint label={t("desk.opened.menu")}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" aria-label={`${t("desk.opened.menu")}: ${session.name}`} data-thread-list-menu={session.pane}><EllipsisIcon /></Button>
+            </DropdownMenuTrigger>
+          </Hint>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => actions.onWorkspace(session.pane)} data-thread-list-workspace={session.pane}>{t("desk.opened.big")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => actions.onEnd(session.pane)} data-thread-list-end={session.pane}>{t("desk.opened.end")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
