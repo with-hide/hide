@@ -118,6 +118,9 @@ describe("Desk's room", () => {
     expect(roomWidths(380, 340, fresh, true, true)).toMatchObject({ session: 360, view: 360, panelCovers: false });
     expect(roomWidths(380, 340, fresh, true)).toMatchObject({ session: 380 });
     expect(roomWidths(380, 0, fresh, true, true)).toMatchObject({ session: 360, panelCovers: true });
+    // A wide window, first or dragged widths, draws the same with the desk shown.
+    expect(roomWidths(1600, 0, stored, true, true)).toEqual(roomWidths(1600, 0, stored, true));
+    expect(roomWidths(1100, 340, fresh, true, true)).toEqual(roomWidths(1100, 340, fresh, true));
   });
 
   it("opens Desk's desk first over the sidebar up to the window's margin, and keeps a dragged width (Doop ③-다)", () => {
