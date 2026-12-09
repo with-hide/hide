@@ -325,11 +325,14 @@ fn upgraded(ledger: &mut Ledger, imported: bool) {
 }
 
 /// `ledger`, an earlier build's, as an import or an upgrade keeps it: its
-/// letters addressed (`Ledger::address_letters`), each it ended finished at
-/// the time `kept`, the store's, gives it, which the start's clock set.
+/// letters addressed (`Ledger::address_letters`) and its waiting requests
+/// linked to their answers (`LedgerStore::fill_answers`), each it ended
+/// finished at the time `kept`, the store's, gives it, which the start's
+/// clock set.
 #[cfg(test)]
 pub(crate) fn as_upgraded(mut ledger: Ledger, kept: &Ledger) -> Ledger {
     ledger.address_letters(crate::runtime::hide_notice, 0);
+    super::mailbox::link_answers(&mut ledger, 0);
     for (letter, kept) in ledger.letters.iter_mut().zip(&kept.letters) {
         if letter.finished_at_unix_ms == Some(0) {
             letter.finished_at_unix_ms = kept.finished_at_unix_ms;
