@@ -649,6 +649,70 @@ fn thread_mission_ask() -> Cells {
 /// once; the mission's own line stands only while Hide Bot calls no one;
 /// the phone keeps the mission in its 미션 tab to answer; and once the
 /// mission asks nothing the thread's line goes.
+/// Review round 2, R1 (with-hide/hide#3802): a thread past the row caps
+/// still calls for its mission once, on the desktop and on the phone, and
+/// the mission's own line still stays away.
+#[test]
+fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
+    let fixture = super::missions::conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    for step in [
+        json!({"op": "create", "title": "Fix the bug"}),
+        json!({"op": "plan", "plan": {"nodes": [
+            {"key": "fix", "title": "Fix it", "kind": "change", "criteria": ["it works"], "delivery": "pr"},
+        ]}}),
+        json!({"op": "start"}),
+    ] {
+        super::missions::command(&mut runtime, "sender", step).unwrap();
+    }
+    runtime.open_test_desk();
+    let thread = runtime.test_thread();
+    runtime.test_thread_mission(thread, "mission-1");
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    let reason = crate::missions::AttentionReason::ConductorFailed;
+    assert!(!crate::runtime::mission_health::raise(mission, "fix", reason, None, 1).is_empty());
+    runtime.save_missions();
+    // Newer threads that ask too push the oldest, with no work of its own,
+    // past the newest rows and the live rows.
+    let others = crate::model::DESK_THREAD_ROWS + crate::model::DESK_LIVE_ROWS;
+    runtime.test_question_threads(others);
+    runtime.snapshot_delta_payload(0);
+    let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+    assert!(
+        !section
+            .rows
+            .iter()
+            .chain(&section.live_rows)
+            .any(|row| row.number == thread),
+        "the thread is past both row caps"
+    );
+    let ask = section.asks.iter().find(|ask| ask.thread == thread);
+    assert_eq!(ask.map(|ask| ask.missions.as_slice()), Some(&["mission-1".to_owned()][..]));
+    assert!(
+        runtime.snapshot.navigator.agent_scope.mission_asks.is_empty(),
+        "never the mission's own line as well"
+    );
+    let called = |kind: NoticeKind, place: &NoticePlace| {
+        kind == NoticeKind::ThreadMissionAsk
+            && matches!(place, NoticePlace::Mission { id, .. } if id == "mission-1")
+    };
+    let list = notices(&runtime);
+    assert_eq!(
+        list.items.iter().filter(|item| called(item.kind, &item.place)).count(),
+        1,
+        "the desktop's list calls for it once"
+    );
+    assert_eq!(
+        phone_notices(&runtime)
+            .items
+            .iter()
+            .filter(|item| called(item.kind, &item.place))
+            .count(),
+        1,
+        "the phone keeps it to answer"
+    );
+}
+
 #[test]
 fn a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_answer() {
     let fixture = super::missions::conducting();

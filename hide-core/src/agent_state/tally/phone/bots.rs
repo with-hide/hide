@@ -735,6 +735,7 @@ mod tests {
                 title: "thread 2".into(),
                 since_unix_ms: 3,
                 menu: Default::default(),
+                missions: Vec::new(),
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
@@ -805,6 +806,7 @@ mod tests {
             title: format!("thread {thread}"),
             since_unix_ms: 3,
             menu: Default::default(),
+            missions: Vec::new(),
             ask: DeskThreadAskKind::Session {
                 name: "release-check".into(),
                 pane_id: "secret-pane".into(),
@@ -960,6 +962,7 @@ mod tests {
                 title: "t".into(),
                 since_unix_ms: 1,
                 menu: Default::default(),
+                missions: Vec::new(),
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

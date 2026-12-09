@@ -40,9 +40,10 @@ Check: `web/src/components/desk/thread-mission.test.tsx`, `leaves the completion
 ## 내 차례
 
 Rule: while Hide Bot calls, the missions a thread records that ask the operator call once, as that thread's line (`DeskThreadAskKind::Mission` naming the one that asked first: `M140 · <its decision>`, or `M140 · 미션이 묻는 것` for anything else), counted once, and none of their own lines (`mission_asks`) stands beside it; its Conductor's row stays where it is and calls for none of it (operator decision 2026-12-09).
+Both read the missions on the thread's line (`DeskThreadAsk::missions`), which no row cap drops, so a thread past the rows calls the same.
 The notice list keeps the mission as `thread_mission_ask`, counted nowhere, so the Missions list, the mission's mark and the phone's 미션 tab still stand it in 내 차례 to be answered there; the phone's thread line opens the mission's page.
 Off, Hide Bot calls no one, and the mission's own line stands again; a mission the operator put away calls from neither until a newer ask.
 
 Why: the same question called twice, as the thread's and the mission's line.
 
-Check: `a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_answer`, `a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both` and the notice table's row (`hide-core/src/runtime/tests/notice_table.rs`, `web/src/noticeSurfaces.test.ts`).
+Check: `a_threads_mission_calls_once_as_its_threads_line_and_the_phone_keeps_it_to_answer`, `a_thread_whose_two_missions_ask_names_the_first_asked_and_calls_for_both`, `a_thread_past_the_row_caps_still_calls_once_for_its_mission` and the notice table's row (`hide-core/src/runtime/tests/notice_table.rs`, `web/src/noticeSurfaces.test.ts`).

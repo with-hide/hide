@@ -1955,20 +1955,12 @@ impl Runtime {
     /// their own line leaves to the thread; none while Hide Bot is off,
     /// which lists no ask.
     pub(in crate::runtime) fn desk_thread_called_missions(&self) -> HashSet<String> {
-        let calling: HashSet<u64> = self
-            .snapshot
+        self.snapshot
             .desk_threads
             .as_deref()
             .into_iter()
             .flat_map(|section| &section.asks)
-            .map(|ask| ask.thread)
-            .collect();
-        self.desk
-            .threads
-            .lines()
-            .filter(|line| calling.contains(&line.number))
-            .flat_map(|line| self.desk_thread_asking_missions(line))
-            .map(|(_, id)| id.to_owned())
+            .flat_map(|ask| ask.missions.iter().cloned())
             .collect()
     }
 
@@ -2095,6 +2087,11 @@ impl Runtime {
                 running: facts.running,
                 ending: self.desk_thread_ending_of(line.number, facts),
             },
+            missions: self
+                .desk_thread_asking_missions(line)
+                .into_iter()
+                .map(|(_, id)| id.to_owned())
+                .collect(),
         }
     }
 

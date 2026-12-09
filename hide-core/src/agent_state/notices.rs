@@ -137,21 +137,16 @@ pub struct Tile {
 }
 
 /// The missions Hide Bot's threads call the operator for, each with its
-/// device: every mission a calling thread's row says asks
-/// (`asking_missions`), in the section's order.
+/// device: every mission a calling thread's line says asks
+/// (`DeskThreadAsk::missions`, which no row cap drops and which the
+/// missions' own lines read too), in the section's order.
 fn called_missions(snapshot: &Snapshot) -> impl Iterator<Item = (&str, &str)> {
-    let section = snapshot.desk_threads.as_deref();
-    section
+    snapshot
+        .desk_threads
+        .as_deref()
         .into_iter()
         .flat_map(|section| &section.asks)
-        .filter_map(move |ask| {
-            section?
-                .rows
-                .iter()
-                .chain(&section?.live_rows)
-                .find(|row| row.number == ask.thread)
-        })
-        .flat_map(|row| &row.asking_missions)
+        .flat_map(|ask| &ask.missions)
         .filter_map(|id| {
             let mission = snapshot.missions.items.iter().find(|one| one.id == *id)?;
             Some((mission.device_id.as_str(), id.as_str()))

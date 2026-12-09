@@ -2462,6 +2462,12 @@ pub struct DeskThreadAsk {
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
     pub menu: DeskThreadAskMenu,
+    /// Every mission the thread records that asks the operator now, the
+    /// first asked first (with-hide/hide#3802): while the line calls, each
+    /// calls as this line and not as its own. Kept on the ask, which no row
+    /// cap drops, so the missions' lines and their notices read one fact.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
