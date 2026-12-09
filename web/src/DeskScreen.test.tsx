@@ -104,8 +104,10 @@ type Thread = {
   records?: DeskRecord[];
   /** What the row says beyond what the body gives it: its preview, Hide AI's summary, unread. */
   row?: Partial<DeskThreadRow>;
-  /** The question its page names over the reply box, read or not, until answered or folded. */
+  /** What its page says it asks over the reply box, read or not, until answered or folded, whether `×` folds it, and the question it holds under another ask. */
   question?: DeskThreadAsk;
+  folds?: boolean;
+  heldQuestion?: DeskThreadAsk;
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -131,6 +133,8 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
     }),
     cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
     ...(body.question ? { question: body.question } : {}),
+    ...(body.folds ? { question_folds: true } : {}),
+    ...(body.heldQuestion ? { held_question: body.heldQuestion } : {}),
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -992,9 +996,23 @@ describe("Hide Bot's room", () => {
     expect(row.querySelector("[data-desk-thread-ask]"), "the row itself is the press").not.toBeNull();
     const said = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [aria-placeholder]")!.getAttribute("aria-placeholder");
     expect(said()).toBe("Write an answer and the bot passes it to that session");
+    // with-hide/hide issue 3838: a session's call stands until its answer, so `×` does not put it away.
+    expect(row.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
+    // The question the bot holds stands under the call, where `×` folds it.
+    const own: DeskThreadAsk = { ...session, id: "desk:1:5", ask: { kind: "bot", line: "Which one?" } };
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: session, heldQuestion: own }));
+    const head = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks-head]")!;
+    expect(head.getAttribute("data-desk-thread-asks-head")).toBe("2");
+    await act(async () => head.click());
+    const dismissable = [...document.body.querySelectorAll("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss]")].map((one) => one.getAttribute("data-desk-thread-ask-dismiss"));
+    expect(dismissable).toEqual(["desk:1:5"]);
 
-    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } } }));
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } }, folds: true }));
     expect(said()).toBe("Reply in the thread");
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss='desk:1:2']"), "the bot's own question folds").not.toBeNull();
+    // A mission's question is its own card's over the box, never a second line in the tray.
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "mission", mission: "m1", title: "Ship it" } } }));
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-thread-ask-row]")).toBeNull();
   });
 
   // mission-135 running-tray-bot: the thread's agent's background work, the core's list on its row, stands in the one

@@ -263,7 +263,8 @@ export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => 
     case "approval":
       return t(CARD_ASK[ask.ask.card]);
     case "session":
-      return `${ask.ask.name} · ${ask.ask.line}`;
+      // A letter it left unanswered carries no line of its own: the session's name says who waits.
+      return ask.ask.line ? `${ask.ask.name} · ${ask.ask.line}` : ask.ask.name;
     case "question":
     case "bot":
       return ask.ask.line;
