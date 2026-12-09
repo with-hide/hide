@@ -808,6 +808,27 @@ describe("Hide Bot's room", () => {
     expect(question.querySelector("[data-desk-thread-ending-missions]")).toBeNull();
   });
 
+  // Operator 2026-12-09 (Hide Bot thread 62, '추천대로'): the line that counts the sessions that keep running names them,
+  // the first two and the rest as a count, a long name cut, and says only how many where no name is known.
+  it.each([
+    ["one named", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check" }] }, "1 session (Journey check) keeps running."],
+    ["two named", { mission_sessions: 2, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }] }, "2 sessions (Journey check, Release notes) keep running."],
+    ["more than two", { mission_sessions: 5, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }, { pane_id: "w1:p9", title: "Build" }] }, "5 sessions (Journey check, Release notes and 3 more) keep running."],
+    ["a long name", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check for every signed-in agent on every system" }] }, "1 session (Journey check for ev…) keeps running."],
+    ["none named, a session with no row yet", { mission_sessions: 2, kept: [] }, "2 sessions keep running."],
+    ["an older core, which sends no names", { mission_sessions: 1 }, "1 session keeps running."],
+  ])("names the sessions that keep running when they are %s", async (_case, kept, line) => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = { sessions: [], missions: [], ...kept };
+    await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.querySelector("[data-desk-thread-ending-kept]")?.textContent).toBe(line);
+    expect(question.querySelector("[data-desk-thread-ending-session]"), "no session of its own to end, so no list").toBeNull();
+  });
+
   // Review round 1 (R2): the thread is gone but a session did not end; the question stays and says so, and
   // `세션도 끝내기` again sends the same one call, which ends what is left.
   it("says when a session did not end, and ends it again from the same question", async () => {

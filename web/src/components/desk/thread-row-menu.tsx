@@ -236,13 +236,44 @@ function EndingSessions({ sessions }: { sessions: DeskThreadEnding["sessions"] }
   );
 }
 
+/** How many names a line of running sessions gives before it says `외 N개`, and how long one may be. */
+const KEPT_NAMES_SHOWN = 2;
+const KEPT_NAME_LENGTH = 20;
+
+/** A session's name as one line carries it: cut at a length, by whole characters, never through one. */
+function cutName(name: string): string {
+  const letters = Array.from(name.trim());
+  return letters.length > KEPT_NAME_LENGTH ? `${letters.slice(0, KEPT_NAME_LENGTH).join("")}…` : letters.join("");
+}
+
+/**
+ * The first names of the sessions a delete leaves running, the rest as a count: `A, B 외 3개`. The count of the line
+ * is the core's `mission_sessions`, which includes a session that has no row to name, so those are in the rest. None
+ * when no name is known.
+ */
+function keptNames(ending: DeskThreadEnding, t: ReturnType<typeof useInterfaceTranslation>["t"]): string | null {
+  const named = (ending.kept ?? []).map((session) => cutName(session.title)).filter((name) => name !== "");
+  if (named.length === 0) return null;
+  const shown = named.slice(0, KEPT_NAMES_SHOWN).join(t("deskBots.threadDelete.nameJoin"));
+  const rest = ending.mission_sessions - Math.min(named.length, KEPT_NAMES_SHOWN);
+  return rest > 0 ? t("deskBots.threadDelete.namesMore", { names: shown, count: rest }) : shown;
+}
+
 /** What runs on whichever answer: the missions the thread handed off and their sessions, which no delete ends. */
 function KeptMissions({ ending }: { ending: DeskThreadEnding }) {
   const { t } = useInterfaceTranslation();
   const count = ending.mission_sessions;
   if (count === 0) return null;
   const [one] = ending.missions;
-  if (!one) return <p className="break-keep text-caption text-subtle-foreground">{t("deskBots.threadDelete.running", { count })}</p>;
+  if (!one) {
+    // With a name to give, the line says which sessions run on; with none (a session that has no row yet), only how many.
+    const names = keptNames(ending, t);
+    return (
+      <p className="text-caption text-subtle-foreground [overflow-wrap:anywhere]" data-desk-thread-ending-kept={count}>
+        {names === null ? t("deskBots.threadDelete.running", { count }) : t("deskBots.threadDelete.runningNamed", { count, names })}
+      </p>
+    );
+  }
   return (
     <p className="flex min-w-0 items-center gap-xs text-caption text-subtle-foreground" data-desk-thread-ending-missions={ending.missions.length}>
       <KindIcon kind="mission" className="size-(--size-icon-sm)" />

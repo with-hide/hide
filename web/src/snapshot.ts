@@ -4081,6 +4081,8 @@ export type DeskThreadEnding = {
   sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
   missions: { id: string; title: string }[];
   mission_sessions: number;
+  /** The ones of `mission_sessions` that have a row, by its name; a session with no row yet has none, and an older core sends no list. */
+  kept?: { pane_id: string; title: string }[];
 };
 
 export type DeskThreadRow = {
