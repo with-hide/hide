@@ -1503,7 +1503,10 @@ impl SessionCall {
 pub(super) enum SessionCallOf {
     Ask(SessionAsk),
     /// A letter from the pane that sent it, and its first line.
-    Letter { pane: String, line: String },
+    Letter {
+        pane: String,
+        line: String,
+    },
 }
 
 /// Thread `number`'s end is no longer under way, so the next install may
@@ -2486,7 +2489,8 @@ pub(super) mod tests {
             let asks = bot.asks();
             assert!(
                 matches!(asks.as_slice(), [DeskThreadAskKind::Session {pane_id, line, ..}]
-                    if pane_id == expected_pane && (remaining != "request" || line.is_empty())),
+                    if pane_id == expected_pane
+                        && (remaining != "request" || line == "Which branch should I deploy?")),
                 "{remaining}: {asks:?}"
             );
             assert!(bot.resting().is_empty(), "{remaining}");
