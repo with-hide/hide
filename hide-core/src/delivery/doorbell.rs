@@ -115,8 +115,9 @@ pub(crate) enum Hold {
     /// read again when it can have changed (a key, a state change, a new
     /// size of the pane).
     ComposerUnreadable,
-    /// A `progress` letter, which no bell rings for (`Letter::rings`): it
-    /// rides the next handover of its recipient's letters.
+    /// A `progress` letter, which no bell rings for (`Ledger::rings`): its
+    /// recipient waits on no answer of its sender, and it rides the next
+    /// handover of its recipient's letters.
     Rides,
     /// The operator's own words wait in the pane's line: they go first, and
     /// the bell at the rest after the turn they start (PRD desk-queue D-13).
@@ -202,14 +203,21 @@ pub(crate) struct Patience {
     /// Sent with `--force` (PRD engine-bundle-1 D-14): the composer read
     /// right before the bell decides instead of the draft and quiet clocks.
     pub forced: bool,
+    /// Its recipient waits on its sender's answer (`Ledger::awaited`): a
+    /// question of the agent's own does not hold it, since it is the answer.
+    pub answers: bool,
 }
 
 impl Patience {
+    /// The patience of `letter` by its own fields; whether it answers what
+    /// its recipient waits on is the runtime's to read
+    /// (`Runtime::letter_patience`).
     pub(crate) fn of(letter: &Letter) -> Self {
         Self {
             arrived_at_unix_ms: letter.created_at_unix_ms,
             now: letter.immediate,
             forced: letter.forced,
+            answers: false,
         }
     }
 
@@ -303,10 +311,16 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
     if observation.actor.require_native_identity().is_err() {
         return Err(Hold::Session);
     }
-    let projected = unheld_turn(observation)?;
+    let (projected, phase) = match unheld_turn(observation) {
+        Ok(projected) => (projected, projected.phase),
+        Err(Hold::AwaitingOperator) if letter.is_some_and(|patience| patience.answers) => {
+            answered_turn(observation)?
+        }
+        Err(hold) => return Err(hold),
+    };
     // A turn that waits on work of its own (a background task, children,
     // subagents) leaves the agent's prompt free: it is not working.
-    match projected.phase {
+    match phase {
         TurnPhase::Resting | TurnPhase::Waiting => {}
         TurnPhase::Working
             if letter.is_some_and(|patience| {
@@ -356,6 +370,26 @@ pub(crate) fn unheld_turn(observation: &Observation) -> Result<&ProjectedTurn, H
         return Err(Hold::AwaitingOperator);
     }
     Ok(projected)
+}
+
+/// The turn of a pane whose agent waits on the answer a letter brings, and
+/// where it stands for that letter: its own question (a question call it
+/// made, which leaves its composer free) is answered by typing the letter,
+/// so the turn works or rests as its activity says. A plan approval stays
+/// held: the menu it waits at would take the typed keys
+/// (docs/delivery/letters-while-working.md, A letter from the agent it
+/// waits on).
+fn answered_turn(observation: &Observation) -> Result<(&ProjectedTurn, TurnPhase), Hold> {
+    let projected = observation.projected_turn().ok_or(Hold::Unprojected)?;
+    if !projected.question {
+        return Err(Hold::AwaitingOperator);
+    }
+    let phase = match projected.turn.activity {
+        crate::agent_state::AgentActivity::Working => TurnPhase::Working,
+        crate::agent_state::AgentActivity::Stopped => TurnPhase::Resting,
+        crate::agent_state::AgentActivity::Unknown => TurnPhase::Unknown,
+    };
+    Ok((projected, phase))
 }
 
 /// Whether the engine lets keys into a pane whose turn allows typing: the second
@@ -871,19 +905,14 @@ impl Doorbell {
                 continue;
             }
             let pane = &letter.recipient.pane_id;
-            // Counted among the letters another bell names, never rung.
-            if !letter.rings() {
-                self.hold(&letter.id, pane, Hold::Rides);
-                continue;
-            }
+            // A letter that rings for none is counted among the letters
+            // another bell names, never rung (`Hold::Rides`).
             let verdict = owner
                 .lock()
-                .map(|guard| {
-                    guard.delivery_bell_verdict(&letter.recipient, Patience::of(letter), now)
-                })
+                .map(|guard| guard.delivery_letter_verdict(letter, now))
                 .unwrap_or(Err(Hold::Absent));
-            let observed = match verdict {
-                Ok(observed) => observed,
+            let (observed, answers) = match verdict {
+                Ok(judged) => judged,
                 Err(reason) => {
                     if reason == Hold::Absent {
                         self.link_lost(&letter.id);
@@ -993,6 +1022,7 @@ impl Doorbell {
                 from: crate::coordination::wire_name(&ledger, &letter.sender),
                 kind: letter.kind.clone(),
                 operator: letter.sender.operator_owned(),
+                answer: answers,
             };
             match deliver(
                 owner,
@@ -1260,6 +1290,7 @@ impl Doorbell {
                 arrived_at_unix_ms: now,
                 now: ring.mid_turn,
                 forced: false,
+                answers: false,
             };
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
@@ -2376,6 +2407,7 @@ fn ring_status(
                 from: STATUS_SENDER.to_owned(),
                 kind: "progress".to_owned(),
                 operator: false,
+                answer: false,
             },
         );
         guard.note_hide_typing(&observed.actor.pane_id);
@@ -2433,6 +2465,7 @@ mod tests {
         arrived_at_unix_ms: 0,
         now: false,
         forced: false,
+        answers: false,
     };
 
     /// A pane at rest: idle for a minute, last keys and submit a minute ago.
@@ -2675,6 +2708,48 @@ mod tests {
         assert_eq!(judge(&claude, WAITED, NOW), Ok(()));
     }
 
+    /// docs/delivery/letters-while-working.md, A letter from the agent it
+    /// waits on: a letter that answers what its recipient waits on is belled
+    /// over the agent's own question at rest, where typing it is the answer,
+    /// and waits as any letter while the agent works; a plan approval, whose
+    /// menu would take the typed keys, and a prompt on the screen still hold
+    /// it.
+    #[test]
+    fn an_answer_is_belled_over_the_agents_own_question_but_never_into_a_plan_menu_or_a_prompt() {
+        let answer = Patience {
+            answers: true,
+            ..WAITED
+        };
+        for status in ["idle", "done"] {
+            let mut pane = at_rest("codex");
+            pane.engine(status);
+            pane.reads(Waiting::Question);
+            assert_eq!(
+                judge(&pane, WAITED, NOW),
+                Err(Hold::AwaitingOperator),
+                "{status}"
+            );
+            assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status}");
+            pane.reads(Waiting::PlanApproval);
+            assert_eq!(
+                judge(&pane, answer, NOW),
+                Err(Hold::AwaitingOperator),
+                "{status}"
+            );
+            pane.reads(Waiting::Nothing);
+            assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status}");
+        }
+        let mut pane = at_rest("codex");
+        pane.engine("blocked");
+        pane.reads(Waiting::Question);
+        assert_eq!(judge(&pane, answer, NOW), Err(Hold::Blocked), "a prompt");
+        let mut pane = at_rest("codex");
+        pane.engine("working");
+        pane.turn_started(NOW - 1_000);
+        pane.reads(Waiting::Question);
+        assert_eq!(judge(&pane, answer, NOW), Err(Hold::Working), "mid-turn");
+    }
+
     #[test]
     fn a_key_before_the_pane_started_working_was_consumed_but_one_after_is_a_draft() {
         // A menu answer at NOW-90s, then the agent worked from NOW-80s.
@@ -2704,11 +2779,13 @@ mod tests {
             arrived_at_unix_ms: at,
             now: false,
             forced: false,
+            answers: false,
         };
         let urgent = Patience {
             arrived_at_unix_ms: NOW - 1_000,
             now: true,
             forced: false,
+            answers: false,
         };
         let mut pane = at_rest("claude");
         pane.turn_started(NOW - MID_TURN_WAIT_MS);

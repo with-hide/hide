@@ -166,6 +166,7 @@ impl AnswerWork {
             arrived_at_unix_ms: self.at_unix_ms,
             now: self.forced,
             forced: self.forced,
+            answers: false,
         }
     }
 }

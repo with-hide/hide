@@ -215,7 +215,7 @@ impl Runtime {
             &self.delivery_ledger,
         ) {
             (Some(_), Ok(ledger)) => (
-                PaneSessions::letters(ledger),
+                PaneSessions::letters(ledger, |actor| self.turn_asks(actor)),
                 PaneSessions::conductors(ledger, &self.missions.book),
             ),
             _ => (PaneSessions::default(), PaneSessions::default()),

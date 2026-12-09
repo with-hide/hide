@@ -40,6 +40,8 @@ mod agents_settings_remote;
 mod appearance;
 #[path = "tests/automations.rs"]
 mod automations;
+#[path = "tests/awaited_letters.rs"]
+mod awaited_letters;
 #[path = "tests/backlog.rs"]
 mod backlog;
 #[path = "tests/beside_spawn.rs"]

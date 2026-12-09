@@ -137,6 +137,11 @@ pub(crate) struct ProjectedTurn {
     pub took_input_at_unix_ms: Option<u64>,
     /// When the turn last rested, while it rests (`AgentTurn::rested_at_unix_ms`).
     pub rested_at_unix_ms: Option<u64>,
+    /// What `turn.operator_wait` waits on is the agent's own question, a
+    /// question call its session read holds (`agent_turn::native_user_turn`),
+    /// which leaves its composer free for a typed answer; not a plan
+    /// approval, whose menu would take typed keys.
+    pub question: bool,
 }
 
 impl ProjectedTurn {
@@ -163,26 +168,40 @@ impl ProjectedTurn {
     }
 }
 
+/// One agent's turn as the core made it, for its pane's observation.
+pub(crate) struct DeliveryTurn {
+    pub pane: String,
+    pub seq: Option<u64>,
+    pub turn: crate::agent_state::agent_turn::AgentTurn,
+    /// [`ProjectedTurn::question`].
+    pub question: bool,
+}
+
+impl DeliveryTurn {
+    /// `agent`'s turn: the one the core laid on it, else one made from what
+    /// it carries.
+    pub(crate) fn of(pane: String, agent: &crate::sidebar::SessionAgentPayload) -> Self {
+        Self {
+            pane,
+            seq: agent.state_change_seq,
+            turn: agent
+                .turn
+                .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent)),
+            question: crate::agent_state::agent_turn::native_user_turn(agent).is_some_and(
+                |turn| turn.kind == hide_session::turns::UserTurnKind::Question,
+            ),
+        }
+    }
+}
+
 /// Each agent's turn as the core made it (`agent_state::agent_turn`), by the
 /// agent's pane id in `payload`, which must already carry the hook's and the
 /// session read's facts and the turn laid with them.
-pub(crate) fn delivery_turns(
-    payload: &SessionSnapshotPayload,
-) -> Vec<(
-    String,
-    Option<u64>,
-    crate::agent_state::agent_turn::AgentTurn,
-)> {
+pub(crate) fn delivery_turns(payload: &SessionSnapshotPayload) -> Vec<DeliveryTurn> {
     payload
         .agents
         .iter()
-        .filter_map(|agent| {
-            let pane = agent.pane_id.as_deref()?;
-            let turn = agent
-                .turn
-                .unwrap_or_else(|| crate::agent_state::agent_turn::AgentTurn::unkept(agent));
-            Some((pane.to_owned(), agent.state_change_seq, turn))
-        })
+        .filter_map(|agent| Some(DeliveryTurn::of(agent.pane_id.clone()?, agent)))
         .collect()
 }
 
@@ -618,16 +637,16 @@ impl Runtime {
         &mut self,
         device: &str,
         pass: ObservedPass,
-        turns: impl IntoIterator<
-            Item = (
-                String,
-                Option<u64>,
-                crate::agent_state::agent_turn::AgentTurn,
-            ),
-        >,
+        turns: impl IntoIterator<Item = DeliveryTurn>,
     ) {
         let local = device == self.node.as_str();
-        for (pane, seq, turn) in turns {
+        for DeliveryTurn {
+            pane,
+            seq,
+            turn,
+            question,
+        } in turns
+        {
             // A device's panes in the local payload carry no hook facts of
             // their own; the device's coordinator lays them.
             let key = if local {
@@ -662,6 +681,7 @@ impl Runtime {
                 started_at_unix_ms: crate::agent_state::agent_turn::row_time(&turn.shown),
                 took_input_at_unix_ms: turn.took_input_at_unix_ms,
                 rested_at_unix_ms: turn.rested_at_unix_ms,
+                question,
             });
         }
     }
@@ -3098,6 +3118,51 @@ impl Runtime {
             .map(|row| row.identity_label.clone())
     }
 
+    /// Whether the core reads `actor`'s own turn as standing asking: a
+    /// question or a plan approval of its own waits for an answer
+    /// (`TurnProjection::operator_wait`), on the turn laid on its pane's
+    /// observation while the pane still hosts it. An agent asleep, or one no
+    /// pass laid a turn for, asks nothing here.
+    pub(crate) fn turn_asks(&self, actor: &Actor) -> bool {
+        self.delivery_observations
+            .get(&actor.pane_id)
+            .filter(|observation| observation.actor.same_identity(actor))
+            .and_then(Observation::projected_turn)
+            .is_some_and(|projected| projected.turn.operator_wait)
+    }
+
+    /// How `letter` waits for its recipient (`Patience`), with whether its
+    /// recipient waits on its sender's answer now (`Ledger::awaited`), read
+    /// from the ledger and the turns the core laid, as each bell is judged.
+    pub(crate) fn letter_patience(
+        &self,
+        letter: &crate::delivery::ledger::Letter,
+    ) -> crate::delivery::doorbell::Patience {
+        crate::delivery::doorbell::Patience {
+            answers: self.delivery_ledger.as_ref().is_ok_and(|ledger| {
+                ledger.awaited(letter, |recipient| self.turn_asks(recipient))
+            }),
+            ..crate::delivery::doorbell::Patience::of(letter)
+        }
+    }
+
+    /// Whether a bell may be typed now for `letter`, the observation the
+    /// verdict was read from and whether the letter answers what its
+    /// recipient waits on. A letter no bell rings for is held to ride the
+    /// next handover (`Ledger::rings`, `Hold::Rides`).
+    pub(crate) fn delivery_letter_verdict(
+        &self,
+        letter: &crate::delivery::ledger::Letter,
+        now: u64,
+    ) -> Result<(Observation, bool), crate::delivery::doorbell::Hold> {
+        let patience = self.letter_patience(letter);
+        if !letter.rings() && !patience.answers {
+            return Err(crate::delivery::doorbell::Hold::Rides);
+        }
+        self.delivery_bell_verdict(&letter.recipient, patience, now)
+            .map(|observed| (observed, patience.answers))
+    }
+
     /// Whether a bell may be typed into the recipient's pane now for a letter
     /// that waits as `patience` says, and the observation the verdict was
     /// read from. The refusal says which fact
@@ -3204,11 +3269,7 @@ impl Runtime {
                 })
             })
             .ok_or(Hold::Letter)?;
-        crate::delivery::doorbell::judge(
-            current,
-            crate::delivery::doorbell::Patience::of(letter),
-            now,
-        )
+        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)
     }
 
     pub(crate) fn delivery_watch_work(&mut self) -> Vec<crate::delivery::worker::WatchWork> {
@@ -3490,6 +3551,7 @@ pub(crate) mod tests {
         arrived_at_unix_ms: 0,
         now: false,
         forced: false,
+        answers: false,
     };
     use crate::delivery::worker::Worker;
     use crate::handle::ChangeNotifier;
@@ -3910,11 +3972,7 @@ pub(crate) mod tests {
         }))
         .unwrap();
         agent.hook = Some(hook).into();
-        let turn = (
-            observation.raw_pane_id.clone(),
-            observation.state_change_seq,
-            crate::agent_state::agent_turn::AgentTurn::unkept(&agent),
-        );
+        let turn = DeliveryTurn::of(observation.raw_pane_id.clone(), &agent);
         let node = runtime.node.clone();
         let pass = ObservedPass(observation_generation);
         runtime.lay_delivery_turns(node.as_str(), pass, [turn]);
@@ -3970,6 +4028,7 @@ pub(crate) mod tests {
                 started_at_unix_ms: kept.and_then(|kept| kept.started_at_unix_ms),
                 took_input_at_unix_ms: kept.and_then(|kept| kept.took_input_at_unix_ms),
                 rested_at_unix_ms: kept.and_then(|kept| kept.rested_at_unix_ms),
+                question: wait == Some(Waiting::Question),
             });
             self
         }
@@ -4073,6 +4132,7 @@ pub(crate) mod tests {
                 arrived_at_unix_ms: 0,
                 now: true,
                 forced: false,
+                answers: false,
             };
             assert_eq!(
                 judge(&observed(&guard, "recipient"), patience, u64::MAX),

@@ -106,10 +106,14 @@ impl PaneSessions {
     /// comes (with-hide/hide#2627). The hold ends when a bell names the
     /// letter in the conversation (its own, or one typed for that recipient
     /// after it was queued), a prompt hook is handed it, or it is taken in,
-    /// expires or is cancelled (`delivery::ledger::Ledger::unannounced`).
-    pub(crate) fn letters(ledger: &crate::delivery::ledger::Ledger) -> Self {
+    /// expires or is cancelled (`delivery::ledger::Ledger::unannounced`,
+    /// with `asking` as there).
+    pub(crate) fn letters(
+        ledger: &crate::delivery::ledger::Ledger,
+        asking: impl Fn(&crate::delivery::Actor) -> bool,
+    ) -> Self {
         ledger
-            .unannounced()
+            .unannounced(asking)
             .map(|letter| {
                 (
                     letter.recipient.pane_id.as_str(),

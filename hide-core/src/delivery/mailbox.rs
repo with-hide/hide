@@ -306,7 +306,7 @@ fn send_written(
                 && letter.reply_to == reply_to
                 && letter.recipient.same_identity(recipient)
         })
-        .map(|letter| letter.id.clone());
+        .map(|letter| (letter.id.clone(), letter.answers.clone()));
     let open = ledger.letters.iter().filter(|letter| letter.open()).count()
         - usize::from(superseded.is_some());
     // A full total makes room by dropping the oldest finished letter; it is
@@ -340,6 +340,7 @@ fn send_written(
         ledger.letters.remove(index);
     }
     let id = format!("letter-{sequence}");
+    let (superseded, answered) = superseded.unzip();
     if let Some(old) = superseded
         .as_ref()
         .and_then(|old| ledger.letters.iter_mut().find(|letter| &letter.id == old))
@@ -348,7 +349,7 @@ fn send_written(
         crate::diagnostic!(json!({"component":"delivery","kind":"letter.superseded",
             "letter_id":old.id,"by":id,"intent":intent,"sender_pane":sender.pane_id}));
     }
-    let letter = Letter {
+    let mut letter = Letter {
         id,
         intent: intent.to_owned(),
         // The registrations the letter is between, which stay its parties
@@ -366,6 +367,8 @@ fn send_written(
         hook_confirmed: Some(false),
         waiting_answer: matches!(kind, "request" | "block"),
         reply_to,
+        // A newer version of a letter that answered a wait is that answer.
+        answers: answered.flatten(),
         created_at_unix_ms: now,
         finished_at_unix_ms: None,
         bell_errors: 0,
@@ -390,9 +393,51 @@ fn send_written(
         core_id: None,
         return_acknowledged_at_unix_ms: None,
     };
+    answer_waits(ledger, &mut letter, now);
     ledger.letters.push(letter.clone());
     crate::coordination::turn_end::note_said(ledger, &letter);
     Ok(letter)
+}
+
+/// Takes `letter`, being sent, as the answer to the newest `request` or
+/// `block` its recipient sent its sender that still waits on one and that
+/// its sender has been given (docs/delivery/letters-while-working.md, A
+/// letter from the agent it waits on): that wait ends as a reply ends it,
+/// and the letter names it (`Letter::answers`), which keeps it ringing and
+/// waking as the answer. A letter its sender has not been given yet is none
+/// it can answer, and keeps waiting; a reply answers its own original.
+fn answer_waits(ledger: &mut Ledger, letter: &mut Letter, now: u64) {
+    if letter.answered().is_some() {
+        return;
+    }
+    let Some(answered) = ledger
+        .open_waits(&letter.recipient, &letter.sender)
+        .filter(|waiting| !waiting.waits_for_intake())
+        .last()
+        .map(|waiting| waiting.id.clone())
+    else {
+        return;
+    };
+    if end_with_answer(ledger, &answered, now).is_ok() {
+        letter.answers = Some(answered);
+    }
+}
+
+/// Ends the wait of letter `id` for its answer, which has come: the answer
+/// is proof the letter was read, so it is taken in, and a reader that had
+/// not confirmed it yet (a Hide Bot thread whose turn has not ended) is
+/// never handed it again.
+fn end_with_answer(ledger: &mut Ledger, id: &str, now: u64) -> Result<(), String> {
+    let original = ledger
+        .letters
+        .iter_mut()
+        .find(|letter| letter.id == id)
+        .ok_or("letter_unavailable")?;
+    original.waiting_answer = false;
+    let report = record_intake(original, now);
+    original.finished_at_unix_ms.get_or_insert(now);
+    end_report_watches(ledger, report);
+    Ok(())
 }
 
 /// Marks letter `id` as one sent with `--now`, and with `--force` when
@@ -578,18 +623,7 @@ pub fn apply_in(
                 stored.immediate = true;
                 reply = stored.clone();
             }
-            let original = ledger
-                .letters
-                .iter_mut()
-                .find(|letter| letter.id == *id)
-                .ok_or("letter_unavailable")?;
-            original.waiting_answer = false;
-            // An answer is proof the letter was read: it is taken in, so a
-            // reader that had not confirmed it yet (a Hide Bot thread whose
-            // turn has not ended) is never handed it again.
-            let report = record_intake(original, now);
-            original.finished_at_unix_ms.get_or_insert(now);
-            end_report_watches(ledger, report);
+            end_with_answer(ledger, id, now)?;
             Ok(json!(reply))
         }
         Command::Ack { id } | Command::Cancel { id } => {
@@ -961,11 +995,12 @@ fn rang(ledger: &Ledger, actor: &Actor, digest: &str) -> bool {
 
 /// Whether a bell is still coming for the letter. A letter whose three bells
 /// are spent, whose recipient is never belled, or that no bell rings for
-/// (`Letter::rings`) stays pending for the next handover or `hide inbox`;
-/// the operator's own prompt promises it nothing.
-fn bell_pending(letter: &Letter) -> bool {
+/// (`Ledger::rings`) stays pending for the next handover or `hide inbox`;
+/// the operator's own prompt promises it nothing. The recipient's turn the
+/// operator's prompt starts asks nothing of its parent.
+fn bell_pending(ledger: &Ledger, letter: &Letter) -> bool {
     letter.state == State::Pending
-        && letter.rings()
+        && ledger.rings(letter, |_| false)
         && !letter.handed
         && letter.attempts() < super::ledger::BELLS
         && super::doorbell::bell_target(&letter.recipient.kind)
@@ -979,7 +1014,7 @@ fn operator_prompt_intake(ledger: &Ledger, actor: &Actor) -> Result<Intake, Stri
     let waiting = ledger
         .letters
         .iter()
-        .filter(|letter| letter.recipient.same_identity(actor) && bell_pending(letter))
+        .filter(|letter| letter.recipient.same_identity(actor) && bell_pending(ledger, letter))
         .count();
     let mut intake = Intake::default();
     if waiting > 0 && prompt_hook(&actor.kind) {
@@ -1035,6 +1070,7 @@ pub(crate) fn tool_pull(
         actor,
         PullPoint::Tool,
         working_since,
+        false,
         now,
         InterfaceLanguage::English,
         Bundling::PerSender,
@@ -1044,14 +1080,21 @@ pub(crate) fn tool_pull(
 /// At a safe gap, take this session's bell batch immediately, then letters
 /// whose wait during uninterrupted work is over. Both hooks share the caps.
 /// A turn end continues the agent's turn for what it hands over, so it takes
-/// letters only when one of them rings (`Letter::rings`), the rest riding
+/// letters only when one of them rings (`Ledger::rings`), the rest riding
 /// with it: a `progress` letter alone starts no turn there, as it rings no
-/// bell at rest. A tool gap starts no turn and takes them as before.
+/// bell at rest, unless the agent waits on its writer's answer. `asking`
+/// says whether the core reads the agent's own turn as asking. A tool gap
+/// starts no turn and takes them as before.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Each argument is one fact the core read of the caller's turn"
+)]
 pub(crate) fn gap_pull(
     ledger: &Ledger,
     actor: &Actor,
     point: PullPoint,
     working_since: Option<u64>,
+    asking: bool,
     now: u64,
     language: InterfaceLanguage,
     bundling: Bundling,
@@ -1082,7 +1125,11 @@ pub(crate) fn gap_pull(
                         })))
         })
         .collect();
-    if matches!(point, PullPoint::TurnEnd) && !due.iter().any(|letter| letter.rings()) {
+    if matches!(point, PullPoint::TurnEnd)
+        && !due
+            .iter()
+            .any(|letter| ledger.rings(letter, |recipient| asking && recipient.same_identity(actor)))
+    {
         return Ok(Intake::default());
     }
     Ok(render(due, language, bundling))
@@ -2283,6 +2330,7 @@ mod tests {
                 &recipient,
                 point,
                 Some(100),
+                false,
                 102,
                 InterfaceLanguage::English,
                 Bundling::PerSender,
@@ -2305,6 +2353,7 @@ mod tests {
                     &recipient,
                     point,
                     Some(100),
+                    false,
                     104,
                     InterfaceLanguage::English,
                     Bundling::PerSender
@@ -2326,6 +2375,7 @@ mod tests {
                     &recipient,
                     point,
                     Some(100),
+                    false,
                     105,
                     InterfaceLanguage::English,
                     Bundling::PerSender
@@ -2365,6 +2415,7 @@ mod tests {
                 &recipient,
                 point,
                 Some(1),
+                false,
                 2,
                 InterfaceLanguage::English,
                 Bundling::PerSender,
@@ -2425,6 +2476,7 @@ mod tests {
                     &recipient,
                     PullPoint::TurnEnd,
                     Some(100),
+                    false,
                     101,
                     InterfaceLanguage::English,
                     Bundling::PerSender
@@ -2442,6 +2494,7 @@ mod tests {
                     &recipient,
                     point,
                     Some(100),
+                    false,
                     101,
                     InterfaceLanguage::English,
                     Bundling::PerSender
@@ -4101,6 +4154,61 @@ mod tests {
             assert_eq!(letter.state, state);
             assert_eq!(letter.answer_wait_ended, ended);
         }
+    }
+
+    /// docs/delivery/letters-while-working.md, A letter from the agent it
+    /// waits on: a letter of any kind from the agent a request waits on, once
+    /// that agent was given the request, is its answer. The request stops
+    /// waiting as a reply ends it, the letter names it and so rings and wakes
+    /// as the answer, a retry of the send is the same letter, and a newer
+    /// version of it under the same intent stays the answer.
+    #[test]
+    fn a_letter_of_any_kind_from_the_asked_agent_answers_its_waiting_request() {
+        let (a, b) = (actor("a"), actor("b"));
+        for kind in ["progress", "report", "request", "block"] {
+            let mut ledger = Ledger::default();
+            let asked = awaiting_reply(&mut ledger, &a, &b, "ask", 1);
+            let answer = send(&mut ledger, &b, &a, "news", "body", kind, None, 2).unwrap();
+            assert_eq!(answer.answers.as_deref(), Some(asked.id.as_str()), "{kind}");
+            let ended = letter_of(&ledger, &asked.id);
+            assert!(!ended.waiting_answer && !ended.open(), "{kind}");
+            assert_eq!(ended.finished_at_unix_ms, Some(2), "{kind}");
+            assert!(ledger.awaited(&answer, |_| false), "{kind}");
+            assert!(ledger.rings(&answer, |_| false), "{kind}");
+            assert!(ledger.wakes(&answer, |_| false), "{kind}");
+            let again = send(&mut ledger, &b, &a, "news", "body", kind, None, 3).unwrap();
+            assert_eq!(again.id, answer.id, "{kind}: a retry is the same letter");
+            let newer = send(&mut ledger, &b, &a, "news", "newer", kind, None, 4).unwrap();
+            assert_ne!(newer.id, answer.id);
+            assert_eq!(newer.answers.as_deref(), Some(asked.id.as_str()), "{kind}");
+            ledger.validate().unwrap();
+        }
+    }
+
+    /// A letter answers only a request its sender was given, and rings for
+    /// a recipient that waits on its sender's answer whenever it waits: one
+    /// still to be given to its sender, and one sent after the letter. A
+    /// progress letter to an agent that waits on no answer of its sender
+    /// rings no bell and wakes no one, as before.
+    #[test]
+    fn a_letter_rings_while_its_recipient_waits_on_its_sender_and_answers_only_a_request_it_was_given()
+     {
+        let (a, b, c) = (actor("a"), actor("b"), actor("c"));
+        let mut ledger = Ledger::default();
+        let unread = send(&mut ledger, &a, &b, "ask", "body", "request", None, 1).unwrap();
+        let news = send(&mut ledger, &b, &a, "news", "body", "progress", None, 2).unwrap();
+        assert_eq!(news.answers, None, "b was not given the request yet");
+        assert!(letter_of(&ledger, &unread.id).waiting_answer);
+        assert!(ledger.rings(&news, |_| false) && ledger.wakes(&news, |_| false));
+
+        let other = send(&mut ledger, &c, &a, "other", "body", "progress", None, 3).unwrap();
+        assert!(!ledger.awaited(&other, |_| true), "a waits on no answer of c");
+        assert!(!ledger.rings(&other, |_| false) && !ledger.wakes(&other, |_| false));
+        // Sent before a asks c: it rings once a waits on c's answer.
+        send(&mut ledger, &a, &c, "later", "body", "request", None, 4).unwrap();
+        assert!(ledger.rings(&other, |_| false) && ledger.wakes(&other, |_| false));
+        assert_eq!(letter_of(&ledger, &other.id).answers, None);
+        ledger.validate().unwrap();
     }
 
     #[test]

@@ -113,6 +113,13 @@ pub struct Letter {
     pub hook_confirmed: Option<bool>,
     pub waiting_answer: bool,
     pub reply_to: Option<String>,
+    /// The `request` or `block` letter whose answer this one is, when it is
+    /// no reply: its recipient waited on its sender's answer to that letter
+    /// when it was sent, and that wait ended with it as a reply ends it
+    /// (`Ledger::answer_waits`). Absent on every other letter; an older
+    /// build drops the field at its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
     pub created_at_unix_ms: u64,
     pub finished_at_unix_ms: Option<u64>,
     pub bell_errors: u8,
@@ -271,7 +278,7 @@ impl Ledger {
     }
 
     /// The pending letters a bell is still to name to their recipient: one
-    /// rings for them (`Letter::rings`), none of their own was typed, no
+    /// rings for them (`Ledger::rings`, with `asking` as there), none of their own was typed, no
     /// prompt hook was handed them, and no bell was typed into the same
     /// recipient's pane since they were queued. A bell at
     /// rest names every letter waiting for its recipient (` · and N more`,
@@ -283,7 +290,10 @@ impl Ledger {
     /// bundle. The bell's time is when it was typed, after its line was
     /// worded, so a letter queued in those seconds counts as named though the
     /// line did not count it; the hook still hands it with the rest.
-    pub(crate) fn unannounced(&self) -> impl Iterator<Item = &Letter> {
+    pub(crate) fn unannounced<'a>(
+        &'a self,
+        asking: impl Fn(&Actor) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a Letter> + 'a {
         // The recipient as `agent_sleep::PaneSessions` keys it: its pane and
         // the session the letter addresses.
         fn recipient(letter: &Letter) -> (&str, Option<&str>) {
@@ -301,13 +311,76 @@ impl Ledger {
         }
         self.letters.iter().filter(move |letter| {
             letter.state == State::Pending
-                && letter.rings()
+                && self.rings(letter, &asking)
                 && !letter.bell_sent
                 && !letter.handed
                 && last_bell
                     .get(&recipient(letter))
                     .is_none_or(|typed| *typed < letter.created_at_unix_ms)
         })
+    }
+
+    /// Whether `letter`'s recipient waits on its sender's answer, read now
+    /// (docs/delivery/letters-while-working.md, A letter from the agent it
+    /// waits on): one wait, whatever the letter's kind, judged whenever its
+    /// bell, its hold or a wake is, so a letter sent before its recipient
+    /// began to wait is answered as soon as it waits. It waits when
+    ///
+    /// - the letter is that answer already: a reply, or a letter its send
+    ///   took as the answer to a `request` or `block` its recipient had sent
+    ///   its sender ([`Letter::answered`]);
+    /// - its recipient's `request` or `block` to its sender still waits on
+    ///   an answer; or
+    /// - its recipient is a delegated child of its sender, the registration
+    ///   that answers for it, and its own turn stands asking: `asking` says
+    ///   that of an agent, as the core reads its turn (the runtime's
+    ///   `operator_wait`). A caller that reads no turn passes `|_| false`.
+    pub(crate) fn awaited(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
+        letter.answered().is_some()
+            || self
+                .open_waits(&letter.recipient, &letter.sender)
+                .next()
+                .is_some()
+            || (self.answers_for(letter) && asking(&letter.recipient))
+    }
+
+    /// Whether a bell rings for `letter` while its recipient is awake: one
+    /// its kind rings for (`Letter::rings`), or one its recipient waits on
+    /// (`Ledger::awaited`).
+    pub(crate) fn rings(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
+        letter.rings() || self.awaited(letter, asking)
+    }
+
+    /// Whether `letter` wakes its recipient when Hide put it to sleep: one
+    /// its kind wakes for (`Letter::wakes_a_sleeper`), or one its recipient
+    /// waits on (`Ledger::awaited`).
+    pub(crate) fn wakes(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
+        letter.wakes_a_sleeper() || self.awaited(letter, asking)
+    }
+
+    /// The `request` and `block` letters `asker` sent `asked` that still
+    /// wait on their answer, oldest first.
+    pub(super) fn open_waits<'a>(
+        &'a self,
+        asker: &'a Actor,
+        asked: &'a Actor,
+    ) -> impl Iterator<Item = &'a Letter> + 'a {
+        self.letters.iter().filter(move |waiting| {
+            waiting.waiting_answer
+                && waiting.sender.same_identity(asker)
+                && waiting.recipient.same_identity(asked)
+        })
+    }
+
+    /// Whether `letter` goes from the registration that answers for its
+    /// recipient, its lineage parent, to that delegated child.
+    fn answers_for(&self, letter: &Letter) -> bool {
+        let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) else {
+            return false;
+        };
+        self.agents
+            .iter()
+            .any(|record| record.id == to && !record.ended && record.parent.as_deref() == Some(from))
     }
 }
 
@@ -334,23 +407,32 @@ impl Letter {
         self.state == State::Pending && !self.handed
     }
 
-    /// Whether a bell is rung for this letter while its recipient is awake,
-    /// at rest or at work: every kind but `progress`, which is news and
-    /// never the reason a turn starts, `--now` or not. A progress letter
+    /// Whether its kind rings a bell for this letter while its recipient is
+    /// awake, at rest or at work: every kind but `progress`, which is news
+    /// and never the reason a turn starts, `--now` or not. A progress letter
     /// rides whatever next hands its recipient's letters over: another
     /// letter's bell, a tool gap, a turn end beside a letter that rings,
-    /// `hide inbox`. A `--force` letter keeps the
-    /// bell its sender asked for. Asleep, fewer still wake the agent
-    /// ([`Letter::wakes_a_sleeper`]).
+    /// `hide inbox`; unless its recipient waits on its sender's answer, when
+    /// it rings as any letter does ([`Ledger::rings`]). A `--force` letter
+    /// keeps the bell its sender asked for. Asleep, fewer still wake the
+    /// agent ([`Letter::wakes_a_sleeper`]).
     pub(crate) fn rings(&self) -> bool {
         self.forced || self.kind != "progress"
+    }
+
+    /// The waiting letter this one is the answer to: a reply's original
+    /// (`reply_to`), or the `request` or `block` its send answered
+    /// (`answers`).
+    pub(crate) fn answered(&self) -> Option<&str> {
+        self.answers.as_deref().or(self.reply_to.as_deref())
     }
 
     /// Whether this letter wakes its recipient when Hide put it to sleep:
     /// one that asks something of it (`request`, `block`), or the
     /// operator's Done on its person's turn, which it is to act on now
     /// though no answer is owed (PRD ask-human B20). Every other report or
-    /// progress waits for the next wake.
+    /// progress waits for the next wake, unless its recipient waits on its
+    /// sender's answer ([`Ledger::wakes`]).
     pub(crate) fn wakes_a_sleeper(&self) -> bool {
         matches!(self.kind.as_str(), "request" | "block")
             || (self.sender.operator_owned()

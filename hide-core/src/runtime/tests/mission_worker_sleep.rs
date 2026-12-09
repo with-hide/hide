@@ -16,11 +16,11 @@ use hide_node_link::memory::{MemoryPressure, PressureAnswer, PressureSource};
 
 const CHECKOUT: &str = "/private/tmp/hide-mission-worker-sleep";
 const TABS: [&str; 2] = ["w-order:t1", "w-order:t2"];
-const LEAD: &str = "w-order:t1:p";
-const WORKER: &str = "w-order:t2:p";
+pub(super) const LEAD: &str = "w-order:t1:p";
+pub(super) const WORKER: &str = "w-order:t2:p";
 
 /// The agent's conversation id in `pane`, in the shape Claude Code's are.
-fn native(pane: &str) -> String {
+pub(super) fn native(pane: &str) -> String {
     let digest = crate::engine::tokens::session_digest(pane).unwrap();
     format!(
         "{}-{}-{}-{}-{}",
@@ -32,7 +32,7 @@ fn native(pane: &str) -> String {
     )
 }
 
-fn actor(pane: &str) -> Actor {
+pub(super) fn actor(pane: &str) -> Actor {
     Actor {
         pane_id: pane.into(),
         name: format!("{pane}-agent"),
@@ -42,7 +42,7 @@ fn actor(pane: &str) -> Actor {
     }
 }
 
-fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentRecord {
+pub(super) fn registration(id: &str, pane: &str, parent: Option<&str>) -> AgentRecord {
     AgentRecord {
         id: id.into(),
         name: Some(format!("{pane}-agent")),
@@ -77,12 +77,12 @@ fn record(pane: &str) -> SleepRecord {
 
 /// The two-tab session with `front` in front: the lead at work in t1, and,
 /// when `worker` gives its status, the worker in t2.
-fn session(front: &str, worker: Option<&str>) -> SessionSnapshotPayload {
+pub(super) fn session(front: &str, worker: Option<&str>) -> SessionSnapshotPayload {
     session_with(&TABS, front, "working", worker)
 }
 
 /// [`session`] over the tabs `tabs`, with the lead's status `lead`.
-fn session_with(
+pub(super) fn session_with(
     tabs: &[&str],
     front: &str,
     lead: &str,
@@ -113,7 +113,7 @@ fn session_with(
 /// A live runtime showing `session`, with the engine's agents observed for
 /// delivery and registrations `agent-1` (the lead) and `agent-2` (the
 /// worker, the lead's child).
-fn live(session: SessionSnapshotPayload) -> Runtime {
+pub(super) fn live(session: SessionSnapshotPayload) -> Runtime {
     let (mut runtime, _) = live_tab_order_runtime(CHECKOUT);
     runtime.snapshot.ui_state.agent_sleep_after_hours = Some(24);
     show(&mut runtime, session);
@@ -142,14 +142,14 @@ fn visit(runtime: &mut Runtime, tab: &str) {
     runtime.dispatch_json(&focus_tab_event(&checkout, tab));
 }
 
-fn show(runtime: &mut Runtime, session: SessionSnapshotPayload) {
+pub(super) fn show(runtime: &mut Runtime, session: SessionSnapshotPayload) {
     runtime.ingest_session(Ok(session.clone()));
     runtime.observe_delivery_laid(crate::node::TEST_NODE, &session, Some("scope"), None);
 }
 
 /// Registrations `agent-1` (the lead) and one per pane of `panes`, each
 /// asleep in its pane.
-fn sleepers(panes: &[&str]) -> Runtime {
+pub(super) fn sleepers(panes: &[&str]) -> Runtime {
     let mut runtime = live(session("w-order:t1", None));
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     ledger.agents.retain(|record| record.id == "agent-1");
@@ -172,19 +172,19 @@ fn sleepers(panes: &[&str]) -> Runtime {
 }
 
 /// The lead's letter of `kind` to the agent in `to`, as the store keeps it.
-fn letter(runtime: &mut Runtime, to: &str, kind: &str) -> String {
+pub(super) fn letter(runtime: &mut Runtime, to: &str, kind: &str) -> String {
     letter_from(runtime, LEAD, to, kind)
 }
 
 /// The letter of `kind` from the agent in `from` to the agent in `to`,
 /// published as the store publishes each save.
-fn letter_from(runtime: &mut Runtime, from: &str, to: &str, kind: &str) -> String {
+pub(super) fn letter_from(runtime: &mut Runtime, from: &str, to: &str, kind: &str) -> String {
     letters_from(runtime, &[(from, to, kind)]).remove(0)
 }
 
 /// Each `(from, to, kind)` letter in turn, all published in one save of the
 /// store, as sends that land together are.
-fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]) -> Vec<String> {
+pub(super) fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]) -> Vec<String> {
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     let ids = letters
         .iter()
@@ -208,7 +208,7 @@ fn letters_from(runtime: &mut Runtime, letters: &[(&str, &str, &str)]) -> Vec<St
     ids
 }
 
-fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
+pub(super) fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
     runtime
         .snapshot
         .ui_state
@@ -220,7 +220,7 @@ fn phase(runtime: &Runtime, pane: &str) -> Option<SleepPhase> {
 
 /// Changes the letter `id` by `edit` and publishes the ledger as the store
 /// does.
-fn edit_letter(runtime: &mut Runtime, id: &str, edit: impl FnOnce(&mut Letter)) {
+pub(super) fn edit_letter(runtime: &mut Runtime, id: &str, edit: impl FnOnce(&mut Letter)) {
     let mut ledger = (*runtime.delivery_state().unwrap()).clone();
     edit(
         ledger
@@ -574,7 +574,7 @@ fn pressure(runtime: &mut Runtime, level: MemoryPressure, now: u64) {
     );
 }
 
-const MINUTE: u64 = 60 * 1000;
+pub(super) const MINUTE: u64 = 60 * 1000;
 
 /// A worker asleep in its pane that a `request` woke, back with the
 /// conversation it resumed, whose last reply came 51 minutes before the wake
@@ -748,22 +748,27 @@ fn only_a_pending_letter_yet_to_reach_the_conversation_holds_its_recipient() {
             letter.bell_sent = rung;
             letter.handed = handed;
         });
-        let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap());
+        let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
+            runtime.turn_asks(actor)
+        });
         assert_eq!(
             waits.holds(&worker),
             holds,
             "{state:?}, rung {rung}, handed {handed}"
         );
     }
-    // No bell is coming for a progress letter (`Letter::rings`): it holds
-    // no one awake, and asleep it waits for the next wake.
+    // No bell is coming for a progress letter its recipient waits on no
+    // answer of (`Ledger::rings`): it holds no one awake, and asleep it
+    // waits for the next wake.
     edit_letter(&mut runtime, &id, |letter| {
         letter.state = State::Pending;
         letter.bell_sent = false;
         letter.handed = false;
         letter.kind = "progress".into();
     });
-    let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap());
+    let waits = crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
+            runtime.turn_asks(actor)
+        });
     assert!(!waits.holds(&worker));
 }
 
@@ -796,7 +801,9 @@ fn a_bell_for_an_older_letter_ends_the_hold_of_the_letters_it_names() {
         .unwrap()
         .created_at_unix_ms;
     let holds = |runtime: &Runtime| {
-        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap()).holds(&worker)
+        crate::agent_sleep::PaneSessions::letters(&runtime.delivery_state().unwrap(), |actor| {
+            runtime.turn_asks(actor)
+        }).holds(&worker)
     };
     assert!(holds(&runtime), "both letters wait");
     // A bell for another session in the pane, or for another pane, names
@@ -856,7 +863,7 @@ fn set_node(runtime: &mut Runtime, status: crate::missions::NodeStatus) {
     runtime.save_missions();
 }
 
-fn marks(runtime: &Runtime) -> Vec<String> {
+pub(super) fn marks(runtime: &Runtime) -> Vec<String> {
     runtime
         .missions
         .sleep_marks
@@ -1034,7 +1041,7 @@ fn a_finish_sleeps_nothing_while_sleep_is_off() {
 
 /// Which kind of mark each marked agent carries: `mission`, `plan` or
 /// `report`.
-fn origins(runtime: &Runtime) -> Vec<(String, &'static str)> {
+pub(super) fn origins(runtime: &Runtime) -> Vec<(String, &'static str)> {
     runtime
         .missions
         .sleep_marks

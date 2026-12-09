@@ -287,6 +287,7 @@ fn verdict_with(
                 arrived_at_unix_ms,
                 now: due,
                 forced,
+                answers: false,
             },
             now,
         )
