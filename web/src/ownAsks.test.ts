@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { standOwnAsks, type OwnAsk } from "./ownAsks";
+import { initializeInterfaceI18n } from "./i18n/instance";
+import { deskAskLine, standOwnAsks, type OwnAsk } from "./ownAsks";
 
 const ask = (thread: number, since: number, device = "local"): OwnAsk => ({
   kind: "desk",
@@ -27,5 +28,14 @@ describe("standOwnAsks", () => {
   it("draws device by device, the front device's first", () => {
     const lines = standOwnAsks([row("far", 900, "mini"), row("near", 100)], [ask(1, 500, "mini"), ask(2, 50)], "local", (r) => r.device, (r) => r.since);
     expect(names(lines)).toEqual(["near", "ask 2", "far", "ask 1"]);
+  });
+});
+
+// with-hide/hide issue 3802: a thread whose mission asks is that question's one 내 차례 line, on the desktop and the phone alike.
+describe("deskAskLine", () => {
+  it("names a thread's mission and its question, or what it asks when it is no decision", () => {
+    const t = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+    expect(deskAskLine({ ask: { kind: "mission", mission: "mission-140", title: "제보 8건", line: "바깥 파일을 어디까지 보여 줄까요?" } }, t)).toBe("M140 · 바깥 파일을 어디까지 보여 줄까요?");
+    expect(deskAskLine({ ask: { kind: "mission", mission: "imported", title: "제보 8건" } }, t)).toBe("제보 8건 · 미션이 묻는 것");
   });
 });

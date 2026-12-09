@@ -30,7 +30,9 @@ impl Runtime {
             DeskThreadAskKind::Bot { .. } => ThreadQuestion::Own(line.open_ask()?.question.clone()),
             DeskThreadAskKind::Question { line } => ThreadQuestion::Reply(line),
             DeskThreadAskKind::Session { name, line, .. } => ThreadQuestion::Session { name, line },
-            DeskThreadAskKind::Approval { .. } => return None,
+            // A mission's question is answered on the mission, from the
+            // thread's card, never as the thread's reply.
+            DeskThreadAskKind::Approval { .. } | DeskThreadAskKind::Mission { .. } => return None,
         })
     }
 

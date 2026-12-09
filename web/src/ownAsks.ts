@@ -16,7 +16,7 @@
 // thread's line the operator read, each where the core's one notice list
 // says it rests (`listedRests`, `notices.ts`).
 
-import type { MissionAsk } from "./missions";
+import { missionNumber, type MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
 import type { ConnectionRequestLine, OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
@@ -243,7 +243,7 @@ const CARD_ASK: Record<DeskCardKind, MessageKey> = {
 
 /** What a Hide Bot line asks, as far as its words go: a session's pane is not one of them, so a phone, which gets none, words it too. */
 export type DeskAskWords =
-  | Extract<DeskThreadAsk["ask"], { kind: "approval" | "question" | "bot" }>
+  | Extract<DeskThreadAsk["ask"], { kind: "approval" | "question" | "bot" | "mission" }>
   | Omit<Extract<DeskThreadAsk["ask"], { kind: "session" }>, "pane_id">;
 
 /** The second line of a bot's ask, `배포 점검 · 서명 키를 새로 만들까요?`: its bot's name, then what it asks. */
@@ -267,6 +267,9 @@ export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => 
     case "question":
     case "bot":
       return ask.ask.line;
+    case "mission":
+      // `M140 · 바깥 파일을 어디까지 보여 줄까요?`, or `미션이 묻는 것` for a gate, a merge or a raise, which the thread's card shows.
+      return `${missionNumber(ask.ask.mission) ?? ask.ask.title} · ${ask.ask.line ?? t("desk.thread.mission.asks")}`;
   }
 }
 

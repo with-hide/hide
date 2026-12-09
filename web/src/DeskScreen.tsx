@@ -69,6 +69,7 @@ import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "./deskBox";
 import { DeskChat, DeskEmpty, DeskUserMessage, GoneThreads, type DeskChatActions, type DeskNoticeAction } from "./components/desk/desk-chat";
 import { examplePost, exampleProject } from "./deskExamples";
 import { ROW_FACE, ThreadAsks } from "./components/desk/thread-asks";
+import { useThreadMission } from "./components/desk/thread-mission";
 import { threadRunningWork, type RunningItem } from "./components/desk/running-work";
 import { useThreadTray } from "./components/desk/thread-tray";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
@@ -947,6 +948,7 @@ function ThreadMade({ made, projects, actions, deskActions, onOpen, children }: 
 }
 
 const NO_MADE_MISSIONS: readonly string[] = [];
+const NO_MISSION_ANSWERS: NonNullable<DeskThreadRow["mission_answers"]> = [];
 const NO_MADE_OUTPUTS: NonNullable<DeskThreadMade["outputs"]> = [];
 const NO_MADE_PULLS: NonNullable<DeskThreadMade["pulls"]> = [];
 
@@ -1127,6 +1129,9 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const openRunning = useCallback((item: RunningItem) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); }, [actions, thread, open]);
   // The tray's question and running work, and where a press on one goes, as the phone's thread has them (`useThreadTray`).
   const trayHead = useMemo(() => (page ? { item: page.head.item, at_ms: page.head.at_unix_ms } : null), [page]);
+  // The mission its sessions conduct, in the thread (with-hide/hide issue 3802): its question over the box, answered as
+  // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
+  const threadMission = useThreadMission(row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
     question, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => openThreadSession(actions, thread, pane, open, true),
@@ -1157,6 +1162,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
                 ))}
               </ol>
             ) : null}
+            {threadMission.foot}
           </>
         )}
       </div>
@@ -1174,6 +1180,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
         {quote ? <QuoteBand quote={quote} onRemove={() => useUiStore.getState().setDeskQuote(thread, null)} /> : null}
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
+          {threadMission.ask}
           <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} onSet={actions.deskAskFold} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
           <div className="relative min-w-0">
             <DraftComposer

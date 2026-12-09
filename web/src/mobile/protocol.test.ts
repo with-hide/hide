@@ -325,8 +325,11 @@ describe("agentSince", () => {
 // mission-135: every kind the notice table shows a phone is drawn, by an agent's row or by one of its own lines.
 it("draws every kind the notice table shows a phone, as an agent's row or one of its own lines", () => {
   const rows = new Set(["agent_turn", "device_agent_turn", "agent_done", "agent_working", "agent_resting"]);
-  const shown = (table as unknown as { kinds: { kind: string; shows: Record<string, string | null> }[] }).kinds
-    .filter(({ shows }) => shows.phone !== null || shows.phone_missions !== null)
-    .map(({ kind }) => kind);
+  const kinds = (table as unknown as { kinds: { kind: string; shows: Record<string, string | null> }[] }).kinds;
+  const shown = kinds.filter(({ shows }) => shows.phone !== null).map(({ kind }) => kind);
   expect(shown.filter((kind) => !rows.has(kind) && !(kind in OWN_LINE_OF))).toEqual([]);
+  // A kind shown in the 미션 tab alone (a thread's mission, with-hide/hide issue 3802) is drawn there by `missionEntries`, which reads any
+  // item at a mission's place; it is no line of the agent list.
+  const tabOnly = kinds.filter(({ shows }) => shows.phone === null && shows.phone_missions !== null).map(({ kind }) => kind);
+  expect(tabOnly.filter((kind) => kind in OWN_LINE_OF)).toEqual([]);
 });

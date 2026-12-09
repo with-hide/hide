@@ -4139,6 +4139,12 @@ export type DeskThreadRow = {
   blocked: DeskThreadBlocked | null;
   /** What the sessions it started made, which its head draws as `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`, mission-135); absent while they made nothing and from a core before it. */
   made?: DeskThreadMade;
+  /** Its recorded missions that ask the operator now, the one that asked first first (with-hide/hide issue 3802): the one choice its 내 차례 line and its card read; absent while none asks. */
+  asking_missions?: string[];
+  /** Every mission its line records, oldest first, at most 64: each finished one leaves its completion card, which `made`'s chips, cut to the open and the newest, would lose; absent while it records none. */
+  missions?: string[];
+  /** The operator's last answer to each of those missions, kept by the thread once the mission delivered and forgot it; absent while none. */
+  mission_answers?: { mission: string; text: string; at_unix_ms: number }[];
   rev: number;
 };
 
@@ -4156,9 +4162,12 @@ export type DeskThreadAsk = {
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
-   * step is one only a person takes (B17, B19, B45).
+   * step is one only a person takes (B17, B19, B45); `mission` a mission a session it started conducts asks, which calls as this line
+   * alone (with-hide/hide issue 3802), `line` its decision's words, absent for a gate, a merge or a raise.
    */
-  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string };
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string } | { kind: "mission"; mission: string; title: string; line?: string };
+  /** Every mission the thread records that asks now, first asked first; each calls as this line, not its own (with-hide/hide issue 3802). */
+  missions?: string[];
 };
 
 /**

@@ -4,9 +4,10 @@ import { AutomationAskRows, AutomationLookRows } from "./AutomationRows";
 import { BotAskRow, BotReadRow } from "./BotsScreen";
 import { MissionAskRows } from "./MissionsScreen";
 import type { KindRows } from "./gather";
-import { openThread } from "./store";
+import { openMission, openThread } from "./store";
 
 /** This computer's own lines of one kind in one group; `computer` is the gathered view's name of this computer, drawn under each. */
+/** A bot's line that a thread's mission asks opens the mission's page, where the phone answers it (with-hide/hide issue 3802). */
 export function OwnRows({ own, computer }: { own: KindRows; computer?: string }) {
   if (own.rows.length === 0) return null;
   switch (own.kind) {
@@ -14,7 +15,7 @@ export function OwnRows({ own, computer }: { own: KindRows; computer?: string })
     case "desk_rests":
       return (
         <ul data-phone-bot-asks={own.kind === "desk_asks" ? own.rows.length : undefined} data-phone-bot-rests={own.kind === "desk_rests" ? own.rows.length : undefined}>
-          {own.rows.map(({ ask, bot }) => <BotAskRow key={ask.id} ask={ask} bot={bot} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => openThread(bot.id, ask.thread)} />)}
+          {own.rows.map(({ ask, bot }) => <BotAskRow key={ask.id} ask={ask} bot={bot} rest={own.kind === "desk_rests"} computer={computer} onOpen={() => (ask.ask.kind === "mission" ? openMission(ask.ask.mission) : openThread(bot.id, ask.thread))} />)}
         </ul>
       );
     case "desk_reads":
