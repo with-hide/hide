@@ -240,6 +240,7 @@
   --opacity-disabled: 0.45;
   --opacity-dimmed: 0.5;
   --opacity-secondary: 0.72;
+  --opacity-rail-step: 0.85;
   --opacity-read-status: 0.55;
   --opacity-read-turn: 0.25;
   --opacity-quiet-mark: 0.4;

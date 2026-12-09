@@ -106,7 +106,7 @@ export function onRail(row: ConversationRow): boolean {
 const plainWords = (text: string): ReactNode => text;
 
 export function RailProgress({ link, size, children, ...rest }: { link: RailLink; size?: RailSize; children: ReactNode } & ComponentPropsWithRef<"div">) {
-  return <RailItem {...rest} mark="step" link={link} size={size} data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
+  return <RailItem {...rest} mark="step" link={link} size={size} className="opacity-100" data-rail-progress="true"><div className="min-w-0 wrap-anywhere text-foreground">{children}</div></RailItem>;
 }
 
 /** A step's mark in its box, one line of the rail's text high. */
@@ -159,7 +159,7 @@ function roomAbove(link: RailLink, apart: boolean): { words: string; line: strin
 export function RailItem({ mark, link, apart = false, size = "desktop", children, className, ...rest }: { mark: RailMark; link: RailLink; apart?: boolean; size?: RailSize; children: ReactNode } & Omit<ComponentPropsWithRef<"div">, "children">) {
   const room = roomAbove(link, apart);
   return (
-    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
+    <div {...rest} className={cn("grid min-w-0 grid-cols-[var(--size-icon-sm)_1fr] gap-x-sm leading-normal text-muted-foreground opacity-(--opacity-rail-step) hover:opacity-100 focus-within:opacity-100", RAIL_TEXT[size], className)} data-rail-size={size} data-rail-mark={mark} data-rail-link={[link.above && "up", link.below && "down"].filter(Boolean).join(" ") || "alone"} data-rail-apart={apart || undefined}>
       <span aria-hidden="true" className="flex flex-col items-center" data-rail-gutter="true">
         {mark === "none" ? (
           <Segment on={link.above || link.below} className="flex-1" />
