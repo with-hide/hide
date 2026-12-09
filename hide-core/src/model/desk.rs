@@ -2276,6 +2276,23 @@ pub struct DeskThreadRow {
     /// they made nothing and from a core before it.
     #[serde(default, skip_serializing_if = "DeskThreadMade::is_empty")]
     pub made: DeskThreadMade,
+    /// The missions its line records that ask the operator now, the one
+    /// that asked first first, none the operator put away
+    /// (with-hide/hide#3802): the one choice its 내 차례 line, its card over
+    /// the box and the missions' own lines all read, whatever `made` cuts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asking_missions: Vec<String>,
+    /// Every mission its line records, oldest first, at most
+    /// `MAX_THREAD_MISSIONS` (with-hide/hide#3802): each finished one
+    /// leaves its completion card in the thread, which the head's chips,
+    /// cut to the open and the newest, would lose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    /// The operator's last answer to each of those missions, which its
+    /// conversation's foot shows as `나 · 미션에 답함` once the mission
+    /// forgot it (with-hide/hide#3802).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mission_answers: Vec<DeskThreadMissionAnswer>,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
@@ -2408,6 +2425,26 @@ pub enum DeskThreadAskKind {
         pane_id: String,
         line: String,
     },
+    /// A mission a session the thread started conducts asks the operator
+    /// (with-hide/hide#3802, operator decision 2026-12-09): in 내 차례 the
+    /// question calls once, as its thread's line, and the mission's own line
+    /// stands there only while Hide Bot calls no one. `line` is its
+    /// decision's words, none for a gate, a merge or a raise, which the
+    /// thread's card shows. It leaves once the mission asks nothing.
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
+}
+
+/// The operator's answer to a mission a thread records (`DeskThreadRow::mission_answers`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadMissionAnswer {
+    pub mission: String,
+    pub text: String,
+    pub at_unix_ms: u64,
 }
 
 /// A Hide Bot thread's Needs You line (D-29), by thread, oldest first; the
@@ -2425,6 +2462,12 @@ pub struct DeskThreadAsk {
     pub since_unix_ms: u64,
     pub ask: DeskThreadAskKind,
     pub menu: DeskThreadAskMenu,
+    /// Every mission the thread records that asks the operator now, the
+    /// first asked first (with-hide/hide#3802): while the line calls, each
+    /// calls as this line and not as its own. Kept on the ask, which no row
+    /// cap drops, so the missions' lines and their notices read one fact.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond

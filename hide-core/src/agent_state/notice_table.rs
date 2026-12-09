@@ -71,6 +71,7 @@ listed! {
         MissionAsk = "mission_ask", "An open mission asks the operator";
         FinishedMissionAsk = "finished_mission_ask", "A finished mission still asks the operator";
         PutAwayMissionAsk = "put_away_mission_ask", "A mission that asks, put away by the operator";
+        ThreadMissionAsk = "thread_mission_ask", "A mission a Hide Bot thread's session conducts asks the operator";
         AutomationPaused = "automation_paused", "An automation stopped for a person to fix";
         AutomationPausedByOperator = "automation_paused_by_operator", "An automation the operator paused";
         AutomationLook = "automation_look", "A once automation's ended run, not opened yet";
@@ -301,6 +302,25 @@ pub fn row(kind: NoticeKind) -> Row {
             automation_count: None,
             missions: None,
             phone_missions: None,
+            phone: None,
+            phone_tab: None,
+            push: None,
+            app_badge: None,
+            device_tile: None,
+        },
+        // Its question calls once, as its thread's line (BotThreadAsks),
+        // never as the mission's own line as well (with-hide/hide#3802,
+        // operator decision 2026-12-09); the Missions list, the mission's
+        // mark and the phone's 미션 tab still stand it in 내 차례, where it
+        // is answered.
+        ThreadMissionAsk => Row {
+            sidebar: None,
+            tasks: None,
+            row_mark: NEEDS_YOU,
+            bot_tile: None,
+            automation_count: None,
+            missions: NEEDS_YOU,
+            phone_missions: NEEDS_YOU,
             phone: None,
             phone_tab: None,
             push: None,

@@ -4396,6 +4396,30 @@ impl Runtime {
     }
 
     /// The newest thread, made empty on Claude when there is none.
+    /// Records on thread `thread`'s line that a session it started
+    /// conducts mission `id`, as a pass of its cards would.
+    pub(in crate::runtime) fn test_thread_mission(&mut self, thread: u64, id: &str) {
+        let line = self.desk.threads.line_mut(thread).expect("the thread");
+        assert_eq!(line.record_mission(id, |_| false), Ok(true));
+    }
+
+    /// `count` new threads, each asking the operator an unread question
+    /// of its reply, as Hide AI read it.
+    pub(in crate::runtime) fn test_question_threads(&mut self, count: usize) {
+        for _ in 0..count {
+            let number = self.test_new_thread();
+            let line = self.desk.threads.line_mut(number).expect("the thread");
+            line.replies = 1;
+            line.last_reply = Some(2);
+            line.verdict = Some(crate::desk::thread_store::ThreadVerdict {
+                reply: 2,
+                line: "Which build?".into(),
+                question: true,
+            });
+        }
+        self.compose_desk_threads();
+    }
+
     pub(in crate::runtime) fn test_thread(&mut self) -> u64 {
         match self.desk.threads.newest() {
             Some(thread) => thread,

@@ -38,6 +38,8 @@ export const HIDE_BOT_SCENES = [
   { state: "tabs", label: "③ A thread with many sessions: its head's second row gathers their 뷰, missions and PRs after 작업공간 ↗, 답글 n · time at its right (PRD Hide Bot 2 B47; final.html ⑦)" },
   { state: "workspace", label: "③ A thread whose sessions stand in the Workspace: 작업공간 ↗ led by one mark per session, working, the operator's turn, at rest; the marks under the pointer list each session's name and state (final.html ⑥⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
+  { state: "mission-asks", label: "미션이 묻는 것 (with-hide/hide issue 3802 ①): the mission its session conducts asks over the thread's box, a long question and two long choices wrapped whole, the first marked 추천, 직접 답하기 under them" },
+  { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②): the answer as the operator's line at the conversation's foot, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
   { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
   { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
@@ -294,7 +296,7 @@ function caseWork(jobs: Record<string, DeskJob>, now: number, bot: string): { ca
   return { cards, files };
 }
 
-const OPEN: Partial<Record<SceneState, number>> = { "room-quoted": QUOTED_POST, thread: 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
+const OPEN: Partial<Record<SceneState, number>> = { "room-quoted": QUOTED_POST, thread: 42, "mission-asks": 42, "mission-done": 42, running: 42, "context-near": 41, compaction: 42, tabs: 42, asking: 43, connection: 43, waiting: 46, blocked: 45 };
 
 /** Hermes, a bot connection to bot `bot` (PRD external-connections; final3.html), and a code made for the bot that waits for its AI. */
 const HERMES = { kind: "connection" as const, id: "conn-hermes", name: "Hermes" };
@@ -403,6 +405,27 @@ function sessionRows(now: number, cards: DeskJob[]): { agents: AgentRow[]; missi
   };
 }
 
+/** The operator's answer the thread keeps in the `mission-done` state. */
+const THREAD_ANSWER = "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요";
+
+/** The mission a thread's session conducts in the `mission-*` states: asking a decision, or done with one pull request still open. */
+function threadMissionScene(state: SceneState, now: number): Mission | null {
+  if (state !== "mission-asks" && state !== "mission-done") return null;
+  const base = missionFixture("running", now).mission;
+  const mission: Mission = { ...base, id: "mission-140", title: "바깥 파일 보기 범위 정리", device_id: "local", conductor: { ...base.conductor, present: true, takes_answers: true } };
+  if (state === "mission-asks") {
+    const question = "에이전트가 프로젝트 바깥에서 연 파일을 Hide 안에서 어디까지 보여 줄까요? 같은 폴더의 다른 파일까지 열어 두면 편하지만, 운영자가 보지 않은 파일이 화면에 나올 수 있어요.";
+    return {
+      ...mission, decision: question, answer: null, answer_failed: null,
+      question: { key: 2, why: null, options: ["에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요", "같은 폴더의 파일까지 함께 보여 줘요"], recommend: 1, node: null, asked_at_unix_ms: now - 20_000 },
+      asks: [{ kind: "decision", since_unix_ms: now - 20_000 }],
+    };
+  }
+  const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null }] } : {}) }));
+  // Delivered, the mission forgot the answer; the thread keeps it (`THREAD_ANSWER`).
+  return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: null };
+}
+
 export function HideBotScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
   const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -469,15 +492,19 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
       const panes = new Set(own.map((card) => card.pane_id));
       return sceneMade(own, (sessions?.agents ?? []).filter((row) => panes.has(row.pane_id)), files.filter((file) => file.thread === number));
     };
+    // The thread's mission (with-hide/hide issue 3802), named on its row as the core records it.
+    const asked = threadMissionScene(state, now);
     const withMade = (many ? list.map((row) => (row.number === thread ? { ...row, projects: PROJECTS.map(({ id, label }) => ({ id, label })) } : row)) : shownList)
-      .map((row) => ({ ...row, made: madeOf(row.number) }));
+      .map((row) => (asked && row.number === thread
+        ? { ...row, made: { ...madeOf(row.number), missions: [asked.id] }, missions: [asked.id], asking_missions: asked.asks?.length ? [asked.id] : [], mission_answers: state === "mission-done" ? [{ mission: asked.id, text: THREAD_ANSWER, at_unix_ms: now - 120_000 }] : [] }
+        : { ...row, made: madeOf(row.number) }));
     const deskThreads = section(withMade, asks);
     const scope = { ...EMPTY_GALLERY_SCOPE, raised: [], desk_asks: asks.map((ask) => ask.thread) };
     useShellStore.setState({
       connection: "live", desk: DESK, deskThreads, deskJobs: { jobs: cards, workers: [], named: [], records: [], moved: [], glance: { sessions: [], files } }, deskLive: null,
       agents: sessions?.agents ?? (state === "running" ? [runningSession(now, cards)] : []),
       // The running tray's rows draw their agents' logos, as the operator's sidebar does with logos shown.
-      rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : {}) },
+      rest: { ui_state: { interface_language: "ko", ...(state === "running" ? { agent_logo_mode: "shown" } : {}) }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: scope }], workspaces: many ? PROJECTS.map(projectRow) : tabbed ? [threadTabProject(thread!, cards.filter((card) => card.id in WORKSPACE_MARKS).map((card) => card.pane_id!))] : [] }, ...(sessions ? { missions: { items: [sessions.mission] } } : asked ? { missions: { items: [asked] } } : {}) },
       access: connected ? caseAccess("hide", now) : { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
       pairing: NOTHING_UNDER_WAY,
     } as never);

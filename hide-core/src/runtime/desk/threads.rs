@@ -115,6 +115,11 @@ pub(super) struct Threads {
     /// pass of Desk's cards read it; in memory only, and only threads whose
     /// sessions or bot made something.
     made: BTreeMap<u64, DeskThreadMade>,
+    /// The missions each thread records that ask, by the mission and when
+    /// it first asked (`Runtime::desk_thread_asking_missions`), as the last
+    /// pass read them, so a mission that starts or stops asking composes
+    /// the threads again; in memory only.
+    mission_calls: Vec<(u64, String, u64)>,
     /// How full each thread's session context is, as its agent last told
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
@@ -167,6 +172,9 @@ pub(super) struct ThreadSessionsRead {
     /// line, where its thread does not record it yet (D-14, B10): a session
     /// still waiting may yet be cancelled and go nowhere.
     placed: Vec<(u64, ThreadProject)>,
+    /// A mission a session's card says it conducts, where its thread does
+    /// not record it yet (with-hide/hide#3802).
+    led: Vec<(u64, String)>,
     made: BTreeMap<u64, DeskThreadMade>,
 }
 
@@ -184,6 +192,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
+            mission_calls: Vec::new(),
             context: HashMap::new(),
             over_cap: false,
             after_index: crate::latest_file::AfterWrites::default(),
@@ -989,7 +998,11 @@ impl Runtime {
         // a fact above can ask.
         for line in self.desk.threads.lines() {
             let known = facts.get(&line.number).copied();
-            if known.is_none() && line.ask.is_none() && line.verdict.is_none() {
+            if known.is_none()
+                && line.ask.is_none()
+                && line.verdict.is_none()
+                && line.missions.is_empty()
+            {
                 continue;
             }
             if self
@@ -1146,7 +1159,23 @@ impl Runtime {
         };
         let mut seen = Vec::new();
         let mut placed = Vec::new();
+        let mut led = Vec::new();
         for line in lines() {
+            // The missions the line records come first, in the order they
+            // were recorded, whether or not their Conductor still stands.
+            for id in &line.missions {
+                if let Some(mission) = self
+                    .snapshot
+                    .missions
+                    .items
+                    .iter()
+                    .find(|one| one.id == *id)
+                {
+                    made.entry(line.number)
+                        .or_default()
+                        .mission(id, mission.status.open());
+                }
+            }
             for spawned in &line.spawned {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
@@ -1154,6 +1183,11 @@ impl Runtime {
                 made.entry(line.number)
                     .or_default()
                     .card(&found.card, found.row, opened);
+                if let Some(mission) = &found.card.mission
+                    && !line.missions.contains(&mission.id)
+                {
+                    led.push((line.number, mission.id.clone()));
+                }
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
                 // that starts in no registered project names none, one
@@ -1243,6 +1277,7 @@ impl Runtime {
             facts,
             seen,
             placed,
+            led,
             made,
         }
     }
@@ -1259,10 +1294,49 @@ impl Runtime {
             .desk
             .threads
             .sessions_seen(read.seen, read.placed, &self.desk.projects);
+        let led = self.desk_record_missions(read.led);
         let made = self.desk.threads.read_made(read.made);
-        if self.desk.threads.read_spawned(read.facts) || placed || made {
+        if self.desk.threads.read_spawned(read.facts) || placed || led || made {
             self.compose_desk_threads();
         }
+    }
+
+    /// Records on each thread's line the missions its sessions conduct
+    /// (`ThreadLine::record_mission`), saving the index once when any line
+    /// changed; whether one did. A mission Hide no longer holds, or one
+    /// that ended, is what a full line drops.
+    fn desk_record_missions(&mut self, led: Vec<(u64, String)>) -> bool {
+        if led.is_empty() {
+            return false;
+        }
+        let missions = &self.snapshot.missions.items;
+        let finished = |id: &str| {
+            missions
+                .iter()
+                .find(|one| one.id == id)
+                .is_none_or(|one| !one.status.open())
+        };
+        let mut moved = false;
+        for (number, id) in led {
+            let Some(line) = self.desk.threads.line_mut(number) else {
+                continue;
+            };
+            match line.record_mission(&id, finished) {
+                Ok(true) => {
+                    self.desk.threads.bump(number);
+                    moved = true;
+                }
+                Ok(false) => {}
+                Err(cap) => crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.thread_missions_full",
+                    "thread": number, "mission": id, "cap": cap,
+                })),
+            }
+        }
+        if moved {
+            self.desk.threads.save_index();
+        }
+        moved
     }
 
     /// The threads waiting for a seat, in the order they take one: by when
@@ -1448,6 +1522,21 @@ impl Runtime {
                 .made(line.number)
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
+            missions: line.missions.clone(),
+            mission_answers: line
+                .mission_answers
+                .iter()
+                .map(|answer| crate::model::DeskThreadMissionAnswer {
+                    mission: answer.mission.clone(),
+                    text: answer.text.clone(),
+                    at_unix_ms: answer.at_ms,
+                })
+                .collect(),
+            asking_missions: self
+                .desk_thread_asking_missions(line)
+                .into_iter()
+                .map(|(_, id)| id.to_owned())
+                .collect(),
             rev: self.desk.threads.rev(line.number),
         }
     }
@@ -1787,6 +1876,15 @@ impl Runtime {
                 None,
             ));
         }
+        // A mission its session conducts asks: the thread's line is where
+        // that call stands in 내 차례 (with-hide/hide#3802), until the
+        // mission asks nothing, answered on the mission.
+        if let Some((since, kind)) = self.desk_thread_mission_ask(line) {
+            return Some((
+                self.desk_thread_ask_line(line, facts, since, since, kind),
+                None,
+            ));
+        }
         if let Some(call) = self
             .desk_session_call(line, facts)
             .filter(|call| call.now || !own)
@@ -1796,6 +1894,128 @@ impl Runtime {
             return Some((ask, None));
         }
         question
+    }
+
+    /// The missions thread `line` records that ask the operator now, by
+    /// when each first asked, the one that asked first first, none the
+    /// operator put away (with-hide/hide#3802): the one choice its row
+    /// (`asking_missions`), its 내 차례 line and the missions' own lines
+    /// read.
+    pub(super) fn desk_thread_asking_missions<'a>(
+        &'a self,
+        line: &'a ThreadLine,
+    ) -> Vec<(u64, &'a str)> {
+        let mut asking: Vec<(u64, &str)> = line
+            .missions
+            .iter()
+            .filter_map(|id| {
+                self.snapshot
+                    .missions
+                    .items
+                    .iter()
+                    .find(|one| one.id == *id)
+            })
+            .filter(|mission| !self.mission_put_away(mission))
+            .filter_map(|mission| Some((mission.asks.first()?.since_unix_ms, mission.id.as_str())))
+            .collect();
+        asking.sort();
+        asking
+    }
+
+    /// What thread `line`'s line says while a mission it records asks: the
+    /// one that asked first, by when it asked, with its decision's words,
+    /// none for a gate, a merge or a raise.
+    pub(super) fn desk_thread_mission_ask(
+        &self,
+        line: &ThreadLine,
+    ) -> Option<(u64, DeskThreadAskKind)> {
+        let (since, id) = *self.desk_thread_asking_missions(line).first()?;
+        let mission = self
+            .snapshot
+            .missions
+            .items
+            .iter()
+            .find(|one| one.id == id)?;
+        let decision = mission
+            .asks
+            .first()
+            .is_some_and(|ask| ask.kind == crate::runtime::mission_asks::MissionAskKind::Decision);
+        Some((
+            since,
+            DeskThreadAskKind::Mission {
+                mission: mission.id.clone(),
+                title: mission.title.clone(),
+                line: mission.decision.clone().filter(|_| decision),
+            },
+        ))
+    }
+
+    /// The missions Hide Bot's threads call the operator for now: every
+    /// mission that asks of a thread whose line stands in 내 차례, which
+    /// their own line leaves to the thread; none while Hide Bot is off,
+    /// which lists no ask.
+    pub(in crate::runtime) fn desk_thread_called_missions(&self) -> HashSet<String> {
+        self.snapshot
+            .desk_threads
+            .as_deref()
+            .into_iter()
+            .flat_map(|section| &section.asks)
+            .flat_map(|ask| ask.missions.iter().cloned())
+            .collect()
+    }
+
+    /// Keeps the operator's answer to mission `mission` on every thread
+    /// that records it (with-hide/hide#3802), saved with the index, so its
+    /// `나 · 미션에 답함` stays once the mission forgets the answer it
+    /// delivered, and across a restart.
+    pub(in crate::runtime) fn desk_note_mission_answer(
+        &mut self,
+        mission: &str,
+        text: &str,
+        at_ms: u64,
+    ) {
+        let numbers: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| line.missions.iter().any(|known| known == mission))
+            .map(|line| line.number)
+            .collect();
+        let mut moved = false;
+        for number in numbers {
+            if let Some(line) = self.desk.threads.line_mut(number)
+                && line.record_mission_answer(mission, text, at_ms)
+            {
+                self.desk.threads.bump(number);
+                moved = true;
+            }
+        }
+        if moved {
+            self.desk.threads.save_index();
+            self.compose_desk_threads();
+        }
+    }
+
+    /// Composes the threads again when what the missions they record ask
+    /// moved (with-hide/hide#3802): a mission's question is no event of
+    /// Hide Bot's, so the threads would not read it otherwise. Run after
+    /// the mission views and before their own lines are laid.
+    pub(in crate::runtime) fn refresh_desk_mission_calls(&mut self) {
+        let calls: Vec<(u64, String, u64)> = self
+            .desk
+            .threads
+            .lines()
+            .flat_map(|line| {
+                self.desk_thread_asking_missions(line)
+                    .into_iter()
+                    .map(move |(since, id)| (line.number, id.to_owned(), since))
+            })
+            .collect();
+        if calls == self.desk.threads.mission_calls {
+            return;
+        }
+        self.desk.threads.mission_calls = calls;
+        self.compose_desk_threads();
     }
 
     /// The question thread `line` holds for the operator, read or not, and
@@ -1867,6 +2087,11 @@ impl Runtime {
                 running: facts.running,
                 ending: self.desk_thread_ending_of(line.number, facts),
             },
+            missions: self
+                .desk_thread_asking_missions(line)
+                .into_iter()
+                .map(|(_, id)| id.to_owned())
+                .collect(),
         }
     }
 
@@ -2316,6 +2541,8 @@ pub(super) struct Opening {
     pub(super) bot: Box<super::seat::SeatBot>,
 }
 #[cfg(test)]
+mod mission_record_tests;
+#[cfg(test)]
 mod parent_rule_tests;
 
 #[cfg(test)]
@@ -2500,6 +2727,8 @@ mod tests {
             spawned: Vec::new(),
             projects: Vec::new(),
             projects_cut: false,
+            missions: Vec::new(),
+            mission_answers: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             seen: 0,

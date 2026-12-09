@@ -51,11 +51,8 @@ impl Gather {
         row: Option<&SidebarAgentSnapshot>,
         opened: impl Fn(&DeskJobOutput) -> Opened,
     ) {
-        if let Some(mission) = &card.mission
-            && !self.missions.iter().any(|(_, id)| *id == mission.id)
-        {
-            self.missions
-                .push((mission.status.open(), mission.id.clone()));
+        if let Some(mission) = &card.mission {
+            self.mission(&mission.id, mission.status.open());
         }
         self.more |= card.outputs_more;
         // A card's pull request outputs are its row's PR list, read below.
@@ -76,6 +73,14 @@ impl Gather {
                     pane: pane.to_owned(),
                 });
             }
+        }
+    }
+
+    /// A mission a session the thread started conducts, or that its line
+    /// records (`ThreadLine::missions`), once.
+    pub(super) fn mission(&mut self, id: &str, open: bool) {
+        if !self.missions.iter().any(|(_, known)| known == id) {
+            self.missions.push((open, id.to_owned()));
         }
     }
 

@@ -218,10 +218,27 @@ pub struct PhoneBotAsk {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhoneBotAskKind {
-    Approval { card: crate::model::DeskCardKind },
-    Question { line: String },
-    Bot { line: String },
-    Session { name: String, line: String },
+    Approval {
+        card: crate::model::DeskCardKind,
+    },
+    Question {
+        line: String,
+    },
+    Bot {
+        line: String,
+    },
+    Session {
+        name: String,
+        line: String,
+    },
+    /// A mission the thread's session conducts asks (with-hide/hide#3802):
+    /// the phone answers it on the mission's page, which `mission` opens.
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -442,6 +459,15 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
             name: name.clone(),
             line: cut(line),
         },
+        DeskThreadAskKind::Mission {
+            mission,
+            title,
+            line,
+        } => PhoneBotAskKind::Mission {
+            mission: mission.clone(),
+            title: cut(title),
+            line: line.as_deref().map(cut),
+        },
     }
 }
 
@@ -562,6 +588,9 @@ mod tests {
             mark_read: false,
             blocked: None,
             made: DeskThreadMade::default(),
+            asking_missions: Vec::new(),
+            missions: Vec::new(),
+            mission_answers: Vec::new(),
             rev: number,
         }
     }
@@ -706,6 +735,7 @@ mod tests {
                 title: "thread 2".into(),
                 since_unix_ms: 3,
                 menu: Default::default(),
+                missions: Vec::new(),
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
@@ -776,6 +806,7 @@ mod tests {
             title: format!("thread {thread}"),
             since_unix_ms: 3,
             menu: Default::default(),
+            missions: Vec::new(),
             ask: DeskThreadAskKind::Session {
                 name: "release-check".into(),
                 pane_id: "secret-pane".into(),
@@ -931,6 +962,7 @@ mod tests {
                 title: "t".into(),
                 since_unix_ms: 1,
                 menu: Default::default(),
+                missions: Vec::new(),
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

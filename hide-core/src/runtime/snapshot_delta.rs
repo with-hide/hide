@@ -201,6 +201,9 @@ impl Runtime {
         // The external tools' section counts the missions their agents
         // conduct, so it follows the book.
         self.refresh_access();
+        // A mission a Hide Bot thread's session conducts asks as that
+        // thread's line, so the threads read what the missions ask first.
+        self.refresh_desk_mission_calls();
         // A mission no row carries is its device's own Needs You item, in
         // the same count as its agents (B14).
         self.publish_mission_asks();

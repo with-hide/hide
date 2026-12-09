@@ -61,6 +61,10 @@ pub(crate) const MAX_SPAWNED: usize = 64;
 /// writes a diagnostic. A line read with more (written by an uncapped
 /// build) keeps every one and takes a new one only in a gone one's place.
 pub(crate) const MAX_THREAD_PROJECTS: usize = MAX_SPAWNED;
+/// The missions a line records ([`ThreadLine::missions`]): every mission
+/// is led by a session the thread started, and the line remembers as many
+/// of those.
+pub(crate) const MAX_THREAD_MISSIONS: usize = MAX_SPAWNED;
 /// The folds a line keeps ([`ThreadLine::folded`]): a thread holds one
 /// question at a time, so the newest few are every one still standing.
 pub(crate) const FOLDED_ASKS: usize = 8;
@@ -107,6 +111,14 @@ pub(crate) struct ThreadSpawned {
 pub(crate) struct ThreadProject {
     pub id: String,
     pub label: String,
+}
+
+/// The operator's answer to a mission a thread records, as they gave it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadMissionAnswer {
+    pub mission: String,
+    pub text: String,
+    pub at_ms: u64,
 }
 
 /// What recording a project did to a line ([`ThreadLine::record_project`]).
@@ -244,6 +256,19 @@ pub(crate) struct ThreadLine {
     /// thread worked in. It stays once set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub projects_cut: bool,
+    /// The missions a session the thread started conducted, by id, each
+    /// once, oldest first (with-hide/hide#3802): the thread keeps them when
+    /// their Conductor's pane closes, another session takes the mission
+    /// over or Hide starts again, so its head chip, its question and its
+    /// completion card stay the thread's. Past [`MAX_THREAD_MISSIONS`] the
+    /// oldest finished one goes ([`ThreadLine::record_mission`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    /// The operator's last answer to each mission it records
+    /// (with-hide/hide#3802), kept here because a mission forgets its answer
+    /// once it reached the Conductor; at most one a recorded mission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mission_answers: Vec<ThreadMissionAnswer>,
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
@@ -498,6 +523,8 @@ impl ThreadLine {
             spawned: Vec::new(),
             projects: Vec::new(),
             projects_cut: false,
+            missions: Vec::new(),
+            mission_answers: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
             seen: 0,
@@ -635,6 +662,49 @@ impl ThreadLine {
         let dropped = self.projects.remove(at);
         self.projects.push(project);
         Recorded::Replaced { dropped }
+    }
+
+    /// Records that a session the thread started conducts mission `id`;
+    /// whether the line changed. At [`MAX_THREAD_MISSIONS`] the oldest
+    /// mission `finished` says ended (or Hide no longer holds) makes room;
+    /// with none, the new one is left out and `Err` names the cap, which the
+    /// caller logs (engineering #15).
+    pub(crate) fn record_mission(
+        &mut self,
+        id: &str,
+        finished: impl Fn(&str) -> bool,
+    ) -> Result<bool, usize> {
+        if self.missions.iter().any(|known| known == id) {
+            return Ok(false);
+        }
+        if self.missions.len() >= MAX_THREAD_MISSIONS {
+            let at = self
+                .missions
+                .iter()
+                .position(|known| finished(known))
+                .ok_or(MAX_THREAD_MISSIONS)?;
+            self.missions.remove(at);
+        }
+        self.missions.push(id.to_owned());
+        Ok(true)
+    }
+
+    /// Keeps the operator's answer to mission `mission`, in place of the one
+    /// before, when the line records that mission; answers to missions it
+    /// no longer records go. Whether the line changed.
+    pub(crate) fn record_mission_answer(&mut self, mission: &str, text: &str, at_ms: u64) -> bool {
+        if !self.missions.iter().any(|known| known == mission) {
+            return false;
+        }
+        let missions = &self.missions;
+        self.mission_answers
+            .retain(|answer| answer.mission != mission && missions.contains(&answer.mission));
+        self.mission_answers.push(ThreadMissionAnswer {
+            mission: mission.to_owned(),
+            text: text.to_owned(),
+            at_ms,
+        });
+        true
     }
 
     /// Whether the line already records the project `id`.

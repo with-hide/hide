@@ -136,6 +136,23 @@ pub struct Tile {
     pub done: usize,
 }
 
+/// The missions Hide Bot's threads call the operator for, each with its
+/// device: every mission a calling thread's line says asks
+/// (`DeskThreadAsk::missions`, which no row cap drops and which the
+/// missions' own lines read too), in the section's order.
+fn called_missions(snapshot: &Snapshot) -> impl Iterator<Item = (&str, &str)> {
+    snapshot
+        .desk_threads
+        .as_deref()
+        .into_iter()
+        .flat_map(|section| &section.asks)
+        .flat_map(|ask| &ask.missions)
+        .filter_map(|id| {
+            let mission = snapshot.missions.items.iter().find(|one| one.id == *id)?;
+            Some((mission.device_id.as_str(), id.as_str()))
+        })
+}
+
 fn item(kind: NoticeKind, place: NoticePlace, group: AgentGroup) -> Notice {
     Notice {
         kind,
@@ -252,6 +269,18 @@ impl Memo {
                 };
                 item(kind, place, groups.mission_asks)
             }));
+            // A mission a Hide Bot thread calls for (with-hide/hide#3802):
+            // its thread's line calls; this item keeps it in the Missions
+            // list's and the phone's 미션 tab's 내 차례, counted nowhere.
+            if Some(id) == here.as_ref() {
+                items.extend(called_missions(snapshot).map(|(device, mission)| {
+                    let place = NoticePlace::Mission {
+                        device: device.to_owned(),
+                        id: mission.to_owned(),
+                    };
+                    item(NoticeKind::ThreadMissionAsk, place, AgentGroup::NeedsYou)
+                }));
+            }
             let automation = |automation: &String| NoticePlace::Automation {
                 device: id.clone(),
                 id: automation.clone(),
