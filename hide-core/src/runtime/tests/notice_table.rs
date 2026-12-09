@@ -686,11 +686,19 @@ fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
             .any(|row| row.number == thread),
         "the thread is past both row caps"
     );
-    let ask = section.asks.iter().find(|ask| ask.thread == thread);
-    assert_eq!(ask.map(|ask| ask.missions.as_slice()), Some(&["mission-1".to_owned()][..]));
+    assert_eq!(section.live_more, 1);
+    let lines: Vec<_> = section.asks.iter().filter(|ask| ask.thread == thread).collect();
+    assert_eq!(lines.len(), 1, "the thread's one line stays");
+    assert_eq!(lines[0].missions, ["mission-1"]);
+    let scope = &runtime.snapshot.navigator.agent_scope;
     assert!(
-        runtime.snapshot.navigator.agent_scope.mission_asks.is_empty(),
+        scope.mission_asks.is_empty(),
         "never the mission's own line as well"
+    );
+    assert_eq!(
+        scope.needs_you_lines,
+        section.asks.len(),
+        "the mission adds no line of its own to the count"
     );
     let called = |kind: NoticeKind, place: &NoticePlace| {
         kind == NoticeKind::ThreadMissionAsk
