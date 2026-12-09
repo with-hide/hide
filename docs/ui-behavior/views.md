@@ -97,11 +97,11 @@ It puts a pinned second view in the area beside the active one, trying right, th
 From the only area, Open to the side is a split, so it is offered only where Split right would be, and otherwise stays listed, disabled, with its reason.
 
 While Desk is the screen, ⌘P and ⌘K are the same palettes with their picks opening where Desk shows things (PRD desk-2-ui D-23, D-24; `web/src/deskPalette.ts`):
-with a session open beside Desk ⌘P lists that session's checkout, and with none it lists every project's files at once (hided's `file_index_all`, at most 80), each result led by a muted `project ›`, the project Desk's conversation named last first and then `Other projects`.
+with a session at the room's left ⌘P lists that session's checkout, and with none it lists every project's files at once (hided's `file_index_all`, at most 80), each result led by a muted `project ›`, the project Desk's conversation named last first and then `Other projects`.
 ↵ opens the file as the italic preview tab in front of Desk's own desk, as the app's ⌘P does, and ⌘↵ (Ctrl+Enter off macOS) opens it to the side, splitting the front area to its right on Desk's desk and on no Workspace's (PRD desk-own-desk B38, B39); the desk stands beside the session, or at the window's right edge with none, and ⌘P never opens or closes the Explorer column.
 Its footer says when the list was cut at 80 matches and how many projects could not be listed.
 Desk uses the [shared ⌘K palette](navigation.md#what-a-query-finds).
-↵ on a session opens it beside Desk and ⌘↵ (Ctrl+Enter off macOS) goes to its tab.
+↵ on a session opens it at the room's left and ⌘↵ (Ctrl+Enter off macOS) goes to its tab.
 A pull request or a mission opens as a card tab in front of Desk's desk and opens no session.
 Both views show one document: an edit in either appears in the other at once, and each keeps its own scroll position, cursor, and selection.
 Closing one of them leaves the document, its text, and its unsaved state in the other; closing the last one goes through the same save and conflict protection every document close has.
