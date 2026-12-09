@@ -101,7 +101,7 @@ Three rows can hold it, and the row's own place decides which:
 | A row no parent answers for: a root, a row started beside its caller | its own row |
 
 The mission's ask holds a node's worker only while the node is in progress, so a worker of any other node would raise to nothing if it were left out of the lift; one rule sets both, and neither lists the case twice.
-A delegated row is only Working or Seen, so a raise never calls from the row that raised it: the line of 내 차례 is its root's, and the notifier reads that one line ([row-presentation.md: One notifier, five rules](row-presentation.md#one-notifier-five-rules)).
+A delegated row is only Working or Seen, so a raise never calls from the row that raised it: the line of 내 차례 is the one row the table names, its lineage root's or, for the worker of a node in progress, its mission's, and the notifier reads that one line ([row-presentation.md: One notifier, five rules](row-presentation.md#one-notifier-five-rules)).
 Regression owners: `a_workers_block_and_person_turn_gather_on_its_missions_row_first_asked_first` in `runtime/tests/missions.rs` (a worker of a node in progress asks the mission and is held out of the lift, then dropped it is not), `a_mission_workers_raise_is_never_lifted_onto_its_root` (a row held out of the lift, and the same row lifted to its root without being held) and `an_unread_observer_warning_on_a_delegated_row_stands_on_its_lineage_root` in `agent_state/escalation.rs`, `a_node_asks_for_its_worker_only_while_it_works` in `missions.rs`, and `an_unread_observer_warning_raises_a_row_no_parent_answers_for_to_itself` in `agent_state/escalation.rs`.
 
 ## A handed plan step adds no status

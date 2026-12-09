@@ -91,6 +91,20 @@ describe("a parent that rests without answering its child's question (mission-14
     }
   });
 
+  it("says the operator answers it on the child when the ask is the child's raised question, in every language", async () => {
+    const here = { ...unanswered, answer_here: true } as const;
+    const words = {
+      en: "Stopped without answering · m5-removal-verify's question · open it to answer",
+      ko: "답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하기",
+      "zh-CN": "未回答就停下 · m5-removal-verify的提问 · 打开后回答",
+      ja: "回答せず停止 · m5-removal-verifyの質問 · 開いて答える",
+    } as const;
+    for (const [language, text] of Object.entries(words)) {
+      const { t } = await createInterfaceI18n(language as keyof typeof words);
+      expect(askParts(t, { verb: "answer", what: null, more: 0, subject: here }).text, language).toBe(text);
+    }
+  });
+
   it("is the line a row draws in place of the parent's own words, on the desktop and on the phone, which draw the same parts", async () => {
     const { t: ko } = await createInterfaceI18n("ko");
     const agent = { status_code: "question" as const };

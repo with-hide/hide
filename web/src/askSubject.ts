@@ -29,7 +29,7 @@ export function askSubjectText(t: TFunction<"translation">, subject: AskSubject)
     case "open_ask":
       return subject.line;
     case "child_unanswered":
-      return t("agentSessions.ask.childUnanswered", { child: subject.child });
+      return t(subject.answer_here ? "agentSessions.ask.childUnansweredHere" : "agentSessions.ask.childUnanswered", { child: subject.child });
   }
 }
 

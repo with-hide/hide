@@ -102,7 +102,9 @@ it("words a parent that rests without answering its child's question by the chil
   // Words cached by a page from before the cause keep the row's own sentence.
   await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문" });
   await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject, place: "project" });
-  expect(phone.shown.map(({ body }) => body)).toEqual(["질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하게 하기 · project", "질문 · 검증 2라운드와 병합이 아직 남았습니다 · project"]);
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문", subject_child_unanswered: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기", subject_child_unanswered_here: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하기" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject: { ...subject, answer_here: true }, place: "project" });
+  expect(phone.shown.map(({ body }) => body)).toEqual(["질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하게 하기 · project", "질문 · 검증 2라운드와 병합이 아직 남았습니다 · project", "질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하기 · project"]);
 });
 
 it("words an unconfirmed brief by which input it was and whether its composer held it", async () => {

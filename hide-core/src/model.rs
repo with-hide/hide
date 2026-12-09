@@ -2238,11 +2238,16 @@ pub enum AskSubject {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<String>,
     },
-    /// The agent rests with its own ask standing while a child it delegated
-    /// to waits on its answer, the child's title: who did not do what, and
-    /// the operator opens the agent to have it answer
-    /// (`escalation::lay_unanswered`).
-    ChildUnanswered { child: String },
+    /// The agent rests without answering the question a child it delegated
+    /// waits on, the child's title (`escalation::lay_unanswered`): who did
+    /// not do what. With its own question leading, the operator opens the
+    /// agent to have it answer; `answer_here` says the ask is the child's
+    /// raised question, which opens the child, where the operator answers.
+    ChildUnanswered {
+        child: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer_here: bool,
+    },
 }
 
 impl AskSubject {
@@ -10393,6 +10398,7 @@ mod wire_enum_tests {
             },
             AskSubject::ChildUnanswered {
                 child: "verifier".into(),
+                answer_here: false,
             },
         ];
         for variant in &subjects {
