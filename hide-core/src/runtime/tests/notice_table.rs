@@ -687,7 +687,11 @@ fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
         "the thread is past both row caps"
     );
     assert_eq!(section.live_more, 1);
-    let lines: Vec<_> = section.asks.iter().filter(|ask| ask.thread == thread).collect();
+    let lines: Vec<_> = section
+        .asks
+        .iter()
+        .filter(|ask| ask.thread == thread)
+        .collect();
     assert_eq!(lines.len(), 1, "the thread's one line stays");
     assert_eq!(lines[0].missions, ["mission-1"]);
     let scope = &runtime.snapshot.navigator.agent_scope;
@@ -706,7 +710,10 @@ fn a_thread_past_the_row_caps_still_calls_once_for_its_mission() {
     };
     let list = notices(&runtime);
     assert_eq!(
-        list.items.iter().filter(|item| called(item.kind, &item.place)).count(),
+        list.items
+            .iter()
+            .filter(|item| called(item.kind, &item.place))
+            .count(),
         1,
         "the desktop's list calls for it once"
     );
