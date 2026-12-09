@@ -4598,6 +4598,20 @@ pub struct FirstRunChoices {
     pub project_device: Option<String>,
     pub project_form: FirstRunProjectForm,
     pub notifications_answered: bool,
+    /// The way of working the last step's picker chose, which only decides
+    /// where the wizard takes the operator first; none until a card is
+    /// pressed, and again after Back to the picker.
+    pub way: Option<FirstRunWay>,
+}
+
+/// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
+/// thread 60): working in agents' terminals, or handing work to a bot in a
+/// thread. Neither turns the other off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstRunWay {
+    Terminal,
+    Bot,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]

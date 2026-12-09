@@ -1720,6 +1720,18 @@ pub(super) struct FirstRunDraftPayload {
     pub(super) devices: Option<Vec<String>>,
     pub(super) project_device: Option<String>,
     pub(super) project_form: Option<crate::model::FirstRunProjectForm>,
+    /// Absent leaves the way as it is; `null` takes it back (Back to the
+    /// picker), a way sets it.
+    #[serde(default, deserialize_with = "present")]
+    pub(super) way: Option<Option<crate::model::FirstRunWay>>,
+}
+
+/// A field that is present, `null` included, as `Some`; serde's `default`
+/// leaves an absent one `None`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Deserialize)]

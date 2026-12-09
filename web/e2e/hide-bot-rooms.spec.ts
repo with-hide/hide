@@ -89,7 +89,7 @@ test("+ beside 봇 makes a bot whose tile opens its own room, where 개요 shows
   }
 });
 
-test("a room with no thread shows its bot's face over four examples, two to a row and one in a narrow column, and a press carries the example's words (mission-137 drawing ②) @platform", async ({ page }) => {
+test("a room with no thread shows its bot's face over four first tasks about the project Hide lists, two to a row and one in a narrow column, and a press carries the example's words after the project's chip (operator 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const { engine, daemon } = await startRooms(page, "hide-bot-rooms-empty", false);
@@ -97,12 +97,12 @@ test("a room with no thread shows its bot's face over four examples, two to a ro
     await page.locator('[data-sidebar-bot="hide"]').click();
     const empty = page.locator("[data-desk-empty]");
     await expect(empty).toBeVisible();
-    // The room's own bot's face, then one example of each kind of work, the mission's mark the app's mission mark.
+    // The room's own bot's face, then the first tasks about a project, since the stack registered one.
     await expect(empty.locator('[data-bot-face="hide"]')).toBeVisible();
+    await expect(empty).toHaveAttribute("data-desk-empty", "project");
     const examples = empty.locator("[data-desk-example]");
     await expect(examples).toHaveCount(4);
-    expect(await examples.evaluateAll((all) => all.map((one) => one.getAttribute("data-desk-example")))).toEqual(["look", "fix", "automation", "mission"]);
-    await expect(empty.locator('[data-desk-example="mission"] [data-kind-icon="mission"]')).toBeVisible();
+    expect(await examples.evaluateAll((all) => all.map((one) => one.getAttribute("data-desk-example")))).toEqual(["summary", "find_three", "fix", "automation"]);
     const columns = () => empty.locator("ul").evaluate((list) => getComputedStyle(list).gridTemplateColumns.split(" ").length);
     expect(await columns()).toBe(2);
     for (const theme of ["dark", "light"] as const) {
@@ -116,11 +116,11 @@ test("a room with no thread shows its bot's face over four examples, two to a ro
     await screenshot(page, "hide-bot-rooms-empty-narrow");
 
     // The stack runs no Hide Bot agent, so the room cannot post: a press writes the example's words into the room's
-    // box, word for word, and starts no thread (DeskScreen.test.tsx holds the post when the agent can take it).
+    // box after the project's chip, and starts no thread (DeskScreen.test.tsx holds the post when the agent can take it).
     const automation = empty.locator('[data-desk-example="automation"]');
     const words = (await automation.locator("[data-desk-example-words]").innerText()).trim();
     await automation.click();
-    await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toHaveText(words);
+    await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toContainText(words);
     await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
   } finally {
     daemon.stop();

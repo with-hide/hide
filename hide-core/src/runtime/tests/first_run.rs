@@ -886,6 +886,49 @@ fn setup_url_drafts_never_publish_or_restore_credentials_and_keep_clean_urls() {
 }
 
 #[test]
+fn the_chosen_way_survives_a_restart_until_back_takes_it_or_setup_ends() {
+    use crate::model::FirstRunWay;
+    let folder = scratch_dir("hide-core-first-run-way-");
+    let path = folder.path().join("state.json");
+    let mut runtime = runtime_at(&path);
+    runtime.snapshot.ui_state.first_run = Some(FirstRun {
+        version: crate::model::FIRST_RUN_VERSION,
+        step: FirstRunStep::Project,
+    });
+    assert!(runtime.dispatch_json(&event("first_run_draft", serde_json::json!({"way": "bot"}))));
+    drop(runtime);
+    let mut runtime = runtime_at(&path);
+    assert_eq!(
+        runtime.snapshot.ui_state.first_run_choices.way,
+        Some(FirstRunWay::Bot)
+    );
+    // A draft that names no way leaves it, as the project form's saves do.
+    runtime.dispatch_json(&event(
+        "first_run_draft",
+        serde_json::json!({"project_form": {"view": "add"}}),
+    ));
+    assert_eq!(
+        runtime.snapshot.ui_state.first_run_choices.way,
+        Some(FirstRunWay::Bot)
+    );
+    // Back to the picker takes it back.
+    assert!(runtime.dispatch_json(&event("first_run_draft", serde_json::json!({"way": null}))));
+    assert_eq!(runtime.snapshot.ui_state.first_run_choices.way, None);
+    runtime.dispatch_json(&event(
+        "first_run_draft",
+        serde_json::json!({"way": "terminal"}),
+    ));
+    runtime.dispatch_json(&event(
+        "first_run_advance",
+        serde_json::json!({"from": "project"}),
+    ));
+    drop(runtime);
+    let restarted = runtime_at(&path);
+    assert_eq!(step(&restarted), Some(FirstRunStep::Done));
+    assert_eq!(restarted.snapshot.ui_state.first_run_choices.way, None);
+}
+
+#[test]
 fn finishing_setup_clears_the_project_draft_before_saving() {
     let folder = scratch_dir("hide-core-first-run-finished-draft-");
     let path = folder.path().join("state.json");
