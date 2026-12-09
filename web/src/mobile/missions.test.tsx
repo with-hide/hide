@@ -827,7 +827,7 @@ it("draws a step's model, time, steps bar and checkers as the desktop's card, an
       return [card.querySelector("[data-node-run]")?.getAttribute("data-node-run"), card.querySelector("[data-node-worker-mark]") != null, card.querySelector("[data-node-model]")?.textContent ?? null, card.querySelector("[data-run-planned]") != null];
     };
     expect(worker("auto")).toEqual(["plan", true, null, true]);
-    expect(worker("bare")).toEqual(["launch", true, "Default model", false]);
+    expect(worker("bare")).toEqual(["launch", true, "Default", false]);
     // Finished with no launch proved, it names no worker: the plan is not what ran.
     expect(worker("audit").slice(1)).toEqual([false, null, false]);
     // A finished check ends in its verdict, in the failure's colour.

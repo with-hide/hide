@@ -76,7 +76,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left.
   useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, page?.page ?? null);
   const title = row?.title ?? page?.page?.row.title ?? "";
-  const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null });
+  const box = useBotBar({ thread, agent: row?.agent ?? null, selection: page?.page?.selection ?? null, choice: page?.page?.choice });
   const face = <BotFace bot={bot} size="line" />;
   // What its sessions made, from the same row its title and replies come from: the listed row, else the page's own (a thread
   // opened by its address outside the latest rows), else the room's older rows.

@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hide_session::thread::HideCall;
-use serde::Serialize;
+use hide_session::thread::{Field, HideCall, SessionChoice};
+use serde::{Deserialize, Serialize};
 
 /// Where the thread's read stands (`contracts/snapshot-wire-enums.json`:
 /// `session_thread_state`).
@@ -171,17 +171,51 @@ pub struct SessionThreadSnapshot {
 
 /// The model and the effort a session's bar shows: what the operator picked
 /// in Hide, else what the session's records name; each absent where neither
-/// says, which a screen shows as the agent's default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+/// says, which a screen shows as the agent's default. A pane's session and a
+/// Hide Bot thread's both carry it, made by [`ThreadChoice::of`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadChoice {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ChoiceValue>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<ChoiceValue>,
 }
 
+impl ThreadChoice {
+    /// What a bar shows of a session Hide gave `picked` and whose records
+    /// say `recorded`: a field Hide picked stands over the records, which
+    /// name a change only once the agent's next turn runs; else the records'
+    /// name, `replied` once a reply the agent wrote ran with it.
+    pub fn of(picked: &hide_agent_adapter::LaunchChoice, recorded: Option<&SessionChoice>) -> Self {
+        let shown = |field: Field| {
+            if let Some(value) = field.of(picked) {
+                return Some(ChoiceValue {
+                    value: value.clone(),
+                    from: ChoiceFrom::Picked,
+                });
+            }
+            recorded?.get(field).map(|ran| ChoiceValue {
+                value: ran.name.clone(),
+                from: if ran.replied {
+                    ChoiceFrom::Replied
+                } else {
+                    ChoiceFrom::Recorded
+                },
+            })
+        };
+        Self {
+            model: shown(Field::Model),
+            effort: shown(Field::Effort),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.model.is_none() && self.effort.is_none()
+    }
+}
+
 /// One field of a [`ThreadChoice`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChoiceValue {
     pub value: String,
     pub from: ChoiceFrom,
@@ -191,7 +225,7 @@ pub struct ChoiceValue {
 /// session's, a replied one beside the default it ran as, and a recorded one
 /// as the default alone: the session wrote it down, and no reply has shown
 /// it ran yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChoiceFrom {
     /// The operator picked it in Hide: at the start, or in the bar since,

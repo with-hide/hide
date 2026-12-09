@@ -1,6 +1,6 @@
 # Words left in the terminal's input and the waiting line
 
-- Code: `web/src/sessionInput.ts`, `web/src/components/desk/leftover-strip.tsx`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs`
+- Code: `web/src/sessionInput.ts`, `web/src/threadChoice.ts`, `web/src/components/desk/leftover-strip.tsx`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs`
 - Index: [session-thread.md](../session-thread.md)
 
 ## Words left in the terminal's input
@@ -60,4 +60,5 @@ The line ends with Enter, which answers whatever the agent shows, so it is typed
 A typed line is taken as the change: Hide does not read the agent's answer to it, and the models listed are this Mac's default profile's, so a model the session's profile or device does not offer shows in the slot even when the agent refused it; the terminal shows what it runs.
 Each slot shows the value the session runs with by where it came from, one rule for every agent and both slots (with-hide/hide#3823, [ADR 0026, What a reply ran with](../../adr/0026-session-threads.md#what-a-reply-ran-with)): a value picked in Hide, at the start or in the bar since, reads alone (`Sonnet 5.5`); for a field Hide gave none, the one the session's records name reads beside the default once a reply ran with it (`기본 · Opus 5.5`, `기본 · xhigh`), and its row in the menu takes the dot and the outline `기본` badge the permission menu's default wears; a name no reply has run with (before the first reply, a reply a failed sign-in left empty) and a field nothing named leave `기본` alone, never a guess.
 A model the session records under another name than its list's (Claude Code's `claude-opus-5-5`, which the list's `opus` runs as) reads as that entry (`기본 · Opus 5.5`), and one no entry is reads as written.
+A Hide Bot thread's box bar, on the desktop and the phone, shows its model and effort by this rule (`web/src/threadChoice.ts`, `DeskThreadPage.choice`): what the thread picked reads alone, and a field it left to the agent reads `기본 · <model>` once a reply of its session ran with it, from the session's record that Hide Bot reads at each turn's first call and end ([ADR 0026, What a reply ran with](../../adr/0026-session-threads.md#what-a-reply-ran-with)); a new session, a profile switch, a failed read and a restart leave `기본` alone until a read proves it again.
 A slot Hide has no line for (omp's model, whose own command opens a menu or is sent as a prompt) shows its value read-only, and its hint says to change it in the terminal; an effort whose line names the model (Grok's) waits, with a hint, until the session's model is known.

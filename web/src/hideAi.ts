@@ -9,7 +9,7 @@ import { formatDateTime } from "./i18n/format";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { AiProvider, BackgroundAi, Device, KitAgent, MachineAgentProfiles } from "./snapshot";
 
-/** A select cannot carry an empty value, so "CLI default" (the agent asked with no `--model`) is this. */
+/** A select cannot carry an empty value, so the default, `기본` (the agent asked with no `--model`) is this. */
 export const CLI_DEFAULT = "__cli_default__";
 
 /** The select value for a stored model: an empty one is the CLI's own default. */
@@ -23,7 +23,7 @@ export function valueToModel(value: string): string {
 }
 
 /**
- * The model menu of one agent: what the CLI listed, "CLI default" first where
+ * The model menu of one agent: what the CLI listed, `기본` (its default) first where
  * the agent can be asked without a model, and the stored model even when the
  * list does not carry it (a failed refresh must never drop the current choice,
  * B36).
