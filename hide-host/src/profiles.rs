@@ -1795,6 +1795,7 @@ mod tests {
             hide_ai::ModelCatalog::Offered(vec![hide_ai::Model {
                 id: "opus".to_owned(),
                 label: Some("glm-4.6".to_owned()),
+                runs: None,
             }])
         );
         assert_eq!(

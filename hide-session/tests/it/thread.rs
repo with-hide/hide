@@ -13,8 +13,8 @@ use hide_agent_adapter::usage::Support;
 use hide_agent_adapter::{ADAPTERS, SessionFormat, ThreadPart, ThreadReading};
 use hide_session::thread::{
     Field, PageChoice, SessionChoice, THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor,
-    ThreadPage, ThreadRead, ThreadRequest, Unread, read_pane_thread, read_thread,
-    read_thread_from, reads,
+    ThreadPage, ThreadRead, ThreadRequest, Unread, read_pane_thread, read_thread, read_thread_from,
+    reads,
 };
 use hide_session::{Agent, SessionReadScope};
 use serde_json::{Value, json};
@@ -66,11 +66,7 @@ const SAMPLES: &[Sample] = &[
         place: |home, cwd, folder| {
             let name = "rollout-2026-10-30T12-07-30-01a18cb5-3c3a-7060-b86b-164ca517dc11.jsonl";
             let path = home.join(".codex/sessions/2026/10/30").join(name);
-            install(
-                &folder.join("sessions/2026/10/30").join(name),
-                &path,
-                cwd,
-            );
+            install(&folder.join("sessions/2026/10/30").join(name), &path, cwd);
             (path, scope("01a18cb5-3c3a-7060-b86b-164ca517dc11", cwd))
         },
     },
@@ -128,11 +124,7 @@ const SAMPLES: &[Sample] = &[
         place: |home, cwd, folder| {
             let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
             let transcript = hide_session::antigravity::transcript(home, id);
-            install(
-                &folder.join("transcript_full.jsonl"),
-                &transcript,
-                cwd,
-            );
+            install(&folder.join("transcript_full.jsonl"), &transcript, cwd);
             // agy's index row is what proves the conversation's checkout.
             let folder = home.join(".gemini/antigravity-cli");
             std::fs::create_dir_all(folder.join("conversations")).unwrap();
@@ -462,8 +454,14 @@ fn reply_parts_shown(sample: &Sample) -> BTreeSet<ThreadPart> {
     };
     let page = placed.read(None).unwrap();
     [
-        (ThreadPart::Model, page.choice.model.is_some() && page.replied.model.after),
-        (ThreadPart::Effort, page.choice.effort.is_some() && page.replied.effort.after),
+        (
+            ThreadPart::Model,
+            page.choice.model.is_some() && page.replied.model.after,
+        ),
+        (
+            ThreadPart::Effort,
+            page.choice.effort.is_some() && page.replied.effort.after,
+        ),
     ]
     .into_iter()
     .filter_map(|(part, shown)| shown.then_some(part))
@@ -636,6 +634,17 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
                 assert!(
                     sampled.contains(&format),
                     "{}: no same-scenario sample",
+                    row.id
+                );
+                // Records that name the model or the effort come with a
+                // one-word reply sample that shows it.
+                let names = reading.shows(ThreadPart::Model) || reading.shows(ThreadPart::Effort);
+                assert!(
+                    !names
+                        || SAMPLES
+                            .iter()
+                            .any(|sample| sample.format == format && sample.reply.is_some()),
+                    "{}: names a model or an effort and has no one-word reply sample",
                     row.id
                 );
                 for (part, absence) in reading.absent {
@@ -1970,10 +1979,20 @@ fn the_newest_page_names_the_model_and_effort_the_agent_last_wrote_down() {
             json!({"timestamp":"2026-12-01T07:05:00.000Z","type":"turn_context","payload":{"turn_id":"t2","cwd":"/work/app","model":"gpt-6.2-sol","effort":"medium"}}),
         ],
     );
-    assert_eq!(
-        codex.read_from(&newest.end).unwrap().choice,
-        choice(Some("gpt-6.2-sol"), Some("medium"))
+    let later = codex.read_from(&newest.end).unwrap();
+    assert_eq!(later.choice, choice(Some("gpt-6.2-sol"), Some("medium")));
+    // Codex CLI 0.175.0 with no effort set writes a turn context with none:
+    // the effort is the model's own, unknown, and no fault of the records.
+    append(
+        &codex.path,
+        &[
+            json!({"timestamp":"2026-12-09T08:07:00.000Z","type":"turn_context","payload":{"turn_id":"t3","cwd":"/work/app","model":"gpt-6.2-sol"}}),
+        ],
     );
+    let unset = codex.read_from(&later.end).unwrap();
+    assert_eq!(unset.choice, choice(Some("gpt-6.2-sol"), None));
+    assert!(unset.replied.effort.lost);
+    assert_eq!(unset.skipped.get("effort_missing"), None);
 
     // Pi names a model as `provider/model`, the name its `/model` takes.
     let pi = placed(SessionFormat::Pi);
@@ -2026,31 +2045,31 @@ fn grok_names_what_its_session_runs_with_in_its_summary() {
 }
 
 /// The model and the effort each agent's one-word reply ran with, as its
-/// records say (`reply/README.md`, read by eye): proven where a record
-/// named it before the reply, unproven where only Grok's summary names it,
-/// and absent where the agent's records never name it (agy's effort is part
-/// of its model's name).
+/// records say: each sample's `expected.json`, read by eye from its records
+/// (`reply/README.md`), never from this reader's output. Proven where a
+/// record named it before the reply, unproven where only Grok's summary
+/// names it, and absent where the agent's records never name it (agy's
+/// effort is part of its model's name).
 #[test]
 fn every_agents_reply_names_the_model_and_the_effort_it_ran_with() {
-    let expected = [
-        (SessionFormat::Claude, Some(("claude-opus-5-5", true)), Some(("xhigh", true))),
-        (SessionFormat::Codex, Some(("gpt-6.1-sol", true)), Some(("high", true))),
-        (SessionFormat::Grok, Some(("grok-4.7", true)), Some(("high", false))),
-        (SessionFormat::Pi, Some(("anthropic/claude-haiku-5-5", true)), Some(("medium", true))),
-        (SessionFormat::Omp, Some(("anthropic/claude-opus-5-5", true)), Some(("high", true))),
-        (SessionFormat::Antigravity, Some(("gemini-4-neon-medium", true)), None),
-    ];
-    for (format, model, effort) in expected {
-        let page = Placed::reply(sample(format)).unwrap().read(None).unwrap();
+    for sample in SAMPLES {
+        let Some(folder) = sample.reply else { continue };
+        let expected: Value = serde_json::from_slice(
+            &std::fs::read(fixtures().join("reply").join(folder).join("expected.json")).unwrap(),
+        )
+        .unwrap();
+        let page = Placed::reply(sample).unwrap().read(None).unwrap();
+        let ran = |name: Option<&String>, replied: bool| match name {
+            Some(name) => json!({"name": name, "replied": replied}),
+            None => Value::Null,
+        };
         assert_eq!(
-            page.choice.model.as_deref().map(|name| (name, page.replied.model.after)),
-            model,
-            "{format:?} model"
-        );
-        assert_eq!(
-            page.choice.effort.as_deref().map(|name| (name, page.replied.effort.after)),
-            effort,
-            "{format:?} effort"
+            json!({
+                "model": ran(page.choice.model.as_ref(), page.replied.model.after),
+                "effort": ran(page.choice.effort.as_ref(), page.replied.effort.after),
+            }),
+            expected,
+            "{folder}"
         );
     }
 }
@@ -2070,7 +2089,10 @@ fn a_failed_reply_names_its_model_and_proves_nothing() {
         ],
     );
     let page = pi.read(None).unwrap();
-    assert_eq!(page.choice.model.as_deref(), Some("anthropic/claude-haiku-5-5"));
+    assert_eq!(
+        page.choice.model.as_deref(),
+        Some("anthropic/claude-haiku-5-5")
+    );
     assert!(!page.replied.model.after);
 }
 
@@ -2112,16 +2134,17 @@ fn a_reply_read_on_the_next_page_proves_the_name_before_it() {
     let taken = ran.take(Agent::Codex, &PageChoice::of(&forward));
     assert!(taken.moved);
     assert_eq!(
-        ran.get(Field::Model).map(|model| (model.name.as_str(), model.replied)),
+        ran.get(Field::Model)
+            .map(|model| (model.name.as_str(), model.replied)),
         Some(("gpt-6.1-sol", true))
     );
     assert_eq!(taken.unread, []);
 }
 
 /// Where an agent's records stop naming the model where the reader looks,
-/// a session read from its first record that replied with no name before
-/// it says so, and shows no model rather than a guess: here a Claude Code
-/// reply whose `message.model` moved away.
+/// the page says so and shows no model rather than a guess or the model an
+/// earlier reply named: here a Claude Code reply whose `message.model`
+/// moved away.
 #[test]
 fn a_reply_whose_record_no_longer_names_its_model_is_reported_unread() {
     let reply = Placed::reply(sample(SessionFormat::Claude)).unwrap();
@@ -2142,9 +2165,10 @@ fn a_reply_whose_record_no_longer_names_its_model_is_reported_unread() {
     append(&reply.path, &moved);
     let page = reply.read(None).unwrap();
     assert_eq!(page.choice.model, None);
+    assert_eq!(page.skipped.get("model_missing"), Some(&1));
     let mut ran = SessionChoice::default();
     let taken = ran.take(Agent::Claude, &PageChoice::of(&page));
-    assert_eq!(taken.unread, [(Field::Model, Unread::ReplyWithoutName)]);
+    assert_eq!(taken.unread, [(Field::Model, Unread::NameMissing)]);
     assert!(ran.get(Field::Model).is_none());
     assert!(ran.get(Field::Effort).is_some_and(|effort| effort.replied));
 }

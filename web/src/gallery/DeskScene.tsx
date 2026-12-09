@@ -117,7 +117,7 @@ export const DESK_SCENES = [
   { state: "chat-states", label: "채팅 상태: 승인 답 (항상 허용, 한 줄과 거절), 알림 줄, 생각 중 · 중단 (B5-B8, B11, B13-B15, B47)" },
   { state: "thread-states", label: "스레드 읽기 실패 · 읽는 중 · 빈 · 연결 안 됨 (B23, B27)" },
   { state: "session-bar", label: "세션 입력칸의 모델 메뉴: 목록 · 읽는 중 · 로그인 필요 · 못 읽음" },
-  { state: "session-bar-default", label: "세션 막대의 기본 모델: 답한 뒤 · 첫 답 전 · 답 못 함 · Hide에서 고름 · 좁은 패널 (#3823)" },
+  { state: "session-bar-default", label: "세션 막대의 기본 모델: 답한 뒤 · 첫 답 전 · 답 못 함 · Hide에서 고름 · 좁은 패널" },
   { state: "mission-layout", label: "답 속 미션: 표 칸·목록 항목은 그 자리의 한 줄 칩, 칩 행 없음 (피드백 1, Q 가)" },
   { state: "chips", label: "답 속 칩 전부 · 흐린 칩 · 칩 상세 카드 (B50, D-86)" },
   { state: "ended", label: "끝난 세션: 기록 칩 · 상세 카드 · 기록 읽기 · 이어서 하기 (frame J, K)" },
@@ -328,7 +328,7 @@ const CLAUDE_LIST: ModelCatalog = {
 };
 
 /**
- * A session's bar for each source of its choice (with-hide/hide#3823), through the bar's own rule
+ * A session's bar for each source of its choice, through the bar's own rule
  * (`sessionBarSlots`): the model and effort a reply ran with beside the default, before any reply, a reply that
  * failed (only recorded), a model picked in Hide, a long name in a narrow panel, and the menu the default's
  * model is marked in.

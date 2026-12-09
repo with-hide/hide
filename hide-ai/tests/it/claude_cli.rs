@@ -826,7 +826,7 @@ fn an_items_model_list_is_read_in_its_own_account_and_through_its_wrapper() {
             hide_ai::Model {
                 id: "opus".to_owned(),
                 label: Some("glm-4.6".to_owned()),
-                runs: None,
+                runs: Some("claude-opus-5-5".to_owned()),
             },
             hide_ai::Model::plain("deepseek-reasoner"),
         ]),

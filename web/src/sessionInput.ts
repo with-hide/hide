@@ -70,7 +70,7 @@ function listedModel(catalog: ModelCatalog | null, model: string): string {
  * is the session's (`Sonnet 5.5`); one a reply ran with is the default's,
  * shown beside it (`기본 · Opus 5.5`) and marked `기본` in the menu
  * (`byDefault`); one only recorded, or none, is the default alone, so no
- * name a reply has not shown is put on the bar (with-hide/hide#3823).
+ * name a reply has not shown is put on the bar.
  */
 function shownValue(choice: ThreadChoiceValue | undefined, listed: (value: string) => string, label: (id: string) => string, t: TFunction<"translation">): Pick<SessionBarSlot, "value" | "label" | "byDefault"> {
   if (!choice || choice.from === "recorded") return { value: null, label: null, byDefault: null };

@@ -2158,7 +2158,7 @@ it("shows the session's model and effort with its agent fixed, and a change type
   expect(actions.switchThread).toHaveBeenCalledWith(4, "w1:p2", { effort: "high" });
 });
 
-// with-hide/hide#3823: the bar names the model and effort a reply ran with beside the default, and the menu marks
+// the bar names the model and effort a reply ran with beside the default, and the menu marks
 // the row of its list that model is, even where the list names it by an alias.
 it("shows what the default ran beside it and marks that model's row in the menu", async () => {
   // The agents' lists are kept for the page's life; this one is not the next test's.

@@ -36,8 +36,8 @@ use hide_session::thread::{
     Field, HideCall, LetterAnswer, PageChoice, SessionChoice, ThreadCursor, ThreadPage, ThreadRead,
     ThreadRequest, Unread, hide_call, opened_view, recorded_syntax, spawned_agent,
 };
-use std::collections::BTreeSet;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 mod find;
@@ -4076,12 +4076,22 @@ mod tests {
                 .map(|event| (&event["agent"], &event["field"], &event["reason"]))
                 .collect::<Vec<_>>(),
             [
-                (&json!("claude"), &json!("model"), &json!("reply_without_name")),
-                (&json!("claude"), &json!("effort"), &json!("reply_without_name")),
+                (
+                    &json!("claude"),
+                    &json!("model"),
+                    &json!("reply_without_name")
+                ),
+                (
+                    &json!("claude"),
+                    &json!("effort"),
+                    &json!("reply_without_name")
+                ),
             ]
         );
         assert!(
-            unread.iter().all(|event| !event.to_string().contains("끝났어요")),
+            unread
+                .iter()
+                .all(|event| !event.to_string().contains("끝났어요")),
             "no words of the session in the log"
         );
         assert_eq!(thread(&runtime).choice, ThreadChoice::default());

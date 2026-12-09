@@ -54,7 +54,7 @@ describe("a session's input", () => {
     expect(sessionBarSlots("omp", {}, { state: "loading" }, false, t).model.missing).toBeNull();
   });
 
-  // with-hide/hide#3823: one rule by where a value came from, the same for every agent.
+  // one rule by where a value came from, the same for every agent.
   it("shows a value a reply ran with beside the default, a picked one alone, and a merely recorded one as the default", () => {
     const list = { state: "ready" as const, models: ["opus", "sonnet"], labels: { opus: "Opus 5.5", sonnet: "Sonnet 5.5" }, runs: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" } };
     // Claude Code records `claude-opus-5-5`, which its list's `opus` runs as: the menu marks that row, the bar names it.

@@ -144,7 +144,10 @@ const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
 /// The model Pi names as `provider/model`, the name its `/model` takes and
 /// its model list gives; a model with no provider is named alone.
 fn name_model(provider: &Value, model: &Value, thread: &mut Thread) {
-    let Some(model) = model.as_str() else { return };
+    let Some(model) = model.as_str() else {
+        thread.model_unnamed();
+        return;
+    };
     match provider.as_str().filter(|provider| !provider.is_empty()) {
         Some(provider) => thread.named_model(&format!("{provider}/{model}")),
         None => thread.named_model(model),

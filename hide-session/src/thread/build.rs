@@ -391,6 +391,29 @@ impl Thread {
         self.name(super::choice::Field::Effort, effort);
     }
 
+    /// The record read now should name the model and names none: the
+    /// model is unknown until a record names it again, and the page says so.
+    pub fn model_unnamed(&mut self) {
+        self.unnamed(super::choice::Field::Model);
+    }
+
+    /// The record read now should name the effort and names none.
+    pub fn effort_unnamed(&mut self) {
+        self.unnamed(super::choice::Field::Effort);
+    }
+
+    /// The record read now says the session runs the effort its agent
+    /// chooses, which it does not name (Codex CLI 0.175.0's turn context
+    /// with no effort set): unknown, and no fault of the records.
+    pub fn effort_unknown(&mut self) {
+        self.naming.lose(super::choice::Field::Effort);
+    }
+
+    fn unnamed(&mut self, field: super::choice::Field) {
+        self.naming.lose(field);
+        self.skip(super::choice::missing_reason(field));
+    }
+
     fn name(&mut self, field: super::choice::Field, value: &str) {
         if !self.naming.name(field, value) {
             self.skip(super::choice::invalid_reason(field));
@@ -960,7 +983,9 @@ impl Thread {
         ));
     }
 
+    /// The agent's plan, which its model wrote, so a reply too.
     pub fn plan(&mut self, steps: impl IntoIterator<Item = Step>) {
+        self.naming.replied();
         let entries = steps
             .into_iter()
             .map(|step| {

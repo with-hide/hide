@@ -55,8 +55,9 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             thread.end_turn();
             // Each response names the model that wrote it (agy 1.5.19 and
             // later, `gemini-4-neon-medium`), the effort in its name.
-            if let Some(model) = record["model"].as_str() {
-                thread.named_model(model);
+            match record["model"].as_str() {
+                Some(model) => thread.named_model(model),
+                None => thread.model_unnamed(),
             }
             thread.thought(id, record["thinking"].as_str().unwrap_or_default());
             thread.agent(id, Part::Text(content));

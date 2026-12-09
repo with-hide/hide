@@ -3,15 +3,19 @@
 //! reply ran with).
 //!
 //! An agent's converter says only what one record names
-//! ([`super::build::Thread::named_model`], `named_effort`), and the builder
-//! says where the agent replied (its words, a thought or a call); the rule
-//! that makes a name evidence is this module's, the same for every agent: a
-//! name is proven by a reply that follows it, the name of another model
-//! after it is not proven until a reply follows that one too, and the same
-//! name again keeps its proof. A page says what its own records showed
-//! ([`ThreadPage::choice`] and [`ThreadPage::replied`]); a reader that
-//! follows a session forward keeps one [`SessionChoice`] and takes each page
-//! into it, so a reply read on a later page than its name still proves it.
+//! ([`super::build::Thread::named_model`], `named_effort`), or that a record
+//! that should name it names none (`model_unnamed`, `effort_unnamed`), and
+//! the builder says where the agent replied (its words, a thought, a call, a
+//! plan); the rule that makes a name evidence is this module's, the same for
+//! every agent: a name is proven by a reply that follows it, the name of
+//! another model after it is not proven until a reply follows that one too,
+//! the same name again keeps its proof unless another name or none came
+//! between, and a record that names none leaves the field unknown. A page
+//! says what its own records showed ([`ThreadPage::choice`] and
+//! [`ThreadPage::replied`]); a reader that follows a session forward keeps
+//! one [`SessionChoice`] and takes each page into it, so a reply read on a
+//! later page than its name still proves it, and a page boundary never
+//! changes what the same records prove.
 
 use hide_agent_adapter::usage::Support;
 use hide_agent_adapter::{LaunchChoice, ThreadPart};
@@ -27,6 +31,12 @@ const LIMIT_CHARS: usize = 128;
 const INVALID: [(Field, &str); 2] = [
     (Field::Model, "model_invalid"),
     (Field::Effort, "effort_invalid"),
+];
+
+/// The page's count of records that should name a field and name none.
+const MISSING: [(Field, &str); 2] = [
+    (Field::Model, "model_missing"),
+    (Field::Effort, "effort_missing"),
 ];
 
 /// The page's count of a file kept beside the records (Grok's session
@@ -97,15 +107,24 @@ pub struct Replied {
     /// so it ran with that name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub after: bool,
-    /// A reply came before any record on the page named the field, so it ran
-    /// with what an earlier page named.
+    /// A reply came before any record on the page named the field or said
+    /// it names none, so it ran with what an earlier page named.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub before: bool,
+    /// Another name, or a record that names none, came on the page before
+    /// its last name: an earlier page's proof of that name does not carry
+    /// past them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
+    /// The page's last word on the field is a record that should name it
+    /// and names none, or a name that is no name: the field is unknown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
 }
 
 impl Replied {
     fn is_none(&self) -> bool {
-        !self.after && !self.before
+        !self.after && !self.before && !self.moved && !self.lost
     }
 }
 
@@ -148,28 +167,44 @@ pub(super) struct Naming {
 
 impl Naming {
     /// The record read now says the session runs `field` as `name`; false
-    /// for a name that is no name, which names nothing.
+    /// for a name that is no name, which leaves the field unknown.
     pub fn name(&mut self, field: Field, name: &str) -> bool {
         let Some(name) = value(name) else {
+            self.lose(field);
             return false;
         };
         let slot = field.of_mut(&mut self.choice);
+        let replied = self.replies.of_mut(field);
         if slot.as_deref() != Some(name.as_str()) {
+            if slot.is_some() || replied.lost {
+                replied.moved = true;
+            }
             *slot = Some(name);
-            self.replies.of_mut(field).after = false;
+            replied.after = false;
         }
+        replied.lost = false;
         true
     }
 
+    /// The record read now should name `field` and names none: what the
+    /// session runs it as is unknown until a record names it again.
+    pub fn lose(&mut self, field: Field) {
+        *field.of_mut(&mut self.choice) = None;
+        let replied = self.replies.of_mut(field);
+        replied.after = false;
+        replied.lost = true;
+    }
+
     /// The agent replied here: with each field as last named on the page, or
-    /// as an earlier page named it where this one has not yet.
+    /// as an earlier page named it where this one has said nothing of it; a
+    /// reply after a record that named none proves no name.
     pub fn replied(&mut self) {
         for field in Field::ALL {
             let named = field.of(&self.choice).is_some();
             let replied = self.replies.of_mut(field);
             if named {
                 replied.after = true;
-            } else {
+            } else if !replied.lost {
                 replied.before = true;
             }
         }
@@ -185,7 +220,10 @@ pub(super) fn name_after(page: &mut ThreadPage, field: Field, name: &str) {
         replies: page.replied,
     };
     if !naming.name(field, name) {
-        *page.skipped.entry(invalid_reason(field).to_owned()).or_default() += 1;
+        *page
+            .skipped
+            .entry(reason(&INVALID, field).to_owned())
+            .or_default() += 1;
     }
     page.choice = naming.choice;
     page.replied = naming.replies;
@@ -193,10 +231,19 @@ pub(super) fn name_after(page: &mut ThreadPage, field: Field, name: &str) {
 
 /// The page's count for a name of `field` that is no name.
 pub(super) fn invalid_reason(field: Field) -> &'static str {
-    INVALID
+    reason(&INVALID, field)
+}
+
+/// The page's count for a record that should name `field` and names none.
+pub(super) fn missing_reason(field: Field) -> &'static str {
+    reason(&MISSING, field)
+}
+
+fn reason(reasons: &[(Field, &'static str); 2], field: Field) -> &'static str {
+    reasons
         .iter()
         .find(|(of, _)| *of == field)
-        .map_or("choice_invalid", |(_, reason)| reason)
+        .map_or("choice_unread", |(_, reason)| reason)
 }
 
 /// One field of what a session runs with: the name its records gave last,
@@ -214,6 +261,8 @@ pub enum Unread {
     /// record before the reply named the field: the records no longer name
     /// it where the reader looks.
     ReplyWithoutName,
+    /// A record that should name the field named none.
+    NameMissing,
     /// A record named the field with a value that is no name.
     NameInvalid,
     /// The file the agent keeps it in beside its records could not be read.
@@ -224,6 +273,7 @@ impl Unread {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ReplyWithoutName => "reply_without_name",
+            Self::NameMissing => "name_missing",
             Self::NameInvalid => "name_invalid",
             Self::BesideUnreadable => "beside_unreadable",
         }
@@ -238,7 +288,8 @@ pub struct PageChoice {
     replies: Replies,
     /// The page begins at the session's first record.
     starts: bool,
-    invalid: Vec<Field>,
+    /// Each field the page left unread, with why, from its counts.
+    unread: Vec<(Field, Unread)>,
     beside_unreadable: bool,
 }
 
@@ -247,15 +298,22 @@ impl PageChoice {
     /// now (its `choice` and `replied` are empty).
     pub fn of(page: &ThreadPage) -> Self {
         let counted = |reason: &str| page.skipped.get(reason).is_some_and(|count| *count > 0);
+        let unread = |reasons: &[(Field, &str); 2], why: Unread| {
+            reasons
+                .iter()
+                .filter(|(_, reason)| counted(reason))
+                .map(move |(field, _)| (*field, why))
+                .collect::<Vec<_>>()
+        };
         Self {
             choice: page.choice.clone(),
             replies: page.replied,
             starts: page.start.at_start(),
-            invalid: INVALID
-                .iter()
-                .filter(|(_, reason)| counted(reason))
-                .map(|(field, _)| *field)
-                .collect(),
+            unread: [
+                unread(&MISSING, Unread::NameMissing),
+                unread(&INVALID, Unread::NameInvalid),
+            ]
+            .concat(),
             beside_unreadable: counted(BESIDE_UNREADABLE),
         }
     }
@@ -313,33 +371,40 @@ impl SessionChoice {
         let mut unread = Vec::new();
         for field in Field::ALL {
             let replied = page.replies.of(field);
+            let from_start = self.from_start;
             let slot = self.get_mut(field);
+            // A reply before anything on the page named the field ran with
+            // what the pages before named; with none, the records outgrew
+            // the reader, if they were read from the session's start.
+            let nameless = from_start && replied.before && slot.is_none();
             if replied.before
                 && let Some(ran) = slot.as_mut()
             {
                 ran.replied = true;
             }
-            if let Some(name) = field.of(&page.choice) {
-                match slot {
-                    Some(ran) if ran.name == *name => ran.replied |= replied.after,
+            match field.of(&page.choice) {
+                Some(name) => match slot {
+                    Some(ran) if ran.name == *name && !replied.moved => {
+                        ran.replied |= replied.after
+                    }
                     _ => {
                         *slot = Some(Ran {
                             name: name.clone(),
                             replied: replied.after,
                         })
                     }
-                }
+                },
+                None if replied.lost => *slot = None,
+                None => {}
             }
             if !field.named_by(agent) {
                 continue;
             }
-            if page.invalid.contains(&field) {
-                unread.push((field, Unread::NameInvalid));
-            }
+            unread.extend(page.unread.iter().filter(|(of, _)| *of == field));
             if page.beside_unreadable {
                 unread.push((field, Unread::BesideUnreadable));
             }
-            if self.from_start && replied.before && self.get(field).is_none() {
+            if nameless {
                 unread.push((field, Unread::ReplyWithoutName));
             }
         }
@@ -392,18 +457,41 @@ mod tests {
         }
     }
 
-    const AFTER: Replied = Replied {
-        after: true,
-        before: false,
-    };
-    const BEFORE: Replied = Replied {
-        after: false,
-        before: true,
-    };
     const NONE: Replied = Replied {
         after: false,
         before: false,
+        moved: false,
+        lost: false,
     };
+    const AFTER: Replied = Replied {
+        after: true,
+        ..NONE
+    };
+    const BEFORE: Replied = Replied {
+        before: true,
+        ..NONE
+    };
+
+    /// The page a run of records makes, as the builder names and replies.
+    fn read(records: &[Option<Option<&str>>]) -> PageChoice {
+        let mut naming = Naming::default();
+        for record in records {
+            match record {
+                // A record naming the model, or one that should and names none.
+                Some(Some(name)) => {
+                    naming.name(Field::Model, name);
+                }
+                Some(None) => naming.lose(Field::Model),
+                // A reply.
+                None => naming.replied(),
+            }
+        }
+        PageChoice {
+            choice: naming.choice,
+            replies: naming.replies,
+            ..PageChoice::default()
+        }
+    }
 
     fn model(choice: &SessionChoice) -> Option<(&str, bool)> {
         choice
@@ -431,6 +519,53 @@ mod tests {
         choice.take(Agent::Codex, &page(named("gpt-6.2-sol"), AFTER, false));
         choice.take(Agent::Codex, &page(named("gpt-6.2-sol"), NONE, false));
         assert_eq!(model(&choice), Some(("gpt-6.2-sol", true)));
+    }
+
+    #[test]
+    fn a_page_boundary_never_changes_what_the_same_records_prove() {
+        // A proven, then B named and A named again with no reply after it.
+        let records = [Some(Some("a")), None, Some(Some("b")), Some(Some("a"))];
+        let mut whole = SessionChoice::default();
+        whole.take(Agent::Codex, &read(&records));
+        let mut split = SessionChoice::default();
+        split.take(Agent::Codex, &read(&records[..2]));
+        split.take(Agent::Codex, &read(&records[2..]));
+        assert_eq!(model(&whole), Some(("a", false)));
+        assert_eq!(model(&split), model(&whole));
+    }
+
+    #[test]
+    fn a_record_that_should_name_the_model_and_names_none_leaves_it_unknown() {
+        let mut choice = SessionChoice::default();
+        choice.take(Agent::Claude, &read(&[Some(Some("a")), None]));
+        assert_eq!(model(&choice), Some(("a", true)));
+        // A later reply's record lost its model: the reply proves nothing,
+        // and the bar falls back to the default rather than keep `a`.
+        let mut lost = read(&[Some(None), None]);
+        lost.unread = vec![(Field::Model, Unread::NameMissing)];
+        let taken = choice.take(Agent::Claude, &lost);
+        assert_eq!(model(&choice), None);
+        assert_eq!(taken.unread, [(Field::Model, Unread::NameMissing)]);
+        // Named again and replied, it is proven again.
+        choice.take(Agent::Claude, &read(&[Some(Some("a")), None]));
+        assert_eq!(model(&choice), Some(("a", true)));
+    }
+
+    #[test]
+    fn a_first_reply_no_record_named_is_reported_though_a_name_follows_it() {
+        let mut choice = SessionChoice::default();
+        let mut said = read(&[None, Some(Some("a"))]);
+        said.starts = true;
+        let taken = choice.take(Agent::Codex, &said);
+        // Nothing named the effort either, which Codex's records name too.
+        assert_eq!(
+            taken.unread,
+            [
+                (Field::Model, Unread::ReplyWithoutName),
+                (Field::Effort, Unread::ReplyWithoutName)
+            ]
+        );
+        assert_eq!(model(&choice), Some(("a", false)));
     }
 
     #[test]
@@ -494,7 +629,12 @@ mod tests {
         assert!(!naming.name(Field::Model, "  "));
         assert!(!naming.name(Field::Model, "a\nb"));
         assert!(!naming.name(Field::Model, &"m".repeat(LIMIT_CHARS + 1)));
+        assert!(
+            naming.replies.model.lost,
+            "a name that is no name leaves the model unknown"
+        );
         assert!(naming.name(Field::Model, " claude-opus-5-5 "));
         assert_eq!(naming.choice.model.as_deref(), Some("claude-opus-5-5"));
+        assert!(!naming.replies.model.lost);
     }
 }
