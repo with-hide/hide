@@ -921,7 +921,10 @@ mod tests {
         assert!(fold(&mut bot, &id, "dismissed"));
         assert!(signing_in(&bot), "{:?}", bot.asks());
         let page = super::super::tests::page(&bot.runtime);
-        assert_eq!(page.question.map(|ask| ask.ask), bot.asks().first().cloned());
+        assert_eq!(
+            page.question.map(|ask| ask.ask),
+            bot.asks().first().cloned()
+        );
         assert_eq!(page.held_question, None, "folded");
 
         bot.row(|_| {});
