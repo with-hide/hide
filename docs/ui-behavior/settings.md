@@ -154,6 +154,7 @@ A ready update stays ready while a later check looks; a newer release that check
 `Get preview versions (rc)`, with a note that turning it off never goes back to a lower version, is off at first, kept in the desktop profile, and cannot be turned while updates are off.
 `Check for updates…` in the app menu (macOS) or the Help menu (Windows, Linux) opens About and looks at once.
 A browser tab and the phone show neither row.
+Under them, in every window of a computer whose Hide is not built from source, `앞으로 자동으로 맞추기` (`Keep matched to the computers that open this one`) is a switch with the note `이 컴퓨터를 여는 컴퓨터가 더 새 버전이면, 이 컴퓨터도 바로 그 버전으로 업데이트해요.`: this computer's own choice, kept by its daemon in its peers folder and read from its core (`navigator.own_updates`), which a computer that opens this one turns on or off here too, through the rail's gear on this computer's screen, as from the update box of its own `?` Help ([A paired computer on an older Hide](devices/rail.md#a-paired-computer-on-an-older-hide), operator decision 2026-12-08, issue 3786).
 
 ### Models by purpose
 

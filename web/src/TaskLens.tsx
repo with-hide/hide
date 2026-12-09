@@ -22,9 +22,10 @@ import { RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, missionOwnAsks, ownAskKey, peerUpdateAsks, peerUpdateOwnAsks, type OwnAsk } from "./ownAsks";
 import { noticesOf } from "./notices";
 import { SidebarConnectionRow, useFrontConnectionAsks } from "./components/sidebar-connection-row";
+import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
 import { SidebarDeskAskRow, SidebarDeskReadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
@@ -57,6 +58,7 @@ import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
 import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
+import { useShallow } from "zustand/react/shallow";
 import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
@@ -144,7 +146,10 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const ownGroups = deviceScope(rest, deviceId)?.own_groups;
   // A connection request waits there too (PRD external-connections B21); it is no project's.
   const everyConnection = useFrontConnectionAsks(deviceId);
-  const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...connectionOwnAsks(ownGroups, everyConnection), ...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk, everyDeskRead)]), [ownGroups, filter, ownAsks, everyConnection, everyAsk, everyAutomation, everyLook, everyDesk, everyDeskRead]);
+  // A paired machine's failed update stands there too (issue 3786); it is no project's.
+  const devices = useShellStore(useShallow((s) => tileDevices(s.rest, deviceId)));
+  const everyPeerUpdate = useMemo(() => peerUpdateAsks(devices), [devices]);
+  const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...connectionOwnAsks(ownGroups, everyConnection), ...peerUpdateOwnAsks(ownGroups, everyPeerUpdate), ...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk, everyDeskRead)]), [ownGroups, filter, ownAsks, everyConnection, everyPeerUpdate, everyAsk, everyAutomation, everyLook, everyDesk, everyDeskRead]);
   // An automation's run looked at after it came to 내 차례, and a Hide Bot thread's line read there, rest in 쉬는 중 on
   // the machine that runs them, whose core keeps the automations and the threads this window reads; they are no
   // project's, so a project filter leaves them out.
@@ -297,6 +302,8 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
   const archivedList = (entries: ArchivedEntry[]) => entries.map((entry) => <ArchivedRow key={entry.row.id} entry={entry} showProject={showProject} disabled={disabled} actions={actions} />);
   const item = (own: OwnAsk) => (own.kind === "connection"
     ? <SidebarConnectionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+    : own.kind === "peer_update"
+    ? <SidebarPeerUpdateRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
     : own.kind === "mission"
     ? <SidebarMissionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} place={showProject} data-task-focus="row" />
     : own.kind === "automation"

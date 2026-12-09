@@ -1563,6 +1563,15 @@ pub(super) struct PeerMachinesPayload {
     pub(super) machines: Vec<crate::peer_machines::PeerMachine>,
 }
 
+/// How this machine's own Hide takes an update and whether it keeps itself
+/// matched, sent by hided when either changes (with-hide/hide#3786).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OwnUpdatesPayload {
+    pub(super) takes: crate::peer_machines::PeerTakes,
+    pub(super) auto_match: bool,
+}
+
 /// The panes of other machines' work on this machine, sent by hided
 /// whenever a guest's node said its panes changed (PRD device-connect-iroh
 /// D-77 (5)). The whole list each time, as the paired machines are.
@@ -2013,6 +2022,7 @@ pub(super) enum Event {
     MachineProfileConnect(MachineProfileConnectPayload),
     UiAttached(UiAttachedPayload),
     PeerMachines(PeerMachinesPayload),
+    OwnUpdates(OwnUpdatesPayload),
     GuestPanes(GuestPanesPayload),
     PeerWork(PeerWorkPayload),
     DeviceSwitch(DeviceSwitchPayload),
@@ -2436,6 +2446,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 _ => Err(invalid_payload("device_switch")),
             })
         }
+        "own_updates" => decode!(OwnUpdatesPayload, OwnUpdates),
         "peer_machines" => {
             decode!(PeerMachinesPayload, PeerMachines).and_then(|event| match &event {
                 Event::PeerMachines(payload) if crate::peer_machines::valid(&payload.machines) => {
@@ -2901,6 +2912,15 @@ impl Runtime {
             }
             Event::PeerWork(payload) => self.take_peer_work(&payload.key, payload.work),
             Event::DeviceSwitch(payload) => self.device_switch(payload),
+            Event::OwnUpdates(payload) => {
+                let told = Some(crate::peer_machines::OwnUpdates {
+                    takes: payload.takes,
+                    auto_match: payload.auto_match,
+                });
+                let changed = self.snapshot.navigator.own_updates != told;
+                self.snapshot.navigator.own_updates = told;
+                changed
+            }
             Event::PeerMachines(payload) => {
                 let mut machines = payload.machines;
                 self.name_helper_devices(&mut machines);
@@ -2912,7 +2932,8 @@ impl Runtime {
                     self.feed_usage_sources();
                 }
                 self.core_machines_told();
-                changed
+                let failed = changed && self.note_peer_update_failures();
+                changed || failed
             }
             Event::AiSettings(payload) => self.apply_ai_settings(payload),
             Event::RetryConnect(payload) => self.retry_remote_device(&payload.target_id),

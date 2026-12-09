@@ -104,6 +104,37 @@ export function useAskedUpdate(asked: boolean): void {
   }, [asked, known, ready, unattended]);
 }
 
+/** Where this app's updates stand, as this computer's daemon is told it (`hided/src/peer_updates.rs`, `AppPhase`). */
+export type AppUpdatePhase = "off" | "idle" | "checking" | "downloading" | "ready" | "check_failed" | "download_failed" | "install_failed";
+
+/** The phase the daemon is told for `status`: a failure by its stage, and a ready update whose install failed after a restart began. */
+export function appUpdatePhase(status: UpdateStatus): AppUpdatePhase {
+  const { phase } = status;
+  if (phase.kind === "failed") return phase.stage === "check" ? "check_failed" : "download_failed";
+  if (phase.kind === "ready" && status.installFailed === phase.version) return "install_failed";
+  return phase.kind;
+}
+
+/**
+ * Tells this computer's daemon where this app's updates stand, from the
+ * desktop app's own window only (issue 3786): whether it updates
+ * itself, whether its restart needs no one at it, and how a look it began
+ * ended. A computer that opens this one reads from it whether it may update
+ * this one, and its ask is answered from it. Told again when either moves
+ * and to each daemon the window attaches to, since a daemon keeps it in
+ * memory only. A browser tab, the phone and another computer's view of
+ * this one have no updates and tell nothing.
+ */
+export function useReportAppUpdates(report: (phase: AppUpdatePhase, unattended: boolean) => void, own: boolean, daemon: number | null): void {
+  const status = useUpdateStatus();
+  const phase = status === null ? null : appUpdatePhase(status);
+  const unattended = status?.installOnQuit === true;
+  useEffect(() => {
+    if (!own || daemon === null || phase === null) return;
+    report(phase, unattended);
+  }, [report, own, daemon, phase, unattended]);
+}
+
 /** Closes the ready card for `version`; Help's dot and line and About keep the update. */
 export function dismissUpdateCard(version: string): void {
   hostBridge()?.updates.dismiss(version);

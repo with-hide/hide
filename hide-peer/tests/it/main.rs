@@ -14,6 +14,7 @@ mod pairing;
 mod pairings;
 mod pipe;
 mod raw;
+mod updates;
 
 use std::future::Future;
 use std::sync::Arc;

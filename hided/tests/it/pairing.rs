@@ -33,6 +33,7 @@ mod fault_run;
 mod guest_work;
 #[cfg(unix)]
 mod moved_core;
+mod peer_update;
 #[cfg(unix)]
 mod released_ssh_host;
 mod remote_view;
@@ -316,8 +317,18 @@ async fn pair_by_link(
     host: &Terminal,
     guest: &Terminal,
 ) -> (Window, String, String) {
+    pair_by_link_at(running.port, &running.token, host, guest).await
+}
+
+/// [`pair_by_link`] with a host daemon that listens on `port`.
+async fn pair_by_link_at(
+    port: u16,
+    token: &str,
+    host: &Terminal,
+    guest: &Terminal,
+) -> (Window, String, String) {
     // B1: the host's window shares a link that names the words' language.
-    let mut window = Window::open(running, "web").await;
+    let mut window = Window::open_at(port, token, "web").await;
     let idle = window
         .frame("pairing frame", |frame| frame["type"] == "pairing")
         .await;

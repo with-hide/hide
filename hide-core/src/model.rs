@@ -1089,6 +1089,11 @@ pub struct NavigatorSnapshot {
     /// machine runs its own core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<crate::peer_machines::PeerMachine>,
+    /// How this machine's own Hide takes an update and whether it keeps
+    /// itself matched, as hided last told the core (with-hide/hide#3786);
+    /// none before it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_updates: Option<crate::peer_machines::OwnUpdates>,
     /// The panes other machines' work runs in on this machine, by guest, as
     /// hided last told the core (PRD device-connect-iroh D-77 (5), B10).
     /// They are not this core's panes: its engine runs none of them.
@@ -9543,6 +9548,7 @@ impl Snapshot {
                     None,
                 )],
                 peers: Vec::new(),
+                own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
                 workspaces: Vec::new(),
@@ -13135,7 +13141,8 @@ mod wire_enum_tests {
 
         {
             use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
+                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerTakes,
+                PeerUpdate,
             };
             let opens = [
                 PeerOpens::Confirming,
@@ -13226,6 +13233,12 @@ mod wire_enum_tests {
                 PeerUpdate::UpdateRolledBack,
                 PeerUpdate::UpdateBusy,
                 PeerUpdate::UpdateFailed,
+                PeerUpdate::UpdateNoneNewer,
+                PeerUpdate::UpdateCheckFailed,
+                PeerUpdate::UpdateDownloadFailed,
+                PeerUpdate::UpdateNotInstalled,
+                PeerUpdate::UpdateInstallFailed,
+                PeerUpdate::UpdateUnconfirmed,
             ];
             for variant in updates {
                 match variant {
@@ -13237,11 +13250,26 @@ mod wire_enum_tests {
                     | PeerUpdate::UpdateNotReached
                     | PeerUpdate::UpdateRolledBack
                     | PeerUpdate::UpdateBusy
-                    | PeerUpdate::UpdateFailed => {}
+                    | PeerUpdate::UpdateFailed
+                    | PeerUpdate::UpdateNoneNewer
+                    | PeerUpdate::UpdateCheckFailed
+                    | PeerUpdate::UpdateDownloadFailed
+                    | PeerUpdate::UpdateNotInstalled
+                    | PeerUpdate::UpdateInstallFailed
+                    | PeerUpdate::UpdateUnconfirmed => {}
                 }
             }
             assert_wire(&contract, "peer_update", &updates);
             checked.insert("peer_update");
+
+            let takes = [PeerTakes::Auto, PeerTakes::Manual, PeerTakes::Source];
+            for variant in takes {
+                match variant {
+                    PeerTakes::Auto | PeerTakes::Manual | PeerTakes::Source => {}
+                }
+            }
+            assert_wire(&contract, "peer_takes", &takes);
+            checked.insert("peer_takes");
         }
 
         {

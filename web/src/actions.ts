@@ -36,7 +36,7 @@ import {
 } from "./buffers";
 import { createCatalogObserver, type AgentKind, type ProviderKind } from "./agentPicker";
 import { closeScope, closeDecision, statusUnknownNotice, subtreeOf } from "./close";
-import { draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
+import { diagnosticsInputOf, diagnosticsText, draftExported, unstoredDeviceDrafts, type SettingsTab } from "./settings";
 import { latestDraft, noteClosing, noteSent } from "./editor/draft";
 import { RELATION_ANSWER_TIMEOUT_MS } from "./lineage";
 import { failRelation, RELATION_NOTICE } from "./relationAnswer";
@@ -3556,6 +3556,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** Puts text on the clipboard, answering whether it took it; a refused write is the log's, not a notice (design principle 13). */
     copyText(text: string, what: string): Promise<boolean> {
       return board.write(text, what);
+    },
+
+    /**
+     * Copy diagnostics asked of this page by the window that shows it as
+     * another machine's screen (`COPY_DIAGNOSTICS_COMMAND`): About's text of
+     * this machine on the clipboard, and a notice that says whether it went.
+     */
+    async copyDiagnostics(): Promise<void> {
+      const copied = await board.write(diagnosticsText(diagnosticsInputOf(useShellStore.getState(), navigator.userAgent)), "diagnostics");
+      ui().showNotice({ level: "info", text: translate(copied ? "sidebar.help.diagnosticsCopied" : "sessions.copyFailed"), refreshable: false });
     },
 
     readsClipboard: board.reads,

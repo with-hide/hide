@@ -1,6 +1,6 @@
 # Device rail, other machines and the phone companion
 
-- Code: `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx`, `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
+- Code: `web/src/components/device-rail.tsx`, `web/src/devices.ts`, `web/src/RemoteStage.tsx`, `web/src/computers.ts`, `web/src/screenMachine.ts`, `web/src/guestWork.ts`, `web/src/GuestWorkRows.tsx`, `web/src/peerUpdate.ts`, `web/src/components/sidebar-peer-update-row.tsx`, `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 This guide is kept as pieces under [docs/ui-behavior/devices/](devices/), one file per subject, each naming the code it covers.

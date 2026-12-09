@@ -87,6 +87,7 @@ pub mod peer_dial;
 pub mod peer_host;
 pub mod peer_inbox;
 pub mod peer_ssh;
+pub mod peer_updates;
 pub mod placement;
 mod product_analytics;
 pub mod ps_cli;

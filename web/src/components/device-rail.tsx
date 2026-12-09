@@ -10,6 +10,7 @@ import { computerName, computerTiles, numberedComputers, screenState, screenStat
 import { numberOf } from "../numbering";
 import { machineName, windowDeviceId, wslPlace } from "../screenMachine";
 import type { Peer } from "../pairing";
+import { behind, keptOverSsh } from "../peerUpdate";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
@@ -119,7 +120,8 @@ export function DeviceRail({ actions }: { actions: Actions }) {
  * A paired machine's tile (B17, B21): its own Hide screen with the Needs You
  * and Done that machine told of its own work, or the reason it cannot show
  * now in its hint (not connected, paused, update needed, not allowed), dimmed
- * with the cross while it cannot.
+ * with the cross while it cannot. A machine whose Hide is older than this
+ * computer's says its version and that it needs an update (issue 3786).
  */
 function ScreenTile({ tile, peer, selected, number, onSelect }: { tile: Tile; peer: Peer; selected: boolean; number: number | null; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -127,7 +129,9 @@ function ScreenTile({ tile, peer, selected, number, onSelect }: { tile: Tile; pe
   const note = state === "ready" ? null : t(screenStateKey(state));
   // What that machine told of its own work (D-50), the counts its own window's This Mac tile shows.
   const counts = useShellStore(useShallow((s) => peerCounts(s.rest, peer.key)));
-  return <RailTileView tile={tile} selected={selected} counts={counts} connected={state === "ready"} note={note} number={number} onSelect={onSelect} />;
+  const kept = useShellStore((s) => keptOverSsh(s.rest, peer));
+  const older = state === "ready" && behind(peer, kept) ? (peer.hide?.version ?? null) : null;
+  return <RailTileView tile={tile} selected={selected} counts={counts} connected={state === "ready"} note={note} older={older} number={number} onSelect={onSelect} />;
 }
 
 const RailTile = memo(function RailTile({ tile, selected, number, actions }: { tile: Tile; selected: boolean; number: number | null; actions: Actions }) {
@@ -140,9 +144,10 @@ const RailTile = memo(function RailTile({ tile, selected, number, actions }: { t
  * One tile as drawn: a focusable button named by its device, its connection
  * and each count it marks, holding This Mac's laptop or a device's monogram,
  * ringed while selected. One mark at most, notched into the top-right corner,
- * shows the most urgent state: the Needs You count (`9+` from ten), else a dot
- * while it has unseen Done; Working has no mark, and the hint carries every
- * count. A device that is not connected dims its glyph and wears a cross at
+ * shows the most urgent state: the Needs You count (`9+` from ten), else the
+ * amber dot of a computer whose Hide is older (`older`, its version), else a
+ * dot while it has unseen Done; Working has no mark, and the hint carries
+ * every count and, under the name, the older version in the warning colour. A device that is not connected dims its glyph and wears a cross at
  * the bottom-right instead, with no mark, since what it last reported is not
  * current (B3, B8, B41). No tile wears a crown: every computer runs a core
  * of its own, so "where the core is" marks nothing (PRD device-connect-iroh
@@ -151,17 +156,31 @@ const RailTile = memo(function RailTile({ tile, selected, number, actions }: { t
  * ⌘ hold reveals the numbers, the tile's keycap floats at its top left, the
  * corner the marks leave free.
  */
-export function RailTileView({ tile, selected, counts, connected, note = null, number = null, onSelect }: { tile: Tile; selected: boolean; counts: TileCounts; connected: boolean; note?: string | null; number?: number | null; onSelect: () => void }) {
+export function RailTileView({ tile, selected, counts, connected, note = null, older = null, number = null, onSelect }: { tile: Tile; selected: boolean; counts: TileCounts; connected: boolean; note?: string | null; older?: string | null; number?: number | null; onSelect: () => void }) {
   const { t } = useInterfaceTranslation();
   // The name with where it is or how it is reached, `WSL Ubuntu · This PC`, `mini · SSH`; the glyph keeps the name's letters (`WU`).
   const named = tile.place ? `${tile.label} · ${tile.place}` : tile.label;
   // A paired machine that cannot show says why in its own words (B21).
   const hint = note ? t("pairing.rail.hint", { name: named, state: note }) : tileHint(named, connected, counts, t);
+  // An older Hide there: its version and that it needs an update, a line of its own under the name.
+  const outdated = older === null ? null : t("pairing.rail.older", { version: older });
+  const name = note ? `${named}, ${note}` : tileName(named, connected, counts, t);
   return (
-    <Hint label={hint} side="right">
+    <Hint
+      label={outdated ? `${hint} · ${outdated}` : hint}
+      content={
+        outdated ? (
+          <span className="flex flex-col">
+            <span>{hint}</span>
+            <span className="text-warning" data-rail-hint-older={older ?? ""}>{outdated}</span>
+          </span>
+        ) : undefined
+      }
+      side="right"
+    >
       <button
         type="button"
-        aria-label={note ? `${named}, ${note}` : tileName(named, connected, counts, t)}
+        aria-label={outdated ? `${name}, ${outdated}` : name}
         aria-pressed={selected}
         data-rail-tile={tile.id}
         data-rail-connected={connected ? "true" : "false"}
@@ -187,6 +206,8 @@ export function RailTileView({ tile, selected, counts, connected, note = null, n
           >
             {badgeText(counts.needs_you)}
           </span>
+        ) : outdated ? (
+          <span aria-hidden="true" data-rail-badge="update" className={cn("absolute -top-xxs -right-xxs size-(--size-rail-mark) rounded-full bg-warning", CUTOUT)} />
         ) : counts.done > 0 ? (
           <span aria-hidden="true" data-rail-badge="done" className={cn("absolute -top-xxs -right-xxs size-(--size-rail-mark) rounded-full bg-success", CUTOUT)} />
         ) : null}
