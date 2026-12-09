@@ -4,15 +4,23 @@
 // in 내 차례, and its line says whose question stayed unanswered and what the
 // operator does, never the parent's own remaining work.
 import { expect, test } from "@playwright/test";
-import { showTabOf, viewPane, withControl } from "./daemon-actions";
+import fs from "node:fs";
+import path from "node:path";
+import { agentIn, sendKeys, showTabOf, viewPane, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { sessionIn, setAgentAsking, setAgentState } from "./fixture-agents";
 import { startHided, type Daemon } from "./hided-fixture";
-import { continueFixtureTranscript } from "./pane-fixture";
+import { claudeProjects, continueFixtureTranscript } from "./pane-fixture";
 import { enterWorkspace, screenshot, showTasks } from "./wire";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: starting the isolated engine and hided, the two fixture agents and each one's state to settle, as the sibling specs bound it
 test.use({ locale: "ko-KR" });
+
+/** Appends the agent's own question call, left unanswered, to its session's transcript. */
+function askNatively(fixture: Parameters<typeof claudeProjects>[0], sessionId: string, question: string): void {
+  const record = { type: "assistant", sessionId, timestamp: "2026-10-01T09:01:03Z", message: { role: "assistant", content: [{ type: "tool_use", id: "question-call", name: "AskUserQuestion", input: { questions: [{ question, options: [{ label: "계속" }, { label: "멈춤" }] }] } }] } };
+  fs.appendFileSync(path.join(claudeProjects(fixture), "e2e", `${sessionId}.jsonl`), `${JSON.stringify(record)}\n`);
+}
 
 test("a parent resting on its own question while its child waits says the child's question stayed unanswered", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -33,8 +41,20 @@ test("a parent resting on its own question while its child waits says the child'
     // Each agent writes its question to its current session before it stops, as a real turn does.
     for (const [pane, task, reply] of [[child, "검증 2라운드 결과 확인", asked], [parent, "원격 도구 제거 조율", remaining]] as const) {
       await setAgentState(live, pane, "working");
-      continueFixtureTranscript(fixture, await sessionIn(live, pane), { task, reply, question: true });
-      await setAgentAsking(live, pane);
+      const session = await sessionIn(live, pane);
+      continueFixtureTranscript(fixture, session, { task, reply, question: true });
+      // The child's question is the agent's own native one, an unanswered question call: the state the core's one
+      // answer (`operator_wait`) reads, which a label alone does not carry.
+      if (pane === child) {
+        askNatively(fixture, session, asked);
+        // A native question holds its pane blocked, which `setAgentAsking` does not read as a rest: type the rest and wait for the question itself.
+        await withControl(live, async (control) => {
+          sendKeys(control, pane, "\x1b]0;✳ Claude Code\x07");
+          await control.until((rest) => (agentIn(rest, pane)?.demand === "question" && agentIn(rest, pane)?.user_turn?.kind === "question" ? true : undefined), `${pane} asking its native question`, 20_000); // wait-ok: the core reading the child's unanswered question call after its rest
+        });
+      } else {
+        await setAgentAsking(live, pane);
+      }
     }
 
     await page.goto(`${live.origin}/#token=${live.token}`);
