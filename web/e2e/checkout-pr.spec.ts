@@ -9,7 +9,7 @@
 // a checkout with no pull request keeps a plain glyph and a plain card. Light
 // and Dark captures land in HIDE_E2E_SCREENSHOT_DIR.
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -79,15 +79,11 @@ async function workspaceAt(fixture: AgentFixture, daemon: Daemon, cwd: string, t
   await startAgentInProject(fixture, daemon, project, { task });
 }
 
-test("a checkout's pull request: the glyph opens it, the row's card describes it, the menu names it", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 900 });
-  // Where the pull request lives: a page of this test's own, so an open lands somewhere real.
-  const site = http.createServer((_request, response) => response.end("<title>Pull request 180</title>"));
-  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
-  const port = (site.address() as { port: number }).port;
-  const url = `http://127.0.0.1:${port}/acme/repo/pull/180`;
+type PrStack = { engine: AgentFixture; daemon: Daemon };
+
+/** A GitHub repository and its worktree on `BRANCH`, each with an agent, under a daemon whose `gh` knows the pull request at `url`; the page shows it. */
+async function startPrCheckout(page: Page, url: string): Promise<PrStack> {
   const engine = await startFixture({ agents: false });
-  let daemon: Daemon | null = null;
   try {
     const repo = path.join(engine.root, "repo");
     fs.mkdirSync(repo);
@@ -98,13 +94,34 @@ test("a checkout's pull request: the glyph opens it, the row's card describes it
     const worktree = path.join(engine.root, "repo-pr");
     git(repo, ["worktree", "add", "-b", BRANCH, worktree]);
     git(worktree, ["commit", "--allow-empty", "-m", "card"]);
+    const daemon = await startHided(engine, "checkout-pr", undefined, { PATH: `${fakeGh(engine.root, url)}${path.delimiter}${engine.fixturePath}` });
+    try {
+      // The core lists a linked worktree once a client shows its repository.
+      await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+      await workspaceAt(engine, daemon, repo, "메인 체크아웃 정리");
+      await workspaceAt(engine, daemon, worktree, "PR 카드 구현", true);
+      return { engine, daemon };
+    } catch (error) {
+      daemon.stop();
+      throw error;
+    }
+  } catch (error) {
+    engine.stop();
+    throw error;
+  }
+}
 
-    daemon = await startHided(engine, "checkout-pr", undefined, { PATH: `${fakeGh(engine.root, url)}${path.delimiter}${engine.fixturePath}` });
-    const sent = countSent(page);
-    // The core lists a linked worktree once a client shows its repository.
-    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
-    await workspaceAt(engine, daemon, repo, "메인 체크아웃 정리");
-    await workspaceAt(engine, daemon, worktree, "PR 카드 구현", true);
+test("a checkout's pull request: the glyph opens it, the row's card describes it, the menu names it", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  // Where the pull request lives: a page of this test's own, so an open lands somewhere real.
+  const site = http.createServer((_request, response) => response.end("<title>Pull request 180</title>"));
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const port = (site.address() as { port: number }).port;
+  const url = `http://127.0.0.1:${port}/acme/repo/pull/180`;
+  const sent = countSent(page);
+  const { engine, daemon: started } = await startPrCheckout(page, url);
+  let daemon: Daemon | null = started;
+  try {
     // Setup focuses each new agent. Leave that connection, then open as a
     // first run so the external-open assertion starts on Main deterministically.
     await page.goto("about:blank");
@@ -279,6 +296,33 @@ test("a checkout's pull request: the glyph opens it, the row's card describes it
     daemon?.stop();
     engine.stop();
     site.close();
+  }
+});
+
+// The card is a tooltip, and a tooltip opening closes every other one; the hint of `Open the PR card`
+// opens inside the card and must leave it open (with-hide/hide#3814).
+test("a checkout's card stays open while a hint inside it opens", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  const { engine, daemon } = await startPrCheckout(page, "http://127.0.0.1:9/acme/repo/pull/180");
+  try {
+    const project = page.locator("[data-project]").filter({ has: page.locator("[data-project-row]", { hasText: /^repo/ }) });
+    await openOtherCheckouts(project);
+    const row = project.locator(`[data-checkout][aria-label^="${BRANCH}"]`);
+    await expect(row).toHaveAttribute("data-checkout-kind", "pull_request", { timeout: 30_000 });
+    const card = page.locator('[data-checkout-card="pull_request"]');
+    await row.hover();
+    await expect(card).toBeVisible();
+    // The pointer glides onto the button as a mouse does: Radix opens a hint only on a move after the one that ends the crossing onto the card.
+    const lineage = card.locator("[data-checkout-card-prs-tab]");
+    const target = (await lineage.boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+    await expect(page.locator('[data-slot="tooltip-content"]', { hasText: "Issue and agent lineage of this PR" })).toBeVisible();
+    await quietFor(page, 700, "the card stays while the hint inside it is open");
+    await expect(card).toBeVisible();
+    await expect(lineage).toBeVisible();
+  } finally {
+    daemon.stop();
+    engine.stop();
   }
 });
 
