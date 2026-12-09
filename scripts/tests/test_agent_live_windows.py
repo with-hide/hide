@@ -255,8 +255,12 @@ class ShellForms(unittest.TestCase):
 
     def powershell(self, line):
         """`line` run by Windows PowerShell, the shell a pane's holder starts,
-        as typed at its prompt."""
-        return subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", line],
+        as typed at its prompt, with module auto-loading off: a line that
+        calls a cmdlet then fails at once by name, where a journey pane's
+        fresh account would first read every installed module to find it
+        (PaneShell)."""
+        return subprocess.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                               "$PSModuleAutoLoadingPreference = 'None'; " + line],
                               capture_output=True, timeout=60)
 
     def test_a_pane_command_keeps_its_output_and_exit_status(self):

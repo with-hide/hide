@@ -300,6 +300,7 @@ class Runtime:
         return output.guardian_lines(GUARDIAN_ENDED) + self.owner.ended(child)
 
     def start(self) -> dict:
+        self.shell.ready(self.owner, self.env)
         self.resident(self.hided, [], self.daemon_env, "hided")
 
         def health():

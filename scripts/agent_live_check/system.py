@@ -104,12 +104,29 @@ def ps_mark(path):
 class PaneShell:
     """What an owned pane's shell is told: zsh on Unix, from SHELL with a
     private ZDOTDIR; PowerShell on Windows, the shell the pane holder starts
-    there, whose prompt `setup` sets."""
+    there, whose prompt `setup` sets.
+
+    A wait for a line it types measures the shell taking that line, never a
+    cost the shell pays once: `ready` pays the program's first start before
+    any pane, and on Windows a line calls .NET, never a cmdlet, whose module
+    PowerShell finds and loads on first use (docs/adr/0037-device-ssh.md)."""
 
     def environment(self, home):
         if WINDOWS:
             return {}
         return {"SHELL": "/bin/zsh", "ZDOTDIR": str(home), "skip_global_compinit": "1"}
+
+    def ready(self, owner, env):
+        """Starts the shell a pane's holder starts once, before hided starts
+        any pane. Windows PowerShell's first start in a CI job took 2 to 11 s
+        and a later one half a second (with-hide/hide#3780), and the first
+        pane's shell paid it inside the controller's 20 s setup wait, which a
+        slow runner passed; zsh pays milliseconds, so Unix starts nothing."""
+        if not WINDOWS:
+            return
+        # PSReadLine is what an interactive pane's shell loads beyond this start.
+        owner.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                   "Import-Module PSReadLine"], env=env, first_start=True)
 
     def setup(self, path, environment, ready):
         """Writes the file `path` that sets `environment` in the shell, gives
@@ -126,7 +143,7 @@ class PaneShell:
         lines += [f"function global:prompt {{ {ps_quote(READY + ' ')} }}", ps_mark(ready)]
         write_private(path, ("\r\n".join(lines) + "\r\n").encode())
         # A script block, not the file itself, so no execution policy applies.
-        return f". ([scriptblock]::Create((Get-Content -Raw -LiteralPath {ps_quote(path)})))"
+        return f". ([scriptblock]::Create([IO.File]::ReadAllText({ps_quote(path)})))"
 
     def run(self, argv):
         """The line that starts `argv` in the shell."""
@@ -171,7 +188,7 @@ class PaneShell:
         if not WINDOWS:
             return (f"IFS= read -r {name} < {shlex.quote(str(source))}; export {name}; "
                     f"printf 'ready' > {shlex.quote(str(ready))}")
-        return f"$env:{name} = (Get-Content -Raw -LiteralPath {ps_quote(source)}).Trim(); {ps_mark(ready)}"
+        return f"$env:{name} = [IO.File]::ReadAllText({ps_quote(source)}).Trim(); {ps_mark(ready)}"
 
 
 def remove_pane_files(*paths):
