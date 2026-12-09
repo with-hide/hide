@@ -1110,8 +1110,8 @@ describe("Hide Bot's room", () => {
 
   // final.html ⑥⑦ (operator 2026-12-05): no session tabs; the head's second row starts with `작업공간 ↗`, led by one
   // status mark per session the thread started that still stands, the list under the marks naming each with its state,
-  // and a session pressed there, by its chip or its line goes to its own pane in the Workspace, never beside Hide Bot.
-  it("leads to the Workspace from its head: marks per session, a list naming each, and a press on its pane", async () => {
+  // and a session pressed there, by its chip or its line, opens at the room's left (operator decision 2026-12-09).
+  it("leads to the Workspace from its head: marks per session, a list naming each, whose line opens that session at the left", async () => {
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
       mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
@@ -2865,7 +2865,7 @@ describe("Hide Bot's room", () => {
   });
 
   // Expected answers are feedback 2's frame K (가, 다) and the mission brief.
-  it("draws a chip whose pane is gone from its record, opens the record read-only beside Hide Bot, and leaves a chip with no record dimmed (frame K)", async () => {
+  it("draws a chip whose pane is gone from its record, opens the record read-only at the left, and leaves a chip with no record dimmed (frame K)", async () => {
     const built = { kind: "session" as const, id: "w1:p9", name: "agent-9" };
     const lost = { kind: "session" as const, id: "w1:p8", name: "agent-8" };
     const record: DeskRecord = {
