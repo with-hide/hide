@@ -175,7 +175,7 @@ function DeviceProjects({ device, name, chosen, onPick }: { device: StartDevice;
   );
 }
 
-/** Who starts: the agent with its mark, then the model, `CLI 기본값` first; an agent whose start takes no model draws no model word. */
+/** Who starts: the agent with its mark, then the model, `기본` (the agent's default) first; an agent whose start takes no model draws no model word. */
 export function WhoWords({ selection, choice, disabled, onChange }: { selection: StartSelection; choice: StartChoice; disabled: boolean; onChange: (choice: StartChoice) => void }) {
   const { t } = useInterfaceTranslation();
   const [list, openList] = useState<"kind" | "model" | null>(null);
@@ -197,7 +197,7 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
       </Word>
       {takesModel(selection.kind) ? (
         <Word onPress={() => setList("model")} disabled={disabled || models.length === 0} data-phone-start-model={selection.model}>
-          <span className={cn(!selection.model && "text-muted-foreground")}>{selection.model || t("agentPicker.cliDefault")}</span>
+          <span className={cn(!selection.model && "text-muted-foreground")}>{selection.model || t("desk.bar.default")}</span>
         </Word>
       ) : null}
       <ListSheet title={t("mobile.start.kind")} open={list === "kind"} onClose={() => setList(null)} returnTo={returnTo} list="kind">
@@ -233,7 +233,7 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
               className={ROW}
               data-phone-start-option={model}
             >
-              <span className="min-w-0 flex-1 truncate">{model || t("agentPicker.cliDefault")}</span>
+              <span className="min-w-0 flex-1 truncate">{model || t("desk.bar.default")}</span>
               {model === selection.model ? <Chosen /> : null}
             </CommandItem>
           ))}

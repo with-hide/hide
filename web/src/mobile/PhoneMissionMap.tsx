@@ -132,7 +132,7 @@ function phoneRun(node: PhoneMissionNode, t: TFunction<"translation">): NodeCard
   if (run === undefined) return node.worker_agent ? { agent: node.worker_agent, model: null, name: agentProductName(node.worker_agent), mark: null, from: "worker" } : null;
   if (run === null) return null;
   return run.from === "launch"
-    ? { agent: run.agent, model: run.model ?? t("conductor.defaultModel"), mark: null, from: "launch" }
+    ? { agent: run.agent, model: run.model ?? t("desk.bar.default"), mark: null, from: "launch" }
     : { agent: run.agent, model: run.model ?? null, mark: t("mission.plannedMark"), from: "plan" };
 }
 

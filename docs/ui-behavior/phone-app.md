@@ -74,7 +74,7 @@ The project list has a search field, then This Mac's projects, then each device'
 Choosing a project starts on its main checkout, and the sheet opens on the first project's main checkout.
 The branch list has a search field and only the chosen project's checkouts, its main one first, marked `기본`, then the rest as the Mac lists them, each name on one line, cut short when long; a folder that is not a Git project has no branch word.
 A Mac older than the project words sends each place whole, and the sheet lists each as a project of its own named `project · branch`, with no branch word.
-The agent list holds the agents the phone can start with their marks, and the model list `CLI 기본값` then the chosen agent's catalog, both preselected from the desktop's remembered choice; changing the agent takes the model last chosen for it, and the model word is disabled while the catalog lists none.
+The agent list holds the agents the phone can start with their marks, and the model list `기본` then the chosen agent's catalog, both preselected from the desktop's remembered choice; changing the agent takes the model last chosen for it, and the model word is disabled while the catalog lists none.
 시작 starts the agent there; once it appears in the list the phone opens its detail.
 The desktop does not follow a phone start: the visible tab and the keyboard stay where the operator has them, and the new agent only appears in the sidebar and the lists like any other.
 Pressing 시작 again for the same text and choice after a lost answer sends the same request id, and hided starts one agent for it.

@@ -522,7 +522,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
   const folder = automation.folder;
   const runner = useRunner(automation);
   const canOpenFolder = folder !== undefined && hostBridge() !== null && actions.onCoreMachine();
-  const agent = [agentProductName(automation.agent.kind), automation.agent.model ?? t("automationScreen.detail.agentDefault"), automation.agent.effort].filter(Boolean).join(" · ");
+  const agent = [agentProductName(automation.agent.kind), automation.agent.model ?? t("desk.bar.default"), automation.agent.effort].filter(Boolean).join(" · ");
   const runCount = automation.records.filter((record) => record.kind === "run").length;
   // Its own folder reads `~/hide/automations/<이름>-<id>` as the form named it, so the name at its end is not cut (B5).
   const ownRoot = useShellStore((s) => s.automations?.own_folder_root);
