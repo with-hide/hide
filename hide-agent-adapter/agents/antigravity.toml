@@ -43,9 +43,9 @@ usage = false
 mcp = "~/.gemini/config/mcp_config.json"
 mcp_format = "agy"
 [screen]
-version = "2026.12.08.1"
+version = "2026.12.09.1"
 min_engine_version = 1
-updated_at = "2026-12-08T00:00:00Z"
+updated_at = "2026-12-09T00:00:00Z"
 
 [[screen.rules]]
 id = "permission_prompt"
@@ -90,6 +90,24 @@ priority = 285
 region = "bottom_non_empty_lines(10)"
 visible_blocker = true
 regex = ['(?i)help\s+us\s+improve:\s+\[1\]\s*good\s+\[2\]\s*fine\s+\[3\]\s*bad\s+\[0\]\s*skip[ \t]*\n\s*[^\n]*\s*\z']
+
+# Added by Hide: the notice agy prints in place of a turn when the account
+# has used up its quota (`⚠ Individual quota reached. ... Resets in <time>.`
+# and its `Error ID:` line, seen 2026-11-28, 2026-12-02, 2026-12-07 and
+# 2026-12-09 in the operator's panes), which stops the session until the
+# quota resets or a person changes the account; the operator chose to see it
+# as waiting on them (2026-12-09, with-hide/hide#3841). It is read as the
+# last thing above the composer's box: from the notice, at column zero, down
+# to the box no line starts a turn (`●`, `○`, `…`) or a message (`>`), so a
+# turn after it, or an answer quoting it (indented), does not match; a task
+# panel under the composer still does.
+[[screen.rules]]
+id = "quota_reached"
+state = "blocked"
+priority = 260
+region = "whole_recent"
+visible_blocker = true
+regex = ['(?m)^⚠[ \t]+Individual\s+quota\s+reached\.[^\n]*(?:\n(?:[^●○…>\n][^\n]*)?)*?\n[ \t]*─{3,}[^\n]*\n>']
 
 # Pre-1.1.28 permission dialog.
 [[screen.rules]]

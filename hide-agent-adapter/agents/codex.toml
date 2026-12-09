@@ -50,9 +50,9 @@ mcp_format = "codex"
 [account.forbid]
 vars = ["CODEX_SQLITE_HOME"]
 [screen]
-version = "2026.12.08.1"
+version = "2026.12.09.1"
 min_engine_version = 3
-updated_at = "2026-12-08T00:00:00Z"
+updated_at = "2026-12-09T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_blocked"
@@ -188,6 +188,24 @@ priority = 900
 region = "whole_recent"
 visible_blocker = true
 regex = ['(?m)^› [0-9]+\. [^\n]*(?:\n[^›\n][^\n]*|\n)*\z']
+
+# Added by Hide: the notice Codex prints in place of a turn when the
+# account has used up its limit (`■ You’ve hit your usage limit. ... try
+# again at <time>`, seen 2026-11-13 and 2026-11-25 in the operator's panes),
+# which stops the session until the limit resets or a person changes the
+# account; the operator chose to see it as waiting on them (2026-12-09,
+# with-hide/hide#3841). It is read as the last block above the composer, a
+# line Codex starts at column zero with its own mark, so an answer that
+# quotes it, or a turn after it, does not match. It shares no screen with
+# `numbered_choice`: the offer of a cheaper model near the limit is a menu
+# in place of the composer, and this notice sits above the composer.
+[[screen.rules]]
+id = "usage_limit_reached"
+state = "blocked"
+priority = 900
+region = "current_prompt_block_marker"
+visible_blocker = true
+regex = ['^■\s+You[’\x{27}]ve\s+hit\s+your\s+usage\s+limit\.']
 
 [[screen.rules]]
 id = "live_strong_blocker"

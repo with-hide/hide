@@ -1,0 +1,24 @@
+› You are the reviewer (line `review`) of node `brief-launch` in mission-102: …
+         await openFromPalette(page);
+    + 2242 lines (⌃t to expand)
+
+• Hide 스킬의 미션 기록·편지 절차를 적용합니다. 현재 검토 대상은 686141706b입니
+  다. 장치 분기 제거 외에도 파일 전달 경로가 추가돼 있어, 원칙 14·15에 따라 실패
+  시 정리와 32개 상한에서 사용 중인 파일이 보존되는지 확인하고 있습니다.
+
+• Ran git diff origin/main...HEAD --stat; cat hide-node/src/prompt_files.rs; ca…
+  └         assert_eq!(file.unwrap().program, "p");
+        }
+    }
+    + 472 lines (⌃t to expand)
+
+■ You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to
+purchase more credits or try again at Nov 27th, 2026 9:42 AM.
+
+
+› Ask Codex to do anything
+
+  GPT-6-Astra high · ~/.hide/worktrees/herdr-ide/fix-device-brief-launch · fix/
+  device-brief-launch · Context 80% left · Standard · 01a21150-03e4-7023-b20d-
+  099d07ecf93e
+  ← for agents · ? for shortcuts                      ⚠ 3 warnings · f2 to view

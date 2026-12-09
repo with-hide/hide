@@ -184,16 +184,19 @@ all = [
   { contains = ["Yes, I trust this folder"] },
 ]
 
-# Added by Hide: Claude Code's two screens for a session that began under
-# another account than the one signed in now (2.1.339 and 2.1.340, captured
-# in the operator's panes after the signed-in account changed,
-# with-hide/hide#3841). Nothing goes on until a person picks the account,
-# which no agent answers for them. The menu is read by its title and choices
-# on lines of their own and its key line as the last line of the screen; the
-# notice by its line at column zero, where Claude Code draws its own notices,
-# and the prompt box's placeholder under it, which only its own failed send
-# draws: an answer quoting either is indented and has the prompt box below
-# it. The notice outranks `live_prompt_box`, whose prompt box it shares.
+# Added by Hide: two screens on which Claude Code stops until a person acts
+# (with-hide/hide#3841). The menu for a session that began under another
+# account than the one signed in now (2.1.340, captured in the operator's
+# pane after the signed-in account changed) is read by its title and choices
+# on lines of their own and its key line as the last line of the screen. A
+# send Claude Code refused draws a notice at column zero, where it draws its
+# own notices, and the placeholder `Once fixed, resend your message` in its
+# prompt box, which only a refused send draws: a session of another account
+# (2.1.340), a login past its time limit (2.1.339) and a model it cannot use
+# were seen so, and none goes on until someone fixes it and sends again
+# (operator decision 2026-12-09, one rule for the shape). An answer quoting
+# either screen is indented and has the prompt box below it. The notice
+# outranks `live_prompt_box`, whose prompt box it shares.
 [[screen.rules]]
 id = "account_mismatch_menu"
 state = "blocked"
@@ -208,13 +211,13 @@ all = [
 ]
 
 [[screen.rules]]
-id = "account_mismatch_notice"
+id = "refused_send_notice"
 state = "blocked"
 priority = 990
-region = "bottom_non_empty_lines(14)"
+region = "bottom_non_empty_lines(24)"
 visible_blocker = true
 all = [
-  { regex = ['(?m)^∷\s+This\s+session\s+belongs\s+to\s+another\s+account,\s+so\s+nothing\s+was\s+sent\.'] },
+  { regex = ['(?m)^∷\s'] },
   { line_regex = ['^❯\s*Once fixed, resend your message\s*$'] },
 ]
 
