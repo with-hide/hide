@@ -202,6 +202,7 @@ regex = ['(?m)^› [0-9]+\. [^\n]*(?:\n[^›\n][^\n]*|\n)*\z']
 [[screen.rules]]
 id = "usage_limit_reached"
 state = "blocked"
+asks = "usage_limit"
 priority = 900
 region = "current_prompt_block_marker"
 visible_blocker = true

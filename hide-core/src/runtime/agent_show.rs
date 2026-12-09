@@ -349,6 +349,15 @@ fn waiting(
                 waiting.text = Some(line.chars().take(TEXT_CHARS).collect());
                 waiting
             }
+            // A screen only a person ends: the demand it holds, owned as
+            // the row's own ask is, worded by what stopped it.
+            AskSubject::Screen { asks } => {
+                let cause = demand().unwrap_or(WaitCause::Approval);
+                let on = parent.filter(|_| row.delegated).unwrap_or(OPERATOR);
+                let mut waiting = Waiting::on(cause, Some(on), row.changed_at_unix_ms);
+                waiting.text = Some(asks.name().to_owned());
+                return Some(waiting);
+            }
             AskSubject::HumanTurn { place, kind, .. } => {
                 let mut waiting = Waiting::on(WaitCause::HumanTurn, None, None);
                 waiting.text = Some(

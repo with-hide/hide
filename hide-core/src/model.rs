@@ -2238,6 +2238,14 @@ pub enum AskSubject {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<String>,
     },
+    /// The agent stopped on a screen only a person ends, which the rule
+    /// its screen matched names (`hide_screen_rules::Asks`): another
+    /// account's session, a send it refused, a usage limit, a sign-in or the
+    /// question whether to trust its folder. It stands while that screen
+    /// holds the row, ahead of the label's sentence about the turn before.
+    Screen {
+        asks: hide_agent_adapter::definition::Asks,
+    },
 }
 
 /// The questions a row's session put to the operator that still wait, as
@@ -10385,6 +10393,9 @@ mod wire_enum_tests {
                 line: "line".into(),
                 quote: None,
             },
+            AskSubject::Screen {
+                asks: hide_agent_adapter::definition::Asks::UsageLimit,
+            },
         ];
         for variant in &subjects {
             match variant {
@@ -10393,7 +10404,8 @@ mod wire_enum_tests {
                 | AskSubject::MissionAttention { .. }
                 | AskSubject::InputUnconfirmed { .. }
                 | AskSubject::HumanTurn { .. }
-                | AskSubject::OpenAsk { .. } => {}
+                | AskSubject::OpenAsk { .. }
+                | AskSubject::Screen { .. } => {}
             }
         }
         let causes = subjects
@@ -10402,6 +10414,27 @@ mod wire_enum_tests {
             .collect::<Vec<_>>();
         assert_wire(&contract, "ask_subject_cause", &causes);
         checked.insert("ask_subject_cause");
+
+        use hide_agent_adapter::definition::Asks;
+        let screen_asks = [
+            Asks::FolderTrust,
+            Asks::SignIn,
+            Asks::AnotherAccount,
+            Asks::RefusedSend,
+            Asks::UsageLimit,
+        ];
+        for variant in screen_asks {
+            match variant {
+                Asks::FolderTrust
+                | Asks::SignIn
+                | Asks::AnotherAccount
+                | Asks::RefusedSend
+                | Asks::UsageLimit => {}
+            }
+            assert_eq!(serde_json::to_value(variant).unwrap(), variant.name());
+        }
+        assert_wire(&contract, "screen_asks", &screen_asks);
+        checked.insert("screen_asks");
 
         use crate::coordination::human_turn::HumanKind;
         let human_kinds = [HumanKind::Auth, HumanKind::Permission, HumanKind::Install];

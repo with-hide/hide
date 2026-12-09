@@ -1719,6 +1719,7 @@ fn projected_agent(
         agent: Some(super::shown_kind(catalog, &agent.kind)),
         agent_status: agent.live.status.screen(),
         inferred_blocker: agent.live.inferred_blocker,
+        asks: agent.live.asks,
         agent_session: agent
             .session
             .as_ref()

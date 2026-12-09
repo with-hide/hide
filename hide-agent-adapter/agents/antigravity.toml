@@ -104,6 +104,7 @@ regex = ['(?i)help\s+us\s+improve:\s+\[1\]\s*good\s+\[2\]\s*fine\s+\[3\]\s*bad\s
 [[screen.rules]]
 id = "quota_reached"
 state = "blocked"
+asks = "usage_limit"
 priority = 260
 region = "whole_recent"
 visible_blocker = true

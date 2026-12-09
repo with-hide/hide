@@ -581,6 +581,11 @@ pub struct DeskJobSnapshot {
     pub plan: Option<DeskJobPlan>,
     /// What it asks the operator, while `asking`.
     pub question: Option<String>,
+    /// What stopped it, while `asking` on a screen only a person ends
+    /// (`AskSubject::Screen`), which the window words in place of
+    /// `question`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<crate::model::AskSubject>,
     /// The last turn's summary line, once `done`.
     pub summary: Option<String>,
     pub pull_requests: Vec<DeskPullRequest>,

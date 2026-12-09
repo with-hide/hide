@@ -288,6 +288,7 @@ impl Runtime {
                     crate::model::AskSubject::InputUnconfirmed { .. } => "input_unconfirmed",
                     crate::model::AskSubject::HumanTurn { .. } => "human_turn",
                     crate::model::AskSubject::OpenAsk { .. } => "open_ask",
+                    crate::model::AskSubject::Screen { .. } => "screen",
                 }),
             }));
         }

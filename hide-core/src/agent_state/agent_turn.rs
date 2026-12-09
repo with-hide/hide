@@ -633,6 +633,18 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
     approval_prompt(agent) || session_wait(agent)
 }
 
+/// What stopped the agent, while a screen only a person ends holds it as the
+/// approval above: the rule its screen matched names it
+/// (`hide_screen_rules::Asks`), and the row says it in place of the label's
+/// sentence about the turn before. None while the screen holds nothing, or
+/// its hold is not the row's (a running turn's hook, a menu the operator
+/// opened).
+pub(crate) fn screen_asks(agent: &SessionAgentPayload) -> Option<hide_agent_adapter::definition::Asks> {
+    agent
+        .screen_asks
+        .filter(|_| screen(agent).blocked() && approval_prompt(agent))
+}
+
 /// A permission prompt or dialog holds the pane: the hook's `waiting` turn,
 /// or the engine's blocked prompt. A hook whose dialect reports waits says
 /// whether its running turn waits, so while it reports the turn working the

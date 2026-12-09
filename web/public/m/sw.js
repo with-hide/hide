@@ -108,7 +108,7 @@ self.addEventListener("message", (event) => {
   if (!data || data.type !== "words" || !data.words || typeof data.words !== "object") return;
   const { needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body } = data.words;
   if (!isWord(needs_you) || !isWord(done)) return;
-  const statusWords = Object.fromEntries([...["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished", "look"].map((code) => `status_${code}`), "subject_plan_review", "subject_mission_decision", "subject_mission_attention", ...["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused"].map((reason) => `subject_mission_attention_${reason}`), "subject_input_unconfirmed_brief", "subject_input_unconfirmed_letter", "subject_input_unconfirmed_brief_held", "subject_input_unconfirmed_letter_held", "subject_human_turn", "subject_human_turn_auth", "subject_human_turn_permission", "subject_human_turn_install"].map((key) => [key, data.words[key]]).filter(([, word]) => isWord(word)));
+  const statusWords = Object.fromEntries([...["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished", "look"].map((code) => `status_${code}`), "subject_plan_review", "subject_mission_decision", "subject_mission_attention", ...["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused"].map((reason) => `subject_mission_attention_${reason}`), "subject_input_unconfirmed_brief", "subject_input_unconfirmed_letter", "subject_input_unconfirmed_brief_held", "subject_input_unconfirmed_letter_held", "subject_human_turn", "subject_human_turn_auth", "subject_human_turn_permission", "subject_human_turn_install", ...["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"].map((asks) => `subject_screen_${asks}`)].map((key) => [key, data.words[key]]).filter(([, word]) => isWord(word)));
   const words = JSON.stringify({ needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body, ...statusWords });
   event.waitUntil(
     caches
@@ -134,6 +134,11 @@ function subjectWords(words, subject) {
   if (subject.cause === "human_turn") {
     const kind = words[`subject_human_turn_${subject.kind}`];
     return isWord(kind) && isWord(subject.place) ? [kind, subject.place, subject.device].filter(isWord).join(" · ") : null;
+  }
+  // A stop on a screen only a person ends is worded by what stopped it.
+  if (subject.cause === "screen") {
+    const why = words[`subject_screen_${subject.asks}`];
+    return isWord(why) ? why : null;
   }
   // A brief or a letter the agent has not confirmed is worded by which it
   // was, and as not received when its composer still held it.

@@ -110,6 +110,14 @@ it("words a person's turn as 사람 차례, its kind, where and the device it wa
   expect(phone.shown.map(({ body }) => body)).toEqual(["사람 차례 · 인증 · github.com/login · mini · project", "사람 차례 · 허용 · System Settings > Camera · project"]);
 });
 
+it("words a stop on a screen only a person ends by what stopped it, never by the turn before's sentence", async () => {
+  const phone = phoneWorker();
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_approval: "허용", subject_screen_another_account: "다른 계정 세션이라 멈췄어요", subject_screen_usage_limit: "사용 한도에 닿았어요" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "approval", detail: null, subject: { cause: "screen", asks: "another_account" }, place: "project" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "approval", detail: "Earlier turn's line", subject: { cause: "screen", asks: "usage_limit" }, place: "project" });
+  expect(phone.shown.map(({ body }) => body)).toEqual(["허용 · 다른 계정 세션이라 멈췄어요 · project", "허용 · 사용 한도에 닿았어요 · project"]);
+});
+
 it("leads with the status word with no detail too, and works with older payloads and cached page words", async () => {
   const phone = phoneWorker();
   await phone.words({ needs_you: "내 차례", done: "읽을 것", status_done: "끝남", status_question: "질문", status_stopped: "멈춤" });
