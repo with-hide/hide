@@ -307,8 +307,8 @@ export class ExternalFiles {
   constructor(
     private readonly log: GrantLog,
     private readonly store: RememberedStore,
-    /** Tells the window that files were forgotten, so their tabs close. */
-    private readonly forgot: () => void,
+    /** Tells the window which files were forgotten, so their tabs close. */
+    private readonly forgot: (grants: string[]) => void,
     private readonly now: () => number = Date.now,
   ) {
     this.load();
@@ -364,7 +364,10 @@ export class ExternalFiles {
     if (held.awake) return Promise.resolve({ awake: true });
     let waking = this.waking.get(id);
     if (!waking) {
-      waking = this.wakeAsleep(held).finally(() => this.waking.delete(id));
+      const judging: Promise<WakeAnswer> = this.wakeAsleep(held).finally(() => {
+        if (this.waking.get(id) === judging) this.waking.delete(id);
+      });
+      waking = judging;
       this.waking.set(id, waking);
     }
     return waking;
@@ -418,10 +421,20 @@ export class ExternalFiles {
     if (over <= 0) return;
     const oldest = [...this.files.values()].filter((held) => !held.awake).sort((a, b) => a.seen - b.seen).slice(0, over);
     for (const held of oldest) {
-      this.files.delete(held.id);
+      this.drop(held);
       this.log("external.forgotten", { grant: held.id, kind: held.kind });
     }
-    this.forgot();
+    this.forgot(oldest.map((held) => held.id));
+  }
+
+  /**
+   * Forgets `held`. A wake still judging it is let go with it, so what is
+   * waited on stays bounded by the files remembered even where the file
+   * system never answers; its late answer finds the file gone.
+   */
+  private drop(held: Remembered): void {
+    this.files.delete(held.id);
+    this.waking.delete(held.id);
   }
 
   /** The lowest page session slot neither held nor still being cleared, or undefined when every one is. */
@@ -469,7 +482,7 @@ export class ExternalFiles {
         continue;
       }
       if (!held.named && now - held.at < UNNAMED_GRANT_GRACE_MS) continue;
-      this.files.delete(held.id);
+      this.drop(held);
       const slot = held.awake?.slot ?? null;
       if (slot !== null) this.clearing.add(slot);
       this.log("external.released", { grant: held.id, kind: held.kind });
@@ -503,11 +516,13 @@ export class ExternalFiles {
   async read(id: string): Promise<ExternalRead> {
     const held = await this.awakeHeld(id);
     if ("failure" in held) return held;
+    const awake = held.awake;
     const read = await this.readFile(held, held.real, (stat) => {
       if (held.kind === "text" && stat.size > MAX_EXTERNAL_TEXT_BYTES) return { preview_only: true };
       if (stat.size > MAX_EXTERNAL_BYTES) return { failure: "too_large" };
       return stat.size;
     });
+    if (!this.stillAwake(held, awake)) return { failure: "grant_gone" };
     return "total" in read ? { bytes: read.bytes } : read;
   }
 
@@ -538,9 +553,22 @@ export class ExternalFiles {
       if (reached === null) return { failure: "outside_folder" };
       target = reached;
     }
+    const awake = held.awake;
     const read = await this.readFile(held, target, (stat) => Math.min(stat.size, limit));
+    if (!this.stillAwake(held, awake)) return { failure: "grant_gone" };
     if ("total" in read) return read;
     return "failure" in read ? read : { failure: "read_failed" };
+  }
+
+  /**
+   * Whether `held` is still remembered and awake by the same waking as when
+   * a read of it began, so a read that outlived the file's sleep or its tab
+   * gives nothing of what it read.
+   */
+  private stillAwake(held: Remembered, awake: Remembered["awake"]): boolean {
+    if (this.files.get(held.id) === held && held.awake === awake) return true;
+    this.log("external.read_dropped", { grant: held.id, kind: held.kind });
+    return false;
   }
 
   /** The awake file `id` names, woken if it slept, or why there is nothing to read. */

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -431,7 +432,7 @@ describe("ExternalFiles asleep and awake", () => {
     clock.now += 1;
     const newest = files.grant(path.join(root, "remembered/one-more.txt"), "text")!;
     expect(newest).not.toBeNull();
-    expect(forgot).toHaveBeenCalledOnce();
+    expect(forgot).toHaveBeenCalledExactlyOnceWith([opened[1]!.id]);
     expect(files.live()).not.toContain(opened[1]!.id);
     expect(files.live()).toContain(opened[0]!.id);
     expect(files.live().length).toBe(MAX_REMEMBERED_FILES);
@@ -451,5 +452,40 @@ describe("ExternalFiles asleep and awake", () => {
     const log = vi.fn();
     expect(remembered({ log, store: memory({ unreadable: "not JSON" }) }).live()).toEqual([]);
     expect(log).toHaveBeenCalledWith("external.remembered_unreadable", {});
+  });
+});
+
+describe("ExternalFiles reads that outlive the file's waking", () => {
+  it("gives nothing of a read that was under way when the file fell asleep or its tab closed", async () => {
+    for (const end of ["asleep", "forgotten"] as const) {
+      const clock = { now: 1 };
+      const log = vi.fn();
+      const files = remembered({ log, now: () => clock.now });
+      const notes = files.grant(file(`racing/${end}.txt`, "secret words"), "text")!;
+      let release!: () => void;
+      const gate = new Promise<void>((done) => { release = done; });
+      const open = fsp.open;
+      const opened = vi.spyOn(fsp, "open").mockImplementationOnce(async (...args: Parameters<typeof fsp.open>) => {
+        await gate;
+        return open(...args);
+      });
+      const reading = files.readPart(notes.id, null, 1024);
+      await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+      if (end === "asleep") {
+        for (let n = 0; n < MAX_AWAKE_FILES; n += 1) {
+          clock.now += 1;
+          files.grant(path.join(root, `racing/filler-${n}.txt`), "text");
+        }
+        expect(files.get(notes.id)?.awake).toBeNull();
+      } else {
+        clock.now += UNNAMED_GRANT_GRACE_MS;
+        files.keep(new Set());
+        expect(files.get(notes.id)).toBeUndefined();
+      }
+      release();
+      expect(await reading).toEqual({ failure: "grant_gone" });
+      expect(log).toHaveBeenCalledWith("external.read_dropped", { grant: notes.id, kind: "text" });
+      opened.mockRestore();
+    }
   });
 });

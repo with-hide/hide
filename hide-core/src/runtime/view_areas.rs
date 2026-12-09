@@ -179,6 +179,15 @@ pub(super) struct ExternalGrantsPayload {
     live: Vec<String>,
 }
 
+/// The payload of `external_forgotten`: grants the desktop host forgot past
+/// the files it remembers. Only their tabs go, so an open that reached the
+/// core meanwhile keeps its tab, which a list of the grants still held,
+/// read before that open, would have closed.
+#[derive(Debug, Deserialize)]
+pub(super) struct ExternalForgottenPayload {
+    grants: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum ViewLayoutAction {
@@ -2627,6 +2636,27 @@ impl Runtime {
             return false;
         }
         let live: HashSet<&str> = payload.live.iter().map(String::as_str).collect();
+        self.drop_external(|grant| live.contains(grant))
+    }
+
+    /// `external_forgotten`: grants the desktop host forgot. Their tabs go, in
+    /// every Workspace, and no other tab is touched.
+    pub(super) fn forget_external_grants(&mut self, payload: ExternalForgottenPayload) -> bool {
+        if payload.grants.len() > MAX_EXTERNAL_GRANTS_LISTED {
+            crate::diagnostic!(serde_json::json!({
+                "component": "view_areas",
+                "kind": "external.grants_refused",
+                "listed": payload.grants.len(),
+            }));
+            return false;
+        }
+        let forgotten: HashSet<&str> = payload.grants.iter().map(String::as_str).collect();
+        self.drop_external(|grant| !forgotten.contains(grant))
+    }
+
+    /// Closes every outside file's tab whose grant `keep` refuses, in every
+    /// Workspace, and says whether any went.
+    fn drop_external(&mut self, keep: impl Fn(&str) -> bool) -> bool {
         let stale: Vec<(WorkspaceKey, Place)> = self
             .every_view_layout()
             .filter(|(_, _, layout)| {
@@ -2635,7 +2665,7 @@ impl Runtime {
                         && !display
                             .external
                             .as_ref()
-                            .is_some_and(|file| live.contains(file.grant.as_str()))
+                            .is_some_and(|file| keep(file.grant.as_str()))
                 })
             })
             .map(|(key, place, _)| (key, place))
@@ -2643,7 +2673,7 @@ impl Runtime {
         let mut dropped = 0;
         for (key, place) in &stale {
             let _ = self.change_view_layout(key, place, |layout, _| {
-                let gone = layout.remove_external(|file| live.contains(file.grant.as_str()));
+                let gone = layout.remove_external(|file| keep(file.grant.as_str()));
                 dropped += gone;
                 Ok(((), gone > 0))
             });

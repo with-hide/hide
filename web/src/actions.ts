@@ -4986,6 +4986,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "external_grants", payload: { live } });
     },
 
+    /** The files the desktop host forgot past the ones it remembers: their tabs close, and no other. */
+    forgetExternalGrants(grants: string[]) {
+      dispatch({ schema_version: 2, kind: "external_forgotten", payload: { grants } });
+    },
+
     /** Explorer "Open in Browser" on an HTML file of this machine's checkout. */
     /**
      * One change to the operator's comments on a View (PRD

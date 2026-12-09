@@ -169,8 +169,8 @@ export type ExternalBridge = {
   wake?(grant: string): Promise<ExternalWake>;
   /** Every file the host remembers now, awake or asleep. */
   live(): Promise<string[]>;
-  /** Called when the host forgot files, so the core closes their tabs; returns the unsubscribe. Absent from an older host. */
-  onForgot?(listener: () => void): () => void;
+  /** Called with the grants of the files the host forgot, so the core closes their tabs; returns the unsubscribe. Absent from an older host. */
+  onForgot?(listener: (grants: string[]) => void): () => void;
   /** Called with a file's name when an agent's open of it was refused because no more outside files can be open; returns the unsubscribe. Absent from an older host. */
   onRefused?(listener: (name: string) => void): () => void;
 };

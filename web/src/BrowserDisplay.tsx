@@ -456,8 +456,9 @@ export function BrowserHost({ actions }: { actions: Actions }) {
         if (live) latest.current.keepExternalGrants([...new Set([...grants, ...Object.keys(useExternalStore.getState().pending)])]);
       }, () => undefined);
     keep();
-    // Files the host forgot past its cap take their tabs with them, as a quit app's do.
-    const unforgot = bridge.onForgot?.(keep);
+    // Files the host forgot past its cap take their tabs with them, and only
+    // theirs: a list of what it holds would close a tab opened since.
+    const unforgot = bridge.onForgot?.((grants) => latest.current.forgetExternalGrants(grants));
     return () => {
       live = false;
       unforgot?.();

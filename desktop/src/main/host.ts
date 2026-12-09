@@ -179,7 +179,7 @@ export class DesktopHost {
   private readonly externals = new ExternalFiles(
     (event, fields) => this.log.event(event, fields),
     outsideFilesStore(app.getPath("userData")),
-    () => this.toShell(EXTERNAL_FORGOT_CHANNEL),
+    (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
   );
   private browserCdp: BrowserCdpGateway | null = null;
   private browserControlAddress: { endpoint: string; token: string } | null = null;

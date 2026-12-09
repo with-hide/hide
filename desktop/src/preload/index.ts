@@ -76,8 +76,10 @@ contextBridge.exposeInMainWorld("hideHost", {
     live(): Promise<string[]> {
       return ipcRenderer.invoke(EXTERNAL_LIVE_CHANNEL) as Promise<string[]>;
     },
-    onForgot(listener: () => void): () => void {
-      const handler = () => listener();
+    onForgot(listener: (grants: string[]) => void): () => void {
+      const handler = (_event: IpcRendererEvent, grants: unknown) => {
+        if (Array.isArray(grants) && grants.every((grant) => typeof grant === "string")) listener(grants);
+      };
       ipcRenderer.on(EXTERNAL_FORGOT_CHANNEL, handler);
       return () => ipcRenderer.off(EXTERNAL_FORGOT_CHANNEL, handler);
     },
