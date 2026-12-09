@@ -43,7 +43,12 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     // made, before any reply runs with it.
     match record["type"].as_str() {
         Some("custom") => thread.skip("program_notice"),
-        Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
+        // Pi names the provider and the model apart; omp names them as one
+        // `provider/model` (omp 18.7.0, `google/gemini-3.1-pro-preview`).
+        Some("model_change") => match record["model"].as_str() {
+            Some(model) => thread.named_model(model),
+            None => name_model(&record["provider"], &record["modelId"], thread),
+        },
         Some("thinking_level_change") => {
             if let Some(level) = record["thinkingLevel"].as_str() {
                 thread.named_effort(level);

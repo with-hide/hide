@@ -11,7 +11,7 @@ import { modelLabel, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
-import type { DeskChoice, DeskMentions, SessionThreadSection, SnapshotRest } from "./snapshot";
+import type { DeskChoice, DeskMentions, SessionThreadSection, SnapshotRest, ThreadChoiceValue } from "./snapshot";
 import { useShellStore } from "./store";
 
 /** The most of the project's files the `@` menu lists above the sessions. */
@@ -55,13 +55,28 @@ export function agentSwitch(kind: string | null) {
 }
 
 /**
- * The listed model `model` names: itself, or the listed model whose name the
- * agent shows is `model`, since agy's settings, which say the model its
- * sessions run, name it as agy shows it (`Gemini 4 Neon (Medium)`).
+ * The listed model `model` names: itself, or the listed model a session
+ * started with records as `model` (`runs`: Claude Code's `opus` runs as
+ * `claude-opus-5-5`), else `model` as written.
  */
-function listedModel(catalog: ModelCatalog | null, model: string | null): string | null {
-  if (model === null || catalog?.state !== "ready" || catalog.models.includes(model)) return model;
-  return catalog.models.find((id) => catalog.labels?.[id] === model) ?? model;
+function listedModel(catalog: ModelCatalog | null, model: string): string {
+  if (catalog?.state !== "ready" || catalog.models.includes(model)) return model;
+  return catalog.models.find((id) => catalog.runs?.[id] === model) ?? model;
+}
+
+/**
+ * What a slot shows of one field of the session's choice, by where it came
+ * from, the same rule for every agent and both slots: a value picked in Hide
+ * is the session's (`Sonnet 5.5`); one a reply ran with is the default's,
+ * shown beside it (`기본 · Opus 5.5`) and marked `기본` in the menu
+ * (`byDefault`); one only recorded, or none, is the default alone, so no
+ * name a reply has not shown is put on the bar (with-hide/hide#3823).
+ */
+function shownValue(choice: ThreadChoiceValue | undefined, listed: (value: string) => string, label: (id: string) => string, t: TFunction<"translation">): Pick<SessionBarSlot, "value" | "label" | "byDefault"> {
+  if (!choice || choice.from === "recorded") return { value: null, label: null, byDefault: null };
+  const id = listed(choice.value);
+  if (choice.from === "picked") return { value: id, label: label(id), byDefault: null };
+  return { value: id, label: t("desk.bar.defaultIs", { value: label(id) }), byDefault: id };
 }
 
 /**
@@ -86,26 +101,25 @@ function listMissing(catalog: ModelCatalog | null, signedOut: boolean): SessionB
 export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, signedOut: boolean, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
   const agent = agentAdapter(kind)?.picker_label ?? kind;
   const can = agentSwitch(kind);
-  const model = listedModel(catalog, choice.model ?? null);
-  const effort = choice.effort ?? null;
+  const model = shownValue(choice.model, (value) => listedModel(catalog, value), (id) => modelLabel(catalog, id), t);
+  const effort = shownValue(choice.effort, (value) => value, (id) => id, t);
   const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const listed = catalog?.state === "ready" ? catalog.models : [];
-  const models: DeskChoice[] = missing ? [] : [...listed, ...(model && !listed.includes(model) ? [model] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
+  const models: DeskChoice[] = missing ? [] : [...listed, ...(model.value && !listed.includes(model.value) ? [model.value] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
   const efforts = can?.efforts ?? [];
   return {
     model: {
-      value: model,
-      label: model ? modelLabel(catalog, model) : null,
+      ...model,
       choices: models,
       missing,
       fixed: can?.model ? null : t("desk.bar.modelFixed", { agent }),
     },
     effort: {
-      value: effort,
-      label: effort,
+      ...effort,
       choices: efforts.map((id) => ({ id, label: id })),
       missing: null,
-      fixed: efforts.length === 0 ? t("desk.bar.effortFixed", { agent }) : can?.effort?.includes("{model}") && model === null ? t("desk.bar.effortNeedsModel", { agent }) : null,
+      // The core makes a line that names the model from any model the session names, proven or not.
+      fixed: efforts.length === 0 ? t("desk.bar.effortFixed", { agent }) : can?.effort?.includes("{model}") && !choice.model ? t("desk.bar.effortNeedsModel", { agent }) : null,
     },
   };
 }

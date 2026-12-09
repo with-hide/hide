@@ -5051,6 +5051,7 @@ fn kept_lists(
     if read.models_unavailable_reason.as_deref() == Some(crate::ai::NOT_OBSERVED) {
         read.models = old.models.clone();
         read.model_labels = old.model_labels.clone();
+        read.model_runs = old.model_runs.clone();
         read.models_fixed = old.models_fixed;
         read.models_unavailable_reason = old.models_unavailable_reason.clone();
         if read.profile_models.is_empty() {

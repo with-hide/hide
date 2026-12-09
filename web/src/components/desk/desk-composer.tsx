@@ -523,11 +523,12 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
 }
 
 /** A slot of the bar that shows its value and cannot be changed here, with why on hover; no chevron, since it opens nothing. */
-function BarValue({ name, hint, touch = false, children, ...data }: { name: string; hint: string; touch?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarValue({ name, hint, touch = false, first = false, children, ...data }: { name: string; hint: string; touch?: boolean; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <Hint label={hint}>
-      <span tabIndex={0} aria-label={`${name} · ${hint}`} className={cn("flex min-w-0 items-center gap-xxs rounded-md px-xs text-caption text-subtle-foreground", touch ? "min-h-(--size-touch-target)" : "h-(--size-control-compact)")} {...data}>
-        {children}
+      <span tabIndex={0} aria-label={`${name} · ${hint}`} className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap rounded-md px-xs text-caption text-subtle-foreground", first ? "shrink-[4]" : "shrink", touch ? "min-h-(--size-touch-target)" : "h-(--size-control-compact)")} {...data}>
+        {/* A narrow bar cuts a value with `…` on one line, as `BarMenu` does, rather than wrapping it over its neighbour. */}
+        {typeof children === "string" ? <span className="min-w-0 truncate">{children}</span> : children}
       </span>
     </Hint>
   );
@@ -535,12 +536,14 @@ function BarValue({ name, hint, touch = false, children, ...data }: { name: stri
 
 /**
  * One slot of a session's bar: the value the session runs with (null for the
- * CLI's own) and its name, the choices a change can make, why a menu has no
+ * CLI's own) and what the bar says of it (`기본 · Opus 5.5` for the model the
+ * default ran), the choice the agent's default ran (`byDefault`, which its
+ * menu row marks `기본`), the choices a change can make, why a menu has no
  * list while it has none (`missing`: still being read, the agent is signed
  * out, or it could not be read), and, for a slot the agent changes only in a
  * menu of its own, why it cannot change here.
  */
-export type SessionBarSlot = { value: string | null; label: string | null; choices: readonly DeskChoice[]; missing: "loading" | "signed_out" | "unavailable" | null; fixed: string | null };
+export type SessionBarSlot = { value: string | null; label: string | null; byDefault: string | null; choices: readonly DeskChoice[]; missing: "loading" | "signed_out" | "unavailable" | null; fixed: string | null };
 
 /**
  * What a slot's menu says in place of a list it does not have (the approved
@@ -598,13 +601,17 @@ export function SessionAgentBar({ agent, model, effort, switchHint, signIn = nul
   const shown = (slot: SessionBarSlot) => slot.label ?? slot.value ?? t("desk.bar.default");
   const slot = (which: "model" | "effort", one: SessionBarSlot, pick: (value: string) => void) => {
     const name = t(which === "model" ? "desk.bar.model" : "desk.bar.effort");
-    if (one.fixed !== null) return <BarValue name={name} hint={one.fixed} data-session-bar={which} data-session-bar-fixed="true">{shown(one)}</BarValue>;
+    // The model and effort give way before the agent, whose mark stays.
+    if (one.fixed !== null) return <BarValue first name={name} hint={one.fixed} data-session-bar={which} data-session-bar-fixed="true">{shown(one)}</BarValue>;
     const command = switchHint[which];
     return (
-      <BarMenu name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} wide={one.missing !== null} disabled={held} data-session-bar={which}>
+      <BarMenu first name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} wide={one.missing !== null} disabled={held} data-session-bar={which}>
         {one.missing ? <BarListState missing={one.missing} agent={agent.label} command={command} signIn={signIn} /> : (
           <DropdownMenuRadioGroup value={one.value ?? undefined} onValueChange={(value) => value !== one.value && pick(value)}>
-            {one.choices.map((choice) => <DropdownMenuRadioItem key={choice.id} value={choice.id} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>)}
+            {one.choices.map((choice) => (
+              // The row the agent's default ran takes the permission menu's mark for its default.
+              <DropdownMenuRadioItem key={choice.id} value={choice.id} trailing={choice.id === one.byDefault ? <Badge variant="outline" data-session-bar-default="true">{t("desk.bar.default")}</Badge> : undefined} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>
+            ))}
           </DropdownMenuRadioGroup>
         )}
       </BarMenu>

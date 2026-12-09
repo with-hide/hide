@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use hide_agent_adapter::usage::Support;
 use hide_agent_adapter::{ADAPTERS, SessionFormat, ThreadPart, ThreadReading};
 use hide_session::thread::{
-    THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest,
-    read_pane_thread, read_thread, read_thread_from, reads,
+    Field, PageChoice, SessionChoice, THREAD_PAGE_BYTES, THREAD_TAIL_BYTES, ThreadCursor,
+    ThreadPage, ThreadRead, ThreadRequest, Unread, read_pane_thread, read_thread,
+    read_thread_from, reads,
 };
 use hide_session::{Agent, SessionReadScope};
 use serde_json::{Value, json};
@@ -27,22 +28,31 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/thread")
 }
 
-/// One agent's same-scenario session, laid out in a home of its own.
+/// One agent's same-scenario sessions, each laid out in a home of its own.
 struct Sample {
     format: SessionFormat,
-    /// Puts the sample into `home` for the checkout `cwd` and answers the
-    /// session file and the scope a catalog row would name.
-    place: fn(home: &Path, cwd: &Path) -> (PathBuf, SessionReadScope),
+    /// The folder under the fixtures of its session of the same task.
+    task: &'static str,
+    /// The folder under `reply/` of its session of the same one-word reply
+    /// (`reply/README.md`); none for an agent whose declaration says its
+    /// records name neither the model nor the effort.
+    reply: Option<&'static str>,
+    /// Puts the session in `folder` into `home` for the checkout `cwd` and
+    /// answers the session file and the scope a catalog row would name; the
+    /// task's and the reply's sessions are laid out alike.
+    place: fn(home: &Path, cwd: &Path, folder: &Path) -> (PathBuf, SessionReadScope),
 }
 
 const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Claude,
-        place: |home, cwd| {
+        task: "claude-2.1.314",
+        reply: Some("claude-2.1.340"),
+        place: |home, cwd, folder| {
             let id = "b92ea92e-9a98-4f83-b0cd-566cf1cdc37a";
             let path = home.join(format!(".claude/projects/-work-app/{id}.jsonl"));
             install(
-                &fixtures().join(format!("claude-2.1.314/projects/-work-app/{id}.jsonl")),
+                &folder.join(format!("projects/-work-app/{id}.jsonl")),
                 &path,
                 cwd,
             );
@@ -51,13 +61,13 @@ const SAMPLES: &[Sample] = &[
     },
     Sample {
         format: SessionFormat::Codex,
-        place: |home, cwd| {
+        task: "codex-0.166.0",
+        reply: Some("codex-0.174.0"),
+        place: |home, cwd, folder| {
             let name = "rollout-2026-10-30T12-07-30-01a18cb5-3c3a-7060-b86b-164ca517dc11.jsonl";
             let path = home.join(".codex/sessions/2026/10/30").join(name);
             install(
-                &fixtures()
-                    .join("codex-0.166.0/sessions/2026/10/30")
-                    .join(name),
+                &folder.join("sessions/2026/10/30").join(name),
                 &path,
                 cwd,
             );
@@ -66,22 +76,22 @@ const SAMPLES: &[Sample] = &[
     },
     Sample {
         format: SessionFormat::Grok,
-        place: |home, cwd| {
+        task: "grok-1.0.70",
+        reply: Some("grok-1.0.106"),
+        place: |home, cwd, folder| {
             let id = "01a18cbf-c706-7260-9188-d8a0c2fd7c59";
-            let folder = home.join(".grok/sessions").join(url_group(cwd)).join(id);
+            let session = home.join(".grok/sessions").join(url_group(cwd)).join(id);
             for name in ["updates.jsonl", "summary.json"] {
-                install(
-                    &fixtures().join("grok-1.0.70").join(name),
-                    &folder.join(name),
-                    cwd,
-                );
+                install(&folder.join(name), &session.join(name), cwd);
             }
-            (folder.join("updates.jsonl"), scope(id, cwd))
+            (session.join("updates.jsonl"), scope(id, cwd))
         },
     },
     Sample {
         format: SessionFormat::Pi,
-        place: |home, cwd| {
+        task: "pi-1.0.4",
+        reply: Some("pi-1.0.4"),
+        place: |home, cwd, folder| {
             let encoded = cwd
                 .to_str()
                 .unwrap()
@@ -91,13 +101,15 @@ const SAMPLES: &[Sample] = &[
                 .join(".pi/agent/sessions")
                 .join(format!("--{encoded}--"))
                 .join("2026-10-30T12-06-36-445Z_01a18cb4-6a9d-759a-94ee-7216aba6e3c6.jsonl");
-            install(&fixtures().join("pi-1.0.4/session.jsonl"), &path, cwd);
+            install(&folder.join("session.jsonl"), &path, cwd);
             (path, scope("01a18cb4-6a9d-759a-94ee-7216aba6e3c6", cwd))
         },
     },
     Sample {
         format: SessionFormat::Omp,
-        place: |home, cwd| {
+        task: "omp-18.7.0",
+        reply: Some("omp-18.7.0"),
+        place: |home, cwd, folder| {
             let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
             let bucket = format!("-tmp-{}", relative.replace(['/', '\\', ':'], "-"));
@@ -105,17 +117,19 @@ const SAMPLES: &[Sample] = &[
                 .join(".omp/agent/sessions")
                 .join(bucket)
                 .join("2026-10-30T12-38-33-148Z_01a18cd1-a9bc-75c4-9fc0-613bba53d364.jsonl");
-            install(&fixtures().join("omp-18.7.0/session.jsonl"), &path, cwd);
+            install(&folder.join("session.jsonl"), &path, cwd);
             (path, scope("01a18cd1-a9bc-75c4-9fc0-613bba53d364", cwd))
         },
     },
     Sample {
         format: SessionFormat::Antigravity,
-        place: |home, cwd| {
+        task: "antigravity-1.4.11",
+        reply: Some("antigravity-1.5.27"),
+        place: |home, cwd, folder| {
             let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
             let transcript = hide_session::antigravity::transcript(home, id);
             install(
-                &fixtures().join("antigravity-1.4.11/transcript_full.jsonl"),
+                &folder.join("transcript_full.jsonl"),
                 &transcript,
                 cwd,
             );
@@ -150,7 +164,9 @@ const SAMPLES: &[Sample] = &[
     },
     Sample {
         format: SessionFormat::Cursor,
-        place: |home, cwd| {
+        task: "cursor-2026.10.01",
+        reply: None,
+        place: |home, cwd, _| {
             let path = cursor_store(home, cwd, "first");
             (path, scope(CURSOR_ID, cwd))
         },
@@ -256,12 +272,24 @@ struct Placed {
 }
 
 impl Placed {
+    /// The agent's session of the same task.
     fn new(sample: &Sample) -> Self {
+        Self::at(sample, &fixtures().join(sample.task))
+    }
+
+    /// The agent's session of the same one-word reply, if it has one.
+    fn reply(sample: &Sample) -> Option<Self> {
+        sample
+            .reply
+            .map(|folder| Self::at(sample, &fixtures().join("reply").join(folder)))
+    }
+
+    fn at(sample: &Sample, folder: &Path) -> Self {
         let home = tempfile::tempdir().unwrap();
         let root = hide_platform::fs::identity::canonical(home.path()).unwrap();
         let cwd = root.join("app");
         std::fs::create_dir(&cwd).unwrap();
-        let (path, scope) = (sample.place)(&root, &cwd);
+        let (path, scope) = (sample.place)(&root, &cwd, folder);
         Self {
             _home: home,
             home: root,
@@ -426,6 +454,22 @@ fn parts_shown(placed: &Placed, updates: &[Value]) -> BTreeSet<ThreadPart> {
     shown
 }
 
+/// Which of the model and the effort the newest page of the sample's
+/// one-word reply names as what that reply ran with.
+fn reply_parts_shown(sample: &Sample) -> BTreeSet<ThreadPart> {
+    let Some(placed) = Placed::reply(sample) else {
+        return BTreeSet::new();
+    };
+    let page = placed.read(None).unwrap();
+    [
+        (ThreadPart::Model, page.choice.model.is_some() && page.replied.model.after),
+        (ThreadPart::Effort, page.choice.effort.is_some() && page.replied.effort.after),
+    ]
+    .into_iter()
+    .filter_map(|(part, shown)| shown.then_some(part))
+    .collect()
+}
+
 fn declaration(format: SessionFormat) -> ThreadReading {
     match format.adapter().thread {
         Support::Supported(reading) => reading,
@@ -473,7 +517,8 @@ fn every_agents_sample_reads_to_the_task_it_recorded() {
             }
         }
 
-        let shown = parts_shown(&placed, &updates);
+        let mut shown = parts_shown(&placed, &updates);
+        shown.extend(reply_parts_shown(sample));
         let absent = declaration(sample.format)
             .absent
             .iter()
@@ -1868,13 +1913,15 @@ fn a_cursor_chat_reads_forward_by_ordinal_and_refuses_a_rewritten_past() {
     }
 }
 
+fn sample(format: SessionFormat) -> &'static Sample {
+    SAMPLES
+        .iter()
+        .find(|sample| sample.format == format)
+        .unwrap()
+}
+
 fn placed(format: SessionFormat) -> Placed {
-    Placed::new(
-        SAMPLES
-            .iter()
-            .find(|sample| sample.format == format)
-            .unwrap(),
-    )
+    Placed::new(sample(format))
 }
 
 fn append(path: &Path, records: &[Value]) {
@@ -1953,11 +2000,12 @@ fn the_newest_page_names_the_model_and_effort_the_agent_last_wrote_down() {
     );
 }
 
-/// Grok's records and agy's name no model: Grok's session summary and agy's
-/// settings file say what the session runs with, read beside the newest page;
-/// an older page says nothing of now.
+/// Grok keeps what the session runs with now in its session summary, read
+/// beside the newest page as if named after its last record: a name the
+/// records did not prove stays unproven. (A summary that cannot be read
+/// refuses the page, which proves the session by it.)
 #[test]
-fn an_agent_whose_records_name_no_model_is_read_from_the_file_it_keeps_it_in() {
+fn grok_names_what_its_session_runs_with_in_its_summary() {
     let grok = placed(SessionFormat::Grok);
     assert_eq!(grok.read(None).unwrap().choice, choice(None, None));
     let summary = grok.path.with_file_name("summary.json");
@@ -1965,27 +2013,140 @@ fn an_agent_whose_records_name_no_model_is_read_from_the_file_it_keeps_it_in() {
     written["current_model_id"] = json!("grok-4.7");
     written["reasoning_effort"] = json!("high");
     std::fs::write(&summary, written.to_string()).unwrap();
-    assert_eq!(
-        grok.read(None).unwrap().choice,
-        choice(Some("grok-4.7"), Some("high"))
-    );
+    let newest = grok.read(None).unwrap();
+    assert_eq!(newest.choice, choice(Some("grok-4.7"), Some("high")));
+    assert!(!newest.replied.model.after && !newest.replied.effort.after);
 
-    let agy = placed(SessionFormat::Antigravity);
-    let settings = agy.home.join(".gemini/antigravity-cli/settings.json");
-    assert_eq!(agy.read(None).unwrap().choice, choice(None, None));
-    std::fs::write(
-        &settings,
-        r#"{"model":"Gemini 4 Neon (Medium)","trustedWorkspaces":[]}"#,
-    )
-    .unwrap();
-    let newest = agy.read(None).unwrap();
-    assert_eq!(newest.choice, choice(Some("Gemini 4 Neon (Medium)"), None));
-    // Settings agy cannot have written are counted, and the page still reads.
-    std::fs::write(&settings, "{not json").unwrap();
-    let unreadable = agy.read(None).unwrap();
-    assert_eq!(unreadable.choice, choice(None, None));
-    assert_eq!(unreadable.skipped.get("choice_unreadable"), Some(&1));
-    assert_eq!(unreadable.updates.len(), newest.updates.len());
+    // The reply sample's prompt named grok-4.7 and the reply ran with it;
+    // its summary names the same model, which keeps that proof.
+    let reply = Placed::reply(sample(SessionFormat::Grok)).unwrap();
+    let page = reply.read(None).unwrap();
+    assert_eq!(page.choice, choice(Some("grok-4.7"), Some("high")));
+    assert!(page.replied.model.after);
+}
+
+/// The model and the effort each agent's one-word reply ran with, as its
+/// records say (`reply/README.md`, read by eye): proven where a record
+/// named it before the reply, unproven where only Grok's summary names it,
+/// and absent where the agent's records never name it (agy's effort is part
+/// of its model's name).
+#[test]
+fn every_agents_reply_names_the_model_and_the_effort_it_ran_with() {
+    let expected = [
+        (SessionFormat::Claude, Some(("claude-opus-5-5", true)), Some(("xhigh", true))),
+        (SessionFormat::Codex, Some(("gpt-6.1-sol", true)), Some(("high", true))),
+        (SessionFormat::Grok, Some(("grok-4.7", true)), Some(("high", false))),
+        (SessionFormat::Pi, Some(("anthropic/claude-haiku-5-5", true)), Some(("medium", true))),
+        (SessionFormat::Omp, Some(("anthropic/claude-opus-5-5", true)), Some(("high", true))),
+        (SessionFormat::Antigravity, Some(("gemini-4-neon-medium", true)), None),
+    ];
+    for (format, model, effort) in expected {
+        let page = Placed::reply(sample(format)).unwrap().read(None).unwrap();
+        assert_eq!(
+            page.choice.model.as_deref().map(|name| (name, page.replied.model.after)),
+            model,
+            "{format:?} model"
+        );
+        assert_eq!(
+            page.choice.effort.as_deref().map(|name| (name, page.replied.effort.after)),
+            effort,
+            "{format:?} effort"
+        );
+    }
+}
+
+/// A reply the provider failed writes the model it was sent to and no
+/// words (Pi 1.0.4 on 2026-12-09, signed out: `stopReason` `error`, empty
+/// content): the name stands, and nothing proves it ran.
+#[test]
+fn a_failed_reply_names_its_model_and_proves_nothing() {
+    let pi = placed(SessionFormat::Pi);
+    append(
+        &pi.path,
+        &[
+            json!({"type":"model_change","id":"f1","parentId":null,"timestamp":"2026-12-09T06:40:07.600Z","provider":"anthropic","modelId":"claude-haiku-5-5"}),
+            json!({"type":"message","id":"f2","parentId":"f1","timestamp":"2026-12-09T06:40:08.000Z","message":{"role":"user","content":[{"type":"text","text":"OK라고만 답해."}],"timestamp":1796798408000u64}}),
+            json!({"type":"message","id":"f3","parentId":"f2","timestamp":"2026-12-09T06:40:09.000Z","message":{"role":"assistant","content":[],"api":"anthropic-messages","provider":"anthropic","model":"claude-haiku-5-5","stopReason":"error","errorMessage":"401","timestamp":1796798409000u64}}),
+        ],
+    );
+    let page = pi.read(None).unwrap();
+    assert_eq!(page.choice.model.as_deref(), Some("anthropic/claude-haiku-5-5"));
+    assert!(!page.replied.model.after);
+}
+
+/// A reader that follows a session forward reads a turn's name on one page
+/// and its reply on the next, as Codex writes its turn context before the
+/// reply: the reply on the later page proves the earlier page's name.
+#[test]
+fn a_reply_read_on_the_next_page_proves_the_name_before_it() {
+    let reply = Placed::reply(sample(SessionFormat::Codex)).unwrap();
+    let whole = std::fs::read_to_string(&reply.path).unwrap();
+    let lines: Vec<&str> = whole.lines().collect();
+    let context = lines
+        .iter()
+        .position(|line| line.contains("\"type\":\"turn_context\""))
+        .unwrap();
+    let user = lines
+        .iter()
+        .position(|line| line.contains("\"UserMessage\""))
+        .unwrap();
+    let split = context.max(user) + 1;
+    std::fs::write(&reply.path, lines[..split].join("\n") + "\n").unwrap();
+    let newest = reply.read(None).unwrap();
+    assert_eq!(newest.choice, choice(Some("gpt-6.1-sol"), Some("high")));
+    assert!(!newest.replied.model.after);
+    append(
+        &reply.path,
+        &lines[split..]
+            .iter()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect::<Vec<Value>>(),
+    );
+    let forward = reply.read_from(&newest.end).unwrap();
+    assert_eq!(forward.choice, choice(None, None));
+    assert!(forward.replied.model.before);
+
+    let mut ran = SessionChoice::default();
+    ran.take(Agent::Codex, &PageChoice::of(&newest));
+    assert!(ran.get(Field::Model).is_some_and(|model| !model.replied));
+    let taken = ran.take(Agent::Codex, &PageChoice::of(&forward));
+    assert!(taken.moved);
+    assert_eq!(
+        ran.get(Field::Model).map(|model| (model.name.as_str(), model.replied)),
+        Some(("gpt-6.1-sol", true))
+    );
+    assert_eq!(taken.unread, []);
+}
+
+/// Where an agent's records stop naming the model where the reader looks,
+/// a session read from its first record that replied with no name before
+/// it says so, and shows no model rather than a guess: here a Claude Code
+/// reply whose `message.model` moved away.
+#[test]
+fn a_reply_whose_record_no_longer_names_its_model_is_reported_unread() {
+    let reply = Placed::reply(sample(SessionFormat::Claude)).unwrap();
+    let moved: Vec<Value> = std::fs::read_to_string(&reply.path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let mut record: Value = serde_json::from_str(line).unwrap();
+            if let Some(message) = record["message"].as_object_mut()
+                && let Some(model) = message.remove("model")
+            {
+                message.insert("model_id".to_owned(), model);
+            }
+            record
+        })
+        .collect();
+    std::fs::write(&reply.path, "").unwrap();
+    append(&reply.path, &moved);
+    let page = reply.read(None).unwrap();
+    assert_eq!(page.choice.model, None);
+    let mut ran = SessionChoice::default();
+    let taken = ran.take(Agent::Claude, &PageChoice::of(&page));
+    assert_eq!(taken.unread, [(Field::Model, Unread::ReplyWithoutName)]);
+    assert!(ran.get(Field::Model).is_none());
+    assert!(ran.get(Field::Effort).is_some_and(|effort| effort.replied));
 }
 
 #[test]
@@ -2001,4 +2162,5 @@ fn an_older_page_names_no_model() {
     );
     let older = placed.read(newest.before.as_ref()).unwrap();
     assert_eq!(older.choice, choice(None, None));
+    assert!(older.replied.is_none());
 }

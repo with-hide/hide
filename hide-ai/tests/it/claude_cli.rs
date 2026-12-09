@@ -730,7 +730,7 @@ fn the_model_list_is_asked_of_the_cli_without_a_model_turn_and_leaks_no_account(
         assert!(request.contains(r#""subtype":"initialize""#), "{request}");
         assert_eq!(
             catalog,
-            hide_ai::ModelCatalog::plain(["opus", "sonnet"]),
+            account_models(),
             "the account's models, without the CLI's own 'default'"
         );
         assert!(
@@ -776,6 +776,19 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, Value) {
     (catalog, env)
 }
 
+/// The fake CLI's account list: each alias with the model a session started
+/// with it records (`resolvedModel`), which a session's bar finds it by.
+fn account_models() -> hide_ai::ModelCatalog {
+    let runs = |id: &str, runs: &str| hide_ai::Model {
+        runs: Some(runs.to_owned()),
+        ..hide_ai::Model::plain(id)
+    };
+    hide_ai::ModelCatalog::Offered(vec![
+        runs("opus", "claude-opus-5-5"),
+        runs("sonnet", "claude-sonnet-5-5"),
+    ])
+}
+
 /// PRD agent-profiles-phase2 B8, D-09: an item's list is the one the CLI
 /// gives in that item's account and variables, run through its wrapper, and
 /// a gateway's models show their names once while a start passes the value.
@@ -783,7 +796,7 @@ fn models_of(run: hide_ai::ItemRun) -> (hide_ai::ModelCatalog, Value) {
 fn an_items_model_list_is_read_in_its_own_account_and_through_its_wrapper() {
     let inherited = |name: &str| std::env::var(name).map_or(Value::Null, Value::from);
     let (default, seen) = models_of(hide_ai::ItemRun::default());
-    assert_eq!(default, hide_ai::ModelCatalog::plain(["opus", "sonnet"]));
+    assert_eq!(default, account_models());
     for name in ["CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "FAKE_WRAPPED"] {
         assert_eq!(
             seen[name],
@@ -813,6 +826,7 @@ fn an_items_model_list_is_read_in_its_own_account_and_through_its_wrapper() {
             hide_ai::Model {
                 id: "opus".to_owned(),
                 label: Some("glm-4.6".to_owned()),
+                runs: None,
             },
             hide_ai::Model::plain("deepseek-reasoner"),
         ]),

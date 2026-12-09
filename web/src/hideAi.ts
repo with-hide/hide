@@ -120,7 +120,7 @@ function builtIn(row: AiProvider): AiItem {
  */
 function profileItem(row: AiProvider, profile: string, lists: ProfileLists, missing = false): AiItem {
   const listed = missing ? undefined : lists(row.device_id ?? null)?.profiles.find((entry) => entry.id === profile && entry.kind === row.agent);
-  const quiet = { retry_at_ms: null, weekly: null, past_limit: false, message: null, selectable: false, models: [], model_labels: undefined, models_fixed: false, models_unavailable_reason: null };
+  const quiet = { retry_at_ms: null, weekly: null, past_limit: false, message: null, selectable: false, models: [], model_labels: undefined, model_runs: undefined, models_fixed: false, models_unavailable_reason: null };
   if (!listed) return { ...row, ...quiet, profile, profileName: null, missing, state: missing ? "profile_missing" : "unread" };
   const read = row.profile_models?.find((entry) => entry.profile === profile && entry.version === listed.version);
   const item = { ...row, ...quiet, profile, profileName: listed.name, missing: false };
@@ -133,6 +133,7 @@ function profileItem(row: AiProvider, profile: string, lists: ProfileLists, miss
     selectable: read.selectable === true,
     models: catalog.state === "ready" ? [...catalog.models] : [],
     model_labels: catalog.state === "ready" ? catalog.labels : undefined,
+    model_runs: catalog.state === "ready" ? catalog.runs : undefined,
     models_fixed: read.models_fixed,
     models_unavailable_reason: read.models_unavailable_reason,
     weekly: read.weekly ?? null,

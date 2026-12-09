@@ -414,6 +414,7 @@ fn parse_models(run: &runner::Run) -> ModelsOutcome {
         .map(|(id, name)| Model {
             id: id.to_owned(),
             label: (!name.is_empty() && name != id).then(|| name.to_owned()),
+            runs: None,
         })
         .collect();
     if run.succeeded() && !models.is_empty() {
@@ -681,6 +682,7 @@ mod tests {
         let named = |id: &str, label: &str| Model {
             id: id.to_owned(),
             label: Some(label.to_owned()),
+            runs: None,
         };
         assert_eq!(
             parse_models(&listed),

@@ -78,6 +78,11 @@ fn record(record: &Value, thread: &mut Thread) {
         SessionUpdate::UserMessageChunk(chunk) => {
             // Grok's own wake prompts are no words of the operator's.
             let meta = record["params"]["update"].get("_meta");
+            // A prompt names the model its turn is sent to (Grok 1.0.46 and
+            // later, `_meta.modelId`); the reply that follows proves it.
+            if let Some(model) = meta.and_then(|meta| meta["modelId"].as_str()) {
+                thread.named_model(model);
+            }
             let origin = if crate::grok_flag(meta, "hideFromScrollback")
                 || crate::grok_flag(meta, "hostTurn")
             {
