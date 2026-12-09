@@ -104,9 +104,10 @@ type Thread = {
   records?: DeskRecord[];
   /** What the row says beyond what the body gives it: its preview, Hide AI's summary, unread. */
   row?: Partial<DeskThreadRow>;
-  /** What its page says it asks over the reply box, read or not, until answered or folded, and whether `×` folds it. */
+  /** What its page says it asks over the reply box, read or not, until answered or folded, whether `×` folds it, and the question it holds under another ask. */
   question?: DeskThreadAsk;
   folds?: boolean;
+  held?: DeskThreadAsk;
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -133,6 +134,7 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
     cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
     ...(body.question ? { question: body.question } : {}),
     ...(body.folds ? { question_folds: true } : {}),
+    ...(body.held ? { held_question: body.held } : {}),
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -996,6 +998,14 @@ describe("Hide Bot's room", () => {
     expect(said()).toBe("Write an answer and the bot passes it to that session");
     // with-hide/hide issue 3838: a session's call stands until its answer, so `×` does not put it away.
     expect(row.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
+    // The question the bot holds stands under the call, where `×` folds it.
+    const own: DeskThreadAsk = { ...session, id: "desk:1:5", ask: { kind: "bot", line: "Which one?" } };
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: session, held: own }));
+    const head = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks-head]")!;
+    expect(head.getAttribute("data-desk-thread-asks-head")).toBe("2");
+    await act(async () => head.click());
+    const dismissable = [...document.body.querySelectorAll("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss]")].map((one) => one.getAttribute("data-desk-thread-ask-dismiss"));
+    expect(dismissable).toEqual(["desk:1:5"]);
 
     await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } }, folds: true }));
     expect(said()).toBe("Reply in the thread");

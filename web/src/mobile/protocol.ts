@@ -794,6 +794,8 @@ export type PhoneThreadPage = {
   choice?: ThreadChoice;
   /** What the thread asks, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`), the value its dot reads; absent while none and from a Mac that predates it. */
   question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
+  /** The question the thread holds while `question` is another ask before it, the tray's second line (`DeskThreadPage.held_question`); absent while none and from an older Mac. */
+  held_question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };
 
 /** A pick in a bot box's agent bar: for bot `bot`'s next post, or for thread `thread`, whose agent stays (D-10). */

@@ -3035,6 +3035,12 @@ pub struct DeskThreadPage {
     /// answer ends.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub question_folds: bool,
+    /// The question the thread holds, read or not, while `question` is
+    /// another ask that comes before it (a card that waits, a mission's
+    /// question or a session's call): the tray lists it under that ask, and
+    /// `×` folds it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_question: Option<DeskThreadAsk>,
     /// How full the thread's session context is, as its agent last told
     /// it, which its reply box draws; absent while unknown.
     #[serde(skip_serializing_if = "Option::is_none")]

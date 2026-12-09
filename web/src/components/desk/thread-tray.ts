@@ -18,21 +18,31 @@ export type TrayQuestion = { id: string; since_unix_ms: number; ask: DeskAskWord
 type Held = { id: number; kind: string; at_ms?: number };
 
 const NO_ASK_LINES: readonly AskLine[] = [];
+
+/**
+ * The message a question was asked in, which a press goes to: the bot's card, the reply Hide AI read as one, a card that
+ * waits; a session's and a mission's are asked elsewhere.
+ */
+function itemOf(question: TrayQuestion): number | null {
+  return question.ask.kind === "session" || question.ask.kind === "mission" ? null : deskAskItem(question.id);
+}
 const NO_GONE: ReadonlySet<string> = new Set();
 
 /**
  * The tray's questions and running work for a thread and where a press on one goes. `head` is the page's first post (null while
  * no page is held) and `items` the messages it holds, `more` whether pages before them exist and `earlier` reads the one before.
  * `folds` is whether `×` puts the question away (the page's `question_folds`); a card that waits, a session's call and a
- * mission's question stand until answered. A question a session the thread started asks opens that session (`onSessionAsk`)
+ * mission's question stand until answered, and `held`, the question the thread holds under such an ask (the page's
+ * `held_question`), is listed after it, where `×` folds it. A question a session the thread started asks opens that session (`onSessionAsk`)
  * where the screen can, and nothing where it cannot (the phone, B40); a mission's question opens the mission (`onMission`), or,
  * null, is left to the mission's own card the screen draws over the box (the desktop's `ThreadMissionAsk`), never drawn twice.
  * `onOpen` is a running session's press, `face` how the screen draws one, and `onMissing` hears of a question that names no
  * message.
  */
-export function useThreadTray<C extends RunningChild>({ question, folds, head, items, more, earlier, work, onSessionAsk, onMission, onOpen, face, onMissing }: {
+export function useThreadTray<C extends RunningChild>({ question, folds, held, head, items, more, earlier, work, onSessionAsk, onMission, onOpen, face, onMissing }: {
   question: TrayQuestion | null;
   folds: boolean;
+  held: TrayQuestion | null;
   head: { item: number; at_ms: number } | null;
   items: readonly Held[];
   more: boolean;
@@ -43,30 +53,42 @@ export function useThreadTray<C extends RunningChild>({ question, folds, head, i
   onOpen: (item: RunningItem<C>) => void;
   face: SessionFace<C>;
   onMissing?: (question: string) => void;
-}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: () => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void } {
+}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void } {
   const { t } = useInterfaceTranslation();
   // A mission's question the screen's own card draws is not listed again.
-  const listed = question && !(question.ask.kind === "mission" && onMission === null) ? question : null;
-  const asks = useMemo<readonly AskLine[]>(() => (listed ? [{ id: listed.id, text: deskAskLine(listed, t), at_unix_ms: listed.since_unix_ms, untilAnswered: !folds }] : NO_ASK_LINES), [listed, folds, t]);
+  const first = question && !(question.ask.kind === "mission" && onMission === null) ? question : null;
+  const asks = useMemo<readonly AskLine[]>(() => {
+    const lines = [
+      ...(first ? [{ id: first.id, text: deskAskLine(first, t), at_unix_ms: first.since_unix_ms, untilAnswered: !folds }] : []),
+      ...(held ? [{ id: held.id, text: deskAskLine(held, t), at_unix_ms: held.since_unix_ms }] : []),
+    ];
+    return lines.length > 0 ? lines : NO_ASK_LINES;
+  }, [first, folds, held, t]);
   // Pressed, a question is gone to by its item, its card or the reply Hide AI read as one, as a session's tray goes to
   // its message, and its tray row stays lit until the conversation has lit the item (`DeskChat`'s `goTo`): while the
   // item is not held, the page before is read in, and with no page left the question is gone (`대화에 없음`).
   const [seek, setSeek] = useState<{ item: number; press: number; from: string } | null>(null);
   const holds = (item: number) => head !== null && (item === head.item || items.some((one) => one.id === item));
   const go = (item: number, from: string) => setSeek((now) => ({ item, from, press: (now?.press ?? 0) + 1 }));
-  // A question asked in a message is gone to by it: the bot's, a reply Hide AI read, a card that waits; a session's and a
-  // mission's are asked elsewhere.
-  const questionItem = question && question.ask.kind !== "session" && question.ask.kind !== "mission" ? deskAskItem(question.id) : null;
-  const gone = useMemo<ReadonlySet<string>>(() => (question && questionItem !== null && head !== null && !more && !holds(questionItem) ? new Set([question.id]) : NO_GONE), [question, questionItem, head, more, items]);
-  const onGo = () => {
-    if (!question) return;
-    if (question.ask.kind === "session") {
-      if (question.ask.pane_id) onSessionAsk?.(question.ask.pane_id);
+  const gone = useMemo<ReadonlySet<string>>(() => {
+    if (head === null || more) return NO_GONE;
+    const lost = [question, held].flatMap((one) => {
+      const item = one ? itemOf(one) : null;
+      return one && item !== null && !holds(item) ? [one.id] : [];
+    });
+    return lost.length > 0 ? new Set(lost) : NO_GONE;
+  }, [question, held, head, more, items]);
+  const onGo = ({ id }: AskLine) => {
+    const pressed = [question, held].find((one) => one?.id === id);
+    if (!pressed) return;
+    if (pressed.ask.kind === "session") {
+      if (pressed.ask.pane_id) onSessionAsk?.(pressed.ask.pane_id);
       return;
     }
-    if (question.ask.kind === "mission") return onMission?.(question.ask.mission);
-    if (questionItem === null) return onMissing?.(question.id);
-    go(questionItem, question.id);
+    if (pressed.ask.kind === "mission") return onMission?.(pressed.ask.mission);
+    const item = itemOf(pressed);
+    if (item === null) return onMissing?.(pressed.id);
+    go(item, pressed.id);
   };
   // A piece of work pressed is gone to where it started, the newest message written by then (`threadWorkItem`); while
   // none held was, the page before is read in, and past the first page there is nowhere to go.

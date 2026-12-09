@@ -1133,7 +1133,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
   const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
-    question, folds: page?.question_folds ?? false, head: trayHead, items, more: page?.more ?? false, earlier, work,
+    question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => openThreadSession(actions, thread, pane, open, true),
     // The mission's own card stands over the box (`threadMission.ask`), which the tray leaves its question to.
     onMission: null,

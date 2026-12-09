@@ -143,6 +143,14 @@ pub(super) struct Threads {
     index_saves: std::sync::atomic::AtomicU64,
 }
 
+/// What a thread's page stands over its box ([`Runtime::desk_thread_page_question`]).
+#[derive(Default)]
+pub(super) struct PageQuestion {
+    pub(super) question: Option<DeskThreadAsk>,
+    pub(super) folds: bool,
+    pub(super) held: Option<DeskThreadAsk>,
+}
+
 /// What the sessions a thread started do (D-28): one of them is open,
 /// one of them works. What one of them asks is no fact of the thread's
 /// here: a session it keeps asks the thread, whose 내 차례 line says when
@@ -2148,22 +2156,26 @@ impl Runtime {
 
     /// What stands over thread `line`'s box (`확인할 것`): its one 내 차례
     /// pick ([`Self::desk_thread_ask`]), the value its state reads, so the
-    /// thread never asks with nothing in it to answer (with-hide/hide#3838),
-    /// and whether `×` folds it, which only the question it holds does
-    /// ([`Self::desk_thread_question`]); a card that waits, a session's call
-    /// and a mission's question stand until answered.
+    /// thread never asks with nothing in it to answer (with-hide/hide#3838);
+    /// whether `×` folds it, which only the question it holds does
+    /// ([`Self::desk_thread_question`]); and that question under it while
+    /// the pick is another ask, a card that waits, a mission's question or a
+    /// session's call, which stand until answered and come before it.
     pub(super) fn desk_thread_page_question(
         &self,
         line: &ThreadLine,
         facts: &Facts,
-    ) -> (Option<DeskThreadAsk>, bool) {
+    ) -> PageQuestion {
+        let held = self.desk_thread_question(line, facts);
         let Some((ask, _)) = self.desk_thread_ask(line, facts) else {
-            return (None, false);
+            return PageQuestion::default();
         };
-        let folds = self
-            .desk_thread_question(line, facts)
-            .is_some_and(|held| held.id == ask.id);
-        (Some(ask), folds)
+        let folds = held.as_ref().is_some_and(|held| held.id == ask.id);
+        PageQuestion {
+            question: Some(ask),
+            folds,
+            held: held.filter(|_| !folds),
+        }
     }
 
     /// Whether the question thread `line` named after `item` still stands:

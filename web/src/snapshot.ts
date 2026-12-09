@@ -4243,6 +4243,8 @@ export type DeskThreadPage = {
   question?: DeskThreadAsk;
   /** `×` puts `question` away: only a question the thread holds folds, never a card, a session's call or a mission's question. Absent when it does not. */
   question_folds?: boolean;
+  /** The question the thread holds while `question` is another ask before it (a card, a mission's question, a session's call): the tray lists it second, where `×` folds it. */
+  held_question?: DeskThreadAsk;
   /** How full the thread's session context is, which its reply box draws; absent while unknown. */
   context?: DeskContextUsage;
 };

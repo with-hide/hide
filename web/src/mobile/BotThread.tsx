@@ -105,7 +105,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const firstItem = items[0]?.id ?? null;
   const earlier = useCallback(() => { if (firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
-  const trayLines = useThreadTray({ question: page?.page?.question ?? null, folds: false, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onMission: openMission, onOpen: nothing, face: ROW_FACE });
+  const trayLines = useThreadTray({ question: page?.page?.question ?? null, folds: false, held: page?.page?.held_question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const views = useMemo(() => {
     const outputs = made?.outputs ?? [];
     return outputTrayViews(lookOutputs(outputs), (output) => {
