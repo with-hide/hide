@@ -1437,6 +1437,20 @@ impl DeskItem {
         }
     }
 
+    /// Whether it is a reply that holds only its end: the turn the operator
+    /// stopped with ■ before the agent wrote, called or opened anything
+    /// leaves one, so the end line stands under the message that began the
+    /// turn (with-hide/hide#3820). It is no reply to read: a thread's row
+    /// neither counts, previews nor reads it, a wait on the thread goes on,
+    /// and the next agent is not told it.
+    pub fn holds_only_its_end(&self) -> bool {
+        matches!(
+            self,
+            Self::Reply { text, lines, files, end: Some(_), .. }
+                if text.is_empty() && lines.is_empty() && files.is_empty()
+        )
+    }
+
     /// Whether it is the thread's question card still waiting for the
     /// operator: neither answered nor replaced by a newer one.
     pub fn waits_for_answer(&self) -> bool {

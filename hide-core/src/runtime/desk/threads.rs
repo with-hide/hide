@@ -882,20 +882,29 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
 /// row in the same state, read as a session whose parent is its bot: the bot
 /// at work is the working dot, the bot at rest while a session it started
-/// works is the still dot a parent waiting on its child wears, and a thread at
-/// rest with a reply no window has read is a session's finished turn to read,
-/// green when it finished and the plain dot to read when it stopped
-/// (`RowMark::awake`); read, it rests on the quiet ring, a stopped one saying
-/// so in words. It is the thread's one mark (operator decision 2026-12-06):
-/// no other dot stands for its unread reply.
-pub(super) fn thread_mark(state: DeskThreadState, unread: bool) -> crate::agent_state::RowMark {
-    use crate::agent_state::RowMark;
+/// works is the still dot a parent waiting on its child wears, and a thread
+/// with a reply no window has read is a session's turn to read (`RowMark::awake`):
+/// green when its bot finished that reply (`finished`), the plain dot to read
+/// when it was cut or the thread stopped; read, it rests on the quiet ring, a
+/// stopped one saying so in words. A finished reply not read stands over a
+/// session it started at work as a session's finished turn stands over its
+/// children, the one rule both follow (`turn_to_read_over_work_below`,
+/// with-hide/hide#3821): green until read, then the still dot again; a cut
+/// one does not, as a session's stop does not. It is the thread's one mark
+/// (operator decision 2026-12-06): no other dot stands for its unread reply.
+pub(super) fn thread_mark(
+    state: DeskThreadState,
+    unread: bool,
+    finished: bool,
+) -> crate::agent_state::RowMark {
+    use crate::agent_state::{RowMark, turn_to_read_over_work_below};
     match state {
         DeskThreadState::Asking => RowMark::Turn,
         DeskThreadState::Thinking => RowMark::Going,
+        DeskThreadState::Working if turn_to_read_over_work_below(unread, finished) => RowMark::Done,
         DeskThreadState::Waiting | DeskThreadState::Working => RowMark::Waiting,
-        DeskThreadState::Done if unread => RowMark::Done,
-        DeskThreadState::Stopped if unread => RowMark::Unread,
+        DeskThreadState::Done if unread && finished => RowMark::Done,
+        DeskThreadState::Stopped | DeskThreadState::Done if unread => RowMark::Unread,
         DeskThreadState::Stopped | DeskThreadState::Done => RowMark::Quiet,
     }
 }
@@ -1510,7 +1519,7 @@ impl Runtime {
                 .then_some(line.line_since_ms)
                 .flatten(),
             unread: line.unread(),
-            mark: thread_mark(state, line.unread()),
+            mark: thread_mark(state, line.unread(), !line.last_reply_cut),
             mark_read: state == DeskThreadState::Asking
                 && !(calls
                     && (facts.spawned_calling
@@ -2731,6 +2740,7 @@ mod tests {
             mission_answers: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
+            last_reply_cut: false,
             seen: 0,
             verdict: None,
             line_since_ms: None,
@@ -2781,7 +2791,7 @@ mod tests {
             DeskThreadState::Done,
         ]
         .into_iter()
-        .map(|state| thread_mark(state, false))
+        .map(|state| thread_mark(state, false, true))
         .collect();
         assert_eq!(
             marks,
@@ -2796,32 +2806,49 @@ mod tests {
         );
     }
 
-    /// A thread at rest with a reply not read wears a session's finished
-    /// turn to read, green when it finished, as its one mark (operator
-    /// decision 2026-12-06); an ask or work keeps its own mark over it.
+    /// A thread with a reply not read wears a session's turn to read as its
+    /// one mark (operator decision 2026-12-06): green when its bot finished
+    /// that reply, over a session it started at work too, as a session's
+    /// finished turn stands over its children (with-hide/hide#3821), and the
+    /// plain dot when the reply was cut, which waits on the session's work as
+    /// a session's stop does; an ask, its bot at work or a wait for it keeps
+    /// its own mark over it.
     #[test]
-    fn an_unread_reply_at_rest_draws_a_session_s_finished_turn() {
+    fn an_unread_reply_draws_a_session_s_turn_to_read_by_how_it_ended() {
         use crate::agent_state::RowMark;
-        let marks: Vec<RowMark> = [
-            DeskThreadState::Asking,
-            DeskThreadState::Thinking,
-            DeskThreadState::Waiting,
-            DeskThreadState::Stopped,
-            DeskThreadState::Working,
-            DeskThreadState::Done,
-        ]
-        .into_iter()
-        .map(|state| thread_mark(state, true))
-        .collect();
+        let marks = |finished: bool| -> Vec<RowMark> {
+            [
+                DeskThreadState::Asking,
+                DeskThreadState::Thinking,
+                DeskThreadState::Waiting,
+                DeskThreadState::Stopped,
+                DeskThreadState::Working,
+                DeskThreadState::Done,
+            ]
+            .into_iter()
+            .map(|state| thread_mark(state, true, finished))
+            .collect()
+        };
         assert_eq!(
-            marks,
+            marks(true),
+            [
+                RowMark::Turn,
+                RowMark::Going,
+                RowMark::Waiting,
+                RowMark::Unread,
+                RowMark::Done,
+                RowMark::Done
+            ]
+        );
+        assert_eq!(
+            marks(false),
             [
                 RowMark::Turn,
                 RowMark::Going,
                 RowMark::Waiting,
                 RowMark::Unread,
                 RowMark::Waiting,
-                RowMark::Done
+                RowMark::Unread
             ]
         );
     }

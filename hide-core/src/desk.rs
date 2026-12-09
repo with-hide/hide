@@ -1123,7 +1123,9 @@ impl Conversation {
         for item in self.items.iter().rev() {
             let line = match item {
                 DeskItem::User { text, .. } => format!("Operator: {text}"),
-                DeskItem::Reply { agent, text, .. } => format!("{}: {text}", agent.label()),
+                DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
+                    format!("{}: {text}", agent.label())
+                }
                 _ => continue,
             };
             if bytes + line.len() + 1 > MAX_CARRIED_BYTES {

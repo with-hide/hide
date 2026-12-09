@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use super::{AdapterId, Conversation, NamedSession, Stored};
 use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
 use crate::model::{
-    DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskThreadOpener as ThreadOpener,
-    DeskThreadPreview as ThreadPreview,
+    DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskReplyState,
+    DeskThreadOpener as ThreadOpener, DeskThreadPreview as ThreadPreview,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -275,6 +275,14 @@ pub(crate) struct ThreadLine {
     /// The same reply's time, when known in the persisted index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at_ms: Option<u64>,
+    /// The same reply ended cut short (`DeskReplyState::Stopped`): the
+    /// operator stopped it, its process ended under it or it failed. Not
+    /// read, it is a stop nobody judged finished, the plain dot rather than a
+    /// finished turn's green, as a session's is, over a session it started at
+    /// work too (`thread_mark`, with-hide/hide#3821). False for a line kept
+    /// before it was, which drew every reply as finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_reply_cut: bool,
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
@@ -527,6 +535,7 @@ impl ThreadLine {
             mission_answers: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
+            last_reply_cut: false,
             seen: 0,
             verdict: None,
             line_since_ms: None,
@@ -770,16 +779,27 @@ impl ThreadLine {
             .iter()
             .filter(|item| match item {
                 DeskItem::User { id, .. } => *id != body.head.item,
-                DeskItem::Reply { .. } => true,
+                DeskItem::Reply { .. } => !item.holds_only_its_end(),
                 _ => false,
             })
             .count() as u32;
         let last = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, at_ms, .. } => Some((*id, *at_ms, item)),
+            DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
+                Some((*id, *at_ms, item))
+            }
             _ => None,
         });
         self.last_reply = last.map(|(id, _, _)| id);
         self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
+        self.last_reply_cut = last.is_some_and(|(_, _, item)| {
+            matches!(
+                item,
+                DeskItem::Reply {
+                    state: DeskReplyState::Stopped,
+                    ..
+                }
+            )
+        });
         self.preview = last.and_then(|(_, _, item)| preview(item, items));
         self.queued = body.queued.len() as u32;
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;

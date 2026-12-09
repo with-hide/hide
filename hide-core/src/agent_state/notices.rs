@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use super::AgentGroup;
 use super::notice_table::{self, NoticeKind};
+use super::{AgentGroup, RowMark};
 use crate::automations::{AutomationSnapshot, AutomationsSnapshot, RecordSnapshot, Schedule};
 use crate::model::{DeskThreadState, DeskThreadsSection, Snapshot};
 
@@ -445,7 +445,9 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
     });
     // A thread works while it thinks or a session it started works (the
     // second its reply bar draws as the still dot of a parent waiting on its
-    // child); a wait for a seat is not work.
+    // child); a wait for a seat is not work, and a finished reply not read
+    // over a session's work stands to read instead, as a session's turn
+    // over its children does (`thread_mark`, with-hide/hide#3821).
     let working = section
         .rows
         .iter()
@@ -454,7 +456,7 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
             matches!(
                 row.state,
                 DeskThreadState::Thinking | DeskThreadState::Working
-            )
+            ) && !matches!(row.mark, RowMark::Done | RowMark::Unread)
         })
         .map(|row| {
             item(

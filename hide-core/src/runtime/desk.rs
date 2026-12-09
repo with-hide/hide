@@ -2947,7 +2947,12 @@ impl Runtime {
     /// as it should without a word still answers: its empty reply is the
     /// line that it finished, whichever agent ran it (letter-48464).
     /// `cut` is why a stopped turn ended, which its reply's end line says
-    /// with how long it worked; none for one that finished or failed.
+    /// with how long it worked; none for one that finished or failed. A
+    /// turn the operator stopped with ■ before the agent did anything (its
+    /// message given back, `desk_stop`) leaves a reply that holds only that
+    /// end, so the line under the message says it was stopped rather than
+    /// slow (with-hide/hide#3820), and the thread rests as after any stop
+    /// the operator made (`DeskItem::holds_only_its_end`).
     fn finish_turn(&mut self, seat: usize, state: DeskReplyState, cut: Option<SessionEnd>) {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
@@ -2985,6 +2990,8 @@ impl Runtime {
             // The files it opened ride on a reply, words or none (PRD
             // external-connections B15).
             || !turn.files.is_empty()
+            // ■ before anything: its end line stands on a reply of its own.
+            || turn.given_back && cut.is_some()
         {
             let text = closing.to_owned();
             let answered = state == DeskReplyState::Done

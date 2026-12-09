@@ -1648,7 +1648,10 @@ pub(super) mod tests {
     /// Mission-135: ■ before the agent did anything gives the operator's
     /// post back to the box, words, chips and files, the files held for the
     /// box's next message as a taken-back post's; the post stays in the
-    /// thread as sent, and a second ■ gives nothing more.
+    /// thread as sent, and a second ■ gives nothing more. The stopped turn
+    /// leaves a reply holding only its end, interrupted, the line under the
+    /// post (with-hide/hide#3820), which the thread's row neither counts nor
+    /// reads as unread, so the thread rests as after any stop (final.html 3).
     #[test]
     fn a_stop_before_the_agent_did_anything_gives_the_post_back_once() {
         let root = tempfile::tempdir().unwrap();
@@ -1674,7 +1677,23 @@ pub(super) mod tests {
             tag: first.tag,
             outcome: TurnOutcome::Cancelled,
         });
-        assert_eq!(page(&mut runtime, 1)["head"]["attachments"], json!([file]));
+        let read = page(&mut runtime, 1);
+        assert_eq!(read["head"]["attachments"], json!([file]));
+        let last = read["items"]
+            .as_array()
+            .and_then(|items| items.last())
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            (&last["kind"], &last["text"], &last["state"]),
+            (&json!("reply"), &json!(""), &json!("stopped")),
+            "the stopped turn's line: {last}"
+        );
+        assert_eq!(last["end"]["reason"], json!("interrupted"));
+        assert!(
+            !runtime.test_thread_unread(1),
+            "the operator's own stop is no reply to read"
+        );
 
         let again = json!({"send": {"thread": 1, "text": "다시", "kept": ["/desk/a.png"]}});
         assert_eq!(call(&mut runtime, again.clone()), Ok(json!({"thread": 1})));
