@@ -13348,7 +13348,7 @@ fn a_linked_view_pressed_in_a_thread_opens_on_that_threads_desk_open_or_closed()
         runtime.front_desk_key(),
         runtime.desk_key(crate::desk::DeskSlot::Thread(thread))
     );
-    assert_eq!(desk_pages(&runtime), [report_page.clone()]);
+    assert_eq!(desk_pages(&runtime), std::slice::from_ref(&report_page));
 
     // The closed page opens there from what its link kept, not in its checkout.
     close(&mut runtime, &page);
