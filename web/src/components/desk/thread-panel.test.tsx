@@ -2143,7 +2143,7 @@ it("lists the project's files above Desk's sessions on `@`, without the session 
 
 it("shows the session's model and effort with its agent fixed, and a change types the agent's own line through the core", async () => {
   const { actions, container } = await mount();
-  await act(async () => useShellStore.setState({ sessionThread: section({ choice: { model: "opus" } }), agents: [claudeRow] }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ choice: { model: { value: "opus", from: "picked" } } }), agents: [claudeRow] }));
   const bar = container.querySelector<HTMLElement>('[data-session-agent-bar="claude"]')!;
   expect(bar.querySelector('[data-session-bar="agent"]')?.textContent).toContain("Claude");
   expect(bar.querySelector('[data-session-bar="agent"]')?.tagName).toBe("SPAN");
@@ -2158,9 +2158,35 @@ it("shows the session's model and effort with its agent fixed, and a change type
   expect(actions.switchThread).toHaveBeenCalledWith(4, "w1:p2", { effort: "high" });
 });
 
+// the bar names the model and effort a reply ran with beside the default, and the menu marks
+// the row of its list that model is, even where the list names it by an alias.
+it("shows what the default ran beside it and marks that model's row in the menu", async () => {
+  // The agents' lists are kept for the page's life; this one is not the next test's.
+  onTestFinished(forgetCatalogs);
+  const { container } = await mount();
+  const rest = { status: { background_ai: { providers: [{ id: "claude", agent: "claude-code", device_id: null, state: "ready", models: ["opus", "sonnet"], model_labels: { opus: "Opus 5.5", sonnet: "Sonnet 5.5" }, model_runs: { opus: "claude-opus-5-5" } }] } } } as unknown as SnapshotRest;
+  await act(async () => useShellStore.setState({
+    rest,
+    sessionThread: section({ choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "xhigh", from: "replied" } } }),
+    agents: [claudeRow],
+  }));
+  const bar = container.querySelector<HTMLElement>('[data-session-agent-bar="claude"]')!;
+  expect(bar.querySelector('[data-session-bar="model"]')?.textContent).toBe("Default · Opus 5.5");
+  expect(bar.querySelector('[data-session-bar="effort"]')?.textContent).toBe("Default · xhigh");
+  const model = bar.querySelector<HTMLButtonElement>('[data-session-bar="model"]')!;
+  await act(async () => {
+    model.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  const opus = document.body.querySelector<HTMLElement>('[data-session-bar-choice="opus"]')!;
+  expect(opus.getAttribute("aria-checked")).toBe("true");
+  expect(opus.querySelector("[data-session-bar-default]")?.textContent).toBe("Default");
+  expect(document.body.querySelector('[data-session-bar-choice="sonnet"] [data-session-bar-default]')).toBeNull();
+  expect(document.body.querySelector('[data-session-bar-choice="claude-opus-5-5"]')).toBeNull();
+});
+
 it("says the reason a change typed nothing and keeps the session's choice", async () => {
   const { actions, container } = await mount();
-  await act(async () => useShellStore.setState({ sessionThread: section({ choice: { model: "opus" } }), agents: [claudeRow] }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ choice: { model: { value: "opus", from: "picked" } } }), agents: [claudeRow] }));
   for (const [reason, words] of [
     ["agent_asking", "The agent is asking something: answer it first"],
     ["agent_busy", "The agent is working: change it once the turn ends"],
@@ -2172,7 +2198,7 @@ it("says the reason a change typed nothing and keeps the session's choice", asyn
       effort.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
     });
     await act(async () => document.body.querySelector<HTMLElement>('[data-session-bar-choice="high"]')!.click());
-    await act(async () => completeInput(section({ choice: { model: "opus" }, input: { request_id: `switch-${reason}`, state: "refused", reason } })));
+    await act(async () => completeInput(section({ choice: { model: { value: "opus", from: "picked" } }, input: { request_id: `switch-${reason}`, state: "refused", reason } })));
     expect(container.querySelector('[data-desk-composer-notice="true"]')?.textContent).toBe(words);
     expect(container.querySelector('[data-session-bar="model"]')?.textContent).toContain("opus");
   }
@@ -2182,7 +2208,7 @@ it("says the reason a change typed nothing and keeps the session's choice", asyn
 
 it("holds the bar while the agent's question card is on screen: a change's Enter would answer it", async () => {
   const { actions, container } = await mount(job);
-  await act(async () => useShellStore.setState({ sessionThread: section({ choice: { model: "opus" } }), agents: [{ ...claudeRow, device_id: "local", state: { working: false, asking: true } } as AgentRow] }));
+  await act(async () => useShellStore.setState({ sessionThread: section({ choice: { model: { value: "opus", from: "picked" } } }), agents: [{ ...claudeRow, device_id: "local", state: { working: false, asking: true } } as AgentRow] }));
   const effort = container.querySelector<HTMLButtonElement>('[data-session-bar="effort"]')!;
   expect(effort.disabled).toBe(true);
   await act(async () => {

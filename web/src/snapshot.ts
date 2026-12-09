@@ -2958,6 +2958,8 @@ export type AiProvider = {
   models: string[];
   /** The name the agent shows for a listed model where it differs from the model a start passes (Claude Code's `displayName`); absent with none. */
   model_labels?: Record<string, string>;
+  /** The model a session started with a listed model records where it differs (Claude Code's `resolvedModel`: `opus` runs as `claude-opus-5-5`); absent with none and from an older daemon. */
+  model_runs?: Record<string, string>;
   /** The list is documented rather than queried, as an older peer may report. */
   models_fixed: boolean;
   /** "CLI default" can be chosen: the agent is asked with no `--model`. */
@@ -2981,6 +2983,7 @@ export type AiProfileModels = {
   /** Empty when the list could not be read, which `models_unavailable_reason` says; a screen then offers the agent's own list. */
   models: string[];
   model_labels?: Record<string, string>;
+  model_runs?: Record<string, string>;
   models_fixed: boolean;
   models_unavailable_reason: string | null;
   /** The profile's sign-in as its agent's row says it (`AiProvider.state`), read with the profile's own account. Absent from a peer that predates profile items. */
@@ -4451,6 +4454,12 @@ export type QueueAction = "remove" | "send" | "resume" | "clear" | "restore";
 export type InputQueue = { state: "waiting" | "paused"; lines: InputQueueLine[]; max: number; full: boolean; stalled?: boolean; cleared?: InputQueueCleared };
 /** Words left in the pane's terminal input, as the strip above the box shows them; `refused` after a send the core held back for them (`docs/delivery.md`, Words left in the terminal's input). */
 export type ThreadLeftover = { text: string; refused: boolean };
+/**
+ * One field of a session's choice: `picked` in Hide (at the start or in the bar), named by the session's records and
+ * `replied` with, or named and only `recorded` so far, which no reply has shown it ran with.
+ */
+export type ThreadChoiceValue = { value: string; from: "picked" | "replied" | "recorded" };
+
 export type SessionThreadSection = {
   /** Advances with every open; an older page or an input answers only this one. */
   generation: number;
@@ -4475,7 +4484,8 @@ export type SessionThreadSection = {
   /** Words the pane's terminal input holds; null while it holds none, absent from a core before the strip. */
   leftover?: ThreadLeftover | null;
   /** The model and effort the session runs with as Hide knows them: its start's, or the last the session input changed; each absent for the CLI's own. */
-  choice: { model?: string; effort?: string };
+  /** The model and effort the session runs with, each with where it came from (`hide-core/src/model/session_thread.rs`, `ThreadChoice`); absent where nothing says, which the bar shows as the agent's default. */
+  choice: { model?: ThreadChoiceValue; effort?: ThreadChoiceValue };
 };
 /** The whole pages before the live one, oldest first. */
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-31
-- Code: `hide-core/src/runtime/session_thread.rs`, `hide-core/src/runtime/session_thread/find.rs`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs`, `hide-core/src/operator_input.rs`
+- Code: `hide-core/src/runtime/session_thread.rs`, `hide-session/src/thread/choice.rs`, `hide-core/src/runtime/session_thread/find.rs`, `hide-core/src/input_queue.rs`, `hide-core/src/runtime/input_queue.rs`, `hide-core/src/operator_input.rs`
 
 ## Decision
 
@@ -66,12 +66,43 @@ The screen sends `session_thread_switch {generation, pane_id, request_id, model 
 The line ends with Enter, which answers whatever the agent shows, so it is no operator's words: the core refuses it while its observation of the pane reads a question (`blocked`, `agent_asking`), a turn (`working`, `agent_busy`) or words never sent (`Observation::unsent_draft`, `draft`), the readings the doorbell holds a letter on, and types it as `operator_input::Typed::AtRest`, which the engine takes as `PromptBy::Letter`, refusing a pane that moved to a question or out of its input after that read; a refused line notes no key, so it leaves no draft behind.
 A value the line could not carry as one word (`hide_agent_adapter::valid_model`, an effort the definition does not list) is refused before anything is typed, as is a slot the agent has no line for (`switch_unsupported`) and an effort line that names the model while the session's model is the CLI's own (`needs_model`).
 Once typed, the session's choice is what the line made it (`Switch::after`; Codex's model line puts the effort back to the model's own): it goes on the pane's launch record when that record describes the agent (`keep_launch_choice`, `ui_state.pane_launches`), so a wake, fork, reopen or resume starts it with that choice, and otherwise into a map by the session the agent reports, at most 256 sessions, kept while hided runs; past that the session changed longest ago is let go and shows its start's choice again.
-The thread section's `choice` is that value, read when the thread opens and after each change, and for a field Hide neither started nor changed, what the agent last wrote down (`ThreadPage::choice`, kept on the open thread as `OpenThread::recorded`): Claude Code's reply names its model and effort, Codex's `turn_context` both, Pi's reply its `provider/model` and thinking level and a `model_change` or `thinking_level_change` line each; Grok's records name neither, so its `summary.json` (`current_model_id`, `reasoning_effort`) says them, and agy's name no model, so its settings file says the model the account runs, by the name agy shows, which the bar matches to the listed model of that name.
+The thread section's `choice` is that value, read when the thread opens and after each change, and for a field Hide neither started nor changed, what the agent's records last named (`ThreadPage::choice`, kept on the open thread as `OpenThread::recorded`), each with where it came from ([What a reply ran with](#what-a-reply-ran-with)).
 Only the newest page and a forward page carry it; an older page's records say what the session ran then, and a file beside them that cannot be read is counted as `choice_unreadable` while the page still reads.
 What Hide typed stands over what the agent wrote, since a Codex `/model` is written down only when the next turn runs; a change typed from the bar moves the recorded value the same way (`Switch::after`), and only Hide's own value is kept for a restart, never what the agent wrote (`Switched`).
-So a change the operator types in the terminal shows once the agent writes it down, for a field Hide gave no value.
+So a change the operator types in the terminal shows, for a field Hide gave no value, once a reply runs with it.
 The lines, each checked in the agent's own terminal on 2026-11-26: Claude Code 2.1.332 `/model <m>` and `/effort <e>`, which it also keeps as its default for new sessions; Codex 0.172.0 `/model <m>` and `/model --reasoning=<e>`, for that session only; Grok 1.0.92 `/model <m>` and `/model <m> <e>`; Pi 1.0.4 `/model <provider/model>` and `/thinking <e>`; omp 18.7.0 `/effort <e>`, its `/model` taking no word; agy 1.5.18 `/model <m>` and `/effort <e>`.
 The web contract carries each agent's lines and efforts (`switch` in `contracts/agent-adapters.json`), which the bar reads to offer a slot or show it read-only.
+
+#### What a reply ran with
+
+The thread section's `choice` carries each field with where it came from (with-hide/hide#3823, `ThreadChoice` in `hide-core/src/model/session_thread.rs`): `picked` for what Hide gave the session, at its start or from the bar since, which stands over the records; else `replied` for a name the session's records gave that a reply the agent wrote ran with, and `recorded` for one no reply has run with yet.
+Only `replied` is evidence of the model the session ran: a turn's context or a model change is written before the provider answers, and a reply the provider failed (Pi's and omp's `stopReason` `error` with no content, a Codex turn that never answered) names the model it was sent to and proves nothing.
+Hide AI's own default (`cli_default_model`) and an account's shared settings are never read for a session's value: they say what a next session may run, not what this one ran (measured 2026-12-09: Hide AI's `sonnet` beside a Claude Code session's `claude-opus-5-5`, `gpt-5.6-luna` beside a Codex session's `gpt-6.1-sol`).
+The bar shows `picked` alone, `replied` beside the default, and `recorded` or nothing as the default alone ([Words left in the terminal's input and the waiting line](../ui-behavior/session-thread/waiting-line.md)).
+
+One rule turns records into that evidence, `hide-session/src/thread/choice.rs`, the same for every agent: a converter says only what one record names (`Thread::named_model`, `named_effort`) or that a record that should name it names none (`model_unnamed`, `effort_unnamed`), the builder marks where the agent replied (its words, a thought, a call, a plan), a name is proven by a reply that follows it, the name of another model after it waits for a reply of its own, the same name again keeps its proof unless another name or none came between, and a record that names none leaves the field unknown, so the bar shows `기본` rather than an earlier reply's model.
+A page carries what its records named and where its replies fell (`ThreadPage::choice`, `ThreadPage::replied`; a node that predates `replied` sends none, which proves nothing), and the open thread keeps one `SessionChoice` it takes each newest and forward page into, so a reply read on the page after its turn's context, as a live Codex session is read, proves that context's name, and the same records prove the same however they fall into pages.
+A name that is no name (empty, past 128 characters, more than one line) names nothing.
+
+What each agent's records name, read from its one-word reply sample (`hide-session/tests/fixtures/thread/reply/<agent>-<version>/`, its values in `expected.json` beside the records, `every_agents_reply_names_the_model_and_the_effort_it_ran_with`):
+
+| Agent | The model, named by | The effort, named by | Sample |
+| --- | --- | --- | --- |
+| Claude Code | each reply's `message.model` | each reply's `effort` | 2.1.340 |
+| Codex CLI | each turn's `turn_context.model`, proven by the reply after it | the same record's `effort` | 0.174.0 |
+| Grok | each prompt's `_meta.modelId`; `summary.json`'s `current_model_id` names it after the page's last record | declared absent: only `summary.json`'s `reasoning_effort`, which no reply proves | 1.0.106 |
+| Pi | a `model_change`'s `provider` and `modelId` and each reply's `provider` and `model`, as `provider/model` | `thinking_level_change`, each reply's `thinkingLevel` | 1.0.4 |
+| omp | a `model_change`'s `model`, already `provider/model`, and each reply's as Pi's | `thinking_level_change` | 18.7.0 |
+| Antigravity | each response's `model` (1.5.19 and later), the effort in its name (`gemini-4-neon-medium`) | declared absent: none of its own | 1.5.27 |
+
+Each agent's adapter declares the model and the effort as thread parts its records show (`ThreadPart::Model`, `ThreadPart::Effort`), or absent with the reason, its evidence and what would change it (`ThreadReading::absent`); the sample test fails while a part shown is declared absent, or a part not declared absent is not shown by the reply sample.
+A new agent fills this contract in three places and no other: its converter names the model and the effort where its records hold them (and says where a record that should name one names none), its declaration says which of the two they hold, and a one-word reply sample of its current version goes under `reply/<agent>-<version>/` with its `expected.json`, found by its folder's name beside the agent's task sample; `every_declaration_matches_its_converter_and_has_a_sample` fails while a row that names either has no reply sample, and no screen, the core, the bar or the tests learn the agent's name.
+
+A reader the records outgrew falls back to the default and leaves a trace: a record that should name a part its declaration says its records show and names none, a name that is no name, a session read from its first record that replied with no name before the reply, and a summary beside the records that cannot be read are each logged once per open thread as `session_thread.choice_unread` with the agent, the field and the reason (`name_missing`, `name_invalid`, `reply_without_name`, `beside_unreadable`), the pane and the generation, never a word of the session; the page still reads, and the bar shows `기본` for that field.
+A session whose newest page begins inside a turn is not judged, since that turn's name may lie on the page before; a session read from its first record, as every new one is, is, and a field a record said is unknown (Codex CLI 0.175.0's turn with no effort set) stays known to be unknown on the pages after, so the same records raise the same warnings however they fall into pages.
+
+The model list says which entry a recorded model is: Claude Code's gives each entry's `resolvedModel`, the model a session started with it records (`opus` runs as `claude-opus-5-5`, 2.1.340), kept as `hide_ai::Model::runs` and sent to the screens as `model_runs`; the bar shows a recorded model by the entry that is it or runs as it, and by its own name where none is.
+The samples are this Mac's; Windows, Linux and a connected device's sessions are read by the same reader on their own node, which no sample of theirs has measured.
 
 #### The operator's waiting line
 

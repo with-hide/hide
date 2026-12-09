@@ -163,11 +163,44 @@ pub struct SessionThreadSnapshot {
     /// shows (`runtime/leftover.rs`); none while it holds none or was not
     /// read.
     pub leftover: Option<ThreadLeftover>,
-    /// The model and effort the session runs with as Hide knows them: what
-    /// its start named, or the last a session input changed; each absent
-    /// for the CLI's own (docs/ARCHITECTURE.md, A session's model and
-    /// effort).
-    pub choice: hide_agent_adapter::LaunchChoice,
+    /// The model and effort the session runs with as Hide knows them, each
+    /// with where it came from (docs/adr/0026-session-threads.md, A
+    /// session's model and effort).
+    pub choice: ThreadChoice,
+}
+
+/// The model and the effort a session's bar shows: what the operator picked
+/// in Hide, else what the session's records name; each absent where neither
+/// says, which a screen shows as the agent's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ThreadChoice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ChoiceValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<ChoiceValue>,
+}
+
+/// One field of a [`ThreadChoice`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ChoiceValue {
+    pub value: String,
+    pub from: ChoiceFrom,
+}
+
+/// Where a [`ChoiceValue`] came from. A screen shows a picked value as the
+/// session's, a replied one beside the default it ran as, and a recorded one
+/// as the default alone: the session wrote it down, and no reply has shown
+/// it ran yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChoiceFrom {
+    /// The operator picked it in Hide: at the start, or in the bar since,
+    /// which a restart keeps as the start's.
+    Picked,
+    /// The session's records name it and a reply the agent wrote ran with it.
+    Replied,
+    /// The session's records name it, and no reply has run with it yet.
+    Recorded,
 }
 
 /// Words left in a pane's terminal input, as the strip above every
