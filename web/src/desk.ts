@@ -842,17 +842,6 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  */
 export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
-/**
- * Whether Desk's conversation keeps its foot in view after a scroll from `before` to `now` (scrollTop): reaching
- * the foot holds it, and only a move up away from it lets go. A scroll the browser makes itself while the
- * content grows (scroll anchoring moves it down) arrives before the resize that pins the foot, so a far foot
- * alone never lets go.
- */
-export function holdsFoot(held: boolean, before: number, now: number, distance: number, near: number): boolean {
-  if (distance < near) return true;
-  return now < before ? false : held;
-}
-
 /** A Hide Bot thread's working line: its word, the place in the seat line it says, and when its time counts from. */
 export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?: number };
 

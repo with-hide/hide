@@ -53,7 +53,7 @@ import { DeskBotAskCard } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
-import { scrollAnchor } from "../../conversationScroll";
+import { scrollAnchor, scrollToItem } from "../../conversationScroll";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -1011,7 +1011,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     const key = rowOf(item);
     const row = key === null ? null : anchored(key);
     if (key === null || !row) return;
-    row.scrollIntoView({ block: "center" });
+    scrollToItem(row, { block: "center" });
     light(key);
   };
   const goPress = goTo?.press ?? null;

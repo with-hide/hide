@@ -186,6 +186,28 @@ test.describe("a short screen", () => {
     const scroller = room.locator(":scope > div.overflow-auto");
     await expect.poll(() => scroller.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(100);
     await expect(room.locator('[data-desk-thread-open="48"]')).toBeInViewport();
+    const foot = () => scroller.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
+    await expect.poll(foot).toBe(0);
+    await page.setViewportSize({ width: 402, height: 360 });
+    await expect.poll(foot).toBe(0);
+    await page.setViewportSize({ width: 402, height: 420 });
+    await expect.poll(foot).toBe(0);
+    // Actually leave the end with a finger gesture. scrollIntoView alone is layout/programmatic movement,
+    // so it cannot stand in for the operator's scroll that releases useConversationFoot's hold.
+    const bounds = await scroller.boundingBox();
+    expect(bounds).not.toBeNull();
+    const start = { x: bounds!.x + bounds!.width / 2, y: bounds!.y + 24 };
+    const input = await page.context().newCDPSession(page);
+    try {
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...start, id: 0 }] });
+      for (const distance of [20, 40, 60, 80, 100, 120]) {
+        await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start.x, y: start.y + distance, id: 0 }] });
+      }
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally {
+      await input.detach();
+    }
+    await expect.poll(foot).toBeGreaterThan(48);
     // Read up to the first thread's row, then open the second from there.
     await room.locator('[data-desk-thread-row="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
     await room.locator('[data-desk-thread-bar="42"]').scrollIntoViewIfNeeded();

@@ -2,23 +2,16 @@
 // follows what arrives while the operator reads there, and comes back where they left it (`conversationScroll.ts`).
 
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { holdsFoot } from "./desk";
-import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt } from "./conversationScroll";
+import { composingKey } from "./keys";
+import { CONVERSATION_NAVIGATE, keepScroll, keptScroll, placeAt, scrollPlace } from "./conversationScroll";
 
 /** A conversation this close to its end follows what arrives. */
 const STICK_PX = 48;
 
-/**
- * Keeps a conversation's foot in view while the operator reads there, and
- * where they scrolled otherwise (`holdsFoot`): it follows sizes, not events,
- * since a reply's text fills its editor after this pass, a card grows and the
- * box under it gains a line. Left above its foot, it comes back to the item
- * the operator was reading (`keptScroll`) until they scroll.
- */
+/** Keeps the end or a remembered item through layout changes; only the reader's scrolling releases it. */
 export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, scrollKey: string, drawn: unknown): RefObject<boolean> {
   const stick = useRef(true);
-  // The conversation the effect last followed: one that changed while the room stayed open never comes back, so its
-  // place is let go, never read from the new conversation's lines.
+  // A conversation replaced while its room stays open never comes back to its old place.
   const followed = useRef<string | null>(null);
   useLayoutEffect(() => {
     const box = scroller.current;
@@ -27,28 +20,106 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     followed.current = scrollKey;
     let anchor = keptScroll(scrollKey);
     stick.current = anchor === null;
-    const pin = () => {
-      if (stick.current) box.scrollTop = box.scrollHeight;
-      else if (anchor) placeAt(box, anchor);
-    };
     let last = box.scrollTop;
-    const follow = () => {
-      if (anchor && stillAt(box, anchor)) {
-        last = box.scrollTop;
-        return;
-      }
-      anchor = null;
-      stick.current = holdsFoot(stick.current, last, box.scrollTop, box.scrollHeight - box.scrollTop - box.clientHeight, STICK_PX);
+    let pressed = false;
+    let pointer: { x: number; y: number } | null = null;
+    let touchY: number | null = null;
+    const pin = () => {
+      if (stick.current) { anchor = null; box.scrollTop = box.scrollHeight; }
+      else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
     };
-    pin();
+    const steer = (up: boolean) => {
+      anchor = null;
+      if (up && box.scrollTop > 0) stick.current = false;
+    };
+    // A code block or other nested scroll box keeps its own wheel/touch input while it can move that way.
+    const nested = (target: EventTarget | null, up: boolean) => {
+      for (let node = target instanceof Element ? target : null; node && node !== box; node = node.parentElement) {
+        if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)
+          && (up ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight)) return true;
+      }
+      return false;
+    };
+    const wheel = (event: WheelEvent) => {
+      if (!event.defaultPrevented && !event.ctrlKey && event.deltaY !== 0 && !nested(event.target, event.deltaY < 0)) steer(event.deltaY < 0);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || composingKey(event) || event.target instanceof Element
+        && event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]')) return;
+      if (event.key === " " && event.target instanceof Element && event.target.closest('button, a[href], [role="button"]')) return;
+      if (["ArrowUp", "PageUp", "Home"].includes(event.key) || event.key === " " && event.shiftKey) steer(true);
+      else if (["ArrowDown", "PageDown", "End", " "].includes(event.key)) steer(false);
+    };
+    const navigate = () => { anchor = null; stick.current = false; };
+    // Tab/focus can reveal an offscreen control before focusin and the queued scroll event.
+    // Keep that deliberate move, including entry from the composer, without releasing for focus that stays in view.
+    const focus = () => { if (box.scrollTop !== last) navigate(); };
+    const pointerDown = (event: PointerEvent) => {
+      pointer = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+      // Scrollbar track clicks act immediately; a press on content must actually become a drag first.
+      pressed = pointer !== null && event.target === box;
+    };
+    const pointerMove = (event: PointerEvent) => {
+      if (pointer && (event.clientX !== pointer.x || event.clientY !== pointer.y)) pressed = true;
+    };
+    const pointerUp = () => { pressed = false; pointer = null; };
+    const touchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? null; };
+    const touchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY ?? null;
+      if (!event.defaultPrevented && y !== null && touchY !== null && y !== touchY && !nested(event.target, y > touchY)) steer(y > touchY);
+      touchY = y;
+    };
+    const touchEnd = () => { touchY = null; };
+    const follow = () => {
+      const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
+      if (pressed && box.scrollTop !== last) steer(box.scrollTop < last);
+      // A small upward gesture must be able to leave the end, even before it has crossed the near-end band.
+      if (!anchor && box.scrollTop > last && distance < STICK_PX) stick.current = true;
+      pin();
+    };
     box.addEventListener("scroll", follow, { passive: true });
+    box.addEventListener("wheel", wheel, { passive: true });
+    box.addEventListener("keydown", key);
+    box.addEventListener(CONVERSATION_NAVIGATE, navigate);
+    box.addEventListener("focusin", focus);
+    box.addEventListener("pointerdown", pointerDown);
+    window.addEventListener("pointermove", pointerMove);
+    window.addEventListener("pointerup", pointerUp);
+    window.addEventListener("pointercancel", pointerUp);
+    box.addEventListener("touchstart", touchStart, { passive: true });
+    box.addEventListener("touchmove", touchMove, { passive: true });
+    box.addEventListener("touchend", touchEnd);
+    box.addEventListener("touchcancel", touchEnd);
     const resized = new ResizeObserver(pin);
     resized.observe(box);
     for (const child of box.children) resized.observe(child);
+    // A waiting list can join after the effect starts, without resizing the original list or its scroll box.
+    const changed = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const child of record.removedNodes) if (child instanceof Element) resized.unobserve(child);
+        for (const child of record.addedNodes) if (child instanceof Element) resized.observe(child);
+      }
+      pin();
+    });
+    changed.observe(box, { childList: true });
+    pin();
     return () => {
       keepScroll(scrollKey, stick.current ? null : (anchor ?? scrollPlace(box)));
       box.removeEventListener("scroll", follow);
+      box.removeEventListener("wheel", wheel);
+      box.removeEventListener("keydown", key);
+      box.removeEventListener(CONVERSATION_NAVIGATE, navigate);
+      box.removeEventListener("focusin", focus);
+      box.removeEventListener("pointerdown", pointerDown);
+      window.removeEventListener("pointermove", pointerMove);
+      window.removeEventListener("pointerup", pointerUp);
+      window.removeEventListener("pointercancel", pointerUp);
+      box.removeEventListener("touchstart", touchStart);
+      box.removeEventListener("touchmove", touchMove);
+      box.removeEventListener("touchend", touchEnd);
+      box.removeEventListener("touchcancel", touchEnd);
+      changed.disconnect();
       resized.disconnect();
     };
   }, [scroller, scrollKey, drawn]);
