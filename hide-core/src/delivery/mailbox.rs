@@ -395,6 +395,22 @@ fn send_written(
     Ok(letter)
 }
 
+/// Marks letter `id` as one sent with `--now`, and with `--force` when
+/// `force`, and answers it as it then stands. A forced letter whose bells are
+/// spent gets its next round, since its sender asks for it to be typed now.
+fn urge(ledger: &mut Ledger, id: &str, force: bool) -> Option<Letter> {
+    let stored = ledger.letters.iter_mut().find(|stored| stored.id == id)?;
+    stored.immediate = true;
+    stored.forced = force;
+    if force {
+        stored.renew_bell_round();
+    }
+    let letter = stored.clone();
+    // A forced progress letter rings, so it is a word too.
+    crate::coordination::turn_end::note_said(ledger, &letter);
+    Some(letter)
+}
+
 pub fn apply(
     ledger: &mut Ledger,
     actor: &Actor,
@@ -437,7 +453,11 @@ pub fn apply_in(
         // A send names its recipient as the target: for a repeated send,
         // the recipient of the letter the core judged it repeats.
         Command::Send {
-            intent, kind, body, ..
+            intent,
+            kind,
+            body,
+            force,
+            ..
         } => {
             if let Some(letter) = retried_send(
                 ledger,
@@ -449,6 +469,19 @@ pub fn apply_in(
                 |stored| target.is_some_and(|target| target.same_identity(stored)),
                 now,
             ) {
+                // `--force` on the retry of a waiting letter forces that
+                // letter, its composer read as a new forced send's is
+                // (`Prepared::forced_through`); no second letter is made.
+                // One forced already is left as it is, so retries give it no
+                // further bells.
+                if *force && letter.waits_for_intake() && !letter.forced {
+                    let id = letter.id.clone();
+                    let forced = urge(ledger, &id, true).ok_or("letter_unavailable")?;
+                    crate::diagnostic!(json!({"component":"delivery",
+                        "kind":"delivery.forced_on_retry","letter_id":id,
+                        "pane_id":forced.recipient.pane_id}));
+                    return Ok(json!(forced.read_by(actor.pane_reader())));
+                }
                 return Ok(json!(letter.read_by(actor.pane_reader())));
             }
         }
@@ -493,16 +526,9 @@ pub fn apply_in(
                 now,
             )?;
             if (*immediate || *force)
-                && let Some(stored) = ledger
-                    .letters
-                    .iter_mut()
-                    .find(|stored| stored.id == letter.id)
+                && let Some(urged) = urge(ledger, &letter.id, *force)
             {
-                stored.immediate = true;
-                stored.forced = *force;
-                letter = stored.clone();
-                // A forced progress letter rings, so it is a word too.
-                crate::coordination::turn_end::note_said(ledger, &letter);
+                letter = urged;
             }
             Ok(json!(letter.read_by(actor.pane_reader())))
         }
@@ -1886,6 +1912,46 @@ mod tests {
                 .waiting_answer
         );
         assert_eq!(ledger.letters.len(), 4);
+    }
+
+    /// with-hide/hide#3760: a retry that forces a letter whose three bells
+    /// are spent gives it its next three; one its recipient was handed, or
+    /// forced already, is answered as it stands.
+    #[test]
+    fn a_forced_retry_renews_spent_bells_only_as_it_forces_the_letter() {
+        for (handed, forced_before, forced, bells) in [
+            (false, false, true, 0),
+            (true, false, false, 3),
+            (false, true, true, 3),
+        ] {
+            let mut ledger = Ledger::default();
+            let a = actor("a");
+            let b = actor("b");
+            send(&mut ledger, &a, &b, "first", "work", "request", None, 1).unwrap();
+            ledger.letters[0].bell_attempts = Some(3);
+            ledger.letters[0].bell_ended = Some(3);
+            ledger.letters[0].handed = handed;
+            ledger.letters[0].forced = forced_before;
+            let retry = apply(
+                &mut ledger,
+                &a,
+                Some(&b),
+                &Command::Send {
+                    target: "b".into(),
+                    intent: "first".into(),
+                    body: "work".into(),
+                    kind: "request".into(),
+                    now: false,
+                    force: true,
+                },
+                2,
+            )
+            .unwrap();
+            let case = (handed, forced_before);
+            assert_eq!(retry["forced"], forced, "{case:?}");
+            assert_eq!(retry["bell_attempts"], bells, "{case:?}");
+            assert_eq!(ledger.letters.len(), 1);
+        }
     }
 
     /// B30: a reply under the intent of an earlier send of its sender is a

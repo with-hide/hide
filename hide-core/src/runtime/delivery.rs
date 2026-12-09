@@ -2409,10 +2409,13 @@ impl Runtime {
                 |stored| named.names(stored),
                 unix_milliseconds(),
             )
-            .map(|letter| letter.recipient.clone()),
+            .map(|letter| (letter.recipient.clone(), letter.waits_for_intake())),
             _ => None,
         };
         let repeated = retry.is_some();
+        // Whether the retried letter still waits, so `--force` on this retry
+        // reads its recipient's composer as for a new forced letter.
+        let retry_waits = retry.as_ref().is_some_and(|(_, waits)| *waits);
         // An agent of another core is no pane of this one: it is the one
         // the key was read as, judged by how its machine stands.
         let core_target = if repeated {
@@ -2421,7 +2424,7 @@ impl Runtime {
             self.core_send_target(&actor, &command, named.as_ref())?
         };
         let target = match &command {
-            Command::Send { .. } if repeated => retry.map(|recipient| Observation {
+            Command::Send { .. } if repeated => retry.map(|(recipient, _)| Observation {
                 status: crate::agent_state::agent_turn::Screen::repeated(),
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
@@ -2492,7 +2495,7 @@ impl Runtime {
         // composer can be read; a sleeping recipient is woken by an ordinary
         // letter instead (PRD engine-bundle-1 D-14).
         let forced = match (&command, &target) {
-            (Command::Send { force: true, .. }, Some(target)) if !repeated => {
+            (Command::Send { force: true, .. }, Some(target)) if !repeated || retry_waits => {
                 let live = self
                     .delivery_observations
                     .get(&target.actor.pane_id)
@@ -3803,6 +3806,11 @@ pub(crate) mod tests {
     /// The banner's answer to that mission's decision.
     pub(crate) fn mission_answer(runtime: &Runtime) -> Option<crate::missions::Answer> {
         runtime.missions.book.missions[0].answer.clone()
+    }
+
+    /// The core observes no agent in `pane` any more.
+    pub(crate) fn forget_pane(runtime: &mut Runtime, pane: &str) {
+        runtime.delivery_observations.remove(pane).unwrap();
     }
 
     /// The pane as the core observes it now.
