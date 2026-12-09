@@ -470,25 +470,20 @@ pub(crate) fn lift(
     }
 }
 
-/// Whether a delegated child waits on its parent's answer: its turn is over
-/// and the question is its own. A native question (the session's proven
-/// `UserTurnKind::Question`, the fact `demand_verb` reads too) counts even
-/// while it holds the pane blocked; a native plan approval does not, since
-/// the operator approves it. Without a native fact it is a question its last
-/// turn ended on, with no permission prompt or block holding it. A question
-/// the core laid on its row (a plan review, a mission's ask, input Hide typed
-/// and it did not confirm) is the operator's or Hide's, not its parent's.
+/// Whether a delegated child waits on its parent's answer: its turn is asking
+/// the operator's kind of question, which is the core's one answer
+/// (`TurnProjection::operator_wait`, carried on the row as `turn.asks`): a
+/// native question or plan approval, or a turn the session read holds as
+/// waiting, which the doorbell, the screen axes and the tool-letter handover
+/// read too. Whether keys can be typed (a permission prompt) is a separate
+/// guard of the delivery, not part of waiting. A question the core laid on
+/// the row (a plan review, a mission's ask, input Hide typed and it did not
+/// confirm) is the operator's or Hide's, not its parent's.
 fn waits_on_parent(child: &SidebarAgentSnapshot) -> bool {
     use crate::model::{TurnAsk, TurnPhase};
-    use hide_session::turns::UserTurnKind;
     child.ask_subject.is_none()
         && child.turn.phase != TurnPhase::Working
-        && child.demand == "question"
-        && match child.user_turn.as_ref().map(|turn| turn.kind) {
-            Some(UserTurnKind::Question) => true,
-            Some(UserTurnKind::PlanApproval) => false,
-            None => !child.blocked && child.turn.asks != Some(TurnAsk::Permission),
-        }
+        && child.turn.asks == Some(TurnAsk::Question)
 }
 
 /// Whether a letter of `parent` reached `child` after `since`, by the
@@ -825,7 +820,10 @@ mod tests {
         row.identity_label = pane.into();
         row.lineage_session = Some(format!("{pane}-session"));
         row.demand = "question".into();
-        row.turn.phase = crate::model::TurnPhase::Resting;
+        // Asking the operator's kind of question: what the core's one answer
+        // (`TurnProjection::operator_wait`) leaves on the row.
+        row.turn.phase = crate::model::TurnPhase::Asking;
+        row.turn.asks = Some(crate::model::TurnAsk::Question);
         row.request = Some(answer_request(since));
         row
     }
@@ -915,45 +913,41 @@ mod tests {
         let mut working = resting_parent();
         working.turn.phase = crate::model::TurnPhase::Working;
         assert_eq!(lay(vec![working, asking_child("Verifier", 1)]), None);
+        // A child that rests with no question is waiting on nothing.
         let mut done = asking_child("Verifier", 1);
         done.demand = "none".into();
+        done.turn.phase = crate::model::TurnPhase::Resting;
+        done.turn.asks = None;
         assert_eq!(lay(vec![resting_parent(), done]), None);
-        // A child held by a menu or a permission prompt is not waiting on an answer.
-        let mut blocked = asking_child("Verifier", 1);
-        blocked.blocked = true;
-        assert_eq!(lay(vec![resting_parent(), blocked]), None);
+        // A child held by a permission prompt asks for an approval, not an answer.
         let mut permission = asking_child("Verifier", 1);
-        permission.turn.phase = crate::model::TurnPhase::Asking;
+        permission.blocked = true;
         permission.turn.asks = Some(crate::model::TurnAsk::Permission);
         assert_eq!(lay(vec![resting_parent(), permission]), None);
-        // A native question holds the child blocked and is still the parent's
-        // to answer; a native plan approval is the operator's.
-        let native = |kind| {
-            let mut row = asking_child("Verifier", 1);
-            row.blocked = true;
-            row.turn.phase = crate::model::TurnPhase::Asking;
-            row.turn.asks = Some(crate::model::TurnAsk::Question);
-            row.user_turn = Some(hide_session::turns::UserTurnFact {
+        // A native question, held or not, and a plan approval its own words
+        // asked are the same answer of the core (`operator_wait`): each waits
+        // on the parent, whatever the session's kind of turn.
+        for kind in [
+            hide_session::turns::UserTurnKind::Question,
+            hide_session::turns::UserTurnKind::PlanApproval,
+        ] {
+            let mut native = asking_child("Verifier", 1);
+            native.blocked = true;
+            native.user_turn = Some(hide_session::turns::UserTurnFact {
                 kind,
                 content: None,
             });
-            row
-        };
-        assert_eq!(
-            lay(vec![
-                resting_parent(),
-                native(hide_session::turns::UserTurnKind::Question)
-            ])
-            .as_deref(),
-            Some("Verifier")
-        );
-        assert_eq!(
-            lay(vec![
-                resting_parent(),
-                native(hide_session::turns::UserTurnKind::PlanApproval)
-            ]),
-            None
-        );
+            assert_eq!(
+                lay(vec![resting_parent(), native]).as_deref(),
+                Some("Verifier"),
+                "{kind:?}"
+            );
+        }
+        // A working child has not stopped.
+        let mut busy = asking_child("Verifier", 1);
+        busy.turn.phase = crate::model::TurnPhase::Working;
+        busy.turn.asks = None;
+        assert_eq!(lay(vec![resting_parent(), busy]), None);
         // A question the core laid on the child is the operator's or Hide's, not its parent's.
         for subject in [
             crate::model::AskSubject::PlanReview { steps: 2 },
@@ -995,8 +989,10 @@ mod tests {
         ];
         lay_unanswered(&mut rows, Some(&ledger));
         assert_eq!(unanswered_of(&rows[0]).as_deref(), Some("First"));
-        rows[1].demand = "none".into();
-        rows[2].demand = "none".into();
+        for row in &mut rows[1..] {
+            row.turn.phase = crate::model::TurnPhase::Resting;
+            row.turn.asks = None;
+        }
         lay_unanswered(&mut rows, Some(&ledger));
         assert_eq!(unanswered_of(&rows[0]), None);
         // A parent of another machine is that machine's own to word.
