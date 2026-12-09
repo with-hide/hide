@@ -80,6 +80,24 @@ struct Owed {
     from: String,
     /// Its sender waits for an answer (a `request` or a `block`).
     waiting: bool,
+    /// Its body's first line, cut to [`LINE_CHARS`]: what the thread's line
+    /// says the session asks while the letter calls the operator
+    /// (with-hide/hide#3838).
+    line: String,
+}
+
+/// The characters of an ask's or a letter's words a thread's line keeps.
+const LINE_CHARS: usize = 200;
+
+/// `text`'s first line with words, cut to [`LINE_CHARS`].
+fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .take(LINE_CHARS)
+        .collect()
 }
 
 impl Owed {
@@ -424,6 +442,7 @@ impl Runtime {
                 at_ms: letter.created_at_unix_ms,
                 from: letter.sender.pane_id.clone(),
                 waiting: letter.waiting_answer,
+                line: first_line(&letter.body),
             };
             if letter.awaiting_intake() {
                 letters.entry(thread).or_default().push(owed());
@@ -671,7 +690,7 @@ impl Runtime {
                 pane_id: row.pane_id.clone(),
                 name: row.identity_label.clone(),
                 human: human.is_some(),
-                line: line.chars().take(200).collect(),
+                line: line.chars().take(LINE_CHARS).collect(),
                 since_ms,
                 read_by_ai: human.is_none() && read_by_ai(row),
             });
@@ -696,7 +715,7 @@ impl Runtime {
                     .as_deref()
                     .unwrap_or_default()
                     .chars()
-                    .take(200)
+                    .take(LINE_CHARS)
                     .collect(),
                 since_ms,
                 // A raise does not say whether its question was the agent's
@@ -1092,14 +1111,14 @@ impl Runtime {
                 pane_id: ask.pane_id,
                 line: ask.line,
             },
-            SessionCallOf::Letter(pane) => {
+            SessionCallOf::Letter { pane, line } => {
                 let row = self.agent_rows().find(|row| row.pane_id == pane);
                 crate::model::DeskThreadAskKind::Session {
                     name: row
                         .map(|row| row.identity_label.clone())
                         .unwrap_or_else(|| pane.clone()),
                     pane_id: pane,
-                    line: String::new(),
+                    line,
                 }
             }
         }
@@ -1469,7 +1488,10 @@ impl SessionCall {
 
     fn letter(owed: &Owed, now: bool) -> Self {
         Self {
-            of: SessionCallOf::Letter(owed.from.clone()),
+            of: SessionCallOf::Letter {
+                pane: owed.from.clone(),
+                line: owed.line.clone(),
+            },
             since_ms: owed.at_ms,
             now,
         }
@@ -1480,8 +1502,8 @@ impl SessionCall {
 #[derive(Clone, Debug)]
 pub(super) enum SessionCallOf {
     Ask(SessionAsk),
-    /// A letter from the pane that sent it.
-    Letter(String),
+    /// A letter from the pane that sent it, and its first line.
+    Letter { pane: String, line: String },
 }
 
 /// Thread `number`'s end is no longer under way, so the next install may
@@ -2679,8 +2701,12 @@ pub(super) mod tests {
         bot.install();
         assert!(matches!(
             bot.asks().as_slice(),
-            [DeskThreadAskKind::Session { .. }]
+            [DeskThreadAskKind::Session { line, .. }] if line == "which branch?"
         ));
+        // with-hide/hide#3838: the thread asks, and its tray says what.
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let shown = super::super::tests::page(&bot.runtime).question;
+        assert_eq!(shown.map(|ask| ask.ask), bot.asks().first().cloned());
 
         crate::delivery::mailbox::apply(
             &mut bot.ledger,
@@ -2697,6 +2723,8 @@ pub(super) mod tests {
         .unwrap();
         bot.install();
         assert!(bot.asks().is_empty(), "answered");
+        assert_ne!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
     }
 
     /// B19: a thread that cannot move (its process stopped) and a session
