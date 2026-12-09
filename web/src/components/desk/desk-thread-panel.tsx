@@ -270,7 +270,7 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
 
 /**
  * The thread's head (final.html ⑥⑦, operator 2026-12-05): two rows, as a pane's head is, with no session tabs, since a
- * session the thread started lives in the Workspace alone. The first row says which thread this is: its bot's face,
+ * session the thread names opens at the room's left (operator decision 2026-12-09, thread #66). The first row says which thread this is: its bot's face,
  * `#n <its first post's title>`, `파일` for the projects it worked in, and `✕`, which goes back to 개요. The second
  * starts with the way to the Workspace (`작업공간 ↗`, `WorkspaceChip`), then what the thread's sessions made in the pane
  * head's order (`뷰 N`, missions, pull requests), and at its right `답글 n · <time since its newest reply>`. A session's

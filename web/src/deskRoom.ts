@@ -98,20 +98,16 @@ export function deskThread(room: Pick<DeskRoomWindow, "thread">): number | null 
   return room.thread;
 }
 
-/** A left put away for its desk: a session there comes back on its conversation, as every other way in opens it. */
-function parked(left: DeskLeft): DeskLeft {
-  return left.session?.terminal ? { ...left, session: { ...left.session, terminal: false } } : left;
-}
-
 /**
  * `next`, a move of the right side from `room`, with each desk's left as it was left (operator decisions 2026-12-04,
- * 2026-12-09): a move to another thread's desk keeps this one's left and shows the other's as this window left it,
- * folded when it never showed; a move that keeps the thread leaves the left as it is.
+ * 2026-12-09): a move to another thread's desk keeps this one's left whole, a session there on its conversation or its
+ * terminal, and shows the other's as this window left it, folded when it never showed; a move that keeps the thread
+ * leaves the left as it is.
  */
 function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
   if (room.thread === next.thread) return next;
   const others = room.kept.filter((kept) => kept.thread !== room.thread && kept.thread !== next.thread);
-  const kept = room.left ? [...others, { thread: room.thread, left: parked(room.left) }].slice(-KEPT_DESKS) : others;
+  const kept = room.left ? [...others, { thread: room.thread, left: room.left }].slice(-KEPT_DESKS) : others;
   const back = room.kept.find((one) => one.thread === next.thread)?.left ?? null;
   return { ...next, left: back, kept };
 }
@@ -309,20 +305,32 @@ export function toggleProjectFiles(room: DeskRoomWindow, project: string, tabs: 
   return left.session === null && tabs === 0 ? hideDesk(room) : { ...room, left: { ...left, tree: null } };
 }
 
+/** `left` with its session and its tree following the pane a gone session runs in now; the same value when none moved. */
+function leftFollowing(left: DeskLeft, moved: readonly DeskMoved[]): DeskLeft {
+  const live = (pane: string) => livePane(moved, pane);
+  const session = left.session && live(left.session.pane) !== left.session.pane ? { pane: live(left.session.pane), terminal: false } : left.session;
+  const tree = left.tree && "pane" in left.tree && live(left.tree.pane) !== left.tree.pane ? { pane: live(left.tree.pane) } : left.tree;
+  return session === left.session && tree === left.tree ? left : { ...left, session, tree };
+}
+
 /**
- * The room once a gone session runs again in another pane (`desk_jobs.moved`, one `이어서 하기` resumed): the session at
- * the left is that pane, so its files, terminal and input reach the live session, and so is its tree's checkout.
+ * The room once a gone session runs again in another pane (`desk_jobs.moved`, one `이어서 하기` resumed): every left,
+ * the one shown and the ones kept for other threads, follows it, its session and its tree's checkout being that pane,
+ * so its files, terminal and input reach the live session whenever its thread comes back.
  */
 export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): DeskRoomWindow {
   // A press names a live pane: one whose pane is gone ends there, and the pane the session resumes in takes nothing from it.
   const answer = room.answer !== null && livePane(moved, room.answer) !== room.answer ? null : room.answer;
-  const left = room.left;
-  if (left === null) return answer === room.answer ? room : { ...room, answer };
-  const live = (pane: string) => livePane(moved, pane);
-  const session = left.session && live(left.session.pane) !== left.session.pane ? { pane: live(left.session.pane), terminal: false } : left.session;
-  const tree = left.tree && "pane" in left.tree && live(left.tree.pane) !== left.tree.pane ? { pane: live(left.tree.pane) } : left.tree;
-  if (session === left.session && tree === left.tree && answer === room.answer) return room;
-  return { ...room, answer, left: { ...left, session, tree } };
+  const left = room.left === null ? null : leftFollowing(room.left, moved);
+  let keptMoved = false;
+  const kept = room.kept.map((one) => {
+    const followed = leftFollowing(one.left, moved);
+    if (followed === one.left) return one;
+    keptMoved = true;
+    return { ...one, left: followed };
+  });
+  if (left === room.left && !keptMoved && answer === room.answer) return room;
+  return { ...room, answer, left, kept: keptMoved ? kept : room.kept };
 }
 
 /** 개요's `최근 7일` line (mission-134 decision 11): the week's detail stands in 개요's place; only while 개요 stands at the right. */

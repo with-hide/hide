@@ -828,8 +828,9 @@ function DeskAutomationEdit({ bot, editing, actions }: { bot: string; editing: s
 
 /**
  * A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16; final.html ⑥⑦): its two-row head, then its
- * replies with its own box. A session it started lives in the Workspace alone, which its head leads to. A thread the
- * core no longer keeps closes, and 한눈에 stands there again (B45).
+ * replies with its own box. A session it names opens at the room's left, the thread staying here, and its head leads to
+ * the Workspace (operator decision 2026-12-09, thread #66). A thread the core no longer keeps closes, and 한눈에 stands
+ * there again (B45).
  */
 function DeskThreadView({ thread, older, actions, deskActions, room, onRecords }: { thread: number; older: readonly DeskThreadRow[]; actions: Actions; deskActions: Actions; room: RoomActions; /** Hears the gone sessions its page knows, which the left opens their records from. */ onRecords: (thread: number, records: readonly DeskRecord[]) => void }) {
   const { t } = useInterfaceTranslation();

@@ -255,7 +255,7 @@ describe("a thread at the right", () => {
   });
 
   // Operator decisions 2026-12-04 and 2026-12-09: each thread has its own left, and moving back to one shows it as it was
-  // left: folded or not, covering the chat or not, its tree, and the session there on its conversation.
+  // left: folded or not, covering the chat or not, its tree, and the session there on its conversation or its terminal.
   it("shows each thread's left as it was left", () => {
     const shown = showDesk(openThread(DESK_ROOM_CLOSED, 12));
     const other = openThread(shown, 3);
@@ -263,7 +263,8 @@ describe("a thread at the right", () => {
     expect(openThread(other, 12).left, "back to the first thread: its desk shows again").toEqual({ session: null, tree: null, expanded: false });
     const reading = toggleTerminal(openSession(other, "p4"));
     const back = openThread(openThread(reading, 12), 3);
-    expect(back.left?.session, "a session there stands again, on its conversation").toEqual({ pane: "p4", terminal: false });
+    expect(back.left?.session, "a session there stands again, on its terminal as it was left").toEqual({ pane: "p4", terminal: true });
+    expect(openThread(openThread(toggleTerminal(reading), 12), 3).left?.session, "and on its conversation").toEqual({ pane: "p4", terminal: false });
     expect(back.thread).toBe(3);
     const wide = toggleExpanded(toggleProjectFiles(other, "ws-app", 0));
     expect(openThread(openThread(wide, 12), 3).left, "its ⤢ and its tree come back").toEqual({ session: null, tree: { project: "ws-app" }, expanded: true });
@@ -349,6 +350,18 @@ describe("a thread at the right", () => {
 
 // The review's S1: once a gone session runs again in another pane, the left itself is that pane, so every action of the panel reaches it.
 describe("the room after a gone session runs again", () => {
+  // Review round 1, R1: a session and its tree kept for thread 3 came back on the gone pane after a resume made while
+  // thread 12 stood in front, `moved` not changing again on the way back.
+  it("moves a kept thread's session and tree to the live pane too, so the thread comes back on it", () => {
+    for (const [gone, live] of [["w1:p9", "w1:p20"], ["remote:mini:pane:h1:p9", "remote:mini:pane:h1:p20"]] as const) {
+      const reading = toggleExplorer(openSession(openThread(DESK_ROOM_CLOSED, 3), gone));
+      const away = openThread(reading, 12);
+      const followed = followMoved(away, [{ pane_id: gone, live_pane_id: live }]);
+      expect(openThread(followed, 3).left).toEqual({ session: { pane: live, terminal: false }, tree: { pane: live }, expanded: false });
+      expect(followMoved(followed, [{ pane_id: gone, live_pane_id: live }])).toBe(followed);
+    }
+  });
+
   it("moves the session at the left to the live pane", () => {
     const moved = [{ pane_id: "w1:p9", live_pane_id: "w1:p20" }];
     const room: DeskRoomWindow = { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p9", terminal: false }, tree: null, expanded: false }, answer: "w1:p9" };

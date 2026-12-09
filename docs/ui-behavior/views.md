@@ -98,7 +98,7 @@ From the only area, Open to the side is a split, so it is offered only where Spl
 
 While Desk is the screen, ⌘P and ⌘K are the same palettes with their picks opening where Desk shows things (PRD desk-2-ui D-23, D-24; `web/src/deskPalette.ts`):
 with a session at the room's left ⌘P lists that session's checkout, and with none it lists every project's files at once (hided's `file_index_all`, at most 80), each result led by a muted `project ›`, the project Desk's conversation named last first and then `Other projects`.
-↵ opens the file as the italic preview tab in front of Desk's own desk, as the app's ⌘P does, and ⌘↵ (Ctrl+Enter off macOS) opens it to the side, splitting the front area to its right on Desk's desk and on no Workspace's (PRD desk-own-desk B38, B39); the desk stands beside the session, or at the window's right edge with none, and ⌘P never opens or closes the Explorer column.
+↵ opens the file as the italic preview tab in front of Desk's own desk, as the app's ⌘P does, and ⌘↵ (Ctrl+Enter off macOS) opens it to the side, splitting the front area to its right on Desk's desk and on no Workspace's (PRD desk-own-desk B38, B39); the desk stands at the room's left in a session's place, beside the thread or 개요, and ⌘P never opens or closes the Explorer column.
 Its footer says when the list was cut at 80 matches and how many projects could not be listed.
 Desk uses the [shared ⌘K palette](navigation.md#what-a-query-finds).
 ↵ on a session opens it at the room's left and ⌘↵ (Ctrl+Enter off macOS) goes to its tab.
