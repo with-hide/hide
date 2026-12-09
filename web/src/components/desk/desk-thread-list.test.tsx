@@ -101,10 +101,9 @@ it("names the bar of a post with no title by what it does", async () => {
   expect(document.querySelector("[data-desk-thread-open]")!.getAttribute("aria-label")).toBe("Open thread");
 });
 
-// Doop `가독성 (Slack처럼) 12-03` (RoomPost `cont`, FeedDivider `new`): my posts minutes apart read as one group, the
-// later dropping its face and head, and `새 글 N` stands over the first post with an unread reply, which starts a group
-// of its own; a press on a post's reply bar opens its thread.
-it("groups my posts under five minutes apart, heads the first unread with 새 글 N, and opens a thread from its bar", async () => {
+// Doop `가독성 (Slack처럼) 12-03` (RoomPost `cont`): my posts minutes apart read as one group, the later dropping its
+// face and head, an unread post among them too; a press on a post's reply bar opens its thread.
+it("groups my posts under five minutes apart, an unread one too, and opens a thread from its bar", async () => {
   overflow = 0;
   const minute = 60_000;
   const at = new Date(2026, 11, 3, 9, 0).getTime();
@@ -117,14 +116,36 @@ it("groups my posts under five minutes apart, heads the first unread with 새 �
   const opened: number[] = [];
   await act(async () => root.render(<TooltipProvider><DeskThreadList rows={rows} more={false} open={null} jobs={{}} empty={null} onMore={() => {}} onOpen={(thread) => opened.push(thread)} onCancel={() => {}} /></TooltipProvider>));
   const grouped = [...document.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((row) => row.dataset.deskThreadGrouped ?? "");
-  expect(grouped, "two joins one; three is the first unread; four is past five minutes").toEqual(["", "true", "", ""]);
+  expect(grouped, "two and three join one; four is past five minutes").toEqual(["", "true", "true", ""]);
   expect(document.querySelectorAll("[data-desk-thread-row='2'] [data-my-face]")).toHaveLength(0);
   expect(document.querySelectorAll("[data-desk-thread-row='1'] [data-my-face]")).toHaveLength(1);
-  const fresh = document.querySelector<HTMLElement>("[data-desk-thread-new]")!;
-  expect(fresh.textContent).toBe("2 new");
-  expect(fresh.nextElementSibling?.querySelector("[data-desk-thread-row]")?.getAttribute("data-desk-thread-row") ?? fresh.nextElementSibling?.getAttribute("data-desk-thread-row")).toBe("3");
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-open='4']")!.click());
   expect(opened).toEqual([4]);
+});
+
+// with-hide/hide issue 3819 (operator 2026-12-09, Doop IU3tK-WzHi option 1): no `새 글 N` line; a post whose dot, the
+// core's, says to read (a finished or stopped reply, a question not read) stands on the lavender wash, none while the dot
+// says its bot or session is at work or once read, and the open thread's post keeps the selection's fill; the bold
+// words stay with the core's unread.
+it("washes each post its dot says to read, not one at work, read or open, and draws no new-posts line", async () => {
+  overflow = 0;
+  const rows: DeskThreadRow[] = [
+    { ...post("read"), number: 1 },
+    { ...post("finished"), number: 2, unread: true, mark: "done" },
+    { ...post("stopped"), number: 3, state: "stopped", unread: true, mark: "unread" },
+    { ...post("asks"), number: 4, state: "asking", unread: true, mark: "turn" },
+    { ...post("asked and read"), number: 5, state: "asking", mark: "turn", mark_read: true },
+    { ...post("thinking"), number: 6, state: "thinking", unread: true, mark: "going" },
+    { ...post("session works"), number: 7, state: "working", unread: true, mark: "waiting" },
+    { ...post("open"), number: 8, unread: true, mark: "done" },
+  ];
+  await act(async () => root.render(<TooltipProvider><DeskThreadList rows={rows} more={false} open={8} jobs={{}} empty={null} onMore={() => {}} onOpen={() => {}} /></TooltipProvider>));
+  const drawn = [...document.querySelectorAll<HTMLElement>("[data-desk-thread-row]")];
+  const washed = drawn.filter((row) => row.classList.contains("unread-wash")).map((row) => row.dataset.deskThreadRow);
+  expect(washed).toEqual(["2", "3", "4"]);
+  expect(drawn.find((row) => row.dataset.deskThreadRow === "8")!.classList.contains("bg-selected")).toBe(true);
+  expect(drawn.find((row) => row.dataset.deskThreadRow === "6")!.querySelector("[data-desk-thread-text]")!.className).toContain("font-semibold");
+  expect(document.body.textContent).not.toContain("new");
 });
 
 // mission-132 `find`: a find's hit on a post of the room lights its term in the post's words, as a session's find

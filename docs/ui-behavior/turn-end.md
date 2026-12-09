@@ -34,6 +34,7 @@ A phone whose `open` says it draws the line (`turn_end`) is sent the mark as it 
 A turn's end also ends what the phone lists as still running, as a new message does (`hided/src/mobile/calls.rs`).
 
 A Hide Bot thread's stopped reply ends in the same line from the end the core writes on it (`end`: `interrupted` for the operator's stop, `exited` for a process that ended under it, read `종료됨`, and `worked_ms` from the turn's message, else its start, to the end, `finish_turn`), on the desktop with the turn's calls to unfold (`deskRows`, `web/src/components/desk/desk-turns.ts`) and on the phone (`BotThread.tsx`) with nothing to unfold.
+A turn the operator stopped with ■ before any word, call or file leaves a reply holding only its end, so the line stands under the message that began it and a stopped turn never reads as a slow one; the thread's row neither counts nor reads that reply, a connection's wait goes on, and the next agent is not told it (`DeskItem::holds_only_its_end`, with-hide/hide#3820).
 A reply a size cap cut, one whose failed turn its notice says once, and one kept before the core wrote an end draw no line, never a guessed time.
 
 ## Why

@@ -20,6 +20,15 @@ export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: Message
   done: { tone: "text-muted-foreground", word: "desk.threadState.done" },
 };
 
+/**
+ * Whether a room's post stands as one to read (with-hide/hide issue 3819): its thread's dot, the core's one judgment
+ * (`DeskThreadRow.mark`), says a reply waits to be read, finished (`done`) or stopped (`unread`), or a question not read
+ * yet (`turn`, filled), so never while that dot says its bot or a session it started is at work, nor once read.
+ */
+export function waitsToBeRead(row: Pick<DeskThreadRow, "mark" | "mark_read">): boolean {
+  return row.mark === "done" || row.mark === "unread" || (row.mark === "turn" && !row.mark_read);
+}
+
 /** A state's word: a waiting thread names its place in line only when the core sent one. */
 export function threadStateWord(state: DeskThreadState, wait: number | null, t: (key: MessageKey, values?: Record<string, unknown>) => string): string {
   if (state === "waiting" && wait === null) return t("desk.threadState.waitingUnplaced");
