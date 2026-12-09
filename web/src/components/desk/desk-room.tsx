@@ -217,7 +217,7 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
-  const placed = roomWidths(available, reach, widths, session !== null);
+  const placed = roomWidths(available, reach, widths, session !== null, panel !== null);
   // The desk moves without changing size when the session beside it opens,
   // closes or changes width, which no resize of a page's slot reports: each
   // render of the room places the desk's pages again, at most once a frame,

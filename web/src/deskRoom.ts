@@ -417,18 +417,21 @@ export const DESK_WIDTHS = { session: 500, panelMargin: 140, sessionMin: 360, vi
  * The widths the room draws (B22-B24): the remembered ones, else the first
  * ones. `available` is the room's own width and `reach` the window's width
  * left of it, the sidebar, which the floating desk may cover. The desk's
- * width gives way first, down to its floor; with no room for both floors the
- * desk covers Desk's place whole. A session panel that
- * would leave Desk's chat under its floor floats over the chat.
+ * width gives way first, down to its floor; while the desk shows (`desk`),
+ * the session then gives way down to its own floor so the desk's floor fits
+ * beside it, over the sidebar too; with no room for both floors the desk
+ * covers Desk's place whole. A session panel that would leave Desk's chat
+ * under its floor floats over the chat.
  */
-export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean } {
+export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean } {
   const sessionWant = Math.max(DESK_WIDTHS.sessionMin, stored.session_width ?? DESK_WIDTHS.session);
-  const sessionWidth = session ? Math.min(sessionWant, Math.max(DESK_WIDTHS.sessionMin, available)) : 0;
+  const yields = desk ? available + reach - DESK_WIDTHS.viewMin : available;
+  const sessionWidth = session ? Math.min(sessionWant, Math.max(DESK_WIDTHS.sessionMin, Math.min(available, yields))) : 0;
   const sessionFloats = session && available - sessionWidth < DESK_WIDTHS.chatMin;
   const left = available - sessionWidth;
   const viewMax = Math.max(0, left + reach);
   const viewWant = Math.max(DESK_WIDTHS.viewMin, stored.view_width ?? viewMax - DESK_WIDTHS.panelMargin);
-  const panelCovers = left < DESK_WIDTHS.viewMin;
+  const panelCovers = viewMax < DESK_WIDTHS.viewMin;
   const view = panelCovers ? Math.max(0, left) : Math.min(viewWant, viewMax);
   return { session: sessionWidth, view, viewMax, panelCovers, sessionFloats };
 }
