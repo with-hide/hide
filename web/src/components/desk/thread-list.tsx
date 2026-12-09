@@ -19,7 +19,7 @@ import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import { AgentRowMark } from "../../AgentRowMark";
+import { AgentMark } from "../../AgentMark";
 import { MarkWithCornerDot } from "../bot-mark";
 import { UnseenMark } from "./desk-job-card";
 import { outputLines, type ViewLine as ViewLineValue } from "./output-shelf";
@@ -198,8 +198,8 @@ function SessionLine({ session, picked, indent = false, actions }: { session: Li
     <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs", indent ? "pl-xl" : "pl-xs", LINE, picked && "bg-accent", session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"}>
       <RowOverlayButton className="rounded-sm" aria-label={[session.name, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
       <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center"><StatusMark mark={session.mark} read={session.read} /></span>
-      {/* The sidebar row's mark, in its place after the state's dot, by the operator's logo setting (operator, mission-141 gate d1). */}
-      {session.agent ? <span className="pointer-events-none relative flex shrink-0" data-thread-list-session-agent={session.agent}><AgentRowMark kind={session.agent} /></span> : null}
+      {/* After the state's dot, the agent's mark, as a session reads everywhere in Desk (DESIGN_GUIDE, Desk; operator, mission-141 gate d1). */}
+      {session.agent ? <span className="pointer-events-none relative flex shrink-0" data-thread-list-session-agent={session.agent}><AgentMark kind={session.agent} /></span> : null}
       <span className="pointer-events-none relative min-w-0 flex-1 truncate text-foreground">{session.name}</span>
       {session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
       {session.ended ? (
