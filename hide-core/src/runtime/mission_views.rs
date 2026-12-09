@@ -659,17 +659,17 @@ impl Runtime {
             None => self.open_kept_view(&place, Some(&link.display_id), link.kept.as_ref()),
         }
         .map_err(|refusal| match refusal {
-                KeptOpenRefusal::CheckoutGone => "mission_view_checkout_gone",
-                KeptOpenRefusal::NotKept => "mission_view_not_kept",
-                KeptOpenRefusal::Page(refusal) => {
-                    crate::diagnostic!(json!({
-                        "component": "missions", "kind": "mission.view_reopen_page_refused",
-                        "mission": id, "owner": owner, "refusal": refusal,
-                    }));
-                    "mission_view_open_refused"
-                }
-                KeptOpenRefusal::Refused => "mission_view_open_refused",
-            })?;
+            KeptOpenRefusal::CheckoutGone => "mission_view_checkout_gone",
+            KeptOpenRefusal::NotKept => "mission_view_not_kept",
+            KeptOpenRefusal::Page(refusal) => {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.view_reopen_page_refused",
+                    "mission": id, "owner": owner, "refusal": refusal,
+                }));
+                "mission_view_open_refused"
+            }
+            KeptOpenRefusal::Refused => "mission_view_open_refused",
+        })?;
         Ok((link, open))
     }
 

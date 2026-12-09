@@ -13316,7 +13316,12 @@ fn a_linked_view_pressed_in_a_thread_opens_on_that_threads_desk_open_or_closed()
     let desk_pages = |runtime: &Runtime| -> Vec<String> {
         runtime
             .desk_views()
-            .map(|layout| layout.displays().filter_map(|display| display.url.clone()).collect())
+            .map(|layout| {
+                layout
+                    .displays()
+                    .filter_map(|display| display.url.clone())
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let checkout_pages = |runtime: &Runtime| {
