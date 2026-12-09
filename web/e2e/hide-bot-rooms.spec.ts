@@ -222,9 +222,9 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(row.locator("[data-desk-glance-thread]")).toContainText("#1");
     await screenshot(page, "hide-bot-rooms-glance-mission");
 
-    // The node's worker is the other pane's agent.
-    const [other] = engine.panes;
-    const shown = JSON.parse((await agent!(["agent", "show", other!])).out.trim().split("\n").at(-1) ?? "{}") as { value: { id: string } };
+    // The node's worker is the thread's live session, the agent the stack registered.
+    const [, live] = engine.panes;
+    const shown = JSON.parse((await agent!(["agent", "show", "here"])).out.trim().split("\n").at(-1) ?? "{}") as { value: { id: string } };
     const worker = shown.value.id;
     await mission(agent!, ["mission", "node", "notes", "--status", "working", "--agent-id", worker]);
 
@@ -249,7 +249,7 @@ test("a thread's session that leads a mission puts its chip in the thread head's
 
     // Its 대화 opens the worker at the left on its conversation, the thread staying at the right.
     await summary.locator("[data-node-conversation]").click();
-    await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${other}"] [data-desk-thread-panel="${other}"]`)).toBeVisible();
+    await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${live}"] [data-desk-thread-panel="${live}"]`)).toBeVisible();
     await expect(thread).toBeVisible();
 
     // Back to the map by 개요's row, its 터미널 opens the worker at the left on its terminal, never the Workspace.
@@ -258,7 +258,7 @@ test("a thread's session that leads a mission puts its chip in the thread head's
     await expect(thread).toBeVisible();
     await node.click();
     await summary.locator("[data-node-terminal]").click();
-    await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${other}"] .xterm-screen`)).toBeVisible();
+    await expect(page.locator(`[data-desk-tab-panel] [data-desk-session-terminal-view="${live}"] .xterm-screen`)).toBeVisible();
     await expect(thread).toBeVisible();
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
   } finally {
