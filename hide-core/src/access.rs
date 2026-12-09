@@ -1333,6 +1333,13 @@ pub fn catalog_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), 
     usage_admit(machine)
 }
 
+/// Whether this machine tells `machine` what a path is among its own
+/// projects (with-hide/hide#3755): only while `machine` holds an active
+/// grant to open this one, which already shows it every project here.
+pub fn project_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
+}
+
 /// Whether this machine hands its usage days to `machine`: only while
 /// `machine` holds an active grant to open this one, which already shows it
 /// everything here, so the days tell it nothing new.
@@ -2095,9 +2102,11 @@ mod tests {
             settings_copy: false,
             usage_days: false,
             agent_catalog: false,
+            project_kind: false,
             path: None,
             reason: None,
             update: None,
+            hide: None,
             wsl: None,
             helper_device: None,
             ssh: None,

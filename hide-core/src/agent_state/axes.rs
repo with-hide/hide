@@ -497,7 +497,7 @@ pub(super) fn turn_read_finished(facts: Option<&crate::request_view::RowFacts>) 
 /// request's running checks. A demand waits on someone else, and one whose
 /// activity the engine cannot classify is not vouched for, so neither is
 /// progress.
-fn progressing(agent: &SidebarAgentSnapshot) -> bool {
+pub(crate) fn progressing(agent: &SidebarAgentSnapshot) -> bool {
     let (demand, activity, _) = axes_of(agent);
     (demand == AgentDemand::None && activity == AgentActivity::Working)
         || subagents_running(agent)

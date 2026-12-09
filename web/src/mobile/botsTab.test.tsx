@@ -563,9 +563,9 @@ it("posts to a bot from its room, keeps the words when the computer is out of re
     await serve(BOTS);
     await click('[data-phone-tab="agents"]');
     await click("[data-phone-bot=notes] button");
-    // The desktop's empty room, its examples among them.
-    expect(q("[data-desk-empty]")).not.toBeNull();
-    expect(q('[data-desk-example="look"]')).not.toBeNull();
+    // The desktop's empty room, with the first tasks that need no project, since a phone's post names none.
+    expect(q('[data-desk-empty="start"]')).not.toBeNull();
+    expect(q('[data-desk-example="help"]')).not.toBeNull();
     await type('[data-phone-bot-input="bot:notes"]', "Sum up today's PRs");
     await click('[data-phone-bot-box="bot:notes"] [data-phone-bot-send]');
     const first = calls().at(-1)!;

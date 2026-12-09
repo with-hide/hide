@@ -76,6 +76,19 @@ describe("a paired machine's row (PRD device-connect-iroh B21, B24-B27, B50, B51
     // A cause Retry cannot change while the two connect stays off the row:
     // the row says how the machine connects, the log and the list say why.
     expect(peerState(peer({ update: "update_failed" }))).toMatchObject({ key: "pairing.state.connected", action: null });
+    // issue 3786: that computer's app did not update on this computer's ask: why, and Update asks again.
+    for (const [update, reason] of [
+      ["update_none_newer", "pairing.update.noneNewer"],
+      ["update_check_failed", "pairing.update.checkFailed"],
+      ["update_download_failed", "pairing.update.downloadFailed"],
+      ["update_not_installed", "pairing.update.notInstalled"],
+      ["update_install_failed", "pairing.update.installFailed"],
+    ] as const) {
+      expect(peerState(peer({ update }))).toEqual({ state: "update_failed", key: "pairing.state.updateFailed", tone: "warn", action: "update_there", reason });
+    }
+    // No answer in its time: nothing says it was not updated, only that it is not known.
+    expect(peerState(peer({ update: "update_unconfirmed" }))).toEqual({ state: "update_failed", key: "pairing.state.updateUnconfirmed", tone: "warn", action: "update_there", reason: "pairing.update.unconfirmed" });
+    expect(peerState(peer({ update: "update_none_newer", opens: null, opened_by: "active" })).action).toBeNull();
     expect(peerState(peer({ opens: "unpaired", connected: false }))).toMatchObject({ key: "pairing.state.unpaired", action: "remove_outgoing" });
     expect(peerState(peer({ opens: "removing", connected: false })).key).toBe("pairing.state.removing");
     expect(peerState(peer({ opens: "paused", connected: false }))).toMatchObject({ key: "pairing.state.paused", action: "resume_outgoing" });

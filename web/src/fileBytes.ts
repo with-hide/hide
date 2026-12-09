@@ -128,6 +128,23 @@ export function requestSentFileBytes(name: string, device: string | null, length
 }
 
 /**
+ * The View an outside file of the screen's machine is read by in another
+ * computer's screen: its Workspace, id and load, never a path or a grant.
+ */
+export type OutsideView = { device_id: string; checkout_path: string; display_id: string; load: number };
+
+/**
+ * Reads, whole, an image, a PDF or a text file outside every checkout that
+ * an agent of the screen's machine opened, by its View: only another
+ * machine's view of that machine is answered (docs/BROWSER_DISPLAYS.md, Its
+ * outside files). It rejects with the daemon's reason (`too_large`,
+ * `view_unavailable`, `read_failed`, `busy`).
+ */
+export function requestOutsideBytes(view: OutsideView): Promise<Uint8Array> {
+  return askBytes("", { outside: view, offset: 0, length: null }).then((answer) => answer.bytes);
+}
+
+/**
  * Reads the kept picture of a mission node's page (`LinkedView.still`), a
  * JPEG, by its name from this machine's page stills folder. It rejects with
  * the daemon's refusal once a newer picture or a cap replaced it (the row

@@ -2545,7 +2545,16 @@ impl Runtime {
                 }
                 if let Some(display) = layout.display_mut(&display_id) {
                     display.load = load;
-                    display.external = Some(file.clone());
+                    // An agent's open of the file stays its mark through a
+                    // later click on it.
+                    let agent_opened = display
+                        .external
+                        .as_ref()
+                        .is_some_and(|shown| shown.agent_opened);
+                    display.external = Some(ExternalFile {
+                        agent_opened: agent_opened || file.agent_opened,
+                        ..file.clone()
+                    });
                 }
                 Ok((display_id.clone(), true))
             }),

@@ -47,13 +47,15 @@ export function outsidePageAddress(name: string): string {
   return fileUrl(`/${name}`);
 }
 
-/** Every browser display of a layout, and every outside HTML file, which is a page too, in tree order; `screen` for another machine's view of this one. */
+/** Every browser display of a layout, and every outside HTML file, which is a page too, in tree order; `screen` for another machine's view of this one, which loads only an outside page an agent of that machine opened. */
 export function browserDisplays(layout: ViewLayoutSnapshot | null | undefined, screen = false): BrowserDisplayRow[] {
   if (!layout) return [];
   return areasOf(layout.root).flatMap((area) =>
     area.displays.flatMap((display) => {
       if (display.kind === "browser" && display.url) return [{ id: display.id, area_id: area.id, url: display.url, load: display.load ?? 0 }];
       if (display.kind === "external" && display.external?.kind === "html") {
+        // A screen loads only a page an agent of its machine opened.
+        if (screen && display.external.agent_opened !== true) return [];
         const row = { id: display.id, area_id: area.id, load: display.load ?? 0 };
         return [screen ? { ...row, url: outsidePageAddress(display.external.name) } : { ...row, url: "", grant: display.external.grant }];
       }

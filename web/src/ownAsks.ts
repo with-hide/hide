@@ -19,7 +19,7 @@
 import { missionNumber, type MissionAsk } from "./missions";
 import type { MessageKey } from "./i18n/catalogs";
 import { tileDevices } from "./devices";
-import type { ConnectionRequestLine, OwnGroup, OwnGroups } from "./agentScope";
+import type { ConnectionRequestLine, OwnGroup, OwnGroups, PeerUpdateLine } from "./agentScope";
 import type { Automation, AutomationPauseReason, AutomationRecord, AutomationRun, AutomationsSection, DeskCardKind, DeskThreadAsk, DeskThreadRow, DeskThreadsSection, Device, SnapshotRest } from "./snapshot";
 import { threadRow } from "./deskThreads";
 import { restingOn, type Notices } from "./notices";
@@ -42,6 +42,9 @@ export type DeskRead = { thread: number; row: DeskThreadRow; since_unix_ms: numb
 /** A connection request that waits for the operator (B21), and the core's machine, where it is approved. */
 export type ConnectionAsk = ConnectionRequestLine & { device_id: string };
 
+/** A paired machine's failed update (issue 3786): `peer` is that machine, `device_id` the core's machine whose list holds the line. */
+export type PeerUpdateAsk = Omit<PeerUpdateLine, "device_id"> & { peer: string; device_id: string };
+
 /**
  * Each item but a resting one carries the group its scope's core counts it in (`own_groups`); a resting one, an
  * automation's run looked at or a Hide Bot thread's line read (group null), is in no group and stands in 쉬는 중.
@@ -53,7 +56,8 @@ export type OwnAsk =
   | { kind: "automation_rest"; ask: AutomationLook }
   | { kind: "desk"; ask: DeskAsk; group: OwnGroup | null }
   | { kind: "desk_read"; ask: DeskRead; group: OwnGroup }
-  | { kind: "connection"; ask: ConnectionAsk; group: OwnGroup };
+  | { kind: "connection"; ask: ConnectionAsk; group: OwnGroup }
+  | { kind: "peer_update"; ask: PeerUpdateAsk; group: OwnGroup };
 
 /** The items of a scope whose core published `groups`; none before a scope is published, since its lists name them. */
 export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly MissionAsk[]): OwnAsk[] {
@@ -63,6 +67,17 @@ export function missionOwnAsks(groups: OwnGroups | undefined, asks: readonly Mis
 /** The connection requests `devices`' scopes list, in their order; only the core's machine lists any. */
 export function connectionAsks(devices: readonly Device[]): ConnectionAsk[] {
   return devices.flatMap((device) => (device.agent_scope.connection_requests ?? []).map((request) => ({ ...request, device_id: device.id })));
+}
+
+/** The failed updates of paired machines `devices`' scopes list, in their order; only the core's machine lists any. */
+export function peerUpdateAsks(devices: readonly Device[]): PeerUpdateAsk[] {
+  return devices.flatMap((device) => (device.agent_scope.peer_updates ?? []).map(({ device_id, ...line }) => ({ ...line, peer: device_id, device_id: device.id })));
+}
+
+/** The failed updates' lines, none under a core that names no group for them. */
+export function peerUpdateOwnAsks(groups: OwnGroups | undefined, asks: readonly PeerUpdateAsk[]): OwnAsk[] {
+  const group = groups?.peer_updates;
+  return group ? asks.map((ask) => ({ kind: "peer_update", ask, group })) : [];
 }
 
 /** The connection requests' lines, none under a core that names no group for them. */
@@ -154,6 +169,7 @@ export function ownAskKey(own: OwnAsk): string {
   if (own.kind === "desk_read") return `desk_read:${own.ask.thread}`;
   // The request, so a newer one of the name draws its own row and a menu opened on the old one closes with it.
   if (own.kind === "connection") return `connection:${own.ask.id}`;
+  if (own.kind === "peer_update") return `peer_update:${own.ask.peer}`;
   return `${own.kind}:${own.ask.automation.id}`;
 }
 
@@ -314,15 +330,15 @@ function devicesLooks(devices: readonly Device[], section: AutomationsSection | 
 }
 
 /** An item's line as a press reads it: its kind and what it asks, whatever group it stands in. */
-export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_read"; ask: DeskRead } | { kind: "connection"; ask: ConnectionAsk };
+export type OwnAskPress = { kind: "mission"; ask: MissionAsk } | { kind: "automation"; ask: AutomationAsk } | { kind: "automation_look" | "automation_rest"; ask: AutomationLook } | { kind: "desk"; ask: DeskAsk } | { kind: "desk_read"; ask: DeskRead } | { kind: "connection"; ask: ConnectionAsk } | { kind: "peer_update"; ask: PeerUpdateAsk };
 
 /** The id a sidebar line of `own` is numbered by (⌥n, `numbering.ts`), apart from every pane id. */
 export function ownAskRowId(own: OwnAsk): string {
   return `ask:${ownAskKey(own)}`;
 }
 
-/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking or to read, on its replies, the keyboard in the reply box, and a connection request in Settings › 외부 연결, where it is approved. */
-export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread" | "openSettings">, own: OwnAskPress): void {
+/** What pressing an item's line does, the one place its row and its ⌥n read it: a mission or an automation opens on its screen, a once automation's on the run it asks to look at, a Hide Bot thread, asking or to read, on its replies, the keyboard in the reply box, a connection request in Settings › 외부 연결, where it is approved, and a paired machine's failed update on that machine's screen, whose `?` asks again. */
+export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMission" | "openAutomation" | "openDeskThread" | "openSettings" | "showScreen">, own: OwnAskPress): void {
   switch (own.kind) {
     case "mission":
       return actions.openMission(own.ask.mission.id);
@@ -336,5 +352,7 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
       return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
     case "connection":
       return actions.openSettings("externalTools");
+    case "peer_update":
+      return actions.showScreen(own.ask.peer);
   }
 }

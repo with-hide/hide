@@ -578,6 +578,7 @@ mod tests {
             projects_cut: false,
             sessions: 1,
             running: 0,
+            ending: None,
             work: Default::default(),
             state: DeskThreadState::Done,
             wait: None,

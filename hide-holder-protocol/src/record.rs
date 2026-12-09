@@ -408,25 +408,34 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, Unreadable> {
 }
 
 /// Replaces the record at `path` whole, private to this account. The caller
-/// holds the records' lock.
-pub fn write(path: &Path, record: &PaneRecord) -> io::Result<()> {
-    let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
+/// holds the records' lock. A failure says whether the record is as it was
+/// ([`WriteError::BeforeReplace`]: nothing of this write landed) or may have
+/// been replaced.
+pub fn write(path: &Path, record: &PaneRecord) -> Result<(), WriteError> {
+    let before = |source| WriteError::BeforeReplace {
+        source,
+        cleanup: None,
+    };
+    let bytes = serde_json::to_vec(record).map_err(|error| before(io::Error::other(error)))?;
     if bytes.len() > MAX_RECORD {
-        return Err(io::Error::new(
+        return Err(before(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
                 "a record of {} bytes is more than {MAX_RECORD}",
                 bytes.len()
             ),
-        ));
+        )));
     }
-    hide_platform::fs::atomic::write_file(
+    hide_platform::fs::atomic::write_file_phased(
         path,
         &bytes,
         hide_platform::fs::atomic::WriteOptions::UntilReboot(Access::Private),
     )
     .map(|_| ())
 }
+
+/// Why [`write`] failed, and whether the record may have changed.
+pub use hide_platform::fs::atomic::DurableWriteError as WriteError;
 
 /// Takes the records' lock at `path`, waiting up to `wait`; `None` when
 /// someone held it all that time.

@@ -2165,8 +2165,8 @@ export type ViewDisplaySnapshot = {
   not_delivered?: number;
   /** An agent opened it and the operator has not looked at it since (PRD unseen-agent-views B10); absent once they have. */
   unseen?: boolean;
-  /** An outside file's desktop grant, name and viewer (PRD outside-path-in-hide); absent for every other kind. */
-  external?: { grant: string; name: string; kind: import("./host").ExternalKind };
+  /** An outside file's desktop grant, name and viewer (PRD outside-path-in-hide), and whether an agent's own open put it here, which another machine's screen shows; absent for every other kind. */
+  external?: { grant: string; name: string; kind: import("./host").ExternalKind; agent_opened?: boolean };
   /** A card tab's card (PRD lane-desk-pair-view D-13); absent for every other kind. */
   card?: DetailItem;
   /** The pane of the agent this desk tab belongs to (PRD lane-desk-pair-view B24, D-41): an agent's View its opener's, a card its owner's; absent for what the operator opened. */
@@ -2434,7 +2434,9 @@ export type FirstRunStep = "agents" | "devices" | "notifications" | "project" | 
 
 export type FirstRun = { version: number; step: FirstRunStep };
 export type FirstRunProjectForm = { view?: "add" | "clone" | "create" | ""; url?: string; parent?: string; name?: string };
-export type FirstRunChoices = { agents?: string[] | null; /** Null until a device row is checked or unchecked (PRD wsl-device B1). */ devices?: string[] | null; project_device?: string | null; project_form?: FirstRunProjectForm; notifications_answered?: boolean };
+/** The two ways of working the last step offers; the chosen one only decides where the wizard takes the operator first. */
+export type FirstRunWay = "terminal" | "bot";
+export type FirstRunChoices = { agents?: string[] | null; /** Null until a device row is checked or unchecked (PRD wsl-device B1). */ devices?: string[] | null; project_device?: string | null; project_form?: FirstRunProjectForm; notifications_answered?: boolean; /** Null until a way is pressed, and again after Back to the picker. */ way?: FirstRunWay | null };
 export type MachineProfileRefusal = "no_consent" | "invalid_target" | "discovery_pending" | "device_limit";
 
 /** A machine the first-run Devices step offers: an ssh config Host, or this PC's WSL. */
@@ -4069,6 +4071,18 @@ export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; 
 export type DeskThreadOpener = { kind: "operator" } | { kind: "automation"; id: string; name: string; day: string } | { kind: "connection"; id: string; name: string };
 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
+/**
+ * What deleting a thread can end with it (`DeskThreadEnding`, issue 3784): the sessions it started itself,
+ * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks; and the missions it handed off, which
+ * run on either way, with how many sessions they run.
+ */
+export type DeskThreadEnding = {
+  /** `working`: its work goes on now, which ending it stops, its own turn, what it started or a background task (the core's read). */
+  sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
+  missions: { id: string; title: string }[];
+  mission_sessions: number;
+};
+
 export type DeskThreadRow = {
   number: number;
   /** The bot whose room it is in (PRD Hide Bot 2 D-06); absent from a core before many bots, which is the default bot's. */
@@ -4100,6 +4114,8 @@ export type DeskThreadRow = {
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;
+  /** What `스레드 지우기…` can end with it and what it leaves, while something it started runs; absent otherwise and from a core before it. */
+  ending?: DeskThreadEnding;
   /**
    * The subagents and the background jobs its agent started and its record has not said ended, while the process that
    * runs them lives, counted and named as a pane row counts and names its subagents (`DeskRunningWork`): each kind
@@ -4142,7 +4158,7 @@ export type DeskThreadAsk = {
   title: string;
   since_unix_ms: number;
   /** The desktop menu can outlive the thread's full row in the bounded lists. */
-  menu?: { replies: number; unread: boolean; running: number };
+  menu?: { replies: number; unread: boolean; running: number; ending?: DeskThreadEnding };
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
@@ -4663,6 +4679,8 @@ export type SnapshotRest = {
     devices?: Device[];
     /** The Hides this machine is paired with, as its daemon settled them (`peer_machines`); absent while there are none. */
     peers?: import("./pairing").Peer[];
+    /** How this machine's own Hide takes an update and whether it keeps itself matched to the machines that open it (hide-core `OwnUpdates`, issue 3786); absent before its daemon told. */
+    own_updates?: { takes: "auto" | "manual" | "source"; auto_match: boolean };
     /** The panes other machines' work runs in on this machine, by guest (hide-core `guest_panes`); absent while there are none. */
     guest_panes?: GuestPanes[];
     /** Each connected machine this one opens, with its own Needs You and Done (hide-core `peer_work`); absent while none told any. */

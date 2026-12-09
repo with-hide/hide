@@ -29,6 +29,11 @@ const MAX_REQUESTS: usize = 8;
 /// external tools.
 const MAX_RELAYS: usize = 4;
 const MAX_ANSWER_BYTES: u64 = 16 * 1024;
+/// The most of an outside file one `external_read` asks of the window, which
+/// is what the window accepts (`contracts/outside-reads.json`, the window's
+/// own reading of it in `desktop/src/main/browserCdp.ts`); no caller asks
+/// more, so a read never meets the window's refusal of its size.
+pub const MAX_EXTERNAL_READ_BYTES: u64 = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a node has to answer for its gateway: the gateway's own
 /// request, and the link around it.
@@ -1135,6 +1140,23 @@ impl BrowserAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What hided asks of a window's `/external-read` is what the window
+    /// accepts: both read `contracts/outside-reads.json`, and every caller's
+    /// ask stays inside it, so no read meets the window's size refusal.
+    #[test]
+    fn outside_reads_ask_no_more_than_the_window_accepts() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../../contracts/outside-reads.json")).unwrap();
+        assert_eq!(
+            contract["max_read_bytes"].as_u64(),
+            Some(MAX_EXTERNAL_READ_BYTES)
+        );
+        const {
+            assert!(crate::mobile::looks::IMAGE_CAP <= MAX_EXTERNAL_READ_BYTES);
+            assert!(crate::mobile::looks::TEXT_CAP <= MAX_EXTERNAL_READ_BYTES);
+        }
+    }
 
     fn source() -> QueryResult {
         QueryResult {

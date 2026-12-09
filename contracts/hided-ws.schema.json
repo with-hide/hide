@@ -1890,18 +1890,30 @@
         "offset": { "type": "integer", "minimum": 0 },
         "length": { "type": ["integer", "null"], "minimum": 0 },
         "device_id": { "type": "string" },
-        "root": { "type": "string" }
+        "root": { "type": "string" },
+        "outside": {
+          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole through the desktop window that granted it, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["device_id", "checkout_path", "display_id", "load"],
+          "properties": {
+            "device_id": { "type": "string" },
+            "checkout_path": { "type": "string" },
+            "display_id": { "type": "string" },
+            "load": { "type": "integer", "minimum": 0 }
+          }
+        }
       }
     },
     "fileBytesError": {
-      "description": "Payload of a file_bytes_error frame: the read that failed and why. `relay_busy` and `busy` refuse a read while the phone's relay, or another machine's view, already has as many reads under way as it may; `bulk_missing` is another machine's view whose file stream is not open.",
+      "description": "Payload of a file_bytes_error frame: the read that failed and why. `relay_busy` and `busy` refuse a read while the phone's relay, or another machine's view, already has as many reads under way as it may; `bulk_missing` is another machine's view whose file stream is not open; `view_unavailable` is an `outside` read this machine does not answer.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "path", "reason"],
       "properties": {
         "request_id": { "type": "string" },
         "path": { "type": "string" },
-        "reason": { "type": "string", "enum": ["too_large", "read_failed", "relay_busy", "busy", "bulk_missing"] }
+        "reason": { "type": "string", "enum": ["too_large", "read_failed", "relay_busy", "busy", "bulk_missing", "view_unavailable"] }
       }
     },
     "refused": {

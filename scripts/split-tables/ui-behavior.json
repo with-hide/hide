@@ -338,6 +338,8 @@
       "code": [
         "web/src/FirstRunWizard.tsx",
         "web/src/firstRun.ts",
+        "web/src/firstRunWays.ts",
+        "web/src/components/first-run-ways.tsx",
         "hide-core/src/runtime/first_run.rs",
         "web/src/components/help-menu.tsx",
         "web/src/components/whats-new.tsx",

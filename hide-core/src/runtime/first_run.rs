@@ -98,8 +98,18 @@ impl Runtime {
         if let Some(form) = payload.project_form {
             draft.project_form = form;
         }
+        if let Some(way) = payload.way {
+            draft.way = way;
+        }
         if before == *draft {
             return false;
+        }
+        if draft.way != before.way {
+            crate::diagnostic!(serde_json::json!({
+                "component": "first_run",
+                "kind": "first_run.way",
+                "way": draft.way,
+            }));
         }
         self.persist_ui_state();
         true
@@ -139,6 +149,7 @@ impl Runtime {
             let choices = &mut self.snapshot.ui_state.first_run_choices;
             choices.project_device = None;
             choices.project_form = Default::default();
+            choices.way = None;
         }
         self.snapshot.ui_state.first_run = Some(FirstRun {
             version: FIRST_RUN_VERSION,

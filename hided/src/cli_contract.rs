@@ -1351,6 +1351,7 @@ pub const COMMANDS: &[Spec] = &[
             "spawn_repo_required",
             "spawn_project_loading",
             "spawn_folder_unreadable",
+            "update_needed",
             "agent_not_installed",
             "agent_hook_off",
             "agent_not_set_up",
@@ -1812,8 +1813,10 @@ pub const COMMANDS: &[Spec] = &[
             "request_waiting",
         ],
     },
-    // Asks a machine this one opens, whose Hide is too old to connect, to
-    // update itself to the official release.
+    // Asks a machine this one opens to update itself to the official
+    // release: one whose Hide is too old to connect, or, while the two are
+    // connected, one whose Hide is older and whose app updates itself
+    // (with-hide/hide#3786).
     Spec {
         words: &["device", "update"],
         arguments: &[Arg {

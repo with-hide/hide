@@ -123,6 +123,12 @@ It is how an agent hands another agent input, and the letter's record keeps the 
    Text there, or a screen not read empty, types nothing: the letter loses its `forced` mark and stays pending as a `--now` letter behind every ordinary guard, and `delivery.forced_deferred` is logged with the letter, the pane and the reason, never the screen's text.
    Until the next pass the letter is held as `draft` for text and `composer_unconfirmed` for an unread screen.
 
+A retry of a letter ([The letter contract](commands.md#commands-and-caller-identity)) never makes a second one, and `--force` on it is not dropped (with-hide/hide#3760).
+While the letter is still pending and not handed to its recipient, forced already or not, the retry runs step 1 as a new forced send does and then either marks that letter `forced`, which steps 2 and 3 treat as any other (logged as `delivery.forced_on_retry`), or is refused with step 1's code, leaving the letter pending as it was.
+A letter the retry forces whose three bells are spent gets its next three, and one just held on an ordinary bell's backoff is tried at the next pass.
+A letter forced already is read again too, so no retry forces one the doorbell has deferred meanwhile without reading its composer, and a bell line still unsubmitted in the input reads as text there; read empty, it is answered as it stands and gets no further bell.
+A retry of a letter handed or no longer pending, and a retry without `--force`, answer the letter as it stands.
+
 The bell line names `hide inbox` for a kind the doorbell does not ring on its own, whose prompt hook then takes the letter as it takes any prompt's.
 The residual is the [external-input race](#safe-intake-and-manual-fallback) every bell has: a key that lands between the second read and the bell's submission.
 On the core's own engine that race is closed from the submission on: the bell is typed as a letter (`PaneHolders::letter`), and the operator's keys typed into the pane from the line until its Enter was handed over are held, 64 KiB and 3 s at most, and written after the Enter in the order typed, so none lands inside the line and none is lost (PRD engine-bundle-3-core-owns D-13, B31); text already in the composer still refuses or defers the letter on both engines as above, and Hide never clears it.

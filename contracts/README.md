@@ -119,3 +119,8 @@ The usage sentences but the local network one are Electron's own; `desktop/scrip
 `fixtures/mission-card.json` is the table of cases that holds the phone's copy of the desktop card's rules equal to the desktop's: a mission step (`node`) and the machine's profiles and model lists in, the worker row (`run`) and the steps bar (`step_bar`) the card draws out, and for a case with a plan's `gate` (`when`, `after`) the cells before its 👤 pin (`pin`), which the core decides (`gate_pin`) and both screens draw.
 The core reads it in `a_steps_card_facts_are_the_ones_the_desktop_decides` (`hide-core/src/agent_state/tally/phone/missions.rs`), which builds the phone frame from each case, and the web shell in `web/src/missionCard.test.ts`, which runs the desktop's own `nodeRun` and `nodeSteps` on it; both compare with the same expected values, so a rule changed on one side fails the other's test.
 Add a case when either side's rule gains a branch; the expected values are the card's, written by hand, never copied from either side's output.
+
+# Outside reads
+
+`outside-reads.json` is the most of an outside file one read asks of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
+Another computer's screen reads an outside page's files and an outside image, PDF or text file up to it ([docs/browser-displays/other-computer.md](../docs/browser-displays/other-computer.md#a-page-in-another-computers-screen), Its outside files); the phone asks less.

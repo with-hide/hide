@@ -22,6 +22,21 @@ pub struct ConnectionRequestLine {
     pub since_unix_ms: u64,
 }
 
+/// An update this machine asked of a paired machine's app that did not
+/// happen (with-hide/hide#3786): its own Needs You line on the scope of the
+/// core's machine, the one way an update of another machine reaches 내 차례.
+/// It stands until that machine updates or is asked again.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PeerUpdateLine {
+    /// The paired machine, by its device id.
+    pub device_id: String,
+    pub name: String,
+    /// How it ended (`PeerUpdate::app_failed`).
+    pub update: crate::peer_machines::PeerUpdate,
+    /// When this core first read it so.
+    pub since_unix_ms: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct GroupCounts {
     pub needs_you: usize,
@@ -62,6 +77,8 @@ pub struct OwnGroups {
     pub desk_reads: AgentGroup,
     /// A connection request that waits for the operator's approval.
     pub connection_requests: AgentGroup,
+    /// An update this machine asked of a paired machine that did not happen.
+    pub peer_updates: AgentGroup,
 }
 
 pub const OWN_GROUPS: OwnGroups = OwnGroups {
@@ -71,6 +88,7 @@ pub const OWN_GROUPS: OwnGroups = OwnGroups {
     desk_asks: AgentGroup::NeedsYou,
     desk_reads: AgentGroup::Done,
     connection_requests: AgentGroup::NeedsYou,
+    peer_updates: AgentGroup::NeedsYou,
 };
 
 impl Default for OwnGroups {
@@ -232,6 +250,13 @@ pub struct Scope {
     /// phone reads it (PRD external-connections B21).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub connection_requests: Vec<ConnectionRequestLine>,
+    /// The updates this machine asked of a paired machine that did not
+    /// happen, each its own Needs You line on the scope of the core's
+    /// machine, counted as `connection_requests` are; it never rings and no
+    /// phone reads it, since only this computer's Help can ask again
+    /// (with-hide/hide#3786).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub peer_updates: Vec<PeerUpdateLine>,
     /// The group each of the lists above stands in, which its lines are
     /// counted in and drawn in.
     pub own_groups: OwnGroups,
@@ -727,6 +752,8 @@ pub(crate) struct Cache {
     desk_reads: BTreeMap<String, Vec<u64>>,
     /// The connection requests that wait, on the core's machine.
     connection_requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
+    /// The failed updates of paired machines, on the core's machine.
+    peer_updates: BTreeMap<String, Vec<PeerUpdateLine>>,
     /// The one notice list's reads of the sections it is built from
     /// (`agent_state::notices`), laid after the scopes.
     pub(crate) notices: crate::agent_state::notices::Memo,
@@ -1409,6 +1436,46 @@ impl Cache {
         true
     }
 
+    /// Takes the paired machines' failed updates (`failed`: each machine's
+    /// device id, name and how it ended) on the core's machine `device`, at
+    /// `now`: a line that stood already keeps its time while it ends the same
+    /// way. True when they moved.
+    pub(crate) fn note_peer_updates(
+        &mut self,
+        device: &str,
+        now: u64,
+        failed: Vec<(String, String, crate::peer_machines::PeerUpdate)>,
+    ) -> bool {
+        let before = self.peer_updates.get(device);
+        let lines: Vec<PeerUpdateLine> = failed
+            .into_iter()
+            .map(|(device_id, name, update)| {
+                let since_unix_ms = before
+                    .and_then(|lines| {
+                        lines
+                            .iter()
+                            .find(|line| line.device_id == device_id && line.update == update)
+                    })
+                    .map_or(now, |line| line.since_unix_ms);
+                PeerUpdateLine {
+                    device_id,
+                    name,
+                    update,
+                    since_unix_ms,
+                }
+            })
+            .collect();
+        let mut next = BTreeMap::new();
+        if !lines.is_empty() {
+            next.insert(device.to_owned(), lines);
+        }
+        if self.peer_updates == next {
+            return false;
+        }
+        self.peer_updates = next;
+        true
+    }
+
     fn apply(&self, snapshot: &mut crate::model::Snapshot) -> bool {
         let mut overall = self.output.overall.clone();
         for asks in self.mission_asks.values() {
@@ -1428,6 +1495,9 @@ impl Cache {
         }
         for requests in self.connection_requests.values() {
             with_connection_requests(&mut overall, requests);
+        }
+        for lines in self.peer_updates.values() {
+            with_peer_updates(&mut overall, lines);
         }
         let mut changed = false;
         overall.needs_you_lines = 0;
@@ -1455,6 +1525,9 @@ impl Cache {
             }
             if let Some(requests) = self.connection_requests.get(&device.id) {
                 with_connection_requests(&mut next, requests);
+            }
+            if let Some(lines) = self.peer_updates.get(&device.id) {
+                with_peer_updates(&mut next, lines);
             }
             next.needs_you_lines = next
                 .raised
@@ -1548,6 +1621,13 @@ fn with_connection_requests(scope: &mut Scope, requests: &[ConnectionRequestLine
     scope.connection_requests.extend(requests.iter().cloned());
 }
 
+/// Counts the paired machines' failed updates with the agents that are
+/// Needs You, as a connection request is counted.
+fn with_peer_updates(scope: &mut Scope, lines: &[PeerUpdateLine]) {
+    count_own(scope, OWN_GROUPS.peer_updates, lines.len());
+    scope.peer_updates.extend(lines.iter().cloned());
+}
+
 /// Counts `lines` own lines in `group`, the Overview's Needs You with the
 /// group's when it is Needs You.
 fn count_own(scope: &mut Scope, group: AgentGroup, lines: usize) {
@@ -1573,6 +1653,7 @@ impl Scope {
             (groups.desk_asks, self.desk_asks.len()),
             (groups.desk_reads, self.desk_reads.len()),
             (groups.connection_requests, self.connection_requests.len()),
+            (groups.peer_updates, self.peer_updates.len()),
         ]
         .into_iter()
         .filter(|(own, _)| *own == group)
@@ -1633,15 +1714,24 @@ mod own_group_tests {
                 since_unix_ms: 1,
             }],
         );
+        with_peer_updates(
+            &mut scope,
+            &[PeerUpdateLine {
+                device_id: "mini".into(),
+                name: "Mac mini".into(),
+                update: crate::peer_machines::PeerUpdate::UpdateDownloadFailed,
+                since_unix_ms: 1,
+            }],
+        );
         assert_eq!(
             (
                 scope.groups.needs_you,
                 scope.groups.done,
                 scope.overview_needs_you
             ),
-            (4, 3, 4)
+            (5, 3, 5)
         );
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 4);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 5);
         assert_eq!(scope.own_lines_in(AgentGroup::Done), 3);
         let wire = serde_json::to_value(&scope).unwrap();
         assert_eq!(
@@ -1650,9 +1740,27 @@ mod own_group_tests {
                 "mission_asks": "needs_you", "automation_asks": "needs_you",
                 "automation_looks": "done", "desk_asks": "needs_you",
                 "desk_reads": "done", "connection_requests": "needs_you",
+                "peer_updates": "needs_you",
             })
         );
         scope.own_groups.automation_looks = AgentGroup::NeedsYou;
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 6);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 7);
+    }
+
+    /// with-hide/hide#3786: a paired machine's failed update keeps the time
+    /// it was first read while it ends the same way, and takes a new one
+    /// when it ends another way.
+    #[test]
+    fn a_failed_peer_update_keeps_its_time_while_it_ends_the_same_way() {
+        use crate::peer_machines::PeerUpdate;
+        let mut cache = Cache::default();
+        let failed = |update| vec![("mini".to_owned(), "Mac mini".to_owned(), update)];
+        assert!(cache.note_peer_updates("here", 10, failed(PeerUpdate::UpdateNoneNewer)));
+        assert!(!cache.note_peer_updates("here", 20, failed(PeerUpdate::UpdateNoneNewer)));
+        assert_eq!(cache.peer_updates["here"][0].since_unix_ms, 10);
+        assert!(cache.note_peer_updates("here", 30, failed(PeerUpdate::UpdateDownloadFailed)));
+        assert_eq!(cache.peer_updates["here"][0].since_unix_ms, 30);
+        assert!(cache.note_peer_updates("here", 40, Vec::new()));
+        assert!(cache.peer_updates.is_empty());
     }
 }

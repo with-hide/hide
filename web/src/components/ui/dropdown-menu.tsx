@@ -37,13 +37,28 @@ function DropdownMenuItem({
   return <DropdownMenuPrimitive.Item data-slot="dropdown-menu-item" data-inset={inset} data-variant={variant} className={cn(menuItem, className)} {...props} />;
 }
 
-function DropdownMenuCheckboxItem({ className, children, checked, ...props }: ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem>) {
+/**
+ * A menu row that turns a choice on or off. `indicator="check"` marks it on
+ * with a check alone, as a menu does; `"box"` draws the `Checkbox` square
+ * empty while off, for a choice inside a card of the menu that reads as a
+ * form's (Help's update box).
+ */
+function DropdownMenuCheckboxItem({ className, children, checked, indicator = "check", ...props }: ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem> & { indicator?: "check" | "box" }) {
   return (
-    <DropdownMenuPrimitive.CheckboxItem data-slot="dropdown-menu-checkbox-item" className={cn(menuItem, "pl-xl", className)} checked={checked} {...props}>
+    <DropdownMenuPrimitive.CheckboxItem data-slot="dropdown-menu-checkbox-item" className={cn(menuItem, "group/menu-check pl-xl", className)} checked={checked} {...props}>
       <span className="pointer-events-none absolute left-sm flex size-(--size-icon) items-center justify-center">
-        <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-(--size-icon-sm)" />
-        </DropdownMenuPrimitive.ItemIndicator>
+        {indicator === "box" ? (
+          <span
+            aria-hidden="true"
+            className="flex size-(--size-checkbox) items-center justify-center rounded-xs border border-input bg-background text-primary-foreground group-data-[state=checked]/menu-check:border-primary group-data-[state=checked]/menu-check:bg-primary"
+          >
+            <CheckIcon className="hidden size-(--size-icon-sm) group-data-[state=checked]/menu-check:block" />
+          </span>
+        ) : (
+          <DropdownMenuPrimitive.ItemIndicator>
+            <CheckIcon className="size-(--size-icon-sm)" />
+          </DropdownMenuPrimitive.ItemIndicator>
+        )}
       </span>
       {children}
     </DropdownMenuPrimitive.CheckboxItem>
