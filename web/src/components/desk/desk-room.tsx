@@ -248,10 +248,11 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, expa
         <>
           {/* The dim covers Desk's chat and the sidebar; the session panel stands above it, bright and usable (B17). */}
           <div aria-hidden="true" className="fixed inset-0 z-10 bg-scrim" data-desk-dim="true" onPointerDown={(event) => { event.preventDefault(); onDim(); }} />
-          {/* Flush with the room's top and foot, so its tab strip lines up with Desk's head and the session's `‹ 한눈에` line. */}
+          {/* Flush with the room's top and foot, so its strip lines up with Desk's head and the thread's. On the sidebar's
+              layer and after it, so the sidebar's edge never covers the left's controls where the left reaches over it. */}
           <section
             aria-label={t("desk.room.tabs")}
-            className="absolute inset-y-0 z-20 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
+            className="absolute inset-y-0 z-30 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
             style={placed.panelCovers || expanded ? { left: 0, right: placed.session } : { right: placed.session, width: placed.view }}
             data-desk-tab-panel="left"
             data-desk-expanded={expanded ? "true" : undefined}
