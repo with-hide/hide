@@ -143,15 +143,14 @@ pub(super) struct Threads {
     index_saves: std::sync::atomic::AtomicU64,
 }
 
-/// What the sessions a thread started do (D-28): one of them asks the
-/// operator, one of them is open, one of them works.
+/// What the sessions a thread started do (D-28): one of them is open,
+/// one of them works. What one of them asks is no fact of the thread's
+/// here: a session it keeps asks the thread, whose 내 차례 line says when
+/// that calls the operator (`parent.rs`), and one it handed off is the
+/// operator's own root, whose question stands on its own row, as a pane
+/// parent's handoff's does (with-hide/hide#3838).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SpawnedFacts {
-    pub(super) asking: bool,
-    /// One of them asks from Needs You now: its row stands there, a native
-    /// question or an approval until answered, a question Hide AI read until
-    /// the operator read it (D-30).
-    pub(super) calling: bool,
     /// One of them waits in Desk's queue or holds a place, whatever it does
     /// (`DeskJobSnapshot::has_work`): what keeps the thread (`has_work`).
     pub(super) open: bool,
@@ -439,17 +438,6 @@ impl Threads {
         self.revs.insert(number, self.next_rev);
     }
 
-    /// Takes a pass's read of what each thread's sessions do; a thread whose
-    /// read moved moves its `rev`, so a window holding it reads its tabs
-    /// again (review S2). Whether any moved.
-    /// What thread `thread`'s sessions do, as a pass reads it.
-    #[cfg(test)]
-    pub(super) fn test_spawned(&mut self, thread: u64, facts: SpawnedFacts) {
-        let mut read = self.spawned.clone();
-        read.insert(thread, facts);
-        self.read_spawned(read);
-    }
-
     /// What thread `number`'s sessions made, whole; `None` for a thread
     /// it does not hold, an empty one while they made nothing.
     pub(super) fn made(&self, number: u64) -> Option<&DeskThreadMade> {
@@ -475,6 +463,9 @@ impl Threads {
         true
     }
 
+    /// Takes a pass's read of what each thread's sessions do; a thread whose
+    /// read moved moves its `rev`, so a window holding it reads its tabs
+    /// again (review S2). Whether any moved.
     fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
         if read == self.spawned {
             return false;
@@ -898,10 +889,6 @@ pub(super) struct Facts {
     pub(super) approval: bool,
     /// Its seat holds a refusal still to tell, or a session not yet told.
     pub(super) owed: bool,
-    /// A session it started asks the operator.
-    pub(super) spawned_asking: bool,
-    /// A session it started asks from Needs You now.
-    pub(super) spawned_calling: bool,
     /// A session it started waits in Desk's queue or holds a place.
     pub(super) spawned_open: bool,
     /// A session it started has work in progress (`SpawnedFacts::working`).
@@ -915,7 +902,8 @@ pub(super) struct Facts {
     /// Its sessions owe it a read it can take now, which wakes it.
     pub(super) owes: bool,
     /// It puts up a 내 차례 line ([`Runtime::desk_thread_ask`]), read once
-    /// every other fact is in: the one answer its state reads too.
+    /// every other fact is in: the one answer its state, its line and the
+    /// `확인할 것` over its box read (with-hide/hide#3838).
     pub(super) asks: bool,
     /// Its sessions that still run (`Runtime::desk_running_by_thread`).
     pub(super) running: u32,
@@ -928,7 +916,6 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || facts.turn
         || facts.approval
         || facts.owed
-        || facts.spawned_asking
         || facts.spawned_open
         || facts.spawned_working
         || facts.sessions_owed
@@ -970,11 +957,11 @@ pub(super) fn thread_mark(
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// stopped, working, done. It asks while it puts up a 내 차례 line, read
-/// from that line's own pick (`Facts::asks`), or a session it started asks
-/// on its own row; a seat still opening waits: its agent thinks once it
-/// took the message.
+/// from that line's own pick (`Facts::asks`) and from nothing else, so the
+/// dot never asks what the thread does not show (with-hide/hide#3838); a
+/// seat still opening waits: its agent thinks once it took the message.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
-    if facts.asks || facts.spawned_asking {
+    if facts.asks {
         DeskThreadState::Asking
     } else if facts.turn && !facts.loading {
         DeskThreadState::Thinking
@@ -1042,8 +1029,6 @@ impl Runtime {
         // a read of the ledger for each caller.
         for (&number, spawned) in &self.desk.threads.spawned {
             let entry = facts.entry(number).or_default();
-            entry.spawned_asking = spawned.asking;
-            entry.spawned_calling = spawned.calling;
             entry.spawned_open = spawned.open;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
@@ -1278,16 +1263,6 @@ impl Runtime {
                         },
                     ));
                 }
-                // A session the thread keeps asks the thread, not the
-                // operator: its thread's own line says when it calls them
-                // (`parent.rs`).
-                let asking = found.card.state == DeskJobState::Open
-                    && found.card.activity == Some(DeskJobActivity::Asking)
-                    && found.row.is_none_or(|row| row.bot_thread.is_none());
-                let calling = asking
-                    && found.row.is_some_and(|row| {
-                        row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
-                    });
                 // Its work is in progress as its own card reads its row
                 // (`DeskJobActivity::of`, every parent's reading: its own
                 // turn, or once that ended a wait it declared or the children
@@ -1303,10 +1278,8 @@ impl Runtime {
                     .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
                 let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
-                if asking || open || working || cancelled {
+                if open || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
-                    entry.asking |= asking;
-                    entry.calling |= calling;
                     entry.open |= open;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
@@ -1580,9 +1553,7 @@ impl Runtime {
             unread: line.unread(),
             mark: thread_mark(state, line.unread(), !line.last_reply_cut),
             mark_read: state == DeskThreadState::Asking
-                && !(calls
-                    && (facts.spawned_calling
-                        || ask.is_some_and(|(_, read_reply)| read_reply.is_none()))),
+                && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
             blocked: self.desk_thread_blocked(line),
             made: self
                 .desk
@@ -2164,8 +2135,8 @@ impl Runtime {
     }
 
     /// The question thread `line` holds for the operator, read or not
-    /// ([`Self::desk_thread_held_question`]): what its `확인할 것` shows, a
-    /// fold takes and its agent's list reads.
+    /// ([`Self::desk_thread_held_question`]): what `×` folds and its
+    /// agent's list reads.
     pub(super) fn desk_thread_question(
         &self,
         line: &ThreadLine,
@@ -2173,6 +2144,26 @@ impl Runtime {
     ) -> Option<DeskThreadAsk> {
         self.desk_thread_held_question(line, facts)
             .map(|(ask, _)| ask)
+    }
+
+    /// What stands over thread `line`'s box (`확인할 것`): its one 내 차례
+    /// pick ([`Self::desk_thread_ask`]), the value its state reads, so the
+    /// thread never asks with nothing in it to answer (with-hide/hide#3838),
+    /// and whether `×` folds it, which only the question it holds does
+    /// ([`Self::desk_thread_question`]); a card that waits, a session's call
+    /// and a mission's question stand until answered.
+    pub(super) fn desk_thread_page_question(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> (Option<DeskThreadAsk>, bool) {
+        let Some((ask, _)) = self.desk_thread_ask(line, facts) else {
+            return (None, false);
+        };
+        let folds = self
+            .desk_thread_question(line, facts)
+            .is_some_and(|held| held.id == ask.id);
+        (Some(ask), folds)
     }
 
     /// Whether the question thread `line` named after `item` still stands:
@@ -2973,20 +2964,6 @@ mod tests {
             .into_iter(),
         );
         assert_eq!((counts.asking, counts.active), (1, 3));
-    }
-
-    /// D-29, B38: a session the thread started that asks makes the thread
-    /// ask, and reaches Needs You on its own row, never on a second one.
-    #[test]
-    fn a_session_s_question_asks_on_the_thread_but_is_no_second_needs_you_line() {
-        let runtime = crate::runtime::tests::runtime();
-        let facts = Facts {
-            spawned_asking: true,
-            ..Facts::default()
-        };
-        let line = line(3);
-        assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
-        assert!(runtime.desk_thread_ask(&line, &facts).is_none());
     }
 
     /// Review round 1: a thread whose only fact is the question it holds

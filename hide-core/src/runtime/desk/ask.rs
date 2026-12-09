@@ -782,9 +782,11 @@ mod tests {
             (vec![], vec![question.clone()])
         );
         assert!(given(&bot).is_some_and(|text| text.contains(&line)));
-        // Its page names it for the tray over the reply box.
-        let shown = super::super::tests::page(&bot.runtime).question;
-        assert_eq!(shown.map(|ask| ask.id), Some(id.clone()));
+        // Its page names it for the tray over the reply box, where `×`
+        // folds it.
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question.map(|ask| ask.id), Some(id.clone()));
+        assert!(page.question_folds);
         seen(&mut bot, json!({"thread": 1, "unread": true}));
         assert_eq!(
             (bot.asks(), bot.resting()),

@@ -96,15 +96,16 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     askedKey.current = viewsKey;
     if (!first && connected) openThreadLooks(thread);
   }, [connected, looksUp, thread, viewsKey]);
-  // The tray over the box, the desktop room's own (`useThreadTray`): the thread's question, the Views its sessions made not
-  // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here (B40).
+  // The tray over the box, the desktop room's own (`useThreadTray`): what the thread asks, the Views its sessions made not
+  // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here
+  // (B40), and a mission's question opens its mission page, which has no card over the phone's box.
   const desk = useMemo(() => (page?.page ? deskPageOf(page.page, items) : null), [page?.page, items]);
   const trayHead = useMemo(() => (desk ? { item: desk.first.item, at_ms: desk.first.at_ms } : null), [desk]);
   const olderMore = page?.olderMore ?? page?.page?.more ?? false;
   const firstItem = items[0]?.id ?? null;
   const earlier = useCallback(() => { if (firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
-  const trayLines = useThreadTray({ question: page?.page?.question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onOpen: nothing, face: ROW_FACE });
+  const trayLines = useThreadTray({ question: page?.page?.question ?? null, folds: false, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const views = useMemo(() => {
     const outputs = made?.outputs ?? [];
     return outputTrayViews(lookOutputs(outputs), (output) => {

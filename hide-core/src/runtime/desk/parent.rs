@@ -2279,6 +2279,35 @@ pub(super) mod tests {
         assert_ne!(bot.state(), DeskThreadState::Asking);
     }
 
+    /// with-hide/hide#3838: a thread that asks shows, over its box, what it
+    /// asks. Resting with its session's prompt open, its 내 차례 line and
+    /// its `확인할 것` are the same ask, which `×` does not fold, since only
+    /// its answer ends it; answered, the dot and the tray go together.
+    #[test]
+    fn a_thread_asking_for_its_sessions_prompt_shows_that_prompt_over_its_box() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(asking);
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let line = bot
+            .runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .and_then(|section| section.asks.first().cloned())
+            .expect("its 내 차례 line");
+
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question, Some(line), "the tray shows the line");
+        assert!(!page.question_folds, "a session's call is never folded");
+
+        bot.row(|row| row.set_activity("working"));
+        assert_ne!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+    }
+
     /// Its session's question Hide AI read off a turn end, which the thread
     /// read and left open with a reply, leaves Needs You once the operator
     /// read that reply, its turn mark dimmed, and comes back when the reply

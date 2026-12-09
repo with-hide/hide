@@ -2098,8 +2098,9 @@ fn is_zero(count: &u32) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskThreadState {
-    /// A card waits in it, Hide AI read its last reply as a question, or a
-    /// session it started asks.
+    /// It puts up a 내 차례 line, the one value its `확인할 것` shows: a
+    /// card waits in it, it or Hide AI asks a question, a mission it records
+    /// asks, or a session it keeps calls the operator (with-hide/hide#3838).
     Asking,
     /// Its seat starts, or Hide Bot writes its answer.
     Thinking,
@@ -2286,9 +2287,9 @@ pub struct DeskThreadRow {
     /// thread's one dot (operator decision 2026-12-06).
     pub mark: crate::agent_state::RowMark,
     /// A `turn` drawn hollow: the ask has left Needs You because the operator
-    /// read it (its bot's question, or a reply Hide AI read as one), as a
-    /// session's question does. An approval card, or a session it started
-    /// asking from Needs You at an approval, stays filled until answered,
+    /// read it (its bot's question, or a reply or a session's ask Hide AI
+    /// read as one), as a session's question does. A card that waits, a
+    /// session's call and a mission's question stay filled until answered,
     /// read or not.
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
@@ -3020,13 +3021,20 @@ pub struct DeskThreadPage {
     pub records: Vec<DeskRecordSnapshot>,
     /// Threads its items name that are gone (B20).
     pub gone_threads: Vec<u64>,
-    /// The question the thread holds for the operator, read or not, which
-    /// stands over its input box (`확인할 것`) and on its agent's list until
-    /// answered or folded (final.html 4): its agent's own, a reply Hide AI
-    /// read as one, or a session's it left to the operator; never a card
-    /// that waits, which allow or refuse answers.
+    /// What the thread asks the operator now, read or not, which stands
+    /// over its input box (`확인할 것`) until answered or folded (final.html
+    /// 4): its one 내 차례 pick, the one its state reads, so a thread that
+    /// asks always shows what (with-hide/hide#3838): its agent's own
+    /// question, a reply Hide AI read as one, a card that waits, a mission's
+    /// question or a session's ask or call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<DeskThreadAsk>,
+    /// `×` folds `question`: only a question the thread holds folds (its
+    /// agent's own, a reply or a session's ask Hide AI read), never a card
+    /// that waits, a session's call or a mission's question, which their
+    /// answer ends.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub question_folds: bool,
     /// How full the thread's session context is, as its agent last told
     /// it, which its reply box draws; absent while unknown.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -72,6 +72,7 @@ import { ROW_FACE, ThreadAsks } from "./components/desk/thread-asks";
 import { useThreadMission } from "./components/desk/thread-mission";
 import { threadRunningWork, type RunningItem } from "./components/desk/running-work";
 import { useThreadTray } from "./components/desk/thread-tray";
+import { SessionThreadAsk } from "./components/desk/session-ask";
 import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conversation/thread-message";
 import { BotFace } from "./components/bot-mark";
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
@@ -1098,8 +1099,9 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const quietLine = !paused && !held;
   const answering = live !== null;
   const lineNotice = blocked ? t(`desk.panel.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(row.agent) ?? "" }) : reply.notice;
-  // The thread's question, read or not, stands over its box until answered or folded (final.html 4), as a session's does;
-  // while a session's stands there, the box says the bot passes the answer on (`desk.panel.replyAsk`).
+  // What the thread asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
+  // the one value its dot reads (with-hide/hide#3838); while a session's stands there, the box says the bot passes the
+  // answer on (`desk.panel.replyAsk`).
   const question = page?.question ?? null;
   const holds = (item: number) => page !== null && (item === page.head.item || items.some((one) => one.id === item));
   // A find over this thread's whole record (`DeskFindBar`): a hit on a reply before the held ones reads back to it,
@@ -1121,10 +1123,8 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   // has not finished, by their rows, then what its agent started in the background, the core's list on its row.
   const agents = useShellStore((s) => s.agents);
   const remote = useShellStore((s) => s.rest?.status?.remote);
-  const sessionRows = useMemo(() => {
-    const rows = agentsByPane(allAgents(agents, remote));
-    return open.sessions.flatMap((one) => (one.pane && rows.get(one.pane) ? [rows.get(one.pane)!] : []));
-  }, [agents, remote, open.sessions]);
+  const rowsByPane = useMemo(() => agentsByPane(allAgents(agents, remote)), [agents, remote]);
+  const sessionRows = useMemo(() => open.sessions.flatMap((one) => (one.pane && rowsByPane.get(one.pane) ? [rowsByPane.get(one.pane)!] : [])), [rowsByPane, open.sessions]);
   const work = useMemo(() => threadRunningWork(row, sessionRows), [row, sessionRows]);
   const openRunning = useCallback((item: RunningItem) => { if (item.kind === "session") openThreadSession(actions, thread, item.child.pane_id, open); }, [actions, thread, open]);
   // The tray's question and running work, and where a press on one goes, as the phone's thread has them (`useThreadTray`).
@@ -1133,11 +1133,20 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   // the operator's own answer to the mission, and the answer and the end at the conversation's foot.
   const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
-    question, head: trayHead, items, more: page?.more ?? false, earlier, work,
+    question, folds: page?.question_folds ?? false, head: trayHead, items, more: page?.more ?? false, earlier, work,
     onSessionAsk: (pane) => openThreadSession(actions, thread, pane, open, true),
+    // The mission's own card stands over the box (`threadMission.ask`), which the tray leaves its question to.
+    onMission: null,
     onOpen: openRunning, face: ROW_FACE,
     onMissing: (id) => useShellStore.getState().noteDiagnostic(`desk thread question: ${id} names no item`),
   });
+  // The session the thread asks for, when it asks on its own screen: its own question card, the one its conversation draws
+  // (`SessionThreadAsk`), answered in place when Hide reads its choices; with none read, the tray's line opens the session.
+  const askingPane = question?.ask.kind === "session" ? (question.ask.pane_id ?? null) : null;
+  const askingRow = askingPane ? (rowsByPane.get(askingPane) ?? null) : null;
+  const sessionAsk = askingPane && askingRow?.state.asking ? (
+    <SessionThreadAsk paneId={askingPane} deviceId={askingRow.device_id} job={null} row={askingRow} actions={actions} onTerminal={() => openThreadSession(actions, thread, askingPane, open, true)} onWrite={() => box.current?.focus()} />
+  ) : null;
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>
@@ -1181,6 +1190,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
         <div className="flex min-w-0 flex-col">
           {/* The one tray a session's conversation has too (`ThreadView`), with what the thread still runs. */}
           {threadMission.ask}
+          {sessionAsk}
           <ThreadAsks asks={trayLines.asks} onGo={trayLines.onGo} onSet={actions.deskAskFold} lit={trayLines.lit} gone={trayLines.gone} views={views} running={trayLines.running} />
           <div className="relative min-w-0">
             <DraftComposer

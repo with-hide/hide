@@ -4235,10 +4235,14 @@ export type DeskThreadPage = {
   records: DeskRecord[];
   gone_threads: number[];
   /**
-   * The question the thread holds for the operator, read or not, which stands over its input box (`확인할 것`) and on
-   * its agent's list until answered or folded; never a card that waits. Absent for none.
+   * What the thread asks the operator now, read or not, which stands over its input box (`확인할 것`) until answered or
+   * folded: its one 내 차례 pick, the value its state reads, so a thread that asks always shows what (with-hide/hide#3838):
+   * its agent's question, a reply Hide AI read as one, a card that waits, a mission's question, a session's ask or call.
+   * Absent for none.
    */
   question?: DeskThreadAsk;
+  /** `×` puts `question` away: only a question the thread holds folds, never a card, a session's call or a mission's question. Absent when it does not. */
+  question_folds?: boolean;
   /** How full the thread's session context is, which its reply box draws; absent while unknown. */
   context?: DeskContextUsage;
 };
