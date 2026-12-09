@@ -188,6 +188,21 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await openThread("1.3.1 릴리스", 1);
     await expect(left.locator(`[data-desk-thread-panel="${other}"]`)).toBeVisible();
 
+    // A window too narrow for both: the left takes the room, the thread shrinks to a strip whose ‹ folds the left and
+    // brings the thread back (operator decision 2026-12-09, thread #66, frame 2 좁은 창).
+    await page.setViewportSize({ width: 700, height: 860 });
+    const strip = page.locator("[data-desk-side-strip='true'] [data-desk-thread-strip-back]");
+    await expect(strip).toBeVisible();
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
+    await expect(left).toBeVisible();
+    await screenshot(page, "hide-bot-rooms-narrow");
+    await strip.click();
+    await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await page.locator('[data-hide-bot-thread="1"] [data-desk-session-chip]').click();
+    await expect(left).toBeVisible();
+
     // The left's ✕ folds it alone; the thread's ✕ goes to 개요.
     await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
