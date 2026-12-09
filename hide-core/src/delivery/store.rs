@@ -1518,7 +1518,10 @@ mod tests {
                 .unwrap()
         };
         let (_, opened, _) = LedgerStore::open(&path).unwrap();
-        assert_eq!(find(&opened, &news).answers.as_deref(), Some(asked.as_str()));
+        assert_eq!(
+            find(&opened, &news).answers.as_deref(),
+            Some(asked.as_str())
+        );
         let request = find(&opened, &asked);
         assert!(!request.waiting_answer);
         assert_eq!(request.state, ledger::State::Pending, "b still receives it");

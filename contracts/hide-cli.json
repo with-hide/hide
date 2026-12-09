@@ -2240,7 +2240,7 @@
                             "description": "Set when the wait for an answer ended without one; null otherwise."
                         },
                         "answers": {
-                            "description": "The `request` or `block` letter whose answer this one is, when it is no reply: its recipient waited on its sender's answer to that letter when it was sent, and that wait ended with it as a reply ends it (`mailbox::answer_waits`). Absent on every other letter; an older build drops the field at its next save.",
+                            "description": "The `request` or `block` letter whose answer this one is: its recipient waited on its sender's answer to that letter when it was sent, or began to while this one still waited for its intake, and that wait ended with it (`mailbox::link_answers`); for a reply, its original when the original still waited. Absent on every other letter; an older build drops the field at its next save.",
                             "type": [
                                 "string",
                                 "null"
@@ -2861,7 +2861,7 @@
                     "description": "Set when the wait for an answer ended without one; null otherwise."
                 },
                 "answers": {
-                    "description": "The `request` or `block` letter whose answer this one is, when it is no reply: its recipient waited on its sender's answer to that letter when it was sent, and that wait ended with it as a reply ends it (`mailbox::answer_waits`). Absent on every other letter; an older build drops the field at its next save.",
+                    "description": "The `request` or `block` letter whose answer this one is: its recipient waited on its sender's answer to that letter when it was sent, or began to while this one still waited for its intake, and that wait ended with it (`mailbox::link_answers`); for a reply, its original when the original still waited. Absent on every other letter; an older build drops the field at its next save.",
                     "type": [
                         "string",
                         "null"
@@ -13506,7 +13506,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:a7eaec36a6e464791d5865c7145300c432002f5767392a6531e16058286cc6cb",
+    "digest": "sha256:55f87ca3d8f56e9ce8d2c841f1334ad62406ca1b4f659693ec50269b275031ef",
     "envelopes": {
         "access": {
             "answer": "value",

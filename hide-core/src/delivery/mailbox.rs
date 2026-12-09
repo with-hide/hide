@@ -420,9 +420,10 @@ pub(crate) fn link_answers(ledger: &mut Ledger, now: u64) -> bool {
             continue;
         }
         let Some(wait) = reply.reply_to.as_deref().and_then(|original| {
-            ledger.letters.iter().position(|waiting| {
-                waiting.id == original && answers_wait(waiting, reply)
-            })
+            ledger
+                .letters
+                .iter()
+                .position(|waiting| waiting.id == original && answers_wait(waiting, reply))
         }) else {
             continue;
         };
