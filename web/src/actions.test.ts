@@ -310,8 +310,8 @@ describe("Find over a pane that shows its conversation", () => {
 });
 
 // mission-132 `find`: ⌘F on Hide Bot's screen opens the bar a session's conversation opens, over the conversation the
-// keyboard is in (`deskFindPlace`, the room's right side by `focusedPlace`): the room's posts, a thread's replies, or a
-// session standing there, each searched over its whole record by the core.
+// keyboard is in (`deskFindPlace`, by `focusedPlace`): the room's posts, the thread's replies at the right, or the
+// session at the left, each searched over its whole record by the core.
 describe("Find on Hide Bot's screen", () => {
   it("opens the conversation's find bar where the keyboard is, searches that conversation on Enter, and ends it on close", async () => {
     const { act, createElement } = await import("react");
@@ -324,7 +324,8 @@ describe("Find on Hide Bot's screen", () => {
     useUiStore.setState({ overlay: "none", deskFind: null, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7 } });
     document.body.innerHTML = [
       '<div data-desk-find-scope="room"><div data-room-bar></div><textarea data-desk-composer-input data-room-box></textarea></div>',
-      '<aside data-escape-place="true" data-desk-find-scope="side"><div data-thread-bar></div><div data-session-bar></div><textarea data-desk-composer-input data-side-box></textarea></aside>',
+      '<aside data-escape-place="true" data-desk-find-scope="side"><div data-thread-bar></div><textarea data-desk-composer-input data-side-box></textarea></aside>',
+      '<section data-desk-tab-panel><div data-escape-place="true" data-desk-find-scope="left"><div data-session-bar></div><textarea data-desk-composer-input data-left-box></textarea></div></section>',
     ].join("");
     const sent: Parameters<DispatchFn>[0][] = [];
     const actions = createActions((event) => { sent.push(event); return true; });
@@ -378,8 +379,9 @@ describe("Find on Hide Bot's screen", () => {
       expect(bar()).toBeNull();
       expect(document.activeElement).toBe(document.querySelector("[data-side-box]"));
 
-      // A session beside the room: the session's own find, by its thread's generation.
-      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", session: "w1:p2" } });
+      // The keyboard in the session at the left, the thread staying at the right: the session's own find, by its thread's generation.
+      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false } } });
+      document.querySelector<HTMLElement>("[data-left-box]")!.focus();
       act(() => actions.openFind());
       expect(bar()?.dataset.findBar).toBe("session:w1:p2");
       type("port");
