@@ -1,6 +1,6 @@
 # One-word reply samples
 
-Each folder holds one agent's session of the same scene, read by `tests/it/thread.rs` for the model and the effort its reply ran with ([ADR 0026, What a reply ran with](../../../../../docs/adr/0026-session-threads.md#what-a-reply-ran-with)).
+Each folder holds one agent's session of the same scene, named as that agent's task sample is (the agent, then its version), which is how the test finds it, read by `tests/it/thread.rs` for the model and the effort its reply ran with ([ADR 0026, What a reply ran with](../../../../../docs/adr/0026-session-threads.md#what-a-reply-ran-with)).
 The scene: an empty folder, the agent started by Hide with no model or effort chosen, and one prompt, `OK라고만 답해. 도구는 사용하지 마.`, answered `OK`.
 Each folder's `expected.json` is the model and the effort its reply ran with, and whether a record named each before the reply, as these records say, read by eye, never the reader's output; `every_agents_reply_names_the_model_and_the_effort_it_ran_with` reads it.
 

@@ -78,11 +78,6 @@ fn record(record: &Value, thread: &mut Thread) {
         SessionUpdate::UserMessageChunk(chunk) => {
             // Grok's own wake prompts are no words of the operator's.
             let meta = record["params"]["update"].get("_meta");
-            // A prompt names the model its turn is sent to (Grok 1.0.46 and
-            // later, `_meta.modelId`); the reply that follows proves it.
-            if let Some(model) = meta.and_then(|meta| meta["modelId"].as_str()) {
-                thread.named_model(model);
-            }
             let origin = if crate::grok_flag(meta, "hideFromScrollback")
                 || crate::grok_flag(meta, "hostTurn")
             {
@@ -90,6 +85,19 @@ fn record(record: &Value, thread: &mut Thread) {
             } else {
                 Origin::Operator
             };
+            // An operator's prompt names the model its turn is sent to
+            // (Grok 1.0.46 and later, `_meta.modelId` on its text); the
+            // reply that follows proves it. Grok's own hidden prompts may
+            // name none.
+            match meta.and_then(|meta| meta["modelId"].as_str()) {
+                Some(model) => thread.named_model(model),
+                None if origin == Origin::Operator
+                    && matches!(chunk.content, ContentBlock::Text(_)) =>
+                {
+                    thread.model_unnamed()
+                }
+                None => {}
+            }
             thread.user(None, origin, part(&chunk.content));
         }
         SessionUpdate::AgentMessageChunk(chunk) => {

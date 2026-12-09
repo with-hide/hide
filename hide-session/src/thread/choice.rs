@@ -323,11 +323,32 @@ impl PageChoice {
 /// reader reads forward from the newest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionChoice {
-    model: Option<Ran>,
-    effort: Option<Ran>,
+    model: Slot,
+    effort: Slot,
     /// The pages taken run from the session's first record, so a reply with
     /// no name before it is the records' fault, not the page's start.
     from_start: bool,
+}
+
+/// One field of a [`SessionChoice`] as the pages taken left it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Slot {
+    /// No record has said anything of it yet.
+    #[default]
+    Unseen,
+    /// A record said it is unknown: the agent's own, which it does not name,
+    /// or a record that should have named it and did not (logged once).
+    Unknown,
+    Ran(Ran),
+}
+
+impl Slot {
+    fn ran(&self) -> Option<&Ran> {
+        match self {
+            Self::Ran(ran) => Some(ran),
+            Self::Unseen | Self::Unknown => None,
+        }
+    }
 }
 
 /// What taking a page did.
@@ -343,12 +364,12 @@ pub struct Taken {
 impl SessionChoice {
     pub fn get(&self, field: Field) -> Option<&Ran> {
         match field {
-            Field::Model => self.model.as_ref(),
-            Field::Effort => self.effort.as_ref(),
+            Field::Model => self.model.ran(),
+            Field::Effort => self.effort.ran(),
         }
     }
 
-    fn get_mut(&mut self, field: Field) -> &mut Option<Ran> {
+    fn slot(&mut self, field: Field) -> &mut Slot {
         match field {
             Field::Model => &mut self.model,
             Field::Effort => &mut self.effort,
@@ -359,8 +380,8 @@ impl SessionChoice {
     /// session's model is made from.
     pub fn names(&self) -> LaunchChoice {
         LaunchChoice {
-            model: self.model.as_ref().map(|ran| ran.name.clone()),
-            effort: self.effort.as_ref().map(|ran| ran.name.clone()),
+            model: self.model.ran().map(|ran| ran.name.clone()),
+            effort: self.effort.ran().map(|ran| ran.name.clone()),
         }
     }
 
@@ -368,33 +389,33 @@ impl SessionChoice {
     pub fn take(&mut self, agent: Agent, page: &PageChoice) -> Taken {
         let before = (self.model.clone(), self.effort.clone());
         self.from_start |= page.starts;
+        let from_start = self.from_start;
         let mut unread = Vec::new();
         for field in Field::ALL {
             let replied = page.replies.of(field);
-            let from_start = self.from_start;
-            let slot = self.get_mut(field);
-            // A reply before anything on the page named the field ran with
-            // what the pages before named; with none, the records outgrew
-            // the reader, if they were read from the session's start.
-            let nameless = from_start && replied.before && slot.is_none();
+            let slot = self.slot(field);
+            // A reply before anything on the page said a word of the field
+            // ran with what the pages before said; where none ever did, the
+            // records outgrew the reader, if they were read from the start.
+            let nameless = from_start && replied.before && *slot == Slot::Unseen;
             if replied.before
-                && let Some(ran) = slot.as_mut()
+                && let Slot::Ran(ran) = slot
             {
                 ran.replied = true;
             }
             match field.of(&page.choice) {
                 Some(name) => match slot {
-                    Some(ran) if ran.name == *name && !replied.moved => {
+                    Slot::Ran(ran) if ran.name == *name && !replied.moved => {
                         ran.replied |= replied.after
                     }
                     _ => {
-                        *slot = Some(Ran {
+                        *slot = Slot::Ran(Ran {
                             name: name.clone(),
                             replied: replied.after,
                         })
                     }
                 },
-                None if replied.lost => *slot = None,
+                None if replied.lost => *slot = Slot::Unknown,
                 None => {}
             }
             if !field.named_by(agent) {
@@ -409,22 +430,23 @@ impl SessionChoice {
             }
         }
         Taken {
-            moved: (self.model.clone(), self.effort.clone()) != before,
+            moved: (self.model.ran(), self.effort.ran()) != (before.0.ran(), before.1.ran()),
             unread,
         }
     }
 
     /// The session's choice once a switch line typed: a field the line moved
     /// is the line's, unproven until the agent replies with it; a field it
-    /// left keeps its proof.
+    /// left keeps its proof, and one it put back to the agent's own is
+    /// unknown.
     pub fn switched(&mut self, runs: &LaunchChoice) {
         for field in Field::ALL {
-            let slot = self.get_mut(field);
+            let slot = self.slot(field);
             match field.of(runs) {
-                None => *slot = None,
-                Some(name) if slot.as_ref().is_some_and(|ran| ran.name == *name) => {}
+                None => *slot = Slot::Unknown,
+                Some(name) if slot.ran().is_some_and(|ran| ran.name == *name) => {}
                 Some(name) => {
-                    *slot = Some(Ran {
+                    *slot = Slot::Ran(Ran {
                         name: name.clone(),
                         replied: false,
                     })
@@ -532,6 +554,37 @@ mod tests {
         split.take(Agent::Codex, &read(&records[2..]));
         assert_eq!(model(&whole), Some(("a", false)));
         assert_eq!(model(&split), model(&whole));
+    }
+
+    #[test]
+    fn an_effort_the_agent_leaves_to_its_model_raises_nothing_however_the_pages_fall() {
+        // A Codex turn context naming its model and no effort, then the reply.
+        let turn = |naming: &mut Naming| {
+            naming.name(Field::Model, "gpt-6.2-sol");
+            naming.lose(Field::Effort);
+        };
+        let page = |naming: Naming, starts: bool| PageChoice {
+            choice: naming.choice,
+            replies: naming.replies,
+            starts,
+            ..PageChoice::default()
+        };
+        let mut whole = Naming::default();
+        turn(&mut whole);
+        whole.replied();
+        let mut one = SessionChoice::default();
+        let taken = one.take(Agent::Codex, &page(whole, true));
+        assert_eq!(taken.unread, []);
+        let (mut first, mut second) = (Naming::default(), Naming::default());
+        turn(&mut first);
+        second.replied();
+        let mut split = SessionChoice::default();
+        let first = split.take(Agent::Codex, &page(first, true));
+        let second = split.take(Agent::Codex, &page(second, false));
+        assert_eq!((first.unread, second.unread), (vec![], vec![]));
+        assert_eq!(split, one);
+        assert_eq!(model(&split), Some(("gpt-6.2-sol", true)));
+        assert!(split.get(Field::Effort).is_none());
     }
 
     #[test]

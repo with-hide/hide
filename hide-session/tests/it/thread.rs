@@ -28,15 +28,47 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/thread")
 }
 
+/// The agent's one-word reply sample: the folder under `reply/` whose name is
+/// the task sample's agent before a version (`claude-2.1.340` beside the
+/// task's `claude-2.1.314`), so a new agent's sample is found by its folder
+/// alone.
+fn reply_of(sample: &Sample) -> Option<PathBuf> {
+    let agent = |name: &str| {
+        name.char_indices()
+            .find(|(at, _)| {
+                name[*at..].starts_with('-')
+                    && name[at + 1..].starts_with(|c: char| c.is_ascii_digit())
+            })
+            .map(|(at, _)| name[..at].to_owned())
+    };
+    let wanted = agent(sample.task)?;
+    let mut found = std::fs::read_dir(fixtures().join("reply"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(agent)
+                    .is_some_and(|found| found == wanted)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        found.len() <= 1,
+        "{wanted}: one reply sample, found {found:?}"
+    );
+    found.pop()
+}
+
 /// One agent's same-scenario sessions, each laid out in a home of its own.
 struct Sample {
     format: SessionFormat,
-    /// The folder under the fixtures of its session of the same task.
+    /// The folder under the fixtures of its session of the same task; its
+    /// one-word reply sample is the folder under `reply/` named alike, the
+    /// agent before its version (`reply/README.md`), found by [`reply_of`].
     task: &'static str,
-    /// The folder under `reply/` of its session of the same one-word reply
-    /// (`reply/README.md`); none for an agent whose declaration says its
-    /// records name neither the model nor the effort.
-    reply: Option<&'static str>,
     /// Puts the session in `folder` into `home` for the checkout `cwd` and
     /// answers the session file and the scope a catalog row would name; the
     /// task's and the reply's sessions are laid out alike.
@@ -47,7 +79,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Claude,
         task: "claude-2.1.314",
-        reply: Some("claude-2.1.340"),
         place: |home, cwd, folder| {
             let id = "b92ea92e-9a98-4f83-b0cd-566cf1cdc37a";
             let path = home.join(format!(".claude/projects/-work-app/{id}.jsonl"));
@@ -62,7 +93,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Codex,
         task: "codex-0.166.0",
-        reply: Some("codex-0.174.0"),
         place: |home, cwd, folder| {
             let name = "rollout-2026-10-30T12-07-30-01a18cb5-3c3a-7060-b86b-164ca517dc11.jsonl";
             let path = home.join(".codex/sessions/2026/10/30").join(name);
@@ -73,7 +103,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Grok,
         task: "grok-1.0.70",
-        reply: Some("grok-1.0.106"),
         place: |home, cwd, folder| {
             let id = "01a18cbf-c706-7260-9188-d8a0c2fd7c59";
             let session = home.join(".grok/sessions").join(url_group(cwd)).join(id);
@@ -86,7 +115,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Pi,
         task: "pi-1.0.4",
-        reply: Some("pi-1.0.4"),
         place: |home, cwd, folder| {
             let encoded = cwd
                 .to_str()
@@ -104,7 +132,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Omp,
         task: "omp-18.7.0",
-        reply: Some("omp-18.7.0"),
         place: |home, cwd, folder| {
             let temp = hide_platform::fs::identity::canonical(std::env::temp_dir()).unwrap();
             let relative = cwd.strip_prefix(temp).unwrap().to_str().unwrap().to_owned();
@@ -120,7 +147,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Antigravity,
         task: "antigravity-1.4.11",
-        reply: Some("antigravity-1.5.27"),
         place: |home, cwd, folder| {
             let id = "c776c564-b0a3-4856-a0cf-85b005a64314";
             let transcript = hide_session::antigravity::transcript(home, id);
@@ -157,7 +183,6 @@ const SAMPLES: &[Sample] = &[
     Sample {
         format: SessionFormat::Cursor,
         task: "cursor-2026.10.01",
-        reply: None,
         place: |home, cwd, _| {
             let path = cursor_store(home, cwd, "first");
             (path, scope(CURSOR_ID, cwd))
@@ -271,9 +296,7 @@ impl Placed {
 
     /// The agent's session of the same one-word reply, if it has one.
     fn reply(sample: &Sample) -> Option<Self> {
-        sample
-            .reply
-            .map(|folder| Self::at(sample, &fixtures().join("reply").join(folder)))
+        reply_of(sample).map(|folder| Self::at(sample, &folder))
     }
 
     fn at(sample: &Sample, folder: &Path) -> Self {
@@ -643,7 +666,7 @@ fn every_declaration_matches_its_converter_and_has_a_sample() {
                     !names
                         || SAMPLES
                             .iter()
-                            .any(|sample| sample.format == format && sample.reply.is_some()),
+                            .any(|sample| sample.format == format && reply_of(sample).is_some()),
                     "{}: names a model or an effort and has no one-word reply sample",
                     row.id
                 );
@@ -2053,11 +2076,12 @@ fn grok_names_what_its_session_runs_with_in_its_summary() {
 #[test]
 fn every_agents_reply_names_the_model_and_the_effort_it_ran_with() {
     for sample in SAMPLES {
-        let Some(folder) = sample.reply else { continue };
-        let expected: Value = serde_json::from_slice(
-            &std::fs::read(fixtures().join("reply").join(folder).join("expected.json")).unwrap(),
-        )
-        .unwrap();
+        let Some(folder) = reply_of(sample) else {
+            continue;
+        };
+        let expected: Value =
+            serde_json::from_slice(&std::fs::read(folder.join("expected.json")).unwrap()).unwrap();
+        let folder = folder.display();
         let page = Placed::reply(sample).unwrap().read(None).unwrap();
         let ran = |name: Option<&String>, replied: bool| match name {
             Some(name) => json!({"name": name, "replied": replied}),

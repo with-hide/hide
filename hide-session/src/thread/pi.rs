@@ -49,11 +49,10 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
             Some(model) => thread.named_model(model),
             None => name_model(&record["provider"], &record["modelId"], thread),
         },
-        Some("thinking_level_change") => {
-            if let Some(level) = record["thinkingLevel"].as_str() {
-                thread.named_effort(level);
-            }
-        }
+        Some("thinking_level_change") => match record["thinkingLevel"].as_str() {
+            Some(level) => thread.named_effort(level),
+            None => thread.effort_unnamed(),
+        },
         _ => {}
     }
     if record["type"] != "message" {
