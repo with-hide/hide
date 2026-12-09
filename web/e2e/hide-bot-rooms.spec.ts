@@ -193,7 +193,9 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await page.setViewportSize({ width: 700, height: 860 });
     const strip = page.locator("[data-desk-side-strip='true'] [data-desk-thread-strip-back]");
     await expect(strip).toBeVisible();
-    await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
+    // The thread stays mounted under its strip, hidden, as the owner of the list the left draws (review round 1, R1).
+    await expect(page.locator('[data-hide-bot-thread="1"]')).toBeHidden();
+    await expect(page.locator('[data-desk-side-body="hidden"] [data-hide-bot-thread="1"]')).toHaveCount(1);
     await expect(left).toBeVisible();
     // It takes the window's width less the strip, over the sidebar too.
     expect((await page.locator("[data-desk-tab-panel]").boundingBox())!.width).toBeGreaterThan(600);
