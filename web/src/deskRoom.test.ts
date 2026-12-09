@@ -126,6 +126,17 @@ describe("Desk's room", () => {
     expect(roomWidths(800, 0, stored, true)).toMatchObject({ session: 520, view: 280, panelCovers: true, sessionFloats: true });
   });
 
+  // Operator decision 2026-12-09 (thread #66): at 800 a session at the left stood 60 px wide beside a 500 px thread.
+  it("narrows the right side to its floor for the left in a narrow window, the left reaching over the sidebar", () => {
+    const fresh = { view_width: null, session_width: null };
+    // An 800 window with a 240 sidebar: the thread gives way to 440 and the left keeps its 360 floor.
+    expect(roomWidths(560, 240, fresh, true, true)).toMatchObject({ session: 440, view: 360, panelCovers: false });
+    expect(roomWidths(560, 240, fresh, true, false)).toMatchObject({ session: 500 });
+    // A wide window leaves the right side as it is; the right side never goes under its floor.
+    expect(roomWidths(1100, 340, fresh, true, true)).toMatchObject({ session: 500 });
+    expect(roomWidths(400, 0, fresh, true, true)).toMatchObject({ session: 360, panelCovers: true });
+  });
+
   it("opens Desk's desk first over the sidebar up to the window's margin, and keeps a dragged width (Doop ③-다)", () => {
     const fresh = { view_width: null, session_width: null };
     // A 1440 window with a 340 sidebar: the panel's left edge lands at 140.
