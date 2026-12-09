@@ -175,12 +175,12 @@ export class DesktopHost {
   private registry: readonly import("../../../web/src/shortcuts").Command[] = systemRegistry(keySystemOf(process.platform));
   /** The stored set they were resolved from, which another computer's screen in this window runs (`RemoteScreens`). */
   private bindings: Readonly<Record<string, string>> = {};
-  /** Outside files open in this window's tabs, awake or asleep, remembered in this computer's app data (PRD outside-path-in-hide). */
-  private readonly externals = new ExternalFiles(
-    (event, fields) => this.log.event(event, fields),
-    outsideFilesStore(app.getPath("userData")),
-    (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
-  );
+  /**
+   * Outside files open in this window's tabs, awake or asleep, remembered in
+   * this computer's app data (PRD outside-path-in-hide); made in the
+   * constructor, since reading what it remembers logs through `log`.
+   */
+  private readonly externals: ExternalFiles;
   private browserCdp: BrowserCdpGateway | null = null;
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
@@ -213,6 +213,11 @@ export class DesktopHost {
     /** The language the host's own words are drawn in. */
     private readonly language: HostLanguage,
   ) {
+    this.externals = new ExternalFiles(
+      (event, fields) => log.event(event, fields),
+      outsideFilesStore(app.getPath("userData")),
+      (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
+    );
     this.permission = new NotificationPermissionReader(process.platform, path.dirname(process.execPath), log, () => Notification.isSupported());
     this.editor = new Editor(
       log,
