@@ -107,7 +107,7 @@ type Thread = {
   /** What its page says it asks over the reply box, read or not, until answered or folded, whether `×` folds it, and the question it holds under another ask. */
   question?: DeskThreadAsk;
   folds?: boolean;
-  held?: DeskThreadAsk;
+  heldQuestion?: DeskThreadAsk;
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -134,7 +134,7 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
     cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
     ...(body.question ? { question: body.question } : {}),
     ...(body.folds ? { question_folds: true } : {}),
-    ...(body.held ? { held_question: body.held } : {}),
+    ...(body.heldQuestion ? { held_question: body.heldQuestion } : {}),
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -1000,7 +1000,7 @@ describe("Hide Bot's room", () => {
     expect(row.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
     // The question the bot holds stands under the call, where `×` folds it.
     const own: DeskThreadAsk = { ...session, id: "desk:1:5", ask: { kind: "bot", line: "Which one?" } };
-    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: session, held: own }));
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: session, heldQuestion: own }));
     const head = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks-head]")!;
     expect(head.getAttribute("data-desk-thread-asks-head")).toBe("2");
     await act(async () => head.click());
