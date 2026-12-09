@@ -38,7 +38,7 @@ export const HIDE_BOT_SCENES = [
   { state: "tabs", label: "③ A thread with many sessions: its head's second row gathers their 뷰, missions and PRs after 작업공간 ↗, 답글 n · time at its right (PRD Hide Bot 2 B47; final.html ⑦)" },
   { state: "workspace", label: "③ A thread whose sessions stand in the Workspace: 작업공간 ↗ led by one mark per session, working, the operator's turn, at rest; the marks under the pointer list each session's name and state (final.html ⑥⑦)" },
   { state: "asking", label: "④ A thread that asks: the card waits in its replies (B53)" },
-  { state: "mission-asks", label: "미션이 묻는 것 (with-hide/hide issue 3802 ①): the mission its session conducts asks over the thread's box, a long question and two long choices wrapped whole, the first marked 추천, 직접 답하기 under them" },
+  { state: "mission-asks", label: "미션이 묻는 것 (with-hide/hide issue 3802 ①): the mission its session conducts asks over the thread's box, a long question and two long choices wrapped whole, the first marked 추천, 직접 답하기 under them, and the file and page the question shows as the mission screen's 볼 자료 rows, one not looked at, one closed (operator decision 2026-12-09)" },
   { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②): the answer as the operator's line at the conversation's foot, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
   { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
@@ -419,6 +419,11 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
       ...mission, decision: question, answer: null, answer_failed: null,
       question: { key: 2, why: null, options: ["에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 둬요", "같은 폴더의 파일까지 함께 보여 줘요"], recommend: 1, node: null, asked_at_unix_ms: now - 20_000 },
       asks: [{ kind: "decision", since_unix_ms: now - 20_000 }],
+      // What the question shows to look at (`--show`): a file not looked at yet and a page that closed since.
+      decision_views: [
+        { device_id: "local", checkout_path: mission.checkout_path, display_id: "v-notes", view: "t-notes", kind: "file", label: "보기-범위-메모.md", by: "conductor", unseen: true },
+        { device_id: "local", checkout_path: mission.checkout_path, display_id: "v-screens", view: "t-screens", kind: "browser", label: "화면 시안", by: "conductor", closed: true },
+      ],
     };
   }
   const nodes = mission.nodes.map((node, index) => ({ ...node, status: "done" as const, ...(index === 0 ? { pr: 1503, pr_state: "mergeable" as const, prs: [{ number: 1503, state: "mergeable" as const, url: null }] } : {}) }));
