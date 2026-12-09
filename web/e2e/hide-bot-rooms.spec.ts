@@ -195,6 +195,8 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await expect(strip).toBeVisible();
     await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
     await expect(left).toBeVisible();
+    // It takes the window's width less the strip, over the sidebar too.
+    expect((await page.locator("[data-desk-tab-panel]").boundingBox())!.width).toBeGreaterThan(600);
     await screenshot(page, "hide-bot-rooms-narrow");
     await strip.click();
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);

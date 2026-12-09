@@ -532,8 +532,9 @@ export function roomWidths(available: number, reach: number, stored: { view_widt
   const panelCovers = viewMax < DESK_WIDTHS.viewMin;
   // Too narrow for both floors, a side that can shrink to its strip does (a thread, `‹` bringing it back), so the left
   // takes the rest of the room's width (operator decision 2026-12-09, thread #66, frame 2 좁은 창).
-  // A room not measured yet (0 wide) shrinks nothing.
-  if (panelCovers && desk && session && strip !== null && available > strip) return { session: strip, view: Math.max(0, available - strip), viewMax, panelCovers, sessionFloats: false, stripped: true };
+  // A room not measured yet (0 wide) shrinks nothing. The left reaches over the sidebar too, as it does at its first
+  // width, so a narrow window gives it the window's width less the strip.
+  if (panelCovers && desk && session && strip !== null && available > strip) return { session: strip, view: Math.max(0, available - strip + reach), viewMax, panelCovers, sessionFloats: false, stripped: true };
   const view = panelCovers ? Math.max(0, left) : Math.min(viewWant, viewMax);
   return { session: sessionWidth, view, viewMax, panelCovers, sessionFloats, stripped: false };
 }

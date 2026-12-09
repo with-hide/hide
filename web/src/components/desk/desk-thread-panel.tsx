@@ -349,8 +349,8 @@ export function ThreadHead(props: DesktopHead | PhoneHead) {
       {props.panel}
       {files}
       <h2 className="min-w-0 flex-1 truncate pl-xxs font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h2>
-      {/* The chips give way at a narrow width, the pane head's container, so a mission chip takes its narrow forms. */}
-      <div className="flex min-w-0 shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
+      {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
+      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
       {workspace ? <WorkspaceChip {...workspace} /> : null}
       <Hint label={t("desk.panel.close")}>
         <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>

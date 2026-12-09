@@ -456,6 +456,7 @@ describe("a thread's left with its list", () => {
   it("shrinks a thread to its strip in a room too narrow for both floors, the left taking the rest (frame 2, 좁은 창)", () => {
     const fresh = { view_width: null, session_width: null };
     expect(roomWidths(600, 0, fresh, true, true, 48)).toMatchObject({ session: 48, view: 552, panelCovers: true, stripped: true, sessionFloats: false });
+    expect(roomWidths(360, 340, fresh, true, true, 48), "over the sidebar too").toMatchObject({ session: 48, view: 652, stripped: true });
     expect(roomWidths(600, 0, fresh, true, true), "a side with no strip covers as before").toMatchObject({ panelCovers: true, stripped: false });
     expect(roomWidths(1400, 0, fresh, true, true, 48), "a wide room keeps the thread").toMatchObject({ stripped: false, panelCovers: false });
     expect(roomWidths(600, 0, fresh, true, false, 48), "no left, no strip").toMatchObject({ stripped: false });

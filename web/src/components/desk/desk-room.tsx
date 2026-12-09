@@ -259,7 +259,7 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
           <section
             aria-label={t("desk.room.tabs")}
             className="absolute inset-y-0 z-30 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
-            style={placed.panelCovers || expanded ? { left: 0, right: placed.session } : { right: placed.session, width: placed.view }}
+            style={placed.stripped ? { right: placed.session, width: placed.view } : placed.panelCovers || expanded ? { left: 0, right: placed.session } : { right: placed.session, width: placed.view }}
             data-desk-tab-panel="left"
             data-desk-expanded={expanded ? "true" : undefined}
           >
