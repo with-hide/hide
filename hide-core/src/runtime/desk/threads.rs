@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use hide_desk::context::Usage;
-use hide_session::thread::{Field, SessionChoice};
+use hide_session::thread::{Field, Ran, SessionChoice};
 use serde_json::json;
 
 use super::super::Runtime;
@@ -126,10 +126,10 @@ pub(super) struct Threads {
     /// agent tells it again.
     context: HashMap<u64, Usage>,
     /// What each thread's session ran with, as its records name it and its
-    /// replies prove it (`record::Record::choice`); in memory only, so after
-    /// a restart a thread's bar shows the default until its next turn's
-    /// record is read.
-    choice: HashMap<u64, SessionChoice>,
+    /// replies prove it (`record::Record::choice`), by the session it is of;
+    /// in memory only, so after a restart a thread's bar shows the default
+    /// until its next turn's record is read.
+    choice: HashMap<u64, (String, SessionChoice)>,
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
@@ -677,28 +677,39 @@ impl Threads {
         before != usage
     }
 
-    /// What thread `number`'s session ran with, as its records say.
+    /// What thread `number`'s session ran with, as its records say: only
+    /// the thread's own session's, so evidence of a session it dropped (a
+    /// profile switch, a session that could not be resumed) is no one's.
     pub(super) fn choice(&self, number: u64) -> Option<&SessionChoice> {
-        self.choice.get(&number)
+        let session = self.lines.get(&number)?.session.as_deref()?;
+        self.choice
+            .get(&number)
+            .filter(|(of, _)| of == session)
+            .map(|(_, choice)| choice)
     }
 
-    /// What thread `number`'s session ran with, as its record's last read
-    /// says, or nothing for a session replaced (`None`); whether what its bar
-    /// shows moved. A thread that left takes none.
-    pub(super) fn set_choice(&mut self, number: u64, choice: Option<SessionChoice>) -> bool {
-        if !self.lines.contains_key(&number) {
+    /// What thread `number`'s session `session` ran with, as its record's
+    /// last read says; taken only while `session` is the thread's own, so a
+    /// read of a process the thread let go changes nothing. Whether what its
+    /// bar shows moved.
+    pub(super) fn set_choice(&mut self, number: u64, session: &str, choice: SessionChoice) -> bool {
+        let own = self
+            .lines
+            .get(&number)
+            .is_some_and(|line| line.session.as_deref() == Some(session));
+        if !own {
             return false;
         }
-        let shown = |choice: Option<&SessionChoice>| {
-            Field::ALL.map(|field| choice.and_then(|choice| choice.get(field)).cloned())
-        };
-        let before = shown(self.choice.get(&number));
-        let after = shown(choice.as_ref());
-        match choice {
-            Some(choice) => self.choice.insert(number, choice),
-            None => self.choice.remove(&number),
-        };
-        before != after
+        let before = shown(self.choice(number));
+        self.choice.insert(number, (session.to_owned(), choice));
+        before != shown(self.choice(number))
+    }
+
+    /// Thread `number`'s session opened in a new process, whose record is
+    /// read from the start: what the last one read is let go until it
+    /// proves it again.
+    pub(super) fn forget_choice(&mut self, number: u64) {
+        self.choice.remove(&number);
     }
 
     /// Thread `number` leaves: its index line first, then its file.
@@ -2572,6 +2583,13 @@ pub(super) struct Opening {
     pub(super) request: Box<crate::launch::Request>,
     pub(super) bot: Box<super::seat::SeatBot>,
 }
+
+/// What a bar shows of a session's choice: each field's name and whether a
+/// reply proved it.
+fn shown(choice: Option<&SessionChoice>) -> [Option<Ran>; 2] {
+    Field::ALL.map(|field| choice.and_then(|choice| choice.get(field)).cloned())
+}
+
 #[cfg(test)]
 mod mission_record_tests;
 #[cfg(test)]

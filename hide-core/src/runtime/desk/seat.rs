@@ -204,12 +204,13 @@ pub(super) enum SeatReport {
         thread: u64,
         usage: Usage,
     },
-    /// What the model and the effort of the session the process `grant`
-    /// runs for `thread` are, as its records name them and its replies prove
-    /// them.
+    /// What the model and the effort of the session `session` the process
+    /// `grant` runs for `thread` are, as its records name them and its
+    /// replies prove them.
     Choice {
         grant: u64,
         thread: u64,
+        session: String,
         choice: hide_session::thread::SessionChoice,
     },
     /// The process `grant` ended, and why. `turn` is the turn that ends
@@ -807,15 +808,16 @@ impl SeatWorker {
             }
             SeatOrder::Choice { grant, choice } => {
                 // A choice of a process the seat already ended is no one's.
-                if let Some(thread) = self
+                if let Some(running) = self
                     .running
                     .as_ref()
                     .filter(|running| running.grant == grant)
-                    .and_then(|running| running.thread)
+                    && let Some(thread) = running.thread
                 {
                     self.tell(SeatReport::Choice {
                         grant,
                         thread,
+                        session: running.session_id.clone(),
                         choice,
                     });
                 }
@@ -975,8 +977,8 @@ impl SeatWorker {
         // one reading a pane's start takes (`launch::resolve`): a profile
         // gone, being removed or refused there stops the turn with why,
         // never opening in another account (mission-132).
-        let profiled = crate::launch::resolve(Some(send.node.as_ref()), &send.profile)
-            .map_err(|refusal| {
+        let resolved =
+            crate::launch::resolve(Some(send.node.as_ref()), &send.profile).map_err(|refusal| {
                 // A pane's refusal advises another start; a thread's way out
                 // is another profile in its own box.
                 OpenError::Failed(match send.profile.profile() {
@@ -986,9 +988,11 @@ impl SeatWorker {
                     ),
                     _ => refusal.detail,
                 })
-            })?
-            .desk_run()
-            .map_err(OpenError::Failed)?;
+            })?;
+        // The account the profile runs in, whose folder its session's record
+        // is written to.
+        let account = crate::launch::LaunchProfile::account_of(resolved.record().as_ref());
+        let profiled = resolved.desk_run().map_err(OpenError::Failed)?;
         let credential = self.platform.issue(grant).map_err(OpenError::Failed)?;
         let launch = match launch_for(
             adapter,
@@ -1072,6 +1076,7 @@ impl SeatWorker {
             adapter,
             &opened.session_id,
             &hide_platform::path::to_wire_lossy(&work),
+            account,
         )
         .and_then(|record| {
             super::record::Follow::start(record, self.orders.clone(), grant)
@@ -2698,7 +2703,13 @@ pub(super) mod tests {
         let running = worker.running.as_mut().unwrap();
         running.record = Some(
             super::super::record::Follow::start(
-                super::super::record::Record::of(AdapterId::CLAUDE, "s1", "/desk").unwrap(),
+                super::super::record::Record::of(
+                    AdapterId::CLAUDE,
+                    "s1",
+                    "/desk",
+                    Default::default(),
+                )
+                .unwrap(),
                 worker.orders.clone(),
                 running.grant,
             )

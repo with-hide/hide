@@ -2640,9 +2640,6 @@ impl Runtime {
         line.session = None;
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Profile { id, name });
-        // The session that ran is dropped: what it ran with says nothing of
-        // the next one, which opens in the other account.
-        self.desk.threads.set_choice(thread, None);
         self.desk.threads.changed(thread);
         Ok(true)
     }
@@ -3399,12 +3396,13 @@ impl Runtime {
                     } else {
                         line.session = Some(session_id);
                     }
-                    // A new session holds nothing of the context before it,
-                    // and has run with no model yet.
+                    // A new session holds nothing of the context before it.
                     if new {
                         self.desk.threads.set_context(thread, None);
-                        self.desk.threads.set_choice(thread, None);
                     }
+                    // The process's own record read says what the session
+                    // runs with, from the start.
+                    self.desk.threads.forget_choice(thread);
                     self.forget_stopped(thread);
                     if resume_failed {
                         self.push_notice(thread, DeskNotice::ResumeFailed, Some(adapter), None);
@@ -3708,8 +3706,13 @@ impl Runtime {
                 }
                 return true;
             }
-            SeatReport::Choice { thread, choice, .. } => {
-                if !self.desk.threads.set_choice(thread, Some(choice)) {
+            SeatReport::Choice {
+                thread,
+                session,
+                choice,
+                ..
+            } => {
+                if !self.desk.threads.set_choice(thread, &session, choice) {
                     return false;
                 }
                 // The thread's page carries it, read again once its row
@@ -5025,6 +5028,26 @@ mod tests {
     static GRANTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(100);
 
     /// A session of `adapter` opened in seat 0; its process's grant.
+    /// What a session's records say it ran with, read from its first
+    /// record: `choice` names, its replies falling as `replied`.
+    pub(super) fn session_choice(
+        choice: Value,
+        replied: Value,
+    ) -> hide_session::thread::SessionChoice {
+        let page: hide_session::thread::ThreadPage = serde_json::from_value(json!({
+            "updates": [], "start": {"position": 0, "incarnation": "f"},
+            "before": null, "end": {"position": 1, "incarnation": "f"},
+            "more": false, "skipped": {}, "choice": choice, "replied": replied,
+        }))
+        .expect("a page");
+        let mut session = hide_session::thread::SessionChoice::default();
+        session.take(
+            hide_session::Agent::Claude,
+            &hide_session::thread::PageChoice::of(&page),
+        );
+        session
+    }
+
     pub(super) fn opened(runtime: &mut Runtime, adapter: AdapterId) -> u64 {
         opened_in(runtime, 0, adapter)
     }

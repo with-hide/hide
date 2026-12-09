@@ -176,9 +176,15 @@ pub(super) struct Started {
 }
 
 impl Record {
-    /// The record of `adapter`'s session `session_id`, run in `cwd` in the
-    /// operator's own account, when Hide reads its agent's thread.
-    pub(super) fn of(adapter: AdapterId, session_id: &str, cwd: &str) -> Option<Self> {
+    /// The record of `adapter`'s session `session_id`, run in `cwd` in
+    /// `account`, the one the process's profile runs in, when Hide reads its
+    /// agent's thread.
+    pub(super) fn of(
+        adapter: AdapterId,
+        session_id: &str,
+        cwd: &str,
+        account: hide_agent_adapter::AccountKey,
+    ) -> Option<Self> {
         let agent = hide_session::Agent::from_format(adapter.catalog().session?);
         if !hide_session::thread::reads(agent.format()) {
             return None;
@@ -189,7 +195,7 @@ impl Record {
                 reference_kind: "id".into(),
                 reference_value: session_id.to_owned(),
                 cwd: Some(cwd.to_owned()),
-                account: Default::default(),
+                account,
                 read: ThreadRead::Newest,
             },
             cursor: None,
@@ -208,6 +214,16 @@ impl Record {
     /// What the pages read so far say the session ran with.
     pub(super) fn choice(&self) -> &SessionChoice {
         &self.choice
+    }
+
+    /// Forgets what the pages read so far said the session ran with, told
+    /// as a move when they had said anything.
+    fn forget_choice(&mut self) {
+        let said = Field::ALL
+            .iter()
+            .any(|field| self.choice.get(*field).is_some());
+        self.choice = SessionChoice::default();
+        self.choice_moved |= said;
     }
 
     /// Takes what a newest or forward page says of the session's model and
@@ -345,9 +361,14 @@ impl Record {
                             "component": "desk",
                             "kind": "desk.record_unread",
                             "agent": self.request.agent.as_str(),
+                            "session": self.request.reference_value,
                             "error": error.to_string(),
                         }));
                     }
+                    // What the record proved is not known now: the bar shows
+                    // the default until a read proves it again from the
+                    // newest page.
+                    self.forget_choice();
                     // A replaced file refuses the cursor: the next read
                     // starts again from its newest page.
                     if forward {
@@ -568,7 +589,8 @@ mod tests {
     use super::*;
 
     fn record() -> Record {
-        Record::of(AdapterId::CLAUDE, "s1", "/desk").expect("Claude Code writes its ends")
+        Record::of(AdapterId::CLAUDE, "s1", "/desk", Default::default())
+            .expect("Claude Code writes its ends")
     }
 
     fn call(id: &str) -> Value {
@@ -918,6 +940,7 @@ mod tests {
     struct Pages {
         answers: std::sync::Mutex<VecDeque<Result<Value, hide_node_link::LinkError>>>,
         reads: std::sync::Mutex<Vec<ThreadRead>>,
+        accounts: std::sync::Mutex<Vec<hide_agent_adapter::AccountKey>>,
     }
 
     impl Pages {
@@ -925,11 +948,17 @@ mod tests {
             Self {
                 answers: std::sync::Mutex::new(answers.into_iter().collect()),
                 reads: std::sync::Mutex::default(),
+                accounts: std::sync::Mutex::default(),
             }
         }
 
         fn reads(&self) -> Vec<ThreadRead> {
             std::mem::take(&mut *self.reads.lock().unwrap())
+        }
+
+        /// The account each read asked in.
+        fn accounts(&self) -> Vec<hide_agent_adapter::AccountKey> {
+            std::mem::take(&mut *self.accounts.lock().unwrap())
         }
     }
 
@@ -948,6 +977,7 @@ mod tests {
             let Call::SessionThread { request } = call else {
                 panic!("the record read asks only for the session's thread");
             };
+            self.accounts.lock().unwrap().push(request.account.clone());
             self.reads.lock().unwrap().push(request.read);
             let answer = self
                 .answers
@@ -1113,7 +1143,8 @@ mod tests {
     /// What the session ran with reaches the seat each time a read moves
     /// it, by the rule a pane's bar reads by: a name no reply has run with
     /// yet, then the reply that proves it read forward; a read that moves
-    /// nothing tells nothing (with-hide/hide#3823).
+    /// nothing tells nothing, and a read that fails forgets what was proven
+    /// (with-hide/hide#3823).
     #[test]
     fn what_the_session_ran_with_reaches_the_seat_each_time_it_moves() {
         use hide_session::thread::Ran;
@@ -1123,12 +1154,13 @@ mod tests {
                 named(1, json!({"model": "claude-opus-5-5"}), json!({}), json!({})),
                 named(2, json!({}), json!({"model": {"before": true}}), json!({})),
                 named(3, json!({}), json!({"model": {"before": true}}), json!({})),
+                refused("thread_unreadable"),
             ]),
             reads,
         });
         let (orders, received) = std::sync::mpsc::channel();
         let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
-        for tag in 1..=3 {
+        for tag in 1..=4 {
             follow.read(tag, 100 * tag, node.clone());
             read.recv_timeout(READ_TIMEOUT).expect("a read");
         }
@@ -1146,7 +1178,22 @@ mod tests {
                 replied,
             })
         };
-        assert_eq!(told, [(7, ran(false)), (7, ran(true))]);
+        // A read that fails knows nothing of now: the bar goes back to the
+        // default until a read proves it again (review round 1, 2).
+        assert_eq!(told, [(7, ran(false)), (7, ran(true)), (7, None)]);
+    }
+
+    /// A profile's session is written in its own account's folder: the
+    /// record is asked for there, never in the default account (review
+    /// round 1, 4).
+    #[test]
+    fn a_profile_s_record_is_read_in_its_own_account() {
+        let account = hide_agent_adapter::AccountKey::Folder("/profiles/work/.claude".into());
+        let mut record =
+            Record::of(AdapterId::CLAUDE, "s1", "/desk", account.clone()).expect("read");
+        let pages = Pages::of([page(1, json!([]), false)]);
+        record.read(&pages);
+        assert_eq!(pages.accounts(), [account]);
     }
 
     /// A field the agent's records should name and leave unread is logged
@@ -1211,7 +1258,10 @@ mod tests {
             AdapterId::ANTIGRAVITY,
             AdapterId::GROK,
         ] {
-            assert!(Record::of(adapter, "s1", "/desk").is_some(), "{adapter:?}");
+            assert!(
+                Record::of(adapter, "s1", "/desk", Default::default()).is_some(),
+                "{adapter:?}"
+            );
         }
     }
 }
