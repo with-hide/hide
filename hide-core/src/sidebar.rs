@@ -1666,7 +1666,10 @@ mod tests {
         assert_eq!((line.mode, line.text.as_str()), ("request", ""));
         assert_eq!(line.subject.as_ref(), Some(&subject));
         let ask = stopped.state.ask.as_ref().expect("in 내 차례");
-        assert_eq!((ask.what.as_deref(), ask.subject.as_ref()), (None, Some(&subject)));
+        assert_eq!(
+            (ask.what.as_deref(), ask.subject.as_ref()),
+            (None, Some(&subject))
+        );
         let band = crate::agent_state::header::of(
             &crate::runtime::tests::pane("w1:p1", "/work"),
             Some(&stopped),
@@ -1685,7 +1688,12 @@ mod tests {
         // a stop any more.
         let gone = row("idle", None);
         assert_eq!(gone.ask_subject, None);
-        assert!(gone.state.line.as_ref().is_none_or(|line| line.subject.is_none()));
+        assert!(
+            gone.state
+                .line
+                .as_ref()
+                .is_none_or(|line| line.subject.is_none())
+        );
         // A rule's word that outlived its screen says nothing at rest.
         let rested = row("idle", Some(Asks::AnotherAccount));
         assert_eq!(rested.ask_subject, None);

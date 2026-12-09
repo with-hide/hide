@@ -639,7 +639,9 @@ pub(crate) fn agent_blocked(agent: &SessionAgentPayload) -> bool {
 /// sentence about the turn before. None while the screen holds nothing, or
 /// its hold is not the row's (a running turn's hook, a menu the operator
 /// opened).
-pub(crate) fn screen_asks(agent: &SessionAgentPayload) -> Option<hide_agent_adapter::definition::Asks> {
+pub(crate) fn screen_asks(
+    agent: &SessionAgentPayload,
+) -> Option<hide_agent_adapter::definition::Asks> {
     agent
         .screen_asks
         .filter(|_| screen(agent).blocked() && approval_prompt(agent))
