@@ -19,8 +19,10 @@ import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { RowButton, RowOverlayButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
+import { AgentRowMark } from "../../AgentRowMark";
+import { MarkWithCornerDot } from "../bot-mark";
 import { UnseenMark } from "./desk-job-card";
-import { ViewMark } from "./output-shelf";
+import { outputLines, type ViewLine as ViewLineValue } from "./output-shelf";
 
 /** What a line of the list does when pressed, and what the left shows now, which its line wears as picked. */
 export type ThreadListActions = {
@@ -70,12 +72,13 @@ export function ThreadList({ model, picked, reveal, actions }: { model: ThreadLi
         <section className="flex flex-col" data-thread-list-group="views">
           <RowButton className={cn(GROUP_HEAD, "rounded-sm", picked.views && "bg-accent")} aria-pressed={picked.views} onClick={actions.onViewsAll} data-thread-list-views-all={model.views.total}>
             <span className="min-w-0 flex-1 truncate">{t("desk.opened.views")}</span>
-            <span className="shrink-0 font-mono tabular-nums">{model.views.total}</span>
+            <span className="shrink-0 font-mono tabular-nums">{model.views.more ? `${model.views.total}+` : model.views.total}</span>
           </RowButton>
-          {model.views.lines.map((output) => <ViewLine key={output.id} output={output} actions={actions} />)}
-          {model.views.older > 0 ? (
+          {/* Each line is the one every list of Views draws from (`outputLines`); the list adds its place and its ×. */}
+          {outputLines(model.views.lines, actions.onView).map((line, at) => <ViewLine key={line.id} line={line} onClose={() => actions.onViewClose(model.views!.lines[at]!)} />)}
+          {model.views.older > 0 || model.views.more ? (
             <RowButton className={cn(LINE, "pl-lg text-muted-foreground")} onClick={actions.onViewsAll} data-thread-list-older={model.views.older}>
-              {t("desk.opened.older", { count: model.views.older })}
+              {model.views.more ? `${t("desk.opened.older", { count: model.views.older })}+` : t("desk.opened.older", { count: model.views.older })}
               <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
             </RowButton>
           ) : null}
@@ -148,18 +151,19 @@ function Folded({ group, label, count, open, onOpen, children }: { group: string
   );
 }
 
-/** A 볼 것 line: the green dot while not looked at, dimmed once looked at, and `×`, which takes it off the list (decision D-C). */
-function ViewLine({ output, actions }: { output: DeskOutput; actions: ThreadListActions }) {
+/**
+ * A 볼 것 line as `outputLines` makes it: its kind's mark wearing the 볼 것 dot at its upper right while not looked at
+ * (operator, mission-141 gate d1), its name dimmed once looked at, and `×`, which takes it off the list (decision D-C).
+ */
+function ViewLine({ line, onClose }: { line: ViewLineValue; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
-  const unseen = !output.seen;
   return (
-    <div className={cn("group relative flex min-w-0 items-center gap-xs px-xs", LINE)} data-thread-list-view={output.id} data-thread-list-view-unseen={unseen ? "true" : undefined}>
-      <RowOverlayButton className="rounded-sm" aria-label={unseen ? `${output.label} · ${t("desk.outputs.unseen")}` : output.label} onClick={() => actions.onView(output)} />
-      <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center">{unseen ? <UnseenMark /> : null}</span>
-      <span className="pointer-events-none relative flex shrink-0 items-center"><ViewMark output={output} /></span>
-      <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate", unseen ? "text-foreground" : "text-muted-foreground")}>{output.label}</span>
+    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs pl-lg", LINE)} data-thread-list-view={line.id} data-thread-list-view-unseen={line.unseen ? "true" : undefined}>
+      <RowOverlayButton className="rounded-sm" aria-label={line.unseen ? `${line.label} · ${t("desk.outputs.unseen")}` : line.label} onClick={line.open} />
+      <MarkWithCornerDot dot={line.unseen ? <UnseenMark /> : null} className="pointer-events-none items-center">{line.mark}</MarkWithCornerDot>
+      <span className={cn("pointer-events-none relative min-w-0 flex-1 truncate", line.unseen ? "text-foreground" : "text-muted-foreground")}>{line.label}</span>
       <Hint label={t("desk.opened.close")}>
-        <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${t("desk.opened.close")}: ${output.label}`} onClick={() => actions.onViewClose(output)} data-thread-list-view-close={output.id}><XIcon /></Button>
+        <Button variant="row-action" size="icon-xs" className="relative opacity-0 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${t("desk.opened.close")}: ${line.label}`} onClick={onClose} data-thread-list-view-close={line.id}><XIcon /></Button>
       </Hint>
     </div>
   );
@@ -184,7 +188,7 @@ function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: 
 }
 
 /**
- * A session's row (frame 5): its mark and name, and its state in the task list's words at the right. A session that
+ * A session's row (frame 5): its mark, its agent's logo (operator, mission-141 gate d1) and its name, and its state in the task list's words at the right. A session that
  * runs has no close; `⋯` holds `작업공간에서 크게 보기` and `세션 끝내기…`. An ended one is dimmed, its press opening
  * its record, and `×` clears it from this list.
  */
@@ -194,6 +198,8 @@ function SessionLine({ session, picked, indent = false, actions }: { session: Li
     <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs", indent ? "pl-xl" : "pl-xs", LINE, picked && "bg-accent", session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"}>
       <RowOverlayButton className="rounded-sm" aria-label={[session.name, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
       <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center"><StatusMark mark={session.mark} read={session.read} /></span>
+      {/* The sidebar row's mark, in its place after the state's dot, by the operator's logo setting (operator, mission-141 gate d1). */}
+      {session.agent ? <span className="pointer-events-none relative flex shrink-0" data-thread-list-session-agent={session.agent}><AgentRowMark kind={session.agent} /></span> : null}
       <span className="pointer-events-none relative min-w-0 flex-1 truncate text-foreground">{session.name}</span>
       {session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
       {session.ended ? (

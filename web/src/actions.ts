@@ -104,7 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { clearFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, deskShown, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, deskShown, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3243,6 +3243,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** `×` on a line of the thread's list (decision D-C): the line leaves the list, kept with the thread's left (`listKey`). */
     deskListClear(key: string) {
       ui().setDeskRoom((room) => clearFromList(room, key));
+    },
+
+    /** Cleared lines of Views that changed since (decision D-E): let go, so those Views stay on the thread's list. */
+    deskListForget(keys: readonly string[]) {
+      ui().setDeskRoom((room) => forgetFromList(room, keys));
     },
 
     /** `볼 것 N` or `이전 N개 ›` on the thread's list: 볼 것 all, as picture cards, in the left's content. */

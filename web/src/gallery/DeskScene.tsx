@@ -826,14 +826,14 @@ const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onVie
  */
 function ThreadLeftStates() {
   const sessions: ListSession[] = [
-    { pane: "w1:a", name: "Windows 검사 실패", mark: "turn", read: false, words: "내 차례", ended: false },
-    { pane: "w1:b", name: "멈춘 탭", mark: "going", read: false, words: "작업 중", ended: false },
-    { pane: "w1:c", name: "원격 파일 보기", mark: "quiet", read: false, words: "쉬는 중", ended: false },
-    { pane: "w1:d", name: "입력창 화살표", mark: null, read: false, words: "끝남", ended: true },
+    { pane: "w1:a", name: "Windows 검사 실패", mark: "turn", read: false, words: "내 차례", ended: false, agent: "codex" },
+    { pane: "w1:b", name: "멈춘 탭", mark: "going", read: false, words: "작업 중", ended: false, agent: "claude" },
+    { pane: "w1:c", name: "원격 파일 보기", mark: "quiet", read: false, words: "쉬는 중", ended: false, agent: "claude" },
+    { pane: "w1:d", name: "입력창 화살표", mark: null, read: false, words: "끝남", ended: true, agent: "codex" },
   ];
   const outputs = [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes, OUTPUTS.light1, OUTPUTS.light2, OUTPUTS.galleryPage];
   const pulls: SessionPull[] = [1, 2, 3, 4].map((number) => ({ url: `https://github.com/o/r/pull/${3780 + number}`, number: 3780 + number, title: `PR ${number}`, state: number === 1 ? "pending" : "merged", own: true, holders: [], stale: false, last_read_at_unix_ms: null }));
-  const model = threadList({ outputs, missions: [], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: [] });
+  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: [] });
   const head = (open: boolean, asks: boolean) => (
     <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen onToggle={noop} />} files={null} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
   );
@@ -842,7 +842,7 @@ function ThreadLeftStates() {
       <div className="flex w-(--size-settings-sheet-w) max-w-full flex-col gap-sm">{head(false, true)}{head(true, false)}</div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
         <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar"><ThreadList model={model} picked={{ session: "w1:b", views: false }} reveal={null} actions={LIST_ACTIONS} /></div>
-        <ThreadViews outputs={outputs} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
+        <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
       </div>
     </div>
   );

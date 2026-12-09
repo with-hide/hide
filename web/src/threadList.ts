@@ -4,6 +4,7 @@
 // core or the window already decided (the thread row's `made`, the missions' records, the sessions' marks and words, the
 // thread desk's tabs); this module only places them, once, so the column and the head's toggle count the same lines.
 
+import { shelfViews } from "./components/desk/output-shelf";
 import type { DeskOutput } from "./desk";
 import type { Mission, RowMark, SessionPull, ViewDisplaySnapshot } from "./snapshot";
 
@@ -22,13 +23,20 @@ export type ListSession = {
   words: string;
   /** Its card says it ended (failed, cancelled, closed, archived, moved out): the row is dimmed and `×` clears it. */
   ended: boolean;
+  /** Its agent's kind, whose logo stands beside its mark (operator, mission-141 gate d1); null where neither its card nor its row names one. */
+  agent: string | null;
 };
 
 export type ListMission = { mission: Mission; sessions: ListSession[] };
 
 export type ThreadListModel = {
-  /** The first `VIEW_LINES` of the thread's Views in the core's order (not looked at first, then the newest), and how many more there are. */
-  views: { lines: DeskOutput[]; older: number; total: number; all: DeskOutput[] } | null;
+  /**
+   * The first `VIEW_LINES` of the thread's Views as `shelfViews` splits them (not looked at first, then looked at, each in
+   * the core's order), how many more the row holds, and `more` when the core's row left older ones out (it keeps 12).
+   */
+  views: { lines: DeskOutput[]; older: number; total: number; all: DeskOutput[]; more: boolean } | null;
+  /** The key a View's line is cleared by (`listKey`, with the core's stamp of its last open). */
+  viewKey: (output: DeskOutput) => string;
   missions: ListMission[];
   work: ListSession[];
   pulls: SessionPull[];
@@ -40,6 +48,13 @@ export type ThreadListModel = {
 export type ThreadListInput = {
   /** `row.made.outputs`, which the core keeps one per file or page (`made.rs`, `shown_key`) in its order. */
   outputs: readonly DeskOutput[];
+  /** `row.made.more`: the core's row left older Views out. */
+  more: boolean;
+  /**
+   * When an agent last opened each View, by its id, as the core's record of Views says (`desk_jobs.glance.files`
+   * `opened_at_unix_ms`), which a fresh open moves; a View the record does not hold has none.
+   */
+  stamps: ReadonlyMap<string, number>;
   /** The missions the thread records, as the store holds them, in the thread's order. */
   missions: readonly Mission[];
   /** The panes of the sessions the thread started, in the order it started them. */
@@ -56,9 +71,10 @@ export type ThreadListInput = {
 };
 
 /**
- * The list of a thread. Under each mission its Conductor, then the workers opened at this left (D-A, D-B), and a session
- * placed there is never listed again in 작업, which holds the rest of the sessions the thread started. The desk's browser
- * tabs come newest first, the last one placed leading.
+ * The list of a thread. Under each mission its Conductor, then its workers the thread started or the operator opened at
+ * this left (D-A, D-B); a session of a listed mission is never listed in 작업, which holds the rest of the sessions the
+ * thread started. Pull requests and the desk's browser tabs come newest first: a pull request by its number, which its
+ * host gives in the order they were opened, a tab the last one placed leading.
  */
 export function threadList(input: ThreadListInput): ThreadListModel {
   const placed = new Set<string>();
@@ -69,26 +85,44 @@ export function threadList(input: ThreadListInput): ThreadListModel {
     placed.add(pane);
     return found;
   };
+  // Which listed mission a session belongs to is decided before any is placed, so a worker the thread started is read
+  // under its mission whether or not the operator opened it.
+  const belongs = new Set(input.missions.flatMap((mission) => [mission.conductor.pane_id, ...mission.nodes.flatMap((node) => (node.pane_id ? [node.pane_id] : []))]));
   const missions = input.missions.map((mission) => {
     const workers = new Set(mission.nodes.flatMap((node) => (node.pane_id ? [node.pane_id] : [])));
-    const sessions = [line(mission.conductor.pane_id), ...input.opened.filter((pane) => workers.has(pane)).map(line)].filter((one): one is ListSession => one !== null);
+    const shown = [...input.started, ...input.opened].filter((pane) => workers.has(pane));
+    const sessions = [line(mission.conductor.pane_id), ...shown.map(line)].filter((one): one is ListSession => one !== null);
     return { mission, sessions };
   });
-  const work = input.started.map(line).filter((one): one is ListSession => one !== null);
-  const outputs = input.outputs.filter((output) => !input.cleared.has(listKey({ view: output })));
+  const work = input.started.filter((pane) => !belongs.has(pane)).map(line).filter((one): one is ListSession => one !== null);
+  const split = shelfViews(input.outputs);
+  const key = (output: DeskOutput) => listKey({ view: output, stamp: input.stamps.get(output.id) ?? null });
+  const outputs = [...split.toLook, ...split.seen].filter((output) => !input.cleared.has(key(output)));
   const total = outputs.length;
-  const views = total > 0 ? { lines: outputs.slice(0, VIEW_LINES), older: Math.max(0, total - VIEW_LINES), total, all: outputs } : null;
+  const views = total > 0 ? { lines: outputs.slice(0, VIEW_LINES), older: Math.max(0, total - VIEW_LINES), total, all: outputs, more: input.more } : null;
   const browser = input.displays.filter((display) => display.kind === "browser").reverse();
-  const count = total + missions.reduce((sum, one) => sum + 1 + one.sessions.length, 0) + work.length + input.pulls.length + browser.length;
-  return { views, missions, work, pulls: [...input.pulls], browser, count };
+  const pulls = [...input.pulls].sort((a, b) => b.number - a.number);
+  const count = total + missions.reduce((sum, one) => sum + 1 + one.sessions.length, 0) + work.length + pulls.length + browser.length;
+  return { views, viewKey: key, missions, work, pulls, browser, count };
 }
 
 /**
- * The key a line cleared with `×` is kept by (decision D-C): an ended session's pane; a View's id with whether it was
- * looked at then, so the View an agent opens again, which the core marks not looked at, comes back on the list.
+ * The key a line cleared with `×` is kept by (decision D-C): an ended session's pane; a View's id with when an agent last
+ * opened it (`stamp`), which the core moves on every open of it again, so a View an agent opens again comes back on the
+ * list however it was looked at. A View the core's record no longer stamps (past its cap) falls back to whether it was
+ * looked at, which a fresh open turns to not looked at.
  */
-export function listKey(line: { session: string } | { view: Pick<DeskOutput, "id" | "seen"> }): string {
-  return "session" in line ? `session:${line.session}` : `view:${line.view.seen ? "seen" : "new"}:${line.view.id}`;
+export function listKey(line: { session: string } | { view: Pick<DeskOutput, "id" | "seen">; stamp: number | null }): string {
+  if ("session" in line) return `session:${line.session}`;
+  return `view:${line.view.id}:${line.stamp ?? (line.view.seen ? "seen" : "new")}`;
+}
+
+/**
+ * The cleared lines of Views the thread still lists whose key no longer matches (an agent opened it again, or it was
+ * looked at since, decision D-E): they are let go, so the line, back on the list, does not leave again once read.
+ */
+export function staleListKeys(cleared: readonly string[], outputs: readonly DeskOutput[], key: (output: DeskOutput) => string): string[] {
+  return cleared.filter((entry) => outputs.some((output) => entry.startsWith(`view:${output.id}:`) && entry !== key(output)));
 }
 
 /** Every display of an area tree, in the order the tree holds them. */

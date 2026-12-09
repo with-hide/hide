@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { DeskOutput } from "./desk";
 import type { Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "./snapshot";
-import { listKey, threadList, type ListSession, type ThreadListInput } from "./threadList";
+import { listKey, staleListKeys, threadList, type ListSession, type ThreadListInput } from "./threadList";
 
 // A Hide Bot thread's list (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4, 5;
 // mission-141 decisions D-A, D-B, D-C). The expected groups are the design's, written out here, not read back from the module.
 
 const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
-const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, ...extra });
+const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, agent: "claude", ...extra });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 const tab = (id: string, kind: ViewDisplaySnapshot["kind"]): ViewDisplaySnapshot => ({ id, tab_id: null, path: "", label: id, kind, committed: null, preview: false, state: "open", reason: null });
 
@@ -17,7 +17,7 @@ function mission(id: string, conductor: string, workers: string[] = []): Mission
 }
 
 function input(extra: Partial<ThreadListInput> = {}): ThreadListInput {
-  return { outputs: [], missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [], displays: [], ...extra };
+  return { outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [], displays: [], ...extra };
 }
 
 const groups = (model: ReturnType<typeof threadList>) => [
@@ -60,28 +60,66 @@ describe("a thread's list", () => {
     expect(model.count).toBe(4);
   });
 
-  it("keeps an ended session dimmed until its × clears it, and a View until its ×, which a fresh open of it undoes (D-C)", () => {
+  it("keeps an ended session dimmed until its × clears it, and a running one whatever its key (D-C)", () => {
     const lines = new Map([line("done", { ended: true, mark: null, words: "끝남" }), line("live")].map((one) => [one.pane, one]));
-    const seen = output("v1", true);
     expect(threadList(input({ started: ["done", "live"], lines })).work.map((one) => [one.pane, one.ended])).toEqual([["done", true], ["live", false]]);
-    const cleared = new Set([listKey({ session: "done" }), listKey({ session: "live" }), listKey({ view: seen })]);
-    const model = threadList(input({ started: ["done", "live"], lines, outputs: [seen, output("v2")], cleared }));
+    const cleared = new Set([listKey({ session: "done" }), listKey({ session: "live" })]);
     // A running session has no close, so a key for it clears nothing.
-    expect(model.work.map((one) => one.pane)).toEqual(["live"]);
-    expect(model.views?.lines.map((one) => one.id)).toEqual(["v2"]);
-    // An agent opening it again makes it not looked at, a new line to look at.
-    expect(threadList(input({ outputs: [output("v1", false)], cleared })).views?.lines.map((one) => one.id)).toEqual(["v1"]);
+    expect(threadList(input({ started: ["done", "live"], lines, cleared })).work.map((one) => one.pane)).toEqual(["live"]);
   });
 
+  // Review round 1, R2: a View cleared with × comes back when an agent opens it again, however it was looked at, by the
+  // stamp the core moves on every open (`agent_opened_unix_ms`, shown as `opened_at_unix_ms`).
+  it("takes a View off with its × until an agent opens it again, looked at or not", () => {
+    const fresh = output("v1", false);
+    const looked = output("v2", true);
+    const stamps = new Map([["v1", 100], ["v2", 200]]);
+    const cleared = new Set([listKey({ view: fresh, stamp: 100 }), listKey({ view: looked, stamp: 200 })]);
+    expect(threadList(input({ outputs: [fresh, looked, output("v3")], stamps, cleared })).views?.lines.map((one) => one.id)).toEqual(["v3"]);
+    // Opened again: the not-looked-at one with the same not-looked-at state, the looked-at one now read again.
+    const reopened = new Map([["v1", 300], ["v2", 400]]);
+    expect(threadList(input({ outputs: [fresh, output("v2", true)], stamps: reopened, cleared })).views?.lines.map((one) => one.id)).toEqual(["v1", "v2"]);
+    // With no stamp the key falls back to whether it was looked at.
+    expect(threadList(input({ outputs: [looked], cleared: new Set([listKey({ view: looked, stamp: null })]) })).views).toBeNull();
+  });
+
+  // Decision D-E: a cleared View that changed since is let go, so once read again it does not leave the list again.
+  it("lets go of a cleared View's line once the View changed, and keeps the others", () => {
+    const looked = output("v1", true);
+    const kept = output("v2", true);
+    const cleared = [listKey({ view: looked, stamp: null }), listKey({ view: kept, stamp: null }), listKey({ session: "p1" })];
+    const reopened = output("v1", false);
+    const key = (one: DeskOutput) => listKey({ view: one, stamp: null });
+    expect(staleListKeys(cleared, [reopened, kept], key)).toEqual([cleared[0]]);
+    expect(staleListKeys(cleared, [looked, kept], key)).toEqual([]);
+  });
+
+  // Review round 1, R4: the core's row keeps 12 Views and says it left older ones out; the list says so too.
+  it("says the row left older Views out rather than count its twelve as all", () => {
+    const outputs = Array.from({ length: 12 }, (_, at) => output(`v${at}`, true));
+    const model = threadList(input({ outputs, more: true }));
+    expect(model.views).toMatchObject({ total: 12, older: 7, more: true });
+    expect(model.views?.all).toHaveLength(12);
+  });
+
+  // Review round 1, R6: a worker the thread started belongs to its listed mission before the operator opens it.
+  it("lists a worker the thread started under its mission, never in 작업, opened or not", () => {
+    const lines = new Map([line("cond"), line("worker"), line("mine")].map((one) => [one.pane, one]));
+    const model = threadList(input({ missions: [mission("mission-141", "cond", ["worker"])], started: ["cond", "worker", "mine"], lines }));
+    expect(model.missions[0]?.sessions.map((one) => one.pane)).toEqual(["cond", "worker"]);
+    expect(model.work.map((one) => one.pane)).toEqual(["mine"]);
+  });
+
+  // Review round 1, R5: the core sends pull requests worst state first; the list unfolds the newest first.
   it("leaves out a session whose row and card are both gone, and lists the pull requests and the desk's browser tabs, newest first", () => {
     const model = threadList(input({
       started: ["gone"],
-      pulls: [pull(1), pull(2)],
+      pulls: [{ ...pull(1), state: "failed" }, pull(4), pull(3), pull(2)],
       displays: [tab("file", "file"), tab("b1", "browser"), tab("card", "card"), tab("b2", "browser")],
     }));
     expect(model.work).toEqual([]);
-    expect(model.pulls.map((one) => one.number)).toEqual([1, 2]);
+    expect(model.pulls.map((one) => one.number)).toEqual([4, 3, 2, 1]);
     expect(model.browser.map((one) => one.id)).toEqual(["b2", "b1"]);
-    expect(model.count).toBe(4);
+    expect(model.count).toBe(6);
   });
 });

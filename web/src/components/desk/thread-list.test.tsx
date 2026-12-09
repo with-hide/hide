@@ -24,14 +24,14 @@ afterEach(async () => {
 });
 
 const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
-const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, ...extra });
+const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "Working", ended: false, agent: "claude", ...extra });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
 const tab = (id: string): ViewDisplaySnapshot => ({ id, tab_id: null, path: "", label: id, kind: "browser", committed: null, preview: false, state: "open", reason: null, url: `https://${id}.example`, title: id });
 const mission = { id: "mission-141", title: "Open list", conductor: { pane_id: "cond" }, nodes: [{ key: "a", status: "done", pane_id: "w1" }, { key: "b", status: "working", pane_id: null }] } as unknown as Mission & { nodes: MissionNode[] };
 
 function model(extra: Partial<ThreadListInput> = {}) {
   const lines = new Map([line("cond", { name: "Conductor" }), line("w1", { name: "worker" }), line("mine", { name: "Windows check", mark: "turn", words: "Needs you" }), line("old", { name: "arrow key", ended: true, mark: null, words: "Ended" })].map((one) => [one.pane, one]));
-  return threadList({ outputs: [output("report"), output("mock"), output("a", true), output("b", true), output("c", true), output("d", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [pull(1), pull(2), pull(3), pull(4)], displays: [tab("b1"), tab("b2")], ...extra });
+  return threadList({ more: false, stamps: new Map(), outputs: [output("report"), output("mock"), output("a", true), output("b", true), output("c", true), output("d", true)], missions: [mission], started: ["cond", "mine", "old"], opened: ["w1"], lines, cleared: new Set(), pulls: [pull(1), pull(2), pull(3), pull(4)], displays: [tab("b1"), tab("b2")], ...extra });
 }
 
 async function draw(props: Partial<Parameters<typeof ThreadList>[0]> = {}) {
@@ -98,13 +98,13 @@ it("folds PR and 브라우저 to one line each, unfolding to the first three, th
   expect(host.querySelector("[data-thread-list-fold='pulls']")?.textContent).toBe("PRs4");
   expect(host.querySelectorAll("[data-thread-list-pull]")).toHaveLength(0);
   await press("[data-thread-list-fold='pulls']");
-  expect([...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.getAttribute("data-thread-list-pull"))).toEqual(["1", "2", "3"]);
+  expect([...host.querySelectorAll("[data-thread-list-pull]")].map((row) => row.getAttribute("data-thread-list-pull"))).toEqual(["4", "3", "2"]);
   await press("[data-thread-list-more='pulls']");
   expect(host.querySelectorAll("[data-thread-list-pull]")).toHaveLength(4);
-  await press("[data-thread-list-pull='4']");
+  await press("[data-thread-list-pull='1']");
   await press("[data-thread-list-fold='browser']");
   await press("[data-thread-list-browser='b2']");
-  expect(calls).toEqual(["pull:4", "browser:b2"]);
+  expect(calls).toEqual(["pull:1", "browser:b2"]);
 });
 
 it("scrolls to the line a head chip asked for, unfolding the PR group, and says so once", async () => {
@@ -115,6 +115,16 @@ it("scrolls to the line a head chip asked for, unfolding the PR group, and says 
 });
 
 it("draws no empty group", async () => {
-  const { host } = await draw({ model: threadList({ outputs: [], missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], displays: [] }) });
+  const { host } = await draw({ model: threadList({ outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [pull(1)], displays: [] }) });
   expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["pulls"]);
+});
+
+it("puts the 볼 것 dot on the mark's upper-right corner, and the agent's logo after a session's dot (gate d1)", async () => {
+  const { host } = await draw();
+  const unseen = host.querySelector("[data-thread-list-view='report'] [data-corner-dot]");
+  expect(unseen?.querySelector("[data-desk-output-unseen]")).not.toBeNull();
+  expect(host.querySelector("[data-thread-list-view='a'] [data-corner-dot]"), "a looked-at line wears no dot").toBeNull();
+  const row = host.querySelector<HTMLElement>("[data-thread-list-session='mine']")!;
+  const order = [...row.children].map((part) => (part.querySelector("[data-mark]") ? "dot" : part.hasAttribute("data-thread-list-session-agent") ? "agent" : part.textContent));
+  expect(order.indexOf("agent")).toBe(order.indexOf("dot") + 1);
 });

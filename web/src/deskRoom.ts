@@ -329,6 +329,13 @@ export function clearFromList(room: DeskRoomWindow, key: string): DeskRoomWindow
   return { ...room, left: { ...left, cleared: [...left.cleared, key].slice(-CLEARED_LINES) } };
 }
 
+/** Cleared lines whose View changed since (`staleListKeys`): let go, so that View's line stays on the list. */
+export function forgetFromList(room: DeskRoomWindow, keys: readonly string[]): DeskRoomWindow {
+  const left = room.left;
+  if (left === null || !keys.some((key) => left.cleared.includes(key))) return room;
+  return { ...room, left: { ...left, cleared: left.cleared.filter((key) => !keys.includes(key)) } };
+}
+
 /** The list scrolled to what a chip asked for: nothing asks again. */
 export function takeReveal(room: DeskRoomWindow): DeskRoomWindow {
   return room.reveal === null ? room : { ...room, reveal: null };

@@ -197,6 +197,12 @@ test("a thread's head is one row whose panel toggle opens the left with the file
     await expect(left).toBeVisible();
     // It takes the window's width less the strip, over the sidebar too.
     expect((await page.locator("[data-desk-tab-panel]").boundingBox())!.width).toBeGreaterThan(600);
+    // The list keeps following while the thread is its strip (review round 1, R1): an ended row's × takes it off at once.
+    const ended = page.locator("[data-desk-tab-panel] [data-thread-list-clear]");
+    const before = await ended.count();
+    expect(before).toBeGreaterThan(0);
+    await ended.first().click();
+    await expect(ended).toHaveCount(before - 1);
     await screenshot(page, "hide-bot-rooms-narrow");
     await strip.click();
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);

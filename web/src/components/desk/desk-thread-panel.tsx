@@ -21,6 +21,7 @@ import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { FilesButton } from "./desk-session";
 import { UnseenMark } from "./desk-job-card";
+import { MarkWithCornerDot } from "../bot-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Elapsed } from "../elapsed";
@@ -371,10 +372,9 @@ export function ThreadPanelToggle({ open, count, asks, unseen, onToggle }: { ope
   return (
     <Hint label={label}>
       <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control-compact) shrink-0 gap-xxs px-xs font-mono text-caption tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-toggle={open ? "open" : "closed"} data-desk-thread-toggle-dot={asks ? "turn" : unseen ? "look" : undefined}>
-        <span className="relative flex">
+        <MarkWithCornerDot dot={asks ? <StatusMark mark="turn" /> : unseen ? <UnseenMark /> : null}>
           <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
-          {asks ? <StatusMark mark="turn" className="absolute -top-xxs -right-xxs" /> : unseen ? <UnseenMark className="absolute -top-xxs -right-xxs" /> : null}
-        </span>
+        </MarkWithCornerDot>
         {count}
       </Button>
     </Hint>

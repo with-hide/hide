@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
+import { agentShowDesk, clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, toggleExpanded, toggleExplorer, toggleTerminal, type DeskRoomWindow } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -451,6 +451,9 @@ describe("a thread's left with its list", () => {
     expect(openThread(openThread(cleared, 3), 12).left?.cleared, "another thread and back").toEqual(["session:p4", "view:seen:v1"]);
     expect(leaveRoom(cleared).kept).toEqual([]);
     expect(clearFromList(openThread(DESK_ROOM_CLOSED, 12), "session:p4").left, "no left, no line to clear").toBeNull();
+    // A cleared View that changed since is let go (decision D-E); other lines stay.
+    expect(forgetFromList(cleared, ["view:seen:v1"]).left?.cleared).toEqual(["session:p4"]);
+    expect(forgetFromList(cleared, ["view:other"])).toBe(cleared);
   });
 
   it("shrinks a thread to its strip in a room too narrow for both floors, the left taking the rest (frame 2, 좁은 창)", () => {

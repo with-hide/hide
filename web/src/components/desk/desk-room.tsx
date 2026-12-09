@@ -247,7 +247,10 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
           data-desk-find-scope="side"
           data-desk-side-strip={placed.stripped ? "true" : undefined}
         >
-          {placed.stripped ? strip : side}
+          {placed.stripped ? strip : null}
+          {/* The side stays mounted under its strip, hidden: it owns what the left draws of it (a thread's list), which
+              must keep following the core while only its strip shows. */}
+          <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", placed.stripped && "hidden")} data-desk-side-body={placed.stripped ? "hidden" : "shown"}>{side}</div>
         </aside>
       ) : null}
       {panel !== null ? (
