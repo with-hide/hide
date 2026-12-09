@@ -11,8 +11,9 @@ import { modelLabel, type ModelCatalog } from "./agentPicker";
 import { referenceLands, referenceText, threadsLand } from "./agentReference";
 import type { SessionBarSlot } from "./components/desk/desk-composer";
 import type { MentionFile, MentionSession } from "./deskComposer";
-import type { DeskChoice, DeskMentions, SessionThreadSection, SnapshotRest, ThreadChoiceValue } from "./snapshot";
+import type { DeskChoice, DeskMentions, SessionThreadSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
+import { shownValue } from "./threadChoice";
 
 /** The most of the project's files the `@` menu lists above the sessions. */
 export const MENTION_FILES = 5;
@@ -55,31 +56,6 @@ export function agentSwitch(kind: string | null) {
 }
 
 /**
- * The listed model `model` names: itself, or the listed model a session
- * started with records as `model` (`runs`: Claude Code's `opus` runs as
- * `claude-opus-5-5`), else `model` as written.
- */
-function listedModel(catalog: ModelCatalog | null, model: string): string {
-  if (catalog?.state !== "ready" || catalog.models.includes(model)) return model;
-  return catalog.models.find((id) => catalog.runs?.[id] === model) ?? model;
-}
-
-/**
- * What a slot shows of one field of the session's choice, by where it came
- * from, the same rule for every agent and both slots: a value picked in Hide
- * is the session's (`Sonnet 5.5`); one a reply ran with is the default's,
- * shown beside it (`기본 · Opus 5.5`) and marked `기본` in the menu
- * (`byDefault`); one only recorded, or none, is the default alone, so no
- * name a reply has not shown is put on the bar.
- */
-function shownValue(choice: ThreadChoiceValue | undefined, listed: (value: string) => string, label: (id: string) => string, t: TFunction<"translation">): Pick<SessionBarSlot, "value" | "label" | "byDefault"> {
-  if (!choice || choice.from === "recorded") return { value: null, label: null, byDefault: null };
-  const id = listed(choice.value);
-  if (choice.from === "picked") return { value: id, label: label(id), byDefault: null };
-  return { value: id, label: t("desk.bar.defaultIs", { value: label(id) }), byDefault: id };
-}
-
-/**
  * Why the model menu has no list to offer (`SessionBarSlot.missing`): the
  * agent's list is still being read, it could not be read because the agent
  * is signed out (`signedOut`, Hide AI's one read of its sign-in), or it could
@@ -101,10 +77,11 @@ function listMissing(catalog: ModelCatalog | null, signedOut: boolean): SessionB
 export function sessionBarSlots(kind: string, choice: SessionThreadSection["choice"], catalog: ModelCatalog | null, signedOut: boolean, t: TFunction<"translation">): { model: SessionBarSlot; effort: SessionBarSlot } {
   const agent = agentAdapter(kind)?.picker_label ?? kind;
   const can = agentSwitch(kind);
-  const model = shownValue(choice.model, (value) => listedModel(catalog, value), (id) => modelLabel(catalog, id), t);
-  const effort = shownValue(choice.effort, (value) => value, (id) => id, t);
-  const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const listed = catalog?.state === "ready" ? catalog.models : [];
+  const runs = catalog?.state === "ready" ? catalog.runs : undefined;
+  const model = shownValue(choice.model, listed.map((id) => ({ id, runs: runs?.[id] })), (id) => modelLabel(catalog, id), t);
+  const effort = shownValue(choice.effort, [], (id) => id, t);
+  const missing = can?.model ? listMissing(catalog, signedOut) : null;
   const models: DeskChoice[] = missing ? [] : [...listed, ...(model.value && !listed.includes(model.value) ? [model.value] : [])].map((id) => ({ id, label: modelLabel(catalog, id) }));
   const efforts = can?.efforts ?? [];
   return {

@@ -255,6 +255,10 @@ struct CatalogAgent {
     /// (mission-132), so a change of the machine's list composes the bar
     /// again.
     profiles: Option<Vec<crate::model::DeskAgentProfileSnapshot>>,
+    /// The model each entry of its model list runs as where that differs,
+    /// as Hide AI's read of its list says (`model_runs`), so a new read
+    /// composes the bar again.
+    runs: BTreeMap<String, String>,
 }
 
 /// What of the catalog decides which agents' commands are read and when:
@@ -2636,6 +2640,9 @@ impl Runtime {
         line.session = None;
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Profile { id, name });
+        // The session that ran is dropped: what it ran with says nothing of
+        // the next one, which opens in the other account.
+        self.desk.threads.set_choice(thread, None);
         self.desk.threads.changed(thread);
         Ok(true)
     }
@@ -3392,9 +3399,11 @@ impl Runtime {
                     } else {
                         line.session = Some(session_id);
                     }
-                    // A new session holds nothing of the context before it.
+                    // A new session holds nothing of the context before it,
+                    // and has run with no model yet.
                     if new {
                         self.desk.threads.set_context(thread, None);
+                        self.desk.threads.set_choice(thread, None);
                     }
                     self.forget_stopped(thread);
                     if resume_failed {
@@ -3699,6 +3708,16 @@ impl Runtime {
                 }
                 return true;
             }
+            SeatReport::Choice { thread, choice, .. } => {
+                if !self.desk.threads.set_choice(thread, Some(choice)) {
+                    return false;
+                }
+                // The thread's page carries it, read again once its row
+                // moves.
+                self.desk.threads.moved(thread);
+                self.compose_desk_threads();
+                return true;
+            }
             SeatReport::AttachmentsGone { tag } => {
                 // No agent received the message, and sending it again would
                 // meet the same gone file: it stays in the conversation, its
@@ -3939,6 +3958,7 @@ impl Runtime {
                 .map(|(id, label)| DeskChoiceSnapshot {
                     id: id.clone(),
                     label: label.clone(),
+                    runs: None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -4042,7 +4062,14 @@ impl Runtime {
                         agent.signed_in
                     },
                     login_command: id.login_command(),
-                    models: known.models,
+                    models: known
+                        .models
+                        .into_iter()
+                        .map(|model| DeskChoiceSnapshot {
+                            runs: agent.runs.get(&model.id).cloned(),
+                            ..model
+                        })
+                        .collect(),
                     efforts: known.efforts,
                     profiles: agent.profiles,
                 }
@@ -4078,6 +4105,10 @@ impl Runtime {
                         .is_some_and(|agent| agent.enabled),
                     signed_in: self.catalog_provider(row.id).and_then(signed_in),
                     profiles: self.desk_agent_profiles(id),
+                    runs: self
+                        .catalog_provider(row.id)
+                        .map(|provider| provider.model_runs.clone())
+                        .unwrap_or_default(),
                 }
             })
             .collect()

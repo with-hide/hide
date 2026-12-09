@@ -25,9 +25,9 @@
 use super::*;
 use crate::delivery::ledger::Ledger;
 use crate::model::{
-    ChoiceFrom, ChoiceValue, SessionThreadHistorySnapshot, SessionThreadSnapshot, ThreadChoice,
-    ThreadFailure, ThreadInputSnapshot, ThreadInputState, ThreadOlder, ThreadPageSnapshot,
-    ThreadPane, ThreadSession, ThreadState,
+    SessionThreadHistorySnapshot, SessionThreadSnapshot, ThreadChoice, ThreadFailure,
+    ThreadInputSnapshot, ThreadInputState, ThreadOlder, ThreadPageSnapshot, ThreadPane,
+    ThreadSession, ThreadState,
 };
 use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
@@ -1079,32 +1079,10 @@ impl Runtime {
     }
 
     /// The model and effort the session's bar shows, each with where it came
-    /// from: what Hide gave it stands over the record, which names a change
-    /// only once the agent's next turn runs; else the record's name, as
-    /// `replied` once a reply the agent wrote ran with it.
+    /// from ([`ThreadChoice::of`]): what Hide gave it over what its records
+    /// say.
     fn shown_choice(&self, pane_id: &str) -> ThreadChoice {
-        let typed = self.typed_choice(pane_id);
-        let recorded = self.recorded_choice(pane_id);
-        let shown = |field: Field| {
-            if let Some(value) = field.of(&typed) {
-                return Some(ChoiceValue {
-                    value: value.clone(),
-                    from: ChoiceFrom::Picked,
-                });
-            }
-            recorded?.get(field).map(|ran| ChoiceValue {
-                value: ran.name.clone(),
-                from: if ran.replied {
-                    ChoiceFrom::Replied
-                } else {
-                    ChoiceFrom::Recorded
-                },
-            })
-        };
-        ThreadChoice {
-            model: shown(Field::Model),
-            effort: shown(Field::Effort),
-        }
+        ThreadChoice::of(&self.typed_choice(pane_id), self.recorded_choice(pane_id))
     }
 
     /// Takes what a newest or forward page says of the session's model and
@@ -2480,6 +2458,7 @@ pub fn page_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ChoiceFrom, ChoiceValue};
 
     /// The model a thread's bar shows, whatever its source.
     fn model_of(choice: &ThreadChoice) -> Option<&str> {

@@ -90,6 +90,12 @@ pub(super) enum SeatOrder {
         work: Vec<super::record::Started>,
         unlisted: super::record::Unlisted,
     },
+    /// What the record of the process `grant` says its session ran with,
+    /// each time it changes ([`super::record::Record::choice`]).
+    Choice {
+        grant: u64,
+        choice: hide_session::thread::SessionChoice,
+    },
     /// The runner ends, and its process with it.
     Shutdown,
 }
@@ -197,6 +203,14 @@ pub(super) enum SeatReport {
         grant: u64,
         thread: u64,
         usage: Usage,
+    },
+    /// What the model and the effort of the session the process `grant`
+    /// runs for `thread` are, as its records name them and its replies prove
+    /// them.
+    Choice {
+        grant: u64,
+        thread: u64,
+        choice: hide_session::thread::SessionChoice,
     },
     /// The process `grant` ended, and why. `turn` is the turn that ends
     /// with it and how, told here and nowhere else, so no order between two
@@ -530,6 +544,7 @@ impl SeatReport {
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
             | SeatReport::Usage { grant, .. }
+            | SeatReport::Choice { grant, .. }
             | SeatReport::Running { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
@@ -789,6 +804,21 @@ impl SeatWorker {
                 };
                 let work = running_work(&work, unlisted, &running.announced);
                 self.tell(SeatReport::Running { grant, work });
+            }
+            SeatOrder::Choice { grant, choice } => {
+                // A choice of a process the seat already ended is no one's.
+                if let Some(thread) = self
+                    .running
+                    .as_ref()
+                    .filter(|running| running.grant == grant)
+                    .and_then(|running| running.thread)
+                {
+                    self.tell(SeatReport::Choice {
+                        grant,
+                        thread,
+                        choice,
+                    });
+                }
             }
         }
         true

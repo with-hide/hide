@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use hide_desk::context::Usage;
+use hide_session::thread::{Field, SessionChoice};
 use serde_json::json;
 
 use super::super::Runtime;
@@ -124,6 +125,11 @@ pub(super) struct Threads {
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
     context: HashMap<u64, Usage>,
+    /// What each thread's session ran with, as its records name it and its
+    /// replies prove it (`record::Record::choice`); in memory only, so after
+    /// a restart a thread's bar shows the default until its next turn's
+    /// record is read.
+    choice: HashMap<u64, SessionChoice>,
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
@@ -194,6 +200,7 @@ impl Default for Threads {
             made: BTreeMap::new(),
             mission_calls: Vec::new(),
             context: HashMap::new(),
+            choice: HashMap::new(),
             over_cap: false,
             after_index: crate::latest_file::AfterWrites::default(),
             #[cfg(test)]
@@ -647,6 +654,7 @@ impl Threads {
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);
+        self.choice.remove(&number);
     }
 
     /// How full thread `number`'s session context is, as its agent last
@@ -667,6 +675,30 @@ impl Threads {
             None => self.context.remove(&number),
         };
         before != usage
+    }
+
+    /// What thread `number`'s session ran with, as its records say.
+    pub(super) fn choice(&self, number: u64) -> Option<&SessionChoice> {
+        self.choice.get(&number)
+    }
+
+    /// What thread `number`'s session ran with, as its record's last read
+    /// says, or nothing for a session replaced (`None`); whether what its bar
+    /// shows moved. A thread that left takes none.
+    pub(super) fn set_choice(&mut self, number: u64, choice: Option<SessionChoice>) -> bool {
+        if !self.lines.contains_key(&number) {
+            return false;
+        }
+        let shown = |choice: Option<&SessionChoice>| {
+            Field::ALL.map(|field| choice.and_then(|choice| choice.get(field)).cloned())
+        };
+        let before = shown(self.choice.get(&number));
+        let after = shown(choice.as_ref());
+        match choice {
+            Some(choice) => self.choice.insert(number, choice),
+            None => self.choice.remove(&number),
+        };
+        before != after
     }
 
     /// Thread `number` leaves: its index line first, then its file.
