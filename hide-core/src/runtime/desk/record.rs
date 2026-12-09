@@ -20,6 +20,11 @@
 //! written before the newest two turns, such as one a resumed session's
 //! newest page holds, is no turn's.
 //!
+//! The same pages say what model and effort the session ran with
+//! ([`Record::choice`]): each page read is taken into one
+//! [`SessionChoice`], the rule a pane's session bar reads by, and the
+//! thread's bar shows it (`ThreadChoice::of`, with-hide/hide#3823).
+//!
 //! What started and has not ended is what the agent still runs
 //! ([`Record::running`]): a start this process's turns wrote that no end
 //! named since. While that list holds one, the thread reads the record
@@ -28,7 +33,7 @@
 //! with the process, which ends the work with it (mission-135
 //! running-tray-bot).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -36,7 +41,9 @@ use std::time::Duration;
 
 use hide_desk::AdapterId;
 use hide_node_link::protocol::Call;
-use hide_session::thread::{ThreadCursor, ThreadPage, ThreadRead, ThreadRequest};
+use hide_session::thread::{
+    Field, PageChoice, SessionChoice, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, Unread,
+};
 use serde_json::{Value, json};
 
 use super::seat::SeatOrder;
@@ -108,6 +115,14 @@ pub(super) struct Record {
     /// A start past [`MAX_RUNNING`] was logged; the next is logged only
     /// after the list has room again.
     full: bool,
+    /// The model and the effort the pages read so far say the session ran
+    /// with ([`Self::choice`]).
+    choice: SessionChoice,
+    /// Each field the agent's records left unread, and why, already logged
+    /// for this record (at most two fields by four reasons).
+    unread: BTreeSet<(Field, Unread)>,
+    /// A page moved [`Self::choice`] since the thread last told it.
+    choice_moved: bool,
 }
 
 /// Work still running that the list holds no room for, by kind: counted, so
@@ -161,9 +176,15 @@ pub(super) struct Started {
 }
 
 impl Record {
-    /// The record of `adapter`'s session `session_id`, run in `cwd` in the
-    /// operator's own account, when Hide reads its agent's thread.
-    pub(super) fn of(adapter: AdapterId, session_id: &str, cwd: &str) -> Option<Self> {
+    /// The record of `adapter`'s session `session_id`, run in `cwd` in
+    /// `account`, the one the process's profile runs in, when Hide reads its
+    /// agent's thread.
+    pub(super) fn of(
+        adapter: AdapterId,
+        session_id: &str,
+        cwd: &str,
+        account: hide_agent_adapter::AccountKey,
+    ) -> Option<Self> {
         let agent = hide_session::Agent::from_format(adapter.catalog().session?);
         if !hide_session::thread::reads(agent.format()) {
             return None;
@@ -174,7 +195,7 @@ impl Record {
                 reference_kind: "id".into(),
                 reference_value: session_id.to_owned(),
                 cwd: Some(cwd.to_owned()),
-                account: Default::default(),
+                account,
                 read: ThreadRead::Newest,
             },
             cursor: None,
@@ -184,7 +205,46 @@ impl Record {
             running: Vec::new(),
             unlisted: Unlisted::default(),
             full: false,
+            choice: SessionChoice::default(),
+            unread: BTreeSet::new(),
+            choice_moved: false,
         })
+    }
+
+    /// What the pages read so far say the session ran with.
+    pub(super) fn choice(&self) -> &SessionChoice {
+        &self.choice
+    }
+
+    /// Forgets what the pages read so far said the session ran with, told
+    /// as a move when they had said anything.
+    fn forget_choice(&mut self) {
+        let said = Field::ALL
+            .iter()
+            .any(|field| self.choice.get(*field).is_some());
+        self.choice = SessionChoice::default();
+        self.choice_moved |= said;
+    }
+
+    /// Takes what a newest or forward page says of the session's model and
+    /// effort, and logs once each field the agent's records should name and
+    /// left unread (the bar then shows the default alone).
+    fn take_choice(&mut self, page: &ThreadPage) {
+        let agent = self.request.agent;
+        let taken = self.choice.take(agent, &PageChoice::of(page));
+        self.choice_moved |= taken.moved;
+        for (field, reason) in taken.unread {
+            if self.unread.insert((field, reason)) {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.choice_unread",
+                    "agent": agent.as_str(),
+                    "field": field.as_str(),
+                    "reason": reason.as_str(),
+                    "session": self.request.reference_value,
+                }));
+            }
+        }
     }
 
     /// Turn `tag`'s prompt went out at `since_ms`.
@@ -301,9 +361,14 @@ impl Record {
                             "component": "desk",
                             "kind": "desk.record_unread",
                             "agent": self.request.agent.as_str(),
+                            "session": self.request.reference_value,
                             "error": error.to_string(),
                         }));
                     }
+                    // What the record proved is not known now: the bar shows
+                    // the default until a read proves it again from the
+                    // newest page.
+                    self.forget_choice();
                     // A replaced file refuses the cursor: the next read
                     // starts again from its newest page.
                     if forward {
@@ -313,6 +378,7 @@ impl Record {
                 }
             };
             self.refused = false;
+            self.take_choice(&page);
             let more = page.more;
             self.cursor = Some(page.end.clone());
             let updates = page
@@ -396,8 +462,9 @@ pub(super) struct Follow {
 impl Follow {
     /// Starts the thread over `record`, the record of the process `grant`;
     /// what it finds goes to the seat's runner as [`SeatOrder::Background`],
-    /// and the work still running, each time it changes, as
-    /// [`SeatOrder::Running`].
+    /// the work still running, each time it changes, as
+    /// [`SeatOrder::Running`], and what the session ran with, each time it
+    /// changes, as [`SeatOrder::Choice`].
     pub(super) fn start(
         record: Record,
         orders: Sender<SeatOrder>,
@@ -505,6 +572,15 @@ fn follow(
                 return;
             }
         }
+        if std::mem::take(&mut record.choice_moved) {
+            let sent = orders.send(SeatOrder::Choice {
+                grant,
+                choice: record.choice().clone(),
+            });
+            if sent.is_err() {
+                return;
+            }
+        }
     }
 }
 
@@ -513,7 +589,8 @@ mod tests {
     use super::*;
 
     fn record() -> Record {
-        Record::of(AdapterId::CLAUDE, "s1", "/desk").expect("Claude Code writes its ends")
+        Record::of(AdapterId::CLAUDE, "s1", "/desk", Default::default())
+            .expect("Claude Code writes its ends")
     }
 
     fn call(id: &str) -> Value {
@@ -863,6 +940,7 @@ mod tests {
     struct Pages {
         answers: std::sync::Mutex<VecDeque<Result<Value, hide_node_link::LinkError>>>,
         reads: std::sync::Mutex<Vec<ThreadRead>>,
+        accounts: std::sync::Mutex<Vec<hide_agent_adapter::AccountKey>>,
     }
 
     impl Pages {
@@ -870,11 +948,17 @@ mod tests {
             Self {
                 answers: std::sync::Mutex::new(answers.into_iter().collect()),
                 reads: std::sync::Mutex::default(),
+                accounts: std::sync::Mutex::default(),
             }
         }
 
         fn reads(&self) -> Vec<ThreadRead> {
             std::mem::take(&mut *self.reads.lock().unwrap())
+        }
+
+        /// The account each read asked in.
+        fn accounts(&self) -> Vec<hide_agent_adapter::AccountKey> {
+            std::mem::take(&mut *self.accounts.lock().unwrap())
         }
     }
 
@@ -893,6 +977,7 @@ mod tests {
             let Call::SessionThread { request } = call else {
                 panic!("the record read asks only for the session's thread");
             };
+            self.accounts.lock().unwrap().push(request.account.clone());
             self.reads.lock().unwrap().push(request.read);
             let answer = self
                 .answers
@@ -1040,6 +1125,126 @@ mod tests {
         assert!(record.unlisted().is_empty());
     }
 
+    /// A page ending at `at` that says `choice` of the session's model and
+    /// effort, its replies falling as `replied`, with the counts `skipped`.
+    fn named(
+        at: usize,
+        choice: Value,
+        replied: Value,
+        skipped: Value,
+    ) -> Result<Value, hide_node_link::LinkError> {
+        let mut page = page(at, json!([]), false)?;
+        page["choice"] = choice;
+        page["replied"] = replied;
+        page["skipped"] = skipped;
+        Ok(page)
+    }
+
+    /// What the session ran with reaches the seat each time a read moves
+    /// it, by the rule a pane's bar reads by: a name no reply has run with
+    /// yet, then the reply that proves it read forward; a read that moves
+    /// nothing tells nothing, and a read that fails forgets what was proven
+    /// (with-hide/hide#3823).
+    #[test]
+    fn what_the_session_ran_with_reaches_the_seat_each_time_it_moves() {
+        use hide_session::thread::Ran;
+        let (reads, read) = std::sync::mpsc::channel();
+        let node = Arc::new(Told {
+            pages: Pages::of([
+                named(1, json!({"model": "claude-opus-5-5"}), json!({}), json!({})),
+                named(2, json!({}), json!({"model": {"before": true}}), json!({})),
+                named(3, json!({}), json!({"model": {"before": true}}), json!({})),
+                refused("thread_unreadable"),
+            ]),
+            reads,
+        });
+        let (orders, received) = std::sync::mpsc::channel();
+        let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
+        for tag in 1..=4 {
+            follow.read(tag, 100 * tag, node.clone());
+            read.recv_timeout(READ_TIMEOUT).expect("a read");
+        }
+        drop(follow);
+        let told: Vec<(u64, Option<Ran>)> = received
+            .iter()
+            .map(|order| match order {
+                SeatOrder::Choice { grant, choice } => (grant, choice.get(Field::Model).cloned()),
+                _ => panic!("the pages name no background work"),
+            })
+            .collect();
+        let ran = |replied| {
+            Some(Ran {
+                name: "claude-opus-5-5".to_owned(),
+                replied,
+            })
+        };
+        // A read that fails knows nothing of now: the bar goes back to the
+        // default until a read proves it again (review round 1, 2).
+        assert_eq!(told, [(7, ran(false)), (7, ran(true)), (7, None)]);
+    }
+
+    /// A profile's session is written in its own account's folder: the
+    /// record is asked for there, never in the default account (review
+    /// round 1, 4).
+    #[test]
+    fn a_profile_s_record_is_read_in_its_own_account() {
+        let account = hide_agent_adapter::AccountKey::Folder("/profiles/work/.claude".into());
+        let mut record =
+            Record::of(AdapterId::CLAUDE, "s1", "/desk", account.clone()).expect("read");
+        let pages = Pages::of([page(1, json!([]), false)]);
+        record.read(&pages);
+        assert_eq!(pages.accounts(), [account]);
+    }
+
+    /// A field the agent's records should name and leave unread is logged
+    /// once a record, by agent, field and reason, never a word of the
+    /// session; the field stays unknown, which the bar shows as the default.
+    #[test]
+    fn a_field_the_records_leave_unread_is_logged_once_a_record() {
+        let mut record = record();
+        record.turn(1, 100);
+        let pages = Pages::of([
+            named(
+                1,
+                json!({}),
+                json!({"model": {"lost": true}}),
+                json!({"model_missing": 1}),
+            ),
+            named(
+                2,
+                json!({}),
+                json!({"model": {"lost": true}}),
+                json!({"model_missing": 1}),
+            ),
+        ]);
+        let ((), logged) = crate::diagnostics::capture(|| {
+            record.read(&pages);
+            record.read(&pages);
+        });
+        let unread: Vec<_> = logged
+            .iter()
+            .filter(|event| event["kind"] == "desk.choice_unread")
+            .map(|event| {
+                (
+                    event["component"].clone(),
+                    event["agent"].clone(),
+                    event["field"].clone(),
+                    event["reason"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            unread,
+            [(
+                json!("desk"),
+                json!("claude"),
+                json!("model"),
+                json!("name_missing")
+            )]
+        );
+        assert_eq!(record.choice().get(Field::Model), None);
+    }
+
     /// Every Desk agent whose thread Hide reads has its record read, Pi's
     /// too, whose record writes no background end but marks where it
     /// compacted.
@@ -1053,7 +1258,10 @@ mod tests {
             AdapterId::ANTIGRAVITY,
             AdapterId::GROK,
         ] {
-            assert!(Record::of(adapter, "s1", "/desk").is_some(), "{adapter:?}");
+            assert!(
+                Record::of(adapter, "s1", "/desk", Default::default()).is_some(),
+                "{adapter:?}"
+            );
         }
     }
 }

@@ -17,7 +17,7 @@ import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
-import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
@@ -790,6 +790,8 @@ export type PhoneThreadPage = {
   context?: DeskContextUsage;
   /** The thread's agent, model, effort and profile, which its box's agent bar draws, its agent fixed; absent from a computer that takes no pick from the phone. */
   selection?: DeskSelection;
+  /** The model and effort that bar shows, the desktop page's own (`DeskThreadPage.choice`); absent where nothing says and from an older computer. */
+  choice?: ThreadChoice;
   /** The thread's question, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`); absent while none and from a Mac that predates it. */
   question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };

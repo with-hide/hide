@@ -27,6 +27,7 @@
       "title": "Words left in the terminal's input and the waiting line",
       "code": [
         "web/src/sessionInput.ts",
+        "web/src/threadChoice.ts",
         "web/src/components/desk/leftover-strip.tsx",
         "hide-core/src/input_queue.rs",
         "hide-core/src/runtime/input_queue.rs"

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use hide_desk::context::Usage;
+use hide_session::thread::{Field, Ran, SessionChoice};
 use serde_json::json;
 
 use super::super::Runtime;
@@ -124,6 +125,13 @@ pub(super) struct Threads {
     /// it; in memory only, so after a restart a thread shows none until its
     /// agent tells it again.
     context: HashMap<u64, Usage>,
+    /// What each thread's session ran with, as the record of the process
+    /// that speaks for it says (`record::Record::choice`): the process its
+    /// session was opened in for the thread, or handed to it while it had
+    /// none, by that process's grant, which never repeats. In memory only,
+    /// so after a restart a thread's bar shows the default until its next
+    /// process's record is read.
+    choice: HashMap<u64, (u64, Option<SessionChoice>)>,
     /// The index is past [`MAX_THREADS`] with nothing to let go, said once
     /// until it is back under (review m10).
     over_cap: bool,
@@ -194,6 +202,7 @@ impl Default for Threads {
             made: BTreeMap::new(),
             mission_calls: Vec::new(),
             context: HashMap::new(),
+            choice: HashMap::new(),
             over_cap: false,
             after_index: crate::latest_file::AfterWrites::default(),
             #[cfg(test)]
@@ -647,6 +656,7 @@ impl Threads {
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);
+        self.choice.remove(&number);
     }
 
     /// How full thread `number`'s session context is, as its agent last
@@ -667,6 +677,55 @@ impl Threads {
             None => self.context.remove(&number),
         };
         before != usage
+    }
+
+    /// What thread `number`'s session ran with, as the record of the
+    /// process that speaks for it last said.
+    pub(super) fn choice(&self, number: u64) -> Option<&SessionChoice> {
+        self.choice.get(&number)?.1.as_ref()
+    }
+
+    /// The process `grant` was opened for thread `number`, or handed to it
+    /// while it had none: its record speaks for the thread from now, and
+    /// what an earlier process's said goes, so a session opened again starts
+    /// over from its own record's first read.
+    pub(super) fn bind_choice(&mut self, number: u64, grant: u64) {
+        if self
+            .choice
+            .get(&number)
+            .is_none_or(|(bound, _)| *bound != grant)
+        {
+            self.choice.insert(number, (grant, None));
+        }
+    }
+
+    /// Whether process `grant` speaks for thread `number`.
+    pub(super) fn speaks(&self, number: u64, grant: u64) -> bool {
+        self.choice
+            .get(&number)
+            .is_some_and(|(bound, _)| *bound == grant)
+    }
+
+    /// Thread `number` dropped its session (a profile switch): no process
+    /// speaks for it until one opens for it, so a late read of the old one,
+    /// whatever profile the thread comes back to, is no one's.
+    pub(super) fn unbind_choice(&mut self, number: u64) {
+        self.choice.remove(&number);
+    }
+
+    /// What the record of process `grant` says thread `number`'s session ran
+    /// with, taken only from the process that speaks for it. Whether what its
+    /// bar shows moved.
+    pub(super) fn set_choice(&mut self, number: u64, grant: u64, choice: SessionChoice) -> bool {
+        let Some((bound, held)) = self.choice.get_mut(&number) else {
+            return false;
+        };
+        if *bound != grant {
+            return false;
+        }
+        let before = shown(held.as_ref());
+        *held = Some(choice);
+        before != shown(held.as_ref())
     }
 
     /// Thread `number` leaves: its index line first, then its file.
@@ -2549,6 +2608,13 @@ pub(super) struct Opening {
     pub(super) request: Box<crate::launch::Request>,
     pub(super) bot: Box<super::seat::SeatBot>,
 }
+
+/// What a bar shows of a session's choice: each field's name and whether a
+/// reply proved it.
+fn shown(choice: Option<&SessionChoice>) -> [Option<Ran>; 2] {
+    Field::ALL.map(|field| choice.and_then(|choice| choice.get(field)).cloned())
+}
+
 #[cfg(test)]
 mod mission_record_tests;
 #[cfg(test)]

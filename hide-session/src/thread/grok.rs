@@ -85,6 +85,19 @@ fn record(record: &Value, thread: &mut Thread) {
             } else {
                 Origin::Operator
             };
+            // An operator's prompt names the model its turn is sent to
+            // (Grok 1.0.46 and later, `_meta.modelId` on its text); the
+            // reply that follows proves it. Grok's own hidden prompts may
+            // name none.
+            match meta.and_then(|meta| meta["modelId"].as_str()) {
+                Some(model) => thread.named_model(model),
+                None if origin == Origin::Operator
+                    && matches!(chunk.content, ContentBlock::Text(_)) =>
+                {
+                    thread.model_unnamed()
+                }
+                None => {}
+            }
             thread.user(None, origin, part(&chunk.content));
         }
         SessionUpdate::AgentMessageChunk(chunk) => {

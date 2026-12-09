@@ -5,7 +5,8 @@ import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskPermission,
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
 import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
-import type { DeskProfileRefusal } from "../../snapshot";
+import type { DeskProfileRefusal, ThreadChoice, ThreadChoiceValue } from "../../snapshot";
+import { shownValue, type ShownChoice } from "../../threadChoice";
 import { AgentItemLabel, agentItemName, itemLeftWord } from "../agent-picker";
 import { traySendable, type ComposerTray, type SentAttachment, type TrayFile } from "../../deskComposer";
 import { fileIcon } from "../../fileIcons";
@@ -429,9 +430,14 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * its `size`, a finger's height, and a computer that takes no pick from the
  * phone shows each value with why it changes only there (`still`).
  */
-export function DeskAgentBar({ agents, selection, usage = null, open = null, fixed = false, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
+export function DeskAgentBar({ agents, selection, choice, usage = null, open = null, fixed = false, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
   agents: readonly DeskAgent[];
   selection: DeskSelection;
+  /**
+   * A thread's model and effort with where each came from (`DeskThreadPage.choice`), which the slots show by a session
+   * bar's rule (`shownValue`); absent, the selection's picks alone (a room's box, an older computer).
+   */
+  choice?: ThreadChoice;
   /** This machine's usage read, for each line's account's usage left. */
   usage?: { nodes: { agents: AgentUsage[] }[] } | null;
   /** A Hide Bot thread's box (PRD hide-bot-threads D-10, B30): the thread keeps its agent, so only its profile, model and effort change. */
@@ -448,7 +454,11 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
   const { t } = useInterfaceTranslation();
   const agent = selection.agent === null ? null : agents.find((one) => one.id === selection.agent);
   if (agent === undefined) throw new Error(`Desk selection names an unknown agent ${selection.agent}`);
-  const choice = (choices: readonly DeskChoice[], id: string | null) => (id === null ? t("desk.bar.default") : (choices.find((one) => one.id === id)?.label ?? id));
+  const picked = (value: string | null): ThreadChoiceValue | undefined => (value === null ? undefined : { value, from: "picked" });
+  const slot = (choices: readonly DeskChoice[], value: ThreadChoiceValue | undefined) => shownValue(value, choices, (id) => choices.find((one) => one.id === id)?.label ?? id, t);
+  const model = agent ? slot(agent.models, choice ? choice.model : picked(selection.model)) : null;
+  const effort = agent ? slot(agent.efforts, choice ? choice.effort : picked(selection.effort)) : null;
+  const shown = (one: ShownChoice) => one.label ?? t("desk.bar.default");
   const chosenWord = agent ? deskAgentWord(agent) : null;
   // A thread keeps its agent: its menu lists that agent's lines alone (mission-132).
   const listed = fixed && agent ? [agent] : agents;
@@ -467,8 +477,8 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
     return (
       <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="still">
         {agent ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : null}
-        {agent && selection.model !== null ? <BarValue touch={touch} name={t("desk.bar.model")} hint={still} data-desk-bar="model" data-desk-bar-fixed="true">{choice(agent.models, selection.model)}</BarValue> : null}
-        {agent && selection.effort !== null ? <BarValue touch={touch} name={t("desk.bar.effort")} hint={still} data-desk-bar="effort" data-desk-bar-fixed="true">{choice(agent.efforts, selection.effort)}</BarValue> : null}
+        {model && model.value !== null ? <BarValue touch={touch} name={t("desk.bar.model")} hint={still} data-desk-bar="model" data-desk-bar-fixed="true">{shown(model)}</BarValue> : null}
+        {effort && effort.value !== null ? <BarValue touch={touch} name={t("desk.bar.effort")} hint={still} data-desk-bar="effort" data-desk-bar-fixed="true">{shown(effort)}</BarValue> : null}
       </div>
     );
   }
@@ -504,17 +514,14 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
         </DropdownMenuRadioGroup>
       </BarMenu>
       )}
-      {agent ? (
+      {agent && model && effort ? (
         <>
-          <BarMenu first name={t("desk.bar.model")} hint={`${t("desk.bar.model")} · ${choice(agent.models, selection.model)}`} value={choice(agent.models, selection.model)} open={open === "model" ? true : undefined} touch={touch} data-desk-bar="model">
-            <DropdownMenuRadioGroup value={selection.model ?? undefined} onValueChange={onModel}>
-              {agent.models.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}>{one.label}</DropdownMenuRadioItem>)}
-            </DropdownMenuRadioGroup>
+          <BarMenu first name={t("desk.bar.model")} hint={`${t("desk.bar.model")} · ${shown(model)}`} value={shown(model)} open={open === "model" ? true : undefined} touch={touch} data-desk-bar="model">
+            <ChoiceRows choices={agent.models} slot={model} onPick={onModel} />
           </BarMenu>
-          <BarMenu first name={t("desk.bar.effort")} hint={`${t("desk.bar.effort")} · ${choice(agent.efforts, selection.effort)}`} value={choice(agent.efforts, selection.effort)} open={open === "effort" ? true : undefined} touch={touch} data-desk-bar="effort">
-            <DropdownMenuRadioGroup value={selection.effort ?? undefined} onValueChange={onEffort}>
-              {agent.efforts.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}>{one.label}</DropdownMenuRadioItem>)}
-            </DropdownMenuRadioGroup>
+          {/* The effort's words are short and kept whole (`기본 · Xhigh`); a long model gives way first. */}
+          <BarMenu whole name={t("desk.bar.effort")} hint={`${t("desk.bar.effort")} · ${shown(effort)}`} value={shown(effort)} open={open === "effort" ? true : undefined} touch={touch} data-desk-bar="effort">
+            <ChoiceRows choices={agent.efforts} slot={effort} onPick={onEffort} />
           </BarMenu>
         </>
       ) : null}
@@ -523,24 +530,43 @@ export function DeskAgentBar({ agents, selection, usage = null, open = null, fix
 }
 
 /** A slot of the bar that shows its value and cannot be changed here, with why on hover; no chevron, since it opens nothing. */
-function BarValue({ name, hint, touch = false, children, ...data }: { name: string; hint: string; touch?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
+function BarValue({ name, hint, touch = false, first = false, children, ...data }: { name: string; hint: string; touch?: boolean; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {
   return (
     <Hint label={hint}>
-      <span tabIndex={0} aria-label={`${name} · ${hint}`} className={cn("flex min-w-0 items-center gap-xxs rounded-md px-xs text-caption text-subtle-foreground", touch ? "min-h-(--size-touch-target)" : "h-(--size-control-compact)")} {...data}>
-        {children}
+      <span tabIndex={0} aria-label={`${name} · ${hint}`} className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap rounded-md px-xs text-caption text-subtle-foreground", first ? "shrink-[4]" : "shrink", touch ? "min-h-(--size-touch-target)" : "h-(--size-control-compact)")} {...data}>
+        {/* A narrow bar cuts a value with `…` on one line, as `BarMenu` does, rather than wrapping it over its neighbour. */}
+        {typeof children === "string" ? <span className="min-w-0 truncate">{children}</span> : children}
       </span>
     </Hint>
   );
 }
 
 /**
+ * A model or effort menu's rows, a session's bar's and a bot box's alike: the one the slot shows is checked, a press on
+ * it changes nothing, and the row the agent's default ran (`byDefault`) takes the permission menu's mark for its
+ * default, `기본`.
+ */
+function ChoiceRows({ choices, slot, onPick }: { choices: readonly DeskChoice[]; slot: ShownChoice; onPick: (value: string) => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <DropdownMenuRadioGroup value={slot.value ?? undefined} onValueChange={(value) => value !== slot.value && onPick(value)}>
+      {choices.map((choice) => (
+        <DropdownMenuRadioItem key={choice.id} value={choice.id} trailing={choice.id === slot.byDefault ? <Badge variant="outline" data-bar-default="true">{t("desk.bar.default")}</Badge> : undefined} data-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
+  );
+}
+
+/**
  * One slot of a session's bar: the value the session runs with (null for the
- * CLI's own) and its name, the choices a change can make, why a menu has no
+ * CLI's own) and what the bar says of it (`기본 · Opus 5.5` for the model the
+ * default ran), the choice the agent's default ran (`byDefault`, which its
+ * menu row marks `기본`), the choices a change can make, why a menu has no
  * list while it has none (`missing`: still being read, the agent is signed
  * out, or it could not be read), and, for a slot the agent changes only in a
  * menu of its own, why it cannot change here.
  */
-export type SessionBarSlot = { value: string | null; label: string | null; choices: readonly DeskChoice[]; missing: "loading" | "signed_out" | "unavailable" | null; fixed: string | null };
+export type SessionBarSlot = ShownChoice & { choices: readonly DeskChoice[]; missing: "loading" | "signed_out" | "unavailable" | null; fixed: string | null };
 
 /**
  * What a slot's menu says in place of a list it does not have (the approved
@@ -598,15 +624,13 @@ export function SessionAgentBar({ agent, model, effort, switchHint, signIn = nul
   const shown = (slot: SessionBarSlot) => slot.label ?? slot.value ?? t("desk.bar.default");
   const slot = (which: "model" | "effort", one: SessionBarSlot, pick: (value: string) => void) => {
     const name = t(which === "model" ? "desk.bar.model" : "desk.bar.effort");
-    if (one.fixed !== null) return <BarValue name={name} hint={one.fixed} data-session-bar={which} data-session-bar-fixed="true">{shown(one)}</BarValue>;
+    // The model and effort give way before the agent, whose mark stays.
+    if (one.fixed !== null) return <BarValue first name={name} hint={one.fixed} data-session-bar={which} data-session-bar-fixed="true">{shown(one)}</BarValue>;
     const command = switchHint[which];
     return (
-      <BarMenu name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} wide={one.missing !== null} disabled={held} data-session-bar={which}>
-        {one.missing ? <BarListState missing={one.missing} agent={agent.label} command={command} signIn={signIn} /> : (
-          <DropdownMenuRadioGroup value={one.value ?? undefined} onValueChange={(value) => value !== one.value && pick(value)}>
-            {one.choices.map((choice) => <DropdownMenuRadioItem key={choice.id} value={choice.id} data-session-bar-choice={choice.id}>{choice.label}</DropdownMenuRadioItem>)}
-          </DropdownMenuRadioGroup>
-        )}
+      // The effort's words are short and kept whole (`기본 · Xhigh`); a long model gives way first.
+      <BarMenu first={which === "model"} whole={which === "effort"} name={name} hint={command ? t("desk.bar.switchHint", { command }) : name} value={shown(one)} open={open === which ? true : undefined} wide={one.missing !== null} disabled={held} data-session-bar={which}>
+        {one.missing ? <BarListState missing={one.missing} agent={agent.label} command={command} signIn={signIn} /> : <ChoiceRows choices={one.choices} slot={one} onPick={pick} />}
       </BarMenu>
     );
   };

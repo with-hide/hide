@@ -59,7 +59,10 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { AccessConnection, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { AccessConnection, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import { agentAdapter } from "../agentAdapters";
+import type { ModelCatalog } from "../agentPicker";
+import { sessionBarSlots, switchCommand } from "../sessionInput";
 import { missionFixture } from "./MissionScene";
 import {
   AGENTS, AGENTS_PREPARING, AGENTS_PROFILED, AGENTS_LONG_MODEL, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
@@ -114,6 +117,8 @@ export const DESK_SCENES = [
   { state: "chat-states", label: "채팅 상태: 승인 답 (항상 허용, 한 줄과 거절), 알림 줄, 생각 중 · 중단 (B5-B8, B11, B13-B15, B47)" },
   { state: "thread-states", label: "스레드 읽기 실패 · 읽는 중 · 빈 · 연결 안 됨 (B23, B27)" },
   { state: "session-bar", label: "세션 입력칸의 모델 메뉴: 목록 · 읽는 중 · 로그인 필요 · 못 읽음" },
+  { state: "session-bar-default", label: "세션 막대의 기본 모델: 답한 뒤 · 첫 답 전 · 답 못 함 · Hide에서 고름 · 좁은 패널" },
+  { state: "bot-bar-default", label: "봇 스레드 입력칸 막대의 기본 모델: 답한 뒤 · 첫 답 전 · 고름 · 목록에 없는 긴 이름 · 좁은 칸 · 메뉴" },
   { state: "mission-layout", label: "답 속 미션: 표 칸·목록 항목은 그 자리의 한 줄 칩, 칩 행 없음 (피드백 1, Q 가)" },
   { state: "chips", label: "답 속 칩 전부 · 흐린 칩 · 칩 상세 카드 (B50, D-86)" },
   { state: "ended", label: "끝난 세션: 기록 칩 · 상세 카드 · 기록 읽기 · 이어서 하기 (frame J, K)" },
@@ -255,8 +260,8 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
         // The session's bar (mission-106): the agent fixed, its model and effort menus.
         <SessionAgentBar
           agent={{ kind: job.agent_kind ?? "claude", label: "Claude" }}
-          model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
-          effort={{ value: "high", label: "high", choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+          model={{ value: "opus", label: "Opus 5.5", byDefault: null, choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
+          effort={{ value: "high", label: "high", byDefault: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
           switchHint={{ model: "/model", effort: "/effort" }}
           onModel={noop}
           onEffort={noop}
@@ -301,14 +306,105 @@ function SessionBarStates() {
         <div key={key} className="flex min-w-0 flex-col rounded-xl border border-border px-md py-sm" data-desk-scene-session-bar-state={key}>
           <SessionAgentBar
             agent={{ kind: "agy", label: "Antigravity" }}
-            model={{ value: model, label: AGY_MODELS.find((one) => one.id === model)?.label ?? null, choices: missing ? [] : AGY_MODELS, missing, fixed: null }}
-            effort={{ value: null, label: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+            model={{ value: model, label: AGY_MODELS.find((one) => one.id === model)?.label ?? null, byDefault: null, choices: missing ? [] : AGY_MODELS, missing, fixed: null }}
+            effort={{ value: null, label: null, byDefault: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
             switchHint={{ model: "/model", effort: "/effort" }}
             signIn={<SignInCommand agent="antigravity" machine={null} actions={actions} />}
             open="model"
             onModel={noop}
             onEffort={noop}
           />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Claude Code's list as it read on 2026-12-09: each alias, its name, and the model a session started with it records. */
+const CLAUDE_LIST: ModelCatalog = {
+  state: "ready",
+  models: ["opus", "fable", "sonnet", "haiku"],
+  labels: { opus: "Opus 5.5", fable: "Fable 5.2", sonnet: "Sonnet 5.5", haiku: "Haiku 5.5" },
+  runs: { opus: "claude-opus-5-5", fable: "claude-fable-5-2", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" },
+};
+
+/**
+ * A session's bar for each source of its choice, through the bar's own rule
+ * (`sessionBarSlots`): the model and effort a reply ran with beside the default, before any reply, a reply that
+ * failed (only recorded), a model picked in Hide, a long name in a narrow panel, and the menu the default's
+ * model is marked in.
+ */
+function SessionBarDefaults() {
+  const { t } = useInterfaceTranslation();
+  const replied = (value: string) => ({ value, from: "replied" as const });
+  const cases: readonly { key: string; kind: string; choice: SessionThreadSection["choice"]; catalog: ModelCatalog; narrow?: true; open?: "model" }[] = [
+    { key: "replied", kind: "claude", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, catalog: CLAUDE_LIST },
+    { key: "before-reply", kind: "claude", choice: {}, catalog: CLAUDE_LIST },
+    { key: "recorded", kind: "pi", choice: { model: { value: "anthropic/claude-haiku-5-5", from: "recorded" }, effort: { value: "medium", from: "recorded" } }, catalog: { state: "ready", models: ["anthropic/claude-haiku-5-5"] } },
+    { key: "picked", kind: "claude", choice: { model: { value: "sonnet", from: "picked" }, effort: replied("xhigh") }, catalog: CLAUDE_LIST },
+    { key: "narrow", kind: "omp", choice: { model: replied("openrouter/anthropic/claude-haiku-4.5"), effort: replied("high") }, catalog: { state: "ready", models: ["openrouter/anthropic/claude-haiku-4.5"] }, narrow: true },
+    { key: "menu", kind: "claude", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, catalog: CLAUDE_LIST, open: "model" },
+  ];
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-end gap-md p-xl" data-desk-scene-session-bar-default="true">
+      {cases.map(({ key, kind, choice, catalog, narrow, open }) => {
+        const slots = sessionBarSlots(kind, choice, catalog, false, t);
+        const adapter = agentAdapter(kind);
+        return (
+          <div key={key} className={cn("flex min-w-0 flex-col rounded-xl border border-border px-md py-sm", narrow ? "w-(--size-picker-popover)" : "w-full", open ? "mt-(--size-picker-popover)" : null)} data-desk-scene-session-bar-default-case={key}>
+            <SessionAgentBar
+              agent={{ kind, label: adapter?.picker_label ?? kind }}
+              model={slots.model}
+              effort={slots.effort}
+              switchHint={{ model: switchCommand(adapter?.switch?.model), effort: switchCommand(adapter?.switch?.effort) }}
+              open={open ?? null}
+              onModel={noop}
+              onEffort={noop}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Claude Code's models as its bot session offers them, each with the model it runs as from this machine's list. */
+const CLAUDE_BOT: DeskAgent = {
+  id: "claude",
+  label: "Claude Code",
+  state: "ready",
+  detail: null,
+  signed_in: true,
+  login_command: "claude /login",
+  models: [
+    { id: "default", label: "Default (recommended)" },
+    { id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" },
+    { id: "fable", label: "Fable 5.2", runs: "claude-fable-5-2" },
+    { id: "sonnet", label: "Sonnet 5.5", runs: "claude-sonnet-5-5" },
+  ],
+  efforts: [{ id: "high", label: "High" }, { id: "xhigh", label: "Xhigh" }, { id: "max", label: "Max" }],
+};
+
+/**
+ * A Hide Bot thread's box bar for each source of its choice, by the session bar's rule (`shownValue`): what a reply ran
+ * with beside the default, before any reply, a pick, a long name no entry runs as in a narrow box, and the menu the
+ * default's model is marked in.
+ */
+function BotBarDefaults() {
+  const replied = (value: string) => ({ value, from: "replied" as const });
+  const selection = { agent: "claude" as const, model: null, effort: null };
+  const cases: readonly { key: string; choice: ThreadChoice; picked?: string; narrow?: true; open?: "model" }[] = [
+    { key: "replied", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") } },
+    { key: "before-reply", choice: { model: { value: "claude-opus-5-5", from: "recorded" } } },
+    { key: "picked", choice: { model: { value: "sonnet", from: "picked" }, effort: replied("xhigh") }, picked: "sonnet" },
+    { key: "narrow", choice: { model: replied("claude-opus-5-5-20261201-long-context-preview"), effort: replied("max") }, narrow: true },
+    { key: "menu", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, open: "model" },
+  ];
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-end gap-md p-xl" data-desk-scene-bot-bar-default="true">
+      {cases.map(({ key, choice, picked, narrow, open }) => (
+        <div key={key} className={cn("flex min-w-0 flex-col rounded-xl border border-border px-md py-sm", narrow ? "w-(--size-picker-popover)" : "w-full", open ? "mt-(--size-picker-popover)" : null)} data-desk-scene-bot-bar-default-case={key}>
+          <DeskAgentBar fixed agents={[CLAUDE_BOT]} selection={{ ...selection, model: picked ?? null }} choice={choice} open={open ?? null} onAgent={noop} onModel={noop} onEffort={noop} />
         </div>
       ))}
     </div>
@@ -651,6 +747,14 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
     case "session-bar":
       sidebar = null;
       body = <SessionBarStates />;
+      break;
+    case "session-bar-default":
+      sidebar = null;
+      body = <SessionBarDefaults />;
+      break;
+    case "bot-bar-default":
+      sidebar = null;
+      body = <BotBarDefaults />;
       break;
     case "drop": {
       const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];

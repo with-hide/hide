@@ -17,7 +17,7 @@ use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
     DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskSelection, DeskThreadAskKind, DeskThreadRow,
+    DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
 };
 use hide_desk::AdapterId;
 
@@ -56,6 +56,12 @@ pub struct PhoneThreadPage {
     /// desktop's agent bar, its agent fixed (D-10, mission-135). An
     /// addition an older phone page reads past.
     pub selection: DeskSelection,
+    /// The model and the effort the bar shows, each with where it came from,
+    /// the desktop page's own (`DeskThreadPage::choice`): what was picked,
+    /// else what the thread's session ran with. Absent where neither says,
+    /// so an older phone reads past it.
+    #[serde(skip_serializing_if = "ThreadChoice::is_empty")]
+    pub choice: ThreadChoice,
     /// The thread's question, read or not, until it is answered or folded
     /// (`DeskThreadPage::question`): the 확인할 것 of the tray over its box,
     /// as the desktop's tray reads it; the pane of a session it names stays
@@ -325,6 +331,8 @@ struct PageIn {
     #[serde(default)]
     profile: Option<String>,
     #[serde(default)]
+    choice: ThreadChoice,
+    #[serde(default)]
     question: Option<QuestionIn>,
 }
 
@@ -537,6 +545,7 @@ impl PhoneThreadPage {
                 effort: page.effort,
                 profile: page.profile,
             },
+            choice: page.choice,
             question: page.question.map(PhoneThreadQuestion::from),
         };
         // Queued posts the phone shows whole until they and the newest item

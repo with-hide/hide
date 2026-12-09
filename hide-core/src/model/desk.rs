@@ -1064,6 +1064,13 @@ pub struct DeskAgentSnapshot {
 pub struct DeskChoiceSnapshot {
     pub id: String,
     pub label: String,
+    /// The model a session started with this one records where that is not
+    /// the id (Claude Code's `opus` runs as `claude-opus-5-5`), as the
+    /// agent's model list on this machine says (`model_runs`), so a bar
+    /// finds the entry a thread's records name; added as the section is
+    /// composed and never kept, as a session offers none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -2889,6 +2896,19 @@ pub struct DeskThreadEnding {
     /// The sessions those missions run, their Conductors included, which keep
     /// running either way.
     pub mission_sessions: u32,
+    /// The ones of those sessions that have a row, by the name the row shows,
+    /// so the question can name what keeps running; a session with no row yet
+    /// is counted in `mission_sessions` and has no name here. An older core
+    /// sends none.
+    #[serde(default)]
+    pub kept: Vec<DeskThreadKeptSession>,
+}
+
+/// A session deleting the thread leaves running, as its row names it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadKeptSession {
+    pub pane_id: String,
+    pub title: String,
 }
 
 /// A session `세션도 끝내기` ends, as its sidebar row shows it.
@@ -2974,6 +2994,12 @@ pub struct DeskThreadPage {
     /// The agent's profile the thread's session opens in, by id; none for
     /// its built-in one (mission-132).
     pub profile: Option<String>,
+    /// The model and the effort its box's bar shows, each with where it came
+    /// from: `model` and `effort` as picked, else what its session's records
+    /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session
+    /// bar shows by); absent where neither says.
+    #[serde(skip_serializing_if = "crate::model::ThreadChoice::is_empty")]
+    pub choice: crate::model::ThreadChoice,
     /// The first post, which is never among `items` or `queued`.
     pub head: DeskThreadHeadSnapshot,
     /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or the call's

@@ -11,6 +11,7 @@ import { SidebarHeader } from "../components/sidebar-header";
 import { SidebarBots } from "../components/sidebar-bots";
 import { SCENE_TILES } from "./botFixtures";
 import { SidebarDeskAskRow, SidebarDeskReadRow } from "../components/sidebar-desk-ask-row";
+import { ThreadDeleteDialog } from "../components/desk/thread-row-menu";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
@@ -44,6 +45,9 @@ export const HIDE_BOT_SCENES = [
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
   { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
   { state: "room-quoted", label: "인용해 말하기: the new post sent with the quote, its row in the room and its thread's first post each under the quote, which opens thread 43" },
+  { state: "delete-plain", label: "스레드 지우기 (with-hide/hide issue 3784): a thread that started no session, one 지우기 and nothing running on" },
+  { state: "delete-kept", label: "스레드 지우기: one session it handed off keeps running, named in the line that counts it (issue 3784 follow-up, operator 2026-12-09 '추천대로')" },
+  { state: "delete-kept-many", label: "스레드 지우기: its own sessions listed, and five kept sessions with long names cut to two names and 외 N개" },
   { state: "waiting", label: "⑤ A post waiting for a seat, 취소 on its row, its words over the reply box (B21, B24)" },
   { state: "blocked", label: "⑤ A thread whose agent is signed out: read only, a line to Settings › Agents (B31)" },
   { state: "needs-you", label: "⑦ The sidebar: the Hide Bot row's dot, and two threads that ask in 내 차례 (B10, B54)" },
@@ -431,6 +435,30 @@ function threadMissionScene(state: SceneState, now: number): Mission | null {
   return { ...mission, status: "done", nodes, decision: null, question: null, asks: [], closed_at_unix_ms: now - 60_000, answer: null };
 }
 
+/** The row `스레드 지우기…` asks about, with what deleting it ends and leaves (`DeskThreadEnding`, issue 3784). */
+function deleteScene(state: string, now: number): DeskThreadRow {
+  const base = row(43, now, "결제 로그 정리하고 재현 테스트도 붙여 줘", { replies: 4 });
+  const mine = (id: number, title: string, mark: "going" | "quiet", working: boolean) => ({ pane_id: `w1:p${id}`, title, mark, project: "shop-api", working });
+  if (state === "delete-kept") return { ...base, ending: { sessions: [], missions: [], mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check" }] } };
+  if (state === "delete-kept-many") {
+    return {
+      ...base,
+      ending: {
+        sessions: [mine(2, "결제 로그 정리", "going", true), mine(3, "재현 테스트 추가", "quiet", false)],
+        missions: [],
+        mission_sessions: 5,
+        kept: [
+          { pane_id: "w1:p7", title: "Journey check for the signed-in agents on every system and every device" },
+          { pane_id: "w1:p8", title: "결제 모듈 정리 지휘자 세션 - 환불 흐름과 영수증 재발급까지" },
+          { pane_id: "w1:p9", title: "빌드 기다리기" },
+          { pane_id: "w1:p10", title: "릴리스 노트 초안" },
+        ],
+      },
+    };
+  }
+  return base;
+}
+
 export function HideBotScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
   const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -439,6 +467,7 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   const now = useMemo(() => Date.now(), []);
   const actions = useMemo(() => createActions(() => true), []);
   const jobs = useMemo(() => storyJobs(now), [now]);
+  const deleting = state.startsWith("delete-") ? deleteScene(state, now) : null;
   const list = useMemo(() => {
     const drawn = rows(now);
     if (state === "room-quoted") return [...drawn, quotedRow(now)];
@@ -451,6 +480,11 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
   ], [now]);
 
   useLayoutEffect(() => {
+    if (deleting) {
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      document.documentElement.classList.toggle("light", theme === "light");
+      return undefined;
+    }
     const shown = projectCase(state);
     if (shown) {
       const drawn = shown.rows.map(([text, projects], index) => row(51 + index, now, text, { bot: shown.bot.id, replies: 1 + ((index * 3) % 7), summary: null, projects: projects.map((project) => caseProject(shown, project)) }));
@@ -520,7 +554,17 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     return () => {
       configureDeskThreadCalls(null);
     };
-  }, [state, theme, now, list, asks, jobs]);
+  }, [state, theme, now, list, asks, jobs, deleting]);
+
+  if (deleting) {
+    return (
+      <TooltipProvider>
+        <div className="h-screen bg-background text-foreground" data-hide-bot-scene={state}>
+          <ThreadDeleteDialog row={deleting} busy={false} failed={null} onConfirm={noop} onClose={noop} />
+        </div>
+      </TooltipProvider>
+    );
+  }
 
   const body = state === "needs-you" ? (
     <aside className="flex h-full w-(--size-sidebar-ideal) flex-col border-r border-sidebar-border bg-sidebar" data-hide-bot-scene-sidebar="true">

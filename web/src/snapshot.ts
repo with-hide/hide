@@ -2958,6 +2958,8 @@ export type AiProvider = {
   models: string[];
   /** The name the agent shows for a listed model where it differs from the model a start passes (Claude Code's `displayName`); absent with none. */
   model_labels?: Record<string, string>;
+  /** The model a session started with a listed model records where it differs (Claude Code's `resolvedModel`: `opus` runs as `claude-opus-5-5`); absent with none and from an older daemon. */
+  model_runs?: Record<string, string>;
   /** The list is documented rather than queried, as an older peer may report. */
   models_fixed: boolean;
   /** "CLI default" can be chosen: the agent is asked with no `--model`. */
@@ -2981,6 +2983,7 @@ export type AiProfileModels = {
   /** Empty when the list could not be read, which `models_unavailable_reason` says; a screen then offers the agent's own list. */
   models: string[];
   model_labels?: Record<string, string>;
+  model_runs?: Record<string, string>;
   models_fixed: boolean;
   models_unavailable_reason: string | null;
   /** The profile's sign-in as its agent's row says it (`AiProvider.state`), read with the profile's own account. Absent from a peer that predates profile items. */
@@ -3519,7 +3522,12 @@ export type DeskQueuedMessage = { id: number; text: string; at_ms: number; menti
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
 export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
-export type DeskChoice = { id: string; label: string };
+/**
+ * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
+ * (`runs`, Claude Code's `opus` runs as `claude-opus-5-5`, from this machine's model list), absent with none and from an
+ * older core.
+ */
+export type DeskChoice = { id: string; label: string; runs?: string };
 export type DeskMention = { kind: "session" | "project" | "thread"; id: string; name: string };
 /** A session a conversation line names, drawn as a chip with its row's mark now (`null` once it has no row or the line is past the newest 64). */
 export type DeskSessionChip = { pane_id: string; name: string; agent_kind: string | null; mark: RowMark | null };
@@ -4081,6 +4089,8 @@ export type DeskThreadEnding = {
   sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
   missions: { id: string; title: string }[];
   mission_sessions: number;
+  /** The ones of `mission_sessions` that have a row, by its name; a session with no row yet has none, and an older core sends no list. */
+  kept?: { pane_id: string; title: string }[];
 };
 
 export type DeskThreadRow = {
@@ -4208,6 +4218,8 @@ export type DeskThreadPage = {
   effort: string | null;
   /** The profile its session opens in, by id; null for the built-in one, absent from a core before profiles (mission-132). */
   profile?: string | null;
+  /** The model and effort its box's bar shows, each with where it came from: `model` and `effort` as picked, else what its session ran with; absent where neither says and from an older core. */
+  choice?: ThreadChoice;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
@@ -4451,6 +4463,14 @@ export type QueueAction = "remove" | "send" | "resume" | "clear" | "restore";
 export type InputQueue = { state: "waiting" | "paused"; lines: InputQueueLine[]; max: number; full: boolean; stalled?: boolean; cleared?: InputQueueCleared };
 /** Words left in the pane's terminal input, as the strip above the box shows them; `refused` after a send the core held back for them (`docs/delivery.md`, Words left in the terminal's input). */
 export type ThreadLeftover = { text: string; refused: boolean };
+/**
+ * One field of a session's choice: `picked` in Hide (at the start or in the bar), named by the session's records and
+ * `replied` with, or named and only `recorded` so far, which no reply has shown it ran with.
+ */
+export type ThreadChoiceValue = { value: string; from: "picked" | "replied" | "recorded" };
+/** The model and effort a session runs with, each with where it came from (`ThreadChoice` in `hide-core/src/model/session_thread.rs`); absent where nothing says, which a bar shows as the agent's default (`threadChoice.ts`). */
+export type ThreadChoice = { model?: ThreadChoiceValue; effort?: ThreadChoiceValue };
+
 export type SessionThreadSection = {
   /** Advances with every open; an older page or an input answers only this one. */
   generation: number;
@@ -4474,8 +4494,8 @@ export type SessionThreadSection = {
   queue: InputQueue | null;
   /** Words the pane's terminal input holds; null while it holds none, absent from a core before the strip. */
   leftover?: ThreadLeftover | null;
-  /** The model and effort the session runs with as Hide knows them: its start's, or the last the session input changed; each absent for the CLI's own. */
-  choice: { model?: string; effort?: string };
+  /** The model and effort the session runs with, each with where it came from. */
+  choice: ThreadChoice;
 };
 /** The whole pages before the live one, oldest first. */
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };

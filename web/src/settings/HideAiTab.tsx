@@ -159,7 +159,7 @@ export function HideAiTab({ actions }: { actions: Actions }) {
                 <SelectContent>
                   {modelValues.map((value) => (
                     <SelectItem key={value} value={value}>
-                      {value === CLI_DEFAULT ? t("hideAi.cliDefault") : (selected.model_labels?.[value] ?? value)}
+                      {value === CLI_DEFAULT ? t("desk.bar.default") : (selected.model_labels?.[value] ?? value)}
                     </SelectItem>
                   ))}
                 </SelectContent>

@@ -1111,7 +1111,7 @@ it("names an outside connection's post by the connection in the room and in the 
 // computer as the desktop's select, a thread keeps its agent, and a bot with no agent asks for one before a send, the
 // same judgment and words as the desktop's box. A computer that takes no pick shows the names alone.
 const DESK_AGENTS: DeskAgent[] = [
-  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], efforts: [{ id: "high", label: "High" }], profiles: [] },
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" }, { id: "sonnet", label: "Sonnet 5.5" }], efforts: [{ id: "high", label: "High" }], profiles: [] },
   { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [] },
 ];
 const PICKED = { agent: "claude" as const, model: "opus", effort: "high" };
@@ -1190,6 +1190,27 @@ it("keeps a thread's agent in its box's bar and sends a model pick for that thre
     await press(q(`${bar} [data-desk-bar='model']`)!);
     await act(async () => menuItem("Sonnet 5.5").click());
     expect(selects()).toEqual([{ thread: 12, model: "sonnet" }]);
+  } finally {
+    await unmount();
+  }
+});
+
+// The phone's thread bar is the desktop's, so it shows what the thread's session ran with by the
+// same rule: the computer's page says where each value came from, and a model its records name reads as the entry that
+// runs as it, beside the default, its row marked `Default`.
+it("shows the model a thread's session ran with beside the default, as the desktop's bar does", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(PICKING);
+    await click("[data-phone-bot-ask] button");
+    const selection = { agent: "claude" as const, model: null, effort: null, profile: null };
+    await answer({ ok: true, value: { ...page(), selection, choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "high", from: "recorded" } } } satisfies PhoneThreadPage });
+    const bar = '[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"]';
+    expect(q(`${bar} [data-desk-bar='model']`)?.textContent).toContain("Default · Opus 5.5");
+    expect(q(`${bar} [data-desk-bar='effort']`)?.textContent).toBe("Default");
+    await press(q(`${bar} [data-desk-bar='model']`)!);
+    expect(menuItem("Opus 5.5").querySelector("[data-bar-default]")?.textContent).toBe("Default");
+    expect(menuItem("Sonnet 5.5").querySelector("[data-bar-default]")).toBeNull();
   } finally {
     await unmount();
   }
