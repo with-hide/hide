@@ -100,7 +100,7 @@ it("shows the card of a session a letter names on a dwell in a tab's conversatio
   // and in a bot's thread: the name bright, no arrow, a step apart.
   const node = name!.closest<HTMLElement>("[data-conversation-letter]")!;
   expect(node.dataset.railApart).toBe("true");
-  expect(node.querySelector("[data-letter-peer]")?.className).toContain("text-foreground");
+  expect(node.querySelector("[data-letter-peer]")?.className).toContain("text-subtle-foreground");
   expect(node.textContent).toBe("notes-helper·Letter노트 정리해 줘");
   await act(async () => name!.focus());
   expect(document.querySelector('[data-desk-session-card="w1:p3"]')?.textContent).toContain("노트 정리하는 중");

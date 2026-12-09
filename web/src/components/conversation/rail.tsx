@@ -208,7 +208,7 @@ export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0, 
 
 /**
  * A letter as a step on the rail (option B; option A of the letters in a conversation, operator 2026-12-04;
- * its look, operator 2026-12-05): its envelope, the other session in the foreground's weight (`name`, the screen's own chip,
+ * its look, operator 2026-12-05): its envelope, the other session in the subtle weight, one step under the answer's words (`name`, the screen's own chip,
  * else the name the record wrote, else `누군가` for a letter whose other side Hide cannot name, never an empty slot),
  * then, dim and in the words' own face, its kind, when it came (`at`) and a screen's own word (`trail`, Desk's `읽음`):
  * `release-check · 답장 · 06:15`; under it its first line at the body size, two lines at most; pressed, the whole
@@ -233,7 +233,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
       <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
       <div className="pointer-events-none relative flex min-w-0 flex-col group-hover/letter:text-subtle-foreground">
         <p className="flex min-w-0 items-baseline gap-xs">
-          {shown ? <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-foreground" data-letter-peer="true">{shown}</span> : null}
+          {shown ? <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate font-semibold text-subtle-foreground group-hover/letter:text-foreground" data-letter-peer="true">{shown}</span> : null}
           <span className="flex min-w-0 shrink-0 items-baseline gap-xs" data-letter-meta="true">
             {pieces.map((piece, index) => (
               <Fragment key={index}>
@@ -244,7 +244,7 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
           </span>
           <Chevron aria-hidden="true" className={cn("size-(--size-icon-sm) shrink-0 self-center", !open && "opacity-0 group-hover/letter:opacity-100")} />
         </p>
-        <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-body leading-relaxed text-subtle-foreground", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined} data-letter-body="true">{words(open ? letter.text : letter.first)}</p>
+        <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-body leading-relaxed", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined} data-letter-body="true">{words(open ? letter.text : letter.first)}</p>
       </div>
     </RailItem>
   );

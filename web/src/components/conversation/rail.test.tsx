@@ -115,13 +115,17 @@ describe("RailLetter", () => {
     expect(node.dataset.conversationLetter).toBe("received");
     expect(node.textContent).toMatch(/^release-check·Report·\d\d:\d\d1\.3\.1을 다시 빌드해 서명했어요\.$/);
     expect(node.textContent).not.toMatch(/[←→]/);
-    expect(node.querySelector("[data-letter-peer]")?.className).toContain("text-foreground");
+    // Only the answer is in the foreground: the name sits one step under it (and reaches it on hover), the body under the name.
+    expect(node.querySelector("[data-letter-peer]")?.className).toMatch(/(^|\s)text-subtle-foreground(\s|$)/);
+    expect(node.querySelector("[data-letter-peer]")?.className).not.toMatch(/(^|\s)text-foreground(\s|$)/);
     expect(node.querySelector("[data-letter-peer]")?.className).toContain("font-semibold");
     // The kind and the time are words of the dim line: no box, no mono figures.
     const meta = node.querySelector<HTMLElement>("[data-letter-meta]")!;
     expect(meta.querySelector(".border, .font-mono, .text-micro")).toBeNull();
     expect(meta.querySelector("time")?.className).toBe("shrink-0");
-    expect(node.querySelector("[data-letter-body]")?.className).toMatch(/\btext-body\b.*\btext-subtle-foreground\b/);
+    // The body takes the rail's own muted colour, like a tool line, and the letter's hover lifts it one step.
+    expect(node.querySelector("[data-letter-body]")?.className).toMatch(/\btext-body\b/);
+    expect(node.querySelector("[data-letter-body]")?.className).not.toContain("foreground");
     expect(host.querySelector("[data-letter-text]")).toBeNull();
     // The press on the node opens the letter; its accessible name says whose letter it is.
     const press = node.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
@@ -218,7 +222,7 @@ describe("NewSessionLine", () => {
     expect(node.querySelector("[data-rail-gutter] svg")).not.toBeNull();
     expect(node.querySelector("[data-rail-gutter] [data-agent-mark]")).toBeNull();
     expect(node.textContent).toBe("New sessionrelease-checkshop");
-    expect(node.querySelector("[data-new-session]")?.className).toContain("text-foreground");
+    expect(node.querySelector("[data-new-session]")?.className).toContain("text-subtle-foreground");
     const press = node.querySelector<HTMLButtonElement>('button[aria-label="Open release-check"]')!;
     await act(async () => press.click());
     expect(visit).toHaveBeenCalledTimes(1);
