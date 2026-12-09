@@ -1,6 +1,6 @@
 # A Hide Bot thread's missions
 
-- Code: `web/src/threadMission.ts`, `web/src/components/desk/thread-mission.tsx`, `web/src/MissionTurn.tsx`, `web/src/DeskScreen.tsx`, `web/src/ownAsks.ts`, `web/src/mobile/OwnRows.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/made.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/missions.rs`, `hide-core/src/agent_state/notices.rs`, `hide-core/src/agent_state/notice_table.rs`
+- Code: `web/src/threadMission.ts`, `web/src/components/desk/thread-mission.tsx`, `web/src/MissionTurn.tsx`, `web/src/DeskScreen.tsx`, `web/src/ownAsks.ts`, `web/src/mobile/OwnRows.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/made.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/missions.rs`, `hide-core/src/runtime/mission_views.rs`, `hide-core/src/runtime/desk/views.rs`, `hide-core/src/agent_state/notices.rs`, `hide-core/src/agent_state/notice_table.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 A mission started from a Hide Bot thread asks and ends in that thread (with-hide/hide#3802, the approved drawing of 2026-12-09 ① ②); the thread's head keeps the mission chip [hide-bot.md](hide-bot.md) describes.
@@ -19,15 +19,16 @@ Check: `a_thread_keeps_the_mission_its_session_led_after_another_session_takes_i
 
 Rule: the thread holds one mission in that place at a time, the one the core chose (`asking_missions` on its row: the missions it records that ask now, the one that asked first first, none put away, whatever the head's chips keep), which its 내 차례 line names too; with none asking, its newest open mission, whose answer sent stands at the conversation's foot (`threadMissions`).
 While it asks anything, a card stands over the thread's box: `미션이 묻는 것 · M140 · <how long ago>`, the mission's number opening its map.
-Its decision is its question, the reason under it, each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot, and `직접 답하기` opens a field whose Enter sends written words the same way.
+Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot, and `직접 답하기` opens a field whose Enter sends written words the same way.
 Everything else it asks (a gate, a merge, a held raise, held letters, a person's step) is the mission map's 내 차례 row (`MissionTurnItem`) inside the same card, and a mission no Conductor holds with no raise held, which the map says on its Conductor row, is `Conductor 없음` with `이어받기` there.
 A press belongs to the mission it was made on: another mission taking the place never shows it as its own answer.
 Words written in the thread's box always go to its bot (operator decision 2026-12-09).
+A press on one of those files or pages, open or closed, opens it on the thread's own desk beside the thread and the screen stays on the thread (operator decision 2026-12-09): the one press event (`mission_view_reopen`) names the thread, and the core resolves the link as for every press and opens it there as the desk opens a session's View (`desk_open_linked`), a closed one from what its link kept; a diff shows its file, since a desk has no diff tab, and an HTML file its page; the same press on the mission screen, the map or the phone still opens it in its own checkout.
 A choice pressed takes the card away at once, and the answer stands at the conversation's foot as the operator's line, `나 · 미션에 답함`, with where it is while the mission holds it (`보냄 · 차례 기다림`, `Conductor가 읽는 중`, `전달 확인 안 됨` with `다시 보내기`); a mission forgets an answer once it reached the Conductor, so the core keeps the operator's last answer to each mission on the thread's line when it takes the answer, from any screen (`ThreadLine::mission_answers`, the row's `mission_answers`), and that line stands alone from then on, across a restart, put away while a newer question waits.
 
-Why: the operator had to leave the thread for the Conductor or the mission screen to answer, and a reply in the box went through the bot.
+Why: the operator had to leave the thread for the Conductor or the mission screen to answer, and a reply in the box went through the bot; and what the question showed to look at was not on the card, or moved the screen to another session.
 
-Check: `web/src/threadMission.test.ts`, `web/src/components/desk/thread-mission.test.tsx`, `a_threads_answer_to_its_mission_stays_once_the_mission_delivered_and_forgot_it` (`hide-core/src/runtime/tests/desk_thread_missions.rs`) and `a_line_keeps_the_operators_last_answer_to_each_of_its_missions`.
+Check: `web/src/threadMission.test.ts`, `web/src/components/desk/thread-mission.test.tsx`, `a_linked_view_pressed_in_a_thread_opens_on_that_threads_desk_open_or_closed` (`hide-core/src/runtime/tests/missions.rs`), `a_threads_answer_to_its_mission_stays_once_the_mission_delivered_and_forgot_it` (`hide-core/src/runtime/tests/desk_thread_missions.rs`) and `a_line_keeps_the_operators_last_answer_to_each_of_its_missions`.
 
 ## The mission's end
 
