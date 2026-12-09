@@ -1170,7 +1170,8 @@ fn a_reported_child_waits_for_its_own_working_child() {
 
 /// The child's next letter to its parent that is not a report, or a
 /// `request` or `block` sent to it before it sleeps, drops its report's
-/// mark; another letter to it (a reply) leaves it.
+/// mark, and so does any letter of the parent's while the child waits on
+/// its answer; another letter to it (a reply) leaves it.
 #[test]
 fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
     let mut runtime = live(session("w-order:t1", Some("working")));
@@ -1185,10 +1186,20 @@ fn a_later_letter_drops_a_reports_mark_before_the_child_sleeps() {
         letter(&mut runtime, WORKER, kind);
         assert!(marks(&runtime).is_empty(), "a {kind} to it");
     }
+    // The child's requests above still wait on its parent's answer, which
+    // any letter of the parent's is (`Ledger::wakes`): a child that waits
+    // on no answer of its parent keeps its mark through a reply or a
+    // progress letter, and loses it to the answer its request waits on.
+    let mut runtime = live(session("w-order:t1", Some("working")));
     letter_from(&mut runtime, WORKER, LEAD, "report");
     letter(&mut runtime, WORKER, "reply");
     letter(&mut runtime, WORKER, "progress");
     assert_eq!(marks(&runtime), ["agent-2"]);
+    letter_from(&mut runtime, WORKER, LEAD, "request");
+    letter_from(&mut runtime, WORKER, LEAD, "report");
+    assert_eq!(marks(&runtime), ["agent-2"]);
+    letter(&mut runtime, WORKER, "progress");
+    assert!(marks(&runtime).is_empty(), "the answer its request waits on");
 }
 
 /// Letters that land in one save are read in the order they were sent: a

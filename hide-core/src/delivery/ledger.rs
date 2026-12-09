@@ -116,7 +116,7 @@ pub struct Letter {
     /// The `request` or `block` letter whose answer this one is, when it is
     /// no reply: its recipient waited on its sender's answer to that letter
     /// when it was sent, and that wait ended with it as a reply ends it
-    /// (`Ledger::answer_waits`). Absent on every other letter; an older
+    /// (`mailbox::answer_waits`). Absent on every other letter; an older
     /// build drops the field at its next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<String>,
@@ -278,9 +278,9 @@ impl Ledger {
     }
 
     /// The pending letters a bell is still to name to their recipient: one
-    /// rings for them (`Ledger::rings`, with `asking` as there), none of their own was typed, no
-    /// prompt hook was handed them, and no bell was typed into the same
-    /// recipient's pane since they were queued. A bell at
+    /// rings for them (`Ledger::rings`, with `asking` as there), none of
+    /// their own was typed, no prompt hook was handed them, and no bell was
+    /// typed into the same recipient's pane since they were queued. A bell at
     /// rest names every letter waiting for its recipient (` · and N more`,
     /// `doorbell::Hold::Announced`), and the prompt hook that takes it is
     /// handed them all as one bundle; a kind with no prompt hook, or whose
@@ -335,13 +335,16 @@ impl Ledger {
     ///   that answers for it, and its own turn stands asking: `asking` says
     ///   that of an agent, as the core reads its turn (the runtime's
     ///   `operator_wait`). A caller that reads no turn passes `|_| false`.
+    ///
+    /// The cheaper facts are read first: the letter's own field, then the
+    /// recipient's turn and its registration, and only then the letters.
     pub(crate) fn awaited(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
         letter.answered().is_some()
+            || (asking(&letter.recipient) && self.answers_for(letter))
             || self
                 .open_waits(&letter.recipient, &letter.sender)
                 .next()
                 .is_some()
-            || (self.answers_for(letter) && asking(&letter.recipient))
     }
 
     /// Whether a bell rings for `letter` while its recipient is awake: one
