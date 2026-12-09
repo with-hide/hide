@@ -815,10 +815,29 @@ fn open_outside(
     name: &str,
     request: &str,
 ) -> String {
+    open_outside_as(
+        runtime,
+        caller,
+        grant,
+        name,
+        crate::view_layout::ExternalKind::Html,
+        request,
+    )
+}
+
+/// `open_outside` for a file the window granted in `kind`'s viewer.
+fn open_outside_as(
+    runtime: &mut Runtime,
+    caller: &str,
+    grant: &str,
+    name: &str,
+    kind: crate::view_layout::ExternalKind,
+    request: &str,
+) -> String {
     let action = Action::OpenExternal {
         grant: grant.into(),
         name: name.into(),
-        kind: crate::view_layout::ExternalKind::Html,
+        kind,
     };
     let expected = runtime
         .workspace_control_query(
@@ -981,10 +1000,180 @@ fn an_outside_page_is_routed_by_its_grant_and_its_name_alone() {
             url: "file:///room%20names.html".into(),
             load,
             grant: Some(grant),
+            outside_kind: Some(crate::view_layout::ExternalKind::Html),
         })
     );
     assert_eq!(
         guard.browser_route_source(&node, &checkout, &page, load + 1),
+        None
+    );
+}
+
+/// A link to a file outside every checkout that the operator pressed in
+/// `pane`'s terminal, as the shell sends it once the window granted it.
+fn click_outside(
+    runtime: &mut Runtime,
+    pane: &str,
+    grant: &str,
+    name: &str,
+    kind: crate::view_layout::ExternalKind,
+) -> String {
+    let (device_id, path) = key();
+    let event = json!({
+        "schema_version": 2,
+        "kind": "external_open",
+        "payload": {
+            "grant": grant, "name": name, "kind": kind,
+            "workspace": {"device_id": device_id, "path": path},
+            "opener_pane": pane,
+        },
+    });
+    runtime.dispatch_json(event.to_string().as_bytes());
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    runtime.sync_workspace_view();
+    runtime
+        .view_displays(&key())
+        .find(|display| {
+            display
+                .external
+                .as_ref()
+                .is_some_and(|file| file.grant == grant)
+        })
+        .expect("the clicked file's tab")
+        .id
+        .clone()
+}
+
+/// What another machine's screen of this one is told of `view`'s file at
+/// its current load: its grant and viewer, or nothing.
+fn outside_source(
+    runtime: &Runtime,
+    view: &str,
+) -> Option<(String, crate::view_layout::ExternalKind)> {
+    let (node, checkout) = key();
+    let load = runtime
+        .view_displays(&(node.clone(), checkout.clone()))
+        .find(|display| display.id == view)?
+        .load;
+    let source = runtime.browser_route_source(&node, &checkout, view, load)?;
+    Some((source.grant?, source.outside_kind?))
+}
+
+/// Another machine's screen shows an image, a PDF or a text file outside
+/// every checkout that an agent here opened itself, and no outside file
+/// the operator only pressed in a terminal, an HTML page's included, nor
+/// one a pane with no agent opened (BROWSER_DISPLAYS, Its outside files):
+/// the core names the grant of an agent's open alone, a later click keeps
+/// it named, and a closed tab names nothing.
+#[test]
+fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
+    use crate::view_layout::ExternalKind;
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("sender"));
+    for (byte, name, kind) in [
+        ("a1", "shot.png", ExternalKind::Image),
+        ("a2", "paper.pdf", ExternalKind::Pdf),
+        ("a3", "notes.txt", ExternalKind::Text),
+    ] {
+        let grant = byte.repeat(16);
+        let view = open_outside_as(&mut guard, "recipient", &grant, name, kind, name);
+        assert_eq!(outside_source(&guard, &view), Some((grant, kind)), "{name}");
+    }
+    let video = open_outside_as(
+        &mut guard,
+        "recipient",
+        &"a4".repeat(16),
+        "clip.mp4",
+        ExternalKind::Video,
+        "clip",
+    );
+    assert_eq!(outside_source(&guard, &video), None, "a video is not read");
+
+    // A link the operator pressed in the agent's own terminal is that
+    // agent's View, and still not its open.
+    for (byte, name, kind) in [
+        ("b1", "clicked.png", ExternalKind::Image),
+        ("b2", "clicked.html", ExternalKind::Html),
+    ] {
+        let view = click_outside(&mut guard, "recipient", &byte.repeat(16), name, kind);
+        assert_eq!(outside_source(&guard, &view), None, "{name}");
+    }
+
+    // The agent's open of a file the operator clicked first names it, and a
+    // click after the agent's open keeps it named.
+    let grant = "b1".repeat(16);
+    let view = open_outside_as(
+        &mut guard,
+        "recipient",
+        &grant,
+        "clicked.png",
+        ExternalKind::Image,
+        "after",
+    );
+    assert_eq!(
+        outside_source(&guard, &view),
+        Some((grant.clone(), ExternalKind::Image))
+    );
+    let again = click_outside(
+        &mut guard,
+        "recipient",
+        &grant,
+        "clicked.png",
+        ExternalKind::Image,
+    );
+    assert_eq!(again, view);
+    assert_eq!(
+        outside_source(&guard, &view),
+        Some((grant, ExternalKind::Image))
+    );
+
+    // A pane with no agent whose sessions the core reads opens as the
+    // operator does.
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "sender");
+    let shell = open_outside_as(
+        &mut guard,
+        "sender",
+        &"c1".repeat(16),
+        "shell.txt",
+        ExternalKind::Text,
+        "shell",
+    );
+    assert_eq!(outside_source(&guard, &shell), None);
+
+    // A closed tab names nothing.
+    let notes = guard
+        .view_displays(&key())
+        .find(|display| {
+            display
+                .external
+                .as_ref()
+                .is_some_and(|file| file.name == "notes.txt")
+        })
+        .unwrap()
+        .id
+        .clone();
+    let (node, checkout) = key();
+    let load = guard.view_display(&key(), &notes).unwrap().load;
+    guard.dispatch_json(
+        json!({"schema_version": 2, "kind": "view_layout", "payload": {
+            "action": "close", "display_id": notes,
+            "workspace": {"device_id": node, "path": checkout},
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+    assert!(
+        guard.view_display(&key(), &notes).is_none(),
+        "{:?}",
+        guard.snapshot.status.last_error
+    );
+    assert_eq!(
+        guard.browser_route_source(&node, &checkout, &notes, load),
         None
     );
 }

@@ -3,8 +3,10 @@
 // the same image, PDF and video viewers a checkout file uses, a page for HTML
 // and a read-only text view for everything else. Another window, which holds
 // no grant, draws the file's name and nothing of it (B19), except another
-// machine's screen, which loads an HTML file's page from a route of the
-// machine whose window granted it (docs/BROWSER_DISPLAYS.md, Its outside files).
+// machine's screen, which shows a file an agent of that machine opened: an
+// HTML file's page loaded from that machine's route, and an image, a PDF or
+// a text file read whole from that machine by its View, in the same viewers
+// (docs/BROWSER_DISPLAYS.md, Its outside files).
 
 import { highlightSpecialChars, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -20,7 +22,7 @@ import { lineOffset, takeLine } from "./editor/lineRequest";
 import { languageLoader } from "./editor/languages";
 import { editorPhrases } from "./editor/phrases";
 import { baseTheme, scaleTheme } from "./editor/theme";
-import { externalLineKey, outsidePageRouted, useExternalBytes, useExternalGrant, type ExternalBytes } from "./externalFiles";
+import { externalLineKey, outsideFromScreen, useExternalBytes, useExternalGrant, useScreenOutsideBytes, type ExternalBytes } from "./externalFiles";
 import { useInterfaceTranslation } from "./i18n/client";
 import type { ViewDisplaySnapshot } from "./snapshot";
 import { useShellStore } from "./store";
@@ -31,9 +33,10 @@ import type { FileBytesState } from "./viewers/useFileBytes";
 export function ExternalDisplay({ display, workspace, actions }: { display: ViewDisplaySnapshot; workspace: ViewWorkspace; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const file = display.external;
-  const routed = outsidePageRouted(file?.kind);
-  const held = useExternalGrant(file?.grant ?? "", !routed);
-  if (file && routed) {
+  const screen = outsideFromScreen(file);
+  const held = useExternalGrant(file?.grant ?? "", !screen);
+  if (file && screen) {
+    if (file.kind !== "html") return <ScreenFile display={display} workspace={workspace} grant={file.grant} kind={file.kind} actions={actions} />;
     // An older app of the screen's own computer draws no page.
     if (!browserBridge()) return <AreaEmpty state="browser-host" text={t("documents.browserUpdateHere")} />;
     return <ExternalPage display={display} workspace={workspace} actions={actions} />;
@@ -41,12 +44,25 @@ export function ExternalDisplay({ display, workspace, actions }: { display: View
   if (!file || held === undefined) return <AreaEmpty state="external-opening" text={t("documents.view.openingNamed", { label: display.label })} />;
   if (held === null) return <AreaEmpty state="external-elsewhere" text={t("documents.external.elsewhere", { name: display.label })} />;
   if (file.kind === "html") return <ExternalPage display={display} workspace={workspace} actions={actions} />;
-  return <ExternalFile display={display} grant={file.grant} kind={file.kind} actions={actions} />;
+  return <GrantedFile display={display} grant={file.grant} kind={file.kind} actions={actions} />;
 }
 
-function ExternalFile({ display, grant, kind, actions }: { display: ViewDisplaySnapshot; grant: string; kind: "text" | "image" | "pdf" | "video"; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
+type FileKind = "text" | "image" | "pdf" | "video";
+
+/** A file this window's host granted, read by its grant. */
+function GrantedFile({ display, grant, kind, actions }: { display: ViewDisplaySnapshot; grant: string; kind: FileKind; actions: Actions }) {
   const read = useExternalBytes(grant, display.load ?? 0);
+  return <ExternalFile display={display} grant={grant} kind={kind} read={read} actions={actions} />;
+}
+
+/** Another machine's file in its screen, read from that machine by its View. */
+function ScreenFile({ display, workspace, grant, kind, actions }: { display: ViewDisplaySnapshot; workspace: ViewWorkspace; grant: string; kind: FileKind; actions: Actions }) {
+  const read = useScreenOutsideBytes(workspace, display.id, display.load ?? 0);
+  return <ExternalFile display={display} grant={grant} kind={kind} read={read} actions={actions} />;
+}
+
+function ExternalFile({ display, grant, kind, read, actions }: { display: ViewDisplaySnapshot; grant: string; kind: FileKind; read: ExternalBytes; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
   if (read.status === "failed") {
     // The reason is in the host's log (B16); the tab says it cannot open.
     return (

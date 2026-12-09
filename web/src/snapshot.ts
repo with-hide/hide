@@ -2165,8 +2165,8 @@ export type ViewDisplaySnapshot = {
   not_delivered?: number;
   /** An agent opened it and the operator has not looked at it since (PRD unseen-agent-views B10); absent once they have. */
   unseen?: boolean;
-  /** An outside file's desktop grant, name and viewer (PRD outside-path-in-hide); absent for every other kind. */
-  external?: { grant: string; name: string; kind: import("./host").ExternalKind };
+  /** An outside file's desktop grant, name and viewer (PRD outside-path-in-hide), and whether an agent's own open put it here, which another machine's screen shows; absent for every other kind. */
+  external?: { grant: string; name: string; kind: import("./host").ExternalKind; agent_opened?: boolean };
   /** A card tab's card (PRD lane-desk-pair-view D-13); absent for every other kind. */
   card?: DetailItem;
   /** The pane of the agent this desk tab belongs to (PRD lane-desk-pair-view B24, D-41): an agent's View its opener's, a card its owner's; absent for what the operator opened. */
