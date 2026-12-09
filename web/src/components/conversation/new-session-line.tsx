@@ -26,7 +26,7 @@ export function NewSessionLine({ name, label, project, onPress, link, trail, siz
       {onPress ? <RowOverlayButton hover={false} tabIndex={size === "phone" ? undefined : -1} reach={size === "phone" ? "touch" : "row"} aria-label={t("desk.mention.open", { name: label })} onClick={onPress} /> : null}
       <p className={cn("relative flex min-w-0 items-baseline gap-xs", onPress && "pointer-events-none")}>
         <span className="shrink-0 font-semibold text-subtle-foreground" data-new-session-label="true">{t("desk.part.spawned")}</span>
-        <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate text-foreground" data-new-session="true">{name}</span>
+        <span className="pointer-events-auto min-w-0 max-w-1/2 shrink truncate text-subtle-foreground" data-new-session="true">{name}</span>
         {project ? <span className="min-w-0 shrink truncate" data-new-session-project="true">{project}</span> : null}
         {onPress ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 self-center group-hover/spawn:text-subtle-foreground" /> : null}
         {trail ? <span className="pointer-events-auto flex shrink-0 items-baseline gap-xs">{trail}</span> : null}
