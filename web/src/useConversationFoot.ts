@@ -52,6 +52,9 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       else if (["ArrowDown", "PageDown", "End", " "].includes(event.key)) steer(false);
     };
     const navigate = () => { anchor = null; stick.current = false; };
+    // Tab/focus can reveal an offscreen control before focusin and the queued scroll event.
+    // Keep that deliberate move, including entry from the composer, without releasing for focus that stays in view.
+    const focus = () => { if (box.scrollTop !== last) navigate(); };
     const pointerDown = (event: PointerEvent) => {
       pointer = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
       // Scrollbar track clicks act immediately; a press on content must actually become a drag first.
@@ -79,6 +82,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
     box.addEventListener("wheel", wheel, { passive: true });
     box.addEventListener("keydown", key);
     box.addEventListener(CONVERSATION_NAVIGATE, navigate);
+    box.addEventListener("focusin", focus);
     box.addEventListener("pointerdown", pointerDown);
     window.addEventListener("pointermove", pointerMove);
     window.addEventListener("pointerup", pointerUp);
@@ -106,6 +110,7 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       box.removeEventListener("wheel", wheel);
       box.removeEventListener("keydown", key);
       box.removeEventListener(CONVERSATION_NAVIGATE, navigate);
+      box.removeEventListener("focusin", focus);
       box.removeEventListener("pointerdown", pointerDown);
       window.removeEventListener("pointermove", pointerMove);
       window.removeEventListener("pointerup", pointerUp);

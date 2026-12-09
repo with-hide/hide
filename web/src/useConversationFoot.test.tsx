@@ -147,3 +147,25 @@ it("lets a nested code block take its own wheel input without releasing the conv
   code.dispatchEvent(new WheelEvent("wheel", { deltaY: -10, bubbles: true }));
   height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
 });
+
+it.each([false, true])("allows focus navigation to an offscreen control when a remembered position is %s", async (remembered) => {
+  if (remembered) keepScroll("test:conversation", { anchor: "one", offset: 0 });
+  await draw();
+  box.getBoundingClientRect = () => ({ top: 0, bottom: 200 } as DOMRect);
+  const item = box.querySelector<HTMLElement>("li")!;
+  item.getBoundingClientRect = () => ({ top: 400 - top, bottom: 500 - top } as DOMRect);
+  resize(box.firstElementChild!);
+  const button = document.createElement("button"); item.append(button);
+  // Focus reveals its control before focusin, then queues the scroll event (real Chromium order).
+  box.scrollTop = 100;
+  button.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  scroll();
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(100);
+});
+
+it("keeps following when focus moves between already visible controls", async () => {
+  await draw();
+  const button = document.createElement("button"); box.firstElementChild!.append(button);
+  button.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(900);
+});

@@ -6,7 +6,7 @@
 ## Conversation end following
 
 Each mounted Hide Bot conversation owns one ResizeObserver over its scroll box and direct children, and one MutationObserver for direct child insertion/removal; streamed text does not add a subtree scan or a timer (`web/src/useConversationFoot.ts`).
-Each resize or child-list batch reuses the existing end/remembered-item placement; wheel/touch input walks only its ancestor chain to the scroll box, and explicit find/quote/question jumps send one bubbling DOM intent before each placement by the existing bounded `bringToMiddle` loop.
+Each resize or child-list batch reuses the existing end/remembered-item placement; wheel/touch input walks only its ancestor chain to the scroll box, focus reads its scroll offset once to retain a control being revealed, and explicit find/quote/question jumps send one bubbling DOM intent before each placement by the existing bounded `bringToMiddle` loop.
 There is no new worker, request queue, history or notification fan-out; observed targets follow the rendered direct children, without an independent numeric cap, removed children are unobserved, and effect cleanup disconnects both observers and every box/window listener.
 Hook regressions and isolated Chromium gallery runs cover added waiting lists, small wheel gestures, deliberate jumps and resize behavior; native CPU and latency parity are unmeasured.
 
