@@ -349,7 +349,7 @@ fn send_written(
         crate::diagnostic!(json!({"component":"delivery","kind":"letter.superseded",
             "letter_id":old.id,"by":id,"intent":intent,"sender_pane":sender.pane_id}));
     }
-    let mut letter = Letter {
+    let letter = Letter {
         id,
         intent: intent.to_owned(),
         // The registrations the letter is between, which stay its parties
@@ -393,58 +393,80 @@ fn send_written(
         core_id: None,
         return_acknowledged_at_unix_ms: None,
     };
-    answer_waits(ledger, &mut letter, now);
-    ledger.letters.push(letter.clone());
+    let index = ledger.letters.len();
+    ledger.letters.push(letter);
+    link_answers(ledger, now);
+    let letter = ledger.letters[index].clone();
     crate::coordination::turn_end::note_said(ledger, &letter);
     Ok(letter)
 }
 
-/// Takes `letter`, being sent, as the answer its recipient waits on from
-/// its sender, and a letter its sender already sent its recipient as the
-/// answer to this one (docs/delivery/letters-while-working.md, A letter
-/// from the agent it waits on). Each answer names the letter it answers
-/// (`Letter::answers`), which keeps it ringing and waking as that answer.
-///
-/// - `letter` answers the newest `request` or `block` its recipient sent
-///   its sender that still waits on an answer;
-/// - a `request` or `block`, sent while a letter of its recipient's to its
-///   sender still waits for its sender's intake, has that letter as its
-///   answer, unless the letter already answers another.
-///
-/// A reply answers its own original, and only while it waited
-/// (`Command::Reply`). A wait ends as a reply ends it when
-/// the asked agent was given the letter, and otherwise as its deadline ends
-/// it: the letter stays pending, so the asked agent still receives it
-/// ([`end_answered`]).
-fn answer_waits(ledger: &mut Ledger, letter: &mut Letter, now: u64) {
-    if letter.reply_to.is_none()
-        && letter.answered().is_none()
-        && let Some(answered) = ledger
-            .open_waits(&letter.recipient, &letter.sender)
-            .last()
-            .map(|waiting| waiting.id.clone())
-        && let Some(waiting) = ledger
-            .letters
-            .iter_mut()
-            .find(|waiting| waiting.id == answered)
-    {
-        let read = !waiting.waits_for_intake();
-        let report = end_answered(waiting, read, now);
-        end_report_watches(ledger, report);
-        letter.answers = Some(answered);
+/// Links each `request` or `block` that waits on its answer to the letter
+/// that answers it (docs/delivery/letters-while-working.md, A letter from
+/// the agent it waits on): the newest letter the asked agent sent the asker
+/// that still waits for the asker's intake and answers nothing yet, a reply
+/// to that very request before any other. Whichever of the two came second
+/// makes the link, so it runs after every send, and once when the store
+/// opens a ledger an earlier build wrote (`LedgerStore::open`). The answer
+/// names the request (`Letter::answers`), which keeps it ringing and waking
+/// as that answer, and the request's wait ends ([`end_answered`]). Returns
+/// whether it linked any.
+pub(crate) fn link_answers(ledger: &mut Ledger, now: u64) -> bool {
+    let mut linked = false;
+    // A reply answers its own original while that still waits.
+    for answer in 0..ledger.letters.len() {
+        let reply = &ledger.letters[answer];
+        if !reply.waits_for_intake() || reply.answered().is_some() {
+            continue;
+        }
+        let Some(wait) = reply.reply_to.as_deref().and_then(|original| {
+            ledger.letters.iter().position(|waiting| {
+                waiting.id == original && answers_wait(waiting, reply)
+            })
+        }) else {
+            continue;
+        };
+        link(ledger, wait, answer, now);
+        linked = true;
     }
-    if letter.waiting_answer
-        && let Some(earlier) = ledger.letters.iter_mut().rev().find(|earlier| {
-            earlier.waits_for_intake()
-                && earlier.answered().is_none()
-                && earlier.sender.same_identity(&letter.recipient)
-                && earlier.recipient.same_identity(&letter.sender)
-        })
-    {
-        earlier.answers = Some(letter.id.clone());
-        // Its recipient was not given it yet: it stays pending for it.
-        letter.waiting_answer = false;
+    // Then each open wait, newest first, takes its asked agent's newest one.
+    for wait in (0..ledger.letters.len()).rev() {
+        if !ledger.letters[wait].waiting_answer {
+            continue;
+        }
+        let waiting = &ledger.letters[wait];
+        let Some(answer) = ledger.letters.iter().rposition(|letter| {
+            letter.id != waiting.id
+                && letter.waits_for_intake()
+                && letter.answered().is_none()
+                && answers_wait(waiting, letter)
+        }) else {
+            continue;
+        };
+        link(ledger, wait, answer, now);
+        linked = true;
     }
+    linked
+}
+
+/// Whether `letter` comes from the agent `waiting` asked, to the agent that
+/// asked it, while `waiting` still waits on its answer.
+fn answers_wait(waiting: &Letter, letter: &Letter) -> bool {
+    waiting.waiting_answer
+        && letter.sender.same_identity(&waiting.recipient)
+        && letter.recipient.same_identity(&waiting.sender)
+}
+
+/// Makes letter `answer` the answer to letter `wait`: the wait ends as a
+/// reply ends it when the asked agent was given the request, and otherwise
+/// as its deadline ends it, the request still pending for the asked agent.
+fn link(ledger: &mut Ledger, wait: usize, answer: usize, now: u64) {
+    let id = ledger.letters[wait].id.clone();
+    ledger.letters[answer].answers = Some(id);
+    let waiting = &mut ledger.letters[wait];
+    let read = !waiting.waits_for_intake();
+    let report = end_answered(waiting, read, now);
+    end_report_watches(ledger, report);
 }
 
 /// Ends `waiting`'s wait for its answer, which has come. One its recipient
@@ -644,18 +666,6 @@ pub fn apply_in(
                     .find(|stored| stored.id == reply.id)
             {
                 stored.immediate = true;
-                reply = stored.clone();
-            }
-            // A reply is the answer to its original only while the original
-            // waited on one: a reply to a report or a progress letter answers
-            // no wait, so it wakes no one (`Ledger::awaited`).
-            if original.waiting_answer
-                && let Some(stored) = ledger
-                    .letters
-                    .iter_mut()
-                    .find(|stored| stored.id == reply.id)
-            {
-                stored.answers = Some(id.clone());
                 reply = stored.clone();
             }
             let original = ledger
@@ -4273,6 +4283,56 @@ mod tests {
         let again = send(&mut ledger, &a, &c, "again", "body", "request", None, 6).unwrap();
         assert!(again.waiting_answer);
         assert_eq!(letter_of(&ledger, &taken.id).answers, None);
+        ledger.validate().unwrap();
+    }
+
+    /// A reply is a letter of the agent its recipient waits on like any
+    /// other: one to a letter that waited on nothing answers the request its
+    /// recipient has open to its writer, while one to a waiting request
+    /// answers that request and leaves a newer one waiting.
+    #[test]
+    fn a_reply_answers_its_own_waiting_original_first_and_else_the_request_open_to_its_writer() {
+        let (a, b) = (actor("a"), actor("b"));
+        let mut ledger = Ledger::default();
+        let report = send(&mut ledger, &a, &b, "done", "body", "report", None, 1).unwrap();
+        apply(
+            &mut ledger,
+            &b,
+            None,
+            &Command::Confirm {
+                ids: vec![report.id.clone()],
+            },
+            1,
+        )
+        .unwrap();
+        let asked = awaiting_reply(&mut ledger, &a, &b, "ask", 2);
+        let reply = |ledger: &mut Ledger, id: &str, at: u64| {
+            let sent = apply(
+                ledger,
+                &b,
+                None,
+                &Command::Reply {
+                    id: id.into(),
+                    intent: format!("reply-{id}"),
+                    body: "noted".into(),
+                    now: false,
+                },
+                at,
+            )
+            .unwrap();
+            letter_of(ledger, sent["id"].as_str().unwrap()).clone()
+        };
+        let to_report = reply(&mut ledger, &report.id, 3);
+        assert_eq!(to_report.answers.as_deref(), Some(asked.id.as_str()));
+        assert!(!letter_of(&ledger, &asked.id).waiting_answer);
+        assert!(ledger.wakes(&to_report, |_| false));
+
+        let first = awaiting_reply(&mut ledger, &a, &b, "first", 4);
+        let second = awaiting_reply(&mut ledger, &a, &b, "second", 5);
+        let to_first = reply(&mut ledger, &first.id, 6);
+        assert_eq!(to_first.answers.as_deref(), Some(first.id.as_str()));
+        assert!(!letter_of(&ledger, &first.id).waiting_answer);
+        assert!(letter_of(&ledger, &second.id).waiting_answer);
         ledger.validate().unwrap();
     }
 

@@ -7533,7 +7533,7 @@ mod tests {
         };
         // The child writes to the parent and the parent asks `other`, so no
         // letter is taken as the answer to another's request
-        // (`mailbox::answer_waits`).
+        // (`mailbox::link_answers`).
         let waiting = send(&mut ledger, &child.actor, &parent.actor, "waiting");
         let asked = send(&mut ledger, &parent.actor, &other, "asked");
         let taken = send(&mut ledger, &child.actor, &parent.actor, "taken");

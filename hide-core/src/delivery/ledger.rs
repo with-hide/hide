@@ -116,7 +116,7 @@ pub struct Letter {
     /// The `request` or `block` letter whose answer this one is: its
     /// recipient waited on its sender's answer to that letter when it was
     /// sent, or began to while this one still waited for its intake, and
-    /// that wait ended with it (`mailbox::answer_waits`); for a reply, its
+    /// that wait ended with it (`mailbox::link_answers`); for a reply, its
     /// original when the original still waited. Absent on every other
     /// letter; an older build drops the field at its next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,9 +327,10 @@ impl Ledger {
     /// bell, its hold or a wake is. It waits when
     ///
     /// - the letter is the answer to a `request` or `block` its recipient
-    ///   sent its sender ([`Letter::answered`]): linked when the wait and
-    ///   the letter first met, at the later of their two sends
-    ///   (`mailbox::answer_waits`), or a reply to such a letter; or
+    ///   sent its sender ([`Letter::answered`]), linked when the wait and
+    ///   the letter first met: at the later of their two sends, or when the
+    ///   store opened a ledger an earlier build wrote
+    ///   (`mailbox::link_answers`); or
     /// - its recipient is a delegated child of its sender, the registration
     ///   that answers for it, and its own turn stands asking: `asking` says
     ///   that of an agent, as the core reads its turn (the runtime's
@@ -353,20 +354,6 @@ impl Ledger {
     /// waits on (`Ledger::awaited`).
     pub(crate) fn wakes(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
         letter.wakes_a_sleeper() || self.awaited(letter, asking)
-    }
-
-    /// The `request` and `block` letters `asker` sent `asked` that still
-    /// wait on their answer, oldest first.
-    pub(super) fn open_waits<'a>(
-        &'a self,
-        asker: &'a Actor,
-        asked: &'a Actor,
-    ) -> impl Iterator<Item = &'a Letter> + 'a {
-        self.letters.iter().filter(move |waiting| {
-            waiting.waiting_answer
-                && waiting.sender.same_identity(asker)
-                && waiting.recipient.same_identity(asked)
-        })
     }
 
     /// Whether `letter` goes from the registration that answers for its
