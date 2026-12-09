@@ -48,9 +48,11 @@ const SPLIT_REQUESTS_KEPT: usize = 32;
 const BROWSER_OPEN_RECEIPTS_KEPT: usize = 8;
 const BROWSER_PAGE_REPORTS_KEPT: usize = 128;
 
-/// The most grants one `external_grants` may list. The desktop host holds far
-/// fewer at once (its own cap); a longer list is not one of its answers.
-const MAX_EXTERNAL_GRANTS_LISTED: usize = 256;
+/// The most grants one `external_grants` may list. The desktop host remembers
+/// at most 320 outside files, awake and asleep (`MAX_REMEMBERED_FILES` in
+/// `desktop/src/main/externalFiles.ts`), and its sync takes as many as this
+/// (`MAX_EXTERNAL_LISTED`); a longer list is not one of its answers.
+const MAX_EXTERNAL_GRANTS_LISTED: usize = 512;
 
 const UNLOADABLE_ADDRESS: &str = "A page opens from an http, https or file address, or about:blank";
 

@@ -272,7 +272,7 @@ class BrowserSyncLoop {
   private retained: BrowserSync["retained"] = [];
   private authorizedScopes: NonNullable<BrowserSync["authorized_scopes"]> = [];
   /** The outside-file grants tabs stand on; null until the shell has the core's tabs. */
-  private externalGrants: string[] | null = null;
+  private externalGrants: ExternalNamed | null = null;
   /** Whether `retained` is the core's inventory, which it is not before the first snapshot. */
   private inventoried = false;
   private retainedKeys = new Set<string>();
@@ -382,7 +382,7 @@ class BrowserSyncLoop {
     return this.visible;
   }
 
-  setFront(front: Front | null, retained: BrowserSync["retained"], authorizedScopes: NonNullable<BrowserSync["authorized_scopes"]>, externalGrants: string[] | null, inventoried: boolean): void {
+  setFront(front: Front | null, retained: BrowserSync["retained"], authorizedScopes: NonNullable<BrowserSync["authorized_scopes"]>, externalGrants: ExternalNamed | null, inventoried: boolean): void {
     this.externalGrants = externalGrants;
     this.inventoried = inventoried;
     const frontIds = new Set(front?.rows.map((row) => row.id));
@@ -518,7 +518,7 @@ class BrowserSyncLoop {
       authorized_scopes: this.authorizedScopes,
       ...(this.attachmentEpoch === undefined ? {} : { attachment_epoch: this.attachmentEpoch }),
       ...nodeField(windowDeviceId(useShellStore.getState().rest?.navigator?.devices)),
-      ...(this.externalGrants === null ? {} : { external_grants: this.externalGrants }),
+      ...(this.externalGrants === null ? {} : { external_grants: this.externalGrants.grants, external_shown: this.externalGrants.shown }),
       ...(this.inventoried ? { inventoried: true as const } : {}),
     };
     this.visible = sync.displays.flatMap((row) => (row.visible && row.rect ? [row.rect] : []));
@@ -669,7 +669,10 @@ export function retainedRow(row: NonNullable<SnapshotRest["browser_views"]>[numb
  * `inventoried` says the inventory is the core's, which it is not before the
  * shell's first snapshot.
  */
-export function syncBrowserFront(workspace: ViewWorkspace | null, layout: ViewLayoutSnapshot | null | undefined, inventory: NonNullable<SnapshotRest["browser_views"]>, scopes: NonNullable<SnapshotRest["browser_scopes"]> = [], externalGrants: string[] | null = null, inventoried = true): void {
+/** The outside-file grants a sync names: every one a tab stands on, and the ones drawn now. */
+export type ExternalNamed = { grants: string[]; shown: string[] };
+
+export function syncBrowserFront(workspace: ViewWorkspace | null, layout: ViewLayoutSnapshot | null | undefined, inventory: NonNullable<SnapshotRest["browser_views"]>, scopes: NonNullable<SnapshotRest["browser_scopes"]> = [], externalGrants: ExternalNamed | null = null, inventoried = true): void {
   syncLoop()?.setFront(workspace ? { workspace: workspaceKey(workspace), rows: browserDisplays(layout, isRemoteView()) } : null,
     inventory.map(retainedRow),
     scopes.map((row) => ({ workspace: workspaceKey(row), area_id: row.area_id, incarnation: row.incarnation })),
