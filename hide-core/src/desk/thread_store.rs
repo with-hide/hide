@@ -700,12 +700,14 @@ impl ThreadLine {
             .iter()
             .filter(|item| match item {
                 DeskItem::User { id, .. } => *id != body.head.item,
-                DeskItem::Reply { .. } => true,
+                DeskItem::Reply { .. } => !item.holds_only_its_end(),
                 _ => false,
             })
             .count() as u32;
         let last = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, at_ms, .. } => Some((*id, *at_ms, item)),
+            DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
+                Some((*id, *at_ms, item))
+            }
             _ => None,
         });
         self.last_reply = last.map(|(id, _, _)| id);

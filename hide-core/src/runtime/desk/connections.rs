@@ -142,9 +142,9 @@ impl Runtime {
                 .body(thread)
                 .and_then(|body| body.placed_after(after))
                 .is_some_and(|placed| {
-                    placed
-                        .iter()
-                        .any(|item| matches!(item, DeskItem::Reply { .. }))
+                    placed.iter().any(|item| {
+                        matches!(item, DeskItem::Reply { .. }) && !item.holds_only_its_end()
+                    })
                 }),
         };
         let moving = Facts {
