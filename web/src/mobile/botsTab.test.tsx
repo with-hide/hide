@@ -846,7 +846,7 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
   }
 });
 
-// with-hide/hide#3838: whatever the thread asks stands in its tray, the value its dot reads: a session's call, which opens nothing
+// with-hide/hide issue 3838: whatever the thread asks stands in its tray, the value its dot reads: a session's call, which opens nothing
 // on the phone (B40), and a mission's question, which opens its mission page, there being no mission card over the phone's box.
 it.each([
   { ask: { kind: "session" as const, name: "outside-files", line: "Choose which account to continue with" }, words: "outside-files · Choose which account to continue with", opens: null },

@@ -4236,7 +4236,7 @@ export type DeskThreadPage = {
   gone_threads: number[];
   /**
    * What the thread asks the operator now, read or not, which stands over its input box (`확인할 것`) until answered or
-   * folded: its one 내 차례 pick, the value its state reads, so a thread that asks always shows what (with-hide/hide#3838):
+   * folded: its one 내 차례 pick, the value its state reads, so a thread that asks always shows what (with-hide/hide issue 3838):
    * its agent's question, a reply Hide AI read as one, a card that waits, a mission's question, a session's ask or call.
    * Absent for none.
    */

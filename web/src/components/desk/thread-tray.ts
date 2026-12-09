@@ -1,6 +1,6 @@
 // The tray over a Hide Bot thread's box (`ThreadAsks`), as the desktop's room and the phone's thread both draw it (mission-135
 // tray-phone): what the thread asks, read or not, until it is answered or folded, the one value its dot reads too
-// (with-hide/hide#3838), and what the thread still runs; a press goes to where it was asked or started, reading the page before
+// (with-hide/hide issue 3838), and what the thread still runs; a press goes to where it was asked or started, reading the page before
 // while that message is not held, and the conversation lights it (`DeskChat`'s `goTo`). The thread's Views (볼 것) are each
 // screen's own list of them, handed to the tray beside this.
 

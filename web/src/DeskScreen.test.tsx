@@ -994,7 +994,7 @@ describe("Hide Bot's room", () => {
     expect(row.querySelector("[data-desk-thread-ask]"), "the row itself is the press").not.toBeNull();
     const said = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [aria-placeholder]")!.getAttribute("aria-placeholder");
     expect(said()).toBe("Write an answer and the bot passes it to that session");
-    // with-hide/hide#3838: a session's call stands until its answer, so `×` does not put it away.
+    // with-hide/hide issue 3838: a session's call stands until its answer, so `×` does not put it away.
     expect(row.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
 
     await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } }, folds: true }));
