@@ -21,7 +21,8 @@ use crate::coordination::started::BotWork;
 use crate::delivery::worker::Prepared;
 use crate::delivery::{Actor, Command, HIDE_THREAD_ROLE};
 use crate::model::{
-    DeskThreadEnding, DeskThreadEndingSession, DeskThreadKeptMission, SidebarAgentSnapshot,
+    DeskThreadEnding, DeskThreadEndingSession, DeskThreadKeptMission, DeskThreadKeptSession,
+    SidebarAgentSnapshot,
 };
 
 /// How long one session's end may take before its delete answers that it
@@ -153,10 +154,24 @@ impl Runtime {
                 });
             }
         }
+        // The row each one of them shows, found as `desk_thread_own_sessions`
+        // finds a row, so an agent that took the pane later is not named.
+        let kept = missions_work
+            .iter()
+            .filter_map(|work| {
+                self.agent_rows()
+                    .find(|row| row.pane_id == work.pane_id && row.lineage_session == work.session)
+            })
+            .map(|row| DeskThreadKeptSession {
+                pane_id: row.pane_id.clone(),
+                title: row.identity_label.clone(),
+            })
+            .collect();
         Some(DeskThreadEnding {
             sessions,
             missions,
             mission_sessions: u32::try_from(missions_work.len()).unwrap_or(u32::MAX),
+            kept,
         })
     }
 
@@ -384,6 +399,24 @@ mod tests {
         (row, title)
     }
 
+    /// The panes of the sessions the question names as running on, sorted.
+    fn kept_panes(ending: &serde_json::Value) -> Vec<&str> {
+        let mut panes: Vec<&str> = ending["kept"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|session| {
+                assert!(
+                    !session["title"].as_str().unwrap().is_empty(),
+                    "a kept session is named by its row's label"
+                );
+                session["pane_id"].as_str().unwrap()
+            })
+            .collect();
+        panes.sort_unstable();
+        panes
+    }
+
     fn panes(ending: &serde_json::Value) -> Vec<&str> {
         ending["sessions"]
             .as_array()
@@ -424,6 +457,11 @@ mod tests {
             json!([{"id": "mission-1", "title": title}])
         );
         assert_eq!(ending["mission_sessions"], 1);
+        assert_eq!(
+            kept_panes(ending),
+            ["w1:p4"],
+            "the handed one is named, from its row"
+        );
     }
 
     /// A session the thread started under itself that came to conduct a
@@ -444,6 +482,7 @@ mod tests {
             ending["mission_sessions"], 2,
             "the Conductor and the handed one"
         );
+        assert_eq!(kept_panes(ending), ["w1:p3", "w1:p4"]);
         assert_eq!(
             fixture.runtime.desk_thread_session_ids(1, true),
             [fixture

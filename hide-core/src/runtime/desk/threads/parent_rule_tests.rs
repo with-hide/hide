@@ -317,6 +317,29 @@ fn row_7_a_session_merely_open_rests_its_thread() {
     assert_eq!(super::desk_thread_state(line, &held), DeskThreadState::Done);
 }
 
+/// with-hide/hide#3838, a pane parent's handoff's rule: a session the thread
+/// started that is not its work (one it handed off, a Conductor, the
+/// operator's own root from the start) asks on its own row; the thread rests
+/// and shows no question for it, so its dot never asks what it cannot show.
+#[test]
+fn a_session_it_does_not_keep_asks_on_its_own_row_and_its_thread_rests() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, thread) = with_session(root.path(), session_row("p0", "s-b0", true, false));
+    assert_eq!(
+        dot(&runtime, thread),
+        (DeskThreadState::Done, RowMark::Quiet)
+    );
+    assert!(needs_you(&runtime).is_empty());
+    let read = crate::model::DeskThreadRead {
+        thread: Some(thread),
+        ..Default::default()
+    };
+    let page = runtime
+        .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+        .expect("its page");
+    assert_eq!(page.question, None);
+}
+
 /// Row 8: a long rest leaves the thread as it was: its session asleep and
 /// its bot's process let go, it rests and nothing reads it as stopped.
 #[test]

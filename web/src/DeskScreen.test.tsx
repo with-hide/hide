@@ -104,8 +104,10 @@ type Thread = {
   records?: DeskRecord[];
   /** What the row says beyond what the body gives it: its preview, Hide AI's summary, unread. */
   row?: Partial<DeskThreadRow>;
-  /** The question its page names over the reply box, read or not, until answered or folded. */
+  /** What its page says it asks over the reply box, read or not, until answered or folded, whether `×` folds it, and the question it holds under another ask. */
   question?: DeskThreadAsk;
+  folds?: boolean;
+  heldQuestion?: DeskThreadAsk;
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -131,6 +133,8 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
     }),
     cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
     ...(body.question ? { question: body.question } : {}),
+    ...(body.folds ? { question_folds: true } : {}),
+    ...(body.heldQuestion ? { held_question: body.heldQuestion } : {}),
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -808,6 +812,27 @@ describe("Hide Bot's room", () => {
     expect(question.querySelector("[data-desk-thread-ending-missions]")).toBeNull();
   });
 
+  // Operator 2026-12-09 (Hide Bot thread 62, '추천대로'): the line that counts the sessions that keep running names them,
+  // the first two and the rest as a count, a long name cut, and says only how many where no name is known.
+  it.each([
+    ["one named", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check" }] }, "1 session (Journey check) keeps running."],
+    ["two named", { mission_sessions: 2, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }] }, "2 sessions (Journey check, Release notes) keep running."],
+    ["more than two", { mission_sessions: 5, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }, { pane_id: "w1:p9", title: "Build" }] }, "5 sessions (Journey check, Release notes and 3 more) keep running."],
+    ["a long name", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check for every signed-in agent on every system" }] }, "1 session (Journey check for ev…) keeps running."],
+    ["none named, a session with no row yet", { mission_sessions: 2, kept: [] }, "2 sessions keep running."],
+    ["an older core, which sends no names", { mission_sessions: 1 }, "1 session keeps running."],
+  ])("names the sessions that keep running when they are %s", async (_case, kept, line) => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = { sessions: [], missions: [], ...kept };
+    await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.querySelector("[data-desk-thread-ending-kept]")?.textContent).toBe(line);
+    expect(question.querySelector("[data-desk-thread-ending-session]"), "no session of its own to end, so no list").toBeNull();
+  });
+
   // Review round 1 (R2): the thread is gone but a session did not end; the question stays and says so, and
   // `세션도 끝내기` again sends the same one call, which ends what is left.
   it("says when a session did not end, and ends it again from the same question", async () => {
@@ -971,9 +996,23 @@ describe("Hide Bot's room", () => {
     expect(row.querySelector("[data-desk-thread-ask]"), "the row itself is the press").not.toBeNull();
     const said = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [aria-placeholder]")!.getAttribute("aria-placeholder");
     expect(said()).toBe("Write an answer and the bot passes it to that session");
+    // with-hide/hide issue 3838: a session's call stands until its answer, so `×` does not put it away.
+    expect(row.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
+    // The question the bot holds stands under the call, where `×` folds it.
+    const own: DeskThreadAsk = { ...session, id: "desk:1:5", ask: { kind: "bot", line: "Which one?" } };
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: session, heldQuestion: own }));
+    const head = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks-head]")!;
+    expect(head.getAttribute("data-desk-thread-asks-head")).toBe("2");
+    await act(async () => head.click());
+    const dismissable = [...document.body.querySelectorAll("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss]")].map((one) => one.getAttribute("data-desk-thread-ask-dismiss"));
+    expect(dismissable).toEqual(["desk:1:5"]);
 
-    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } } }));
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } }, folds: true }));
     expect(said()).toBe("Reply in the thread");
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss='desk:1:2']"), "the bot's own question folds").not.toBeNull();
+    // A mission's question is its own card's over the box, never a second line in the tray.
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "mission", mission: "m1", title: "Ship it" } } }));
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-thread-ask-row]")).toBeNull();
   });
 
   // mission-135 running-tray-bot: the thread's agent's background work, the core's list on its row, stands in the one

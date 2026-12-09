@@ -749,12 +749,20 @@ impl Runtime {
             .filter(|number| self.desk.threads.line(*number).is_none())
             .collect();
         let cleared = self.desk.cleared.get(&thread);
+        let asked = self.desk_thread_page_question(line, &facts);
         Ok(DeskThreadPage {
             row: self.desk_thread_row_of(line, &facts),
             agent: line.agent,
             model: line.model.clone(),
             effort: line.effort.clone(),
             profile: line.profile.clone(),
+            choice: crate::model::ThreadChoice::of(
+                &hide_agent_adapter::LaunchChoice {
+                    model: line.model.clone(),
+                    effort: line.effort.clone(),
+                },
+                self.desk.threads.choice(thread),
+            ),
             head: DeskThreadHeadSnapshot {
                 item: body.head.item,
                 text: body.head.text.clone(),
@@ -782,7 +790,9 @@ impl Runtime {
             cards: named,
             records,
             gone_threads: gone_threads.into_iter().collect(),
-            question: self.desk_thread_question(line, &facts),
+            question: asked.question,
+            question_folds: asked.folds,
+            held_question: asked.held,
             context: self.desk.threads.context(thread).map(Into::into),
             newer,
             ended: None,
@@ -2782,6 +2792,133 @@ pub(super) mod tests {
                 },
             );
             assert_eq!(page(&mut runtime, a).get("context"), None);
+        }
+
+        /// What a thread's session ran with, as its record says (with-hide/hide#3823):
+        /// what its records name, from where (a reply proved it or not),
+        /// reaches its own page, the one rule a pane's bar shows by; a pick
+        /// from the box stands over it, a seat answers for no process but
+        /// its own, and the same session opened again in a new process
+        /// starts over from that process's record (review round 1, 3).
+        #[test]
+        fn a_thread_s_bar_shows_what_its_session_ran_with() {
+            use super::super::super::tests::session_choice;
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            let (a, a_seat, a_grant, a_tag) = seats[0];
+            let (b, b_seat, _, b_tag) = seats[1];
+            done(&mut runtime, a_seat, a_tag);
+            done(&mut runtime, b_seat, b_tag);
+            let told = |grant, thread, choice| SeatReport::Choice {
+                grant,
+                thread,
+                choice,
+            };
+
+            let rev = row(&runtime, a)["rev"].as_u64().unwrap();
+            report(
+                &mut runtime,
+                a_seat,
+                told(
+                    a_grant,
+                    a,
+                    session_choice(
+                        json!({"model": "claude-opus-5-5", "effort": "xhigh"}),
+                        json!({"model": {"after": true}}),
+                    ),
+                ),
+            );
+            assert!(
+                row(&runtime, a)["rev"].as_u64().unwrap() > rev,
+                "a window reads it again"
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"],
+                json!({
+                    "model": {"value": "claude-opus-5-5", "from": "replied"},
+                    "effort": {"value": "xhigh", "from": "recorded"},
+                })
+            );
+            assert_eq!(page(&mut runtime, b).get("choice"), None);
+            report(
+                &mut runtime,
+                b_seat,
+                told(
+                    a_grant,
+                    b,
+                    session_choice(json!({"model": "x"}), json!({"model": {"after": true}})),
+                ),
+            );
+            assert_eq!(
+                page(&mut runtime, b).get("choice"),
+                None,
+                "b's seat runs another process"
+            );
+
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": a, "effort": "high"})
+            ));
+            assert_eq!(
+                page(&mut runtime, a)["choice"],
+                json!({
+                    "model": {"value": "claude-opus-5-5", "from": "replied"},
+                    "effort": {"value": "high", "from": "picked"},
+                })
+            );
+
+            // The same session opened again in a new process: what the last
+            // process read goes, and the new one's first read, which says
+            // the model is unknown, leaves the default.
+            reply(&mut runtime, a, "again");
+            let (seat, send) = sends(&received).pop().expect("a's reply went");
+            let grant = a_grant + 100;
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Opened {
+                    tag: send.tag,
+                    adapter: AdapterId::CLAUDE,
+                    session_id: "claude-session".into(),
+                    resume_failed: false,
+                    choices: hide_desk::session::Choices::default(),
+                    grant,
+                },
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"],
+                json!({"effort": {"value": "high", "from": "picked"}}),
+                "a new process proves nothing yet"
+            );
+            report(
+                &mut runtime,
+                seat,
+                told(
+                    a_grant,
+                    a,
+                    session_choice(json!({"model": "late"}), json!({"model": {"after": true}})),
+                ),
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"]["model"],
+                Value::Null,
+                "the last process's late read is no one's"
+            );
+            report(
+                &mut runtime,
+                seat,
+                told(
+                    grant,
+                    a,
+                    session_choice(json!({"model": "claude-sonnet-5-5"}), json!({})),
+                ),
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"]["model"],
+                json!({"value": "claude-sonnet-5-5", "from": "recorded"})
+            );
         }
 
         /// B25, B26: past the cap a post waits its place in the seat line

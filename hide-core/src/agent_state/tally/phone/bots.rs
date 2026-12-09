@@ -535,10 +535,12 @@ mod tests {
                 models: vec![DeskChoiceSnapshot {
                     id: "opus".into(),
                     label: "Opus 5.5".into(),
+                    runs: None,
                 }],
                 efforts: vec![DeskChoiceSnapshot {
                     id: "high".into(),
                     label: "High".into(),
+                    runs: None,
                 }],
                 profiles: Some(Vec::new()),
             }],

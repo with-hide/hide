@@ -715,6 +715,7 @@ fn agy_is_ready_from_its_model_list_and_its_usage_is_the_whole_frame() {
         ModelCatalog::Offered(vec![Model {
             id: "gemini-3.8-flash-high".to_owned(),
             label: Some("Gemini 3.8 Flash (High)".to_owned()),
+            runs: None,
         }])
     );
     let text = backend.usage_text(&CancelToken::new()).unwrap();

@@ -44,7 +44,7 @@ export function AgentChoice({ selection, choice, disabled = false, onChange, nam
           className={SELECT_CLASS}
           {...modelAttr}
         >
-          <option value="">{t("mobile.start.defaultModel")}</option>
+          <option value="">{t("desk.bar.default")}</option>
           {selection.model && !models.includes(selection.model) ? <option value={selection.model}>{selection.model}</option> : null}
           {models.map((model) => (
             <option key={model} value={model}>
