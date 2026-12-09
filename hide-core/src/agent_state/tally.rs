@@ -1354,12 +1354,14 @@ pub mod phone {
                         .and_then(|lead| subject_of(lead.get("subject"))),
                     None => None,
                 }
-                .or_else(|| subject_of(agent.get("ask_subject")))
-                // The ask the row leads with, when its wording is the ask's own (a parent that did not answer its child).
+                // The ask the row leads with, when its wording is the ask's own
+                // (a parent that did not answer its child): it leads whatever
+                // question of the core is laid on the row behind it.
                 .or_else(|| {
                     subject_of(agent.pointer("/state/ask/subject"))
                         .filter(|subject| matches!(subject, AskSubject::ChildUnanswered { .. }))
-                }),
+                })
+                .or_else(|| subject_of(agent.get("ask_subject"))),
                 human_turn: agent
                     .get("human_turn")
                     .filter(|lead| !lead.is_null())
