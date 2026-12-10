@@ -213,6 +213,10 @@ pub struct SessionAgentPayload {
     /// The engine's blocked state came from a screen rule without a visible blocker.
     #[serde(skip)]
     pub(crate) inferred_blocker: bool,
+    /// What the screen rule the engine read last asks
+    /// (`hide_screen_rules::Asks`), as the engine's projection carries it.
+    #[serde(skip)]
+    pub(crate) screen_asks: Option<hide_agent_adapter::definition::Asks>,
     /// The engine's record of the conversation this agent is running, when it has
     /// one. `kind` says whether `value` is an id or a path; only an id can be
     /// handed to an agent's own fork command.
@@ -834,6 +838,9 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
     let blocked = agent_blocked(&agent);
+    // A screen only a person ends says what stopped the agent, ahead of the
+    // label's sentence about the turn before it.
+    let stop = screen_asks(&agent).map(|asks| crate::model::AskSubject::Screen { asks });
     let user_turn = crate::agent_state::native_user_turn(&agent);
     let workspace_label = non_empty(agent.workspace_label.as_deref())
         .or_else(|| {
@@ -972,7 +979,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         message,
         user_turn,
         asked: agent.hook_asked.clone(),
-        ask_subject: None,
+        ask_subject: stop,
         laid_since_unix_ms: None,
         laid_lead: None,
         blocked_since_unix_ms: None,
@@ -1632,6 +1639,70 @@ mod tests {
         assert_eq!(axes["asks-blocked"], ("question", "unknown", RowMark::Turn));
         assert_eq!(axes["quiet"], ("none", "stopped", RowMark::Quiet));
         assert_eq!(axes["blocked"], ("approval", "unknown", RowMark::Turn));
+    }
+
+    /// with-hide/hide#3841: a row its screen stops on a stop only a person
+    /// ends says what stopped it, by the rule its screen matched, on its line,
+    /// in 내 차례 and on the pane's band, in place of the label's sentence
+    /// about the turn before; the same row without that rule, or once its
+    /// screen lets go, says the label's line again.
+    #[test]
+    fn a_screen_stop_says_why_ahead_of_the_turn_befores_line_until_it_lets_go() {
+        use hide_agent_adapter::definition::Asks;
+        let label = json!({"task": "작업", "progress": "이전 턴의 진행", "expected_reply": "이전 턴이 물은 것"});
+        let row = |status: &str, asks: Option<Asks>| {
+            let mut agents = payload(json!([
+                {"pane_id":"w1:p1","agent_status":status,"state_change_seq":1,"label":label}
+            ]));
+            agents.agents[0].screen_asks = asks;
+            project_agents(agents).agents.remove(0)
+        };
+        let subject = crate::model::AskSubject::Screen {
+            asks: Asks::AnotherAccount,
+        };
+
+        let stopped = row("blocked", Some(Asks::AnotherAccount));
+        assert_eq!(stopped.ask_subject.as_ref(), Some(&subject));
+        assert_eq!(stopped.detail, None, "no sentence of the turn before");
+        let line = stopped.state.line.as_ref().expect("the row says why");
+        assert_eq!((line.mode, line.text.as_str()), ("request", ""));
+        assert_eq!(line.subject.as_ref(), Some(&subject));
+        let ask = stopped.state.ask.as_ref().expect("in 내 차례");
+        assert_eq!(
+            (ask.what.as_deref(), ask.subject.as_ref()),
+            (None, Some(&subject))
+        );
+        // The runtime gives a blocked row its request verb after this
+        // projection (`turn::verb_of`), which the pane's head reads.
+        let mut headed = stopped.clone();
+        headed.state.verb = crate::agent_state::RequestVerb::Answer;
+        let band = crate::agent_state::header::of(
+            &crate::runtime::tests::pane("w1:p1", "/work"),
+            Some(&headed),
+            None,
+            None,
+        )
+        .band
+        .expect("the pane's head says it");
+        assert_eq!(band.subject.as_ref(), Some(&subject));
+
+        let unnamed = row("blocked", None);
+        assert_eq!(unnamed.ask_subject, None);
+        assert_eq!(unnamed.detail.as_deref(), Some("이전 턴이 물은 것"));
+
+        // The screen let go: the engine reads it at rest, and no rule names
+        // a stop any more.
+        let gone = row("idle", None);
+        assert_eq!(gone.ask_subject, None);
+        assert!(
+            gone.state
+                .line
+                .as_ref()
+                .is_none_or(|line| line.subject.is_none())
+        );
+        // A rule's word that outlived its screen says nothing at rest.
+        let rested = row("idle", Some(Asks::AnotherAccount));
+        assert_eq!(rested.ask_subject, None);
     }
 
     /// The command a permission request asked to run, which the core's hook

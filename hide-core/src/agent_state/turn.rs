@@ -1175,7 +1175,8 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
             crate::model::AskSubject::OpenAsk { line, .. } => first_line_cut(line),
             crate::model::AskSubject::PlanReview { .. }
             | crate::model::AskSubject::InputUnconfirmed { .. }
-            | crate::model::AskSubject::ChildUnanswered { .. } => None,
+            | crate::model::AskSubject::ChildUnanswered { .. }
+            | crate::model::AskSubject::Screen { .. } => None,
         };
         (true, line)
     } else {

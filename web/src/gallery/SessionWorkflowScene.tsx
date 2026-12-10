@@ -17,7 +17,7 @@ import type { SceneParams } from "./SidebarScene";
 
 type Example = { title: string; group: SessionGroup; line: string | null; ask?: NonNullable<AgentState["ask"]>; pr?: PrState; unfinished?: boolean; mark?: AgentRow["descendant_mark"]; read?: boolean; wait?: AgentWait; pull?: number };
 /** Each example's task: its row's index and the state the core gave it. */
-const TASKS: [number, TaskState, TaskGroup][] = [[0, "needs_you", "needs_you"], [1, "needs_you", "needs_you"], [2, "needs_you", "needs_you"], [4, "working", "working"], [5, "waiting", "working"], [3, "done", "done"], [6, "revisit", "revisit"], [7, "resting", "resting"], [8, "resting", "resting"], [9, "needs_you", "needs_you"], [10, "resting", "resting"], [11, "waiting", "working"], [12, "waiting", "working"], [13, "needs_you", "needs_you"]];
+const TASKS: [number, TaskState, TaskGroup][] = [[0, "needs_you", "needs_you"], [1, "needs_you", "needs_you"], [2, "needs_you", "needs_you"], [4, "working", "working"], [5, "waiting", "working"], [3, "done", "done"], [6, "revisit", "revisit"], [7, "resting", "resting"], [8, "resting", "resting"], [9, "needs_you", "needs_you"], [10, "resting", "resting"], [11, "waiting", "working"], [12, "waiting", "working"], [13, "needs_you", "needs_you"], [14, "needs_you", "needs_you"], [15, "needs_you", "needs_you"]];
 const EXAMPLES: Example[] = [
   { title: "입력과 세션 복귀 흐름 검토", group: "needs_you", line: null, ask: { verb: "approval", what: "검증 명령 실행 권한이 필요합니다", more: 0 } },
   { title: "한국어 입력 경계 검토", group: "needs_you", line: null, ask: { verb: "answer", what: "기존 stdin 종료 경로도 남길까요?", more: 0 } },
@@ -35,6 +35,9 @@ const EXAMPLES: Example[] = [
   { title: "PR 체크 기다리기", group: "working", line: null, wait: "checks", pull: 1846 },
   // A delegated reviewer whose start screen took its brief, raised to the operator once its parent could not clear it.
   { title: "리뷰어 시작", group: "needs_you", line: null, ask: { verb: "answer", what: null, more: 0, subject: { cause: "input_unconfirmed", input: "brief", spent: false, held: false } } },
+  // Sessions stopped on a screen only a person ends, said by what stopped them (with-hide/hide issue 3841).
+  { title: "Doop AI 기록 구현", group: "needs_you", line: null, ask: { verb: "approval", what: null, more: 0, subject: { cause: "screen", asks: "another_account" } } },
+  { title: "검토 노드", group: "needs_you", line: null, ask: { verb: "approval", what: null, more: 0, subject: { cause: "screen", asks: "usage_limit" } } },
 ];
 const RAISED: RaisedAsk = { verb: "approval", what: "검증 명령 실행 권한이 필요합니다", raised_pane_id: "a1c1", origin_title: "한국어 입력 경계 검토", pane_id: "a1c1", title: "한국어 입력 경계 검토", agent_kind: "codex", open_pane_id: "a1c1", since_unix_ms: null, path: ["입력과 세션 복귀 흐름 검토", "한국어 입력 경계 검토"], checkout: "prd/session-ui", human_notice: true };
 const PANE_RAISED: RaisedAsk = { ...RAISED, raised_pane_id: "pane-raised-child", origin_title: "UI 검증", pane_id: "pane-raised-child", open_pane_id: "pane-raised-child", title: "UI 검증", what: "권한 승인을 기다리고 있어요", path: ["Group tab 기능 설계", "UI 검증"] };
@@ -131,6 +134,7 @@ const MARKS: [RowMark, StatusTone["kind"], RequestVerb][] = [
   ["done", "success", "review"], ["done", "success", "review"], ["going", "working", "working"],
   ["going", "working", "waiting"], ["quiet", "subtle", "idle"], ["quiet", "subtle", "result"],
   ["turn", "warning", "answer"], ["turn", "warning", "answer"], ["waiting", "working", "waiting"], ["waiting", "working", "waiting"], ["turn", "warning", "answer"],
+  ["turn", "warning", "answer"], ["turn", "warning", "answer"],
 ];
 
 /**
@@ -196,7 +200,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
       }
     }
     const feature = { ...checkout, id: "session-ui", label: "prd/session-ui", branch: "prd/session-ui" };
-    const scope = { ...project.agent_scope, members: agents.map((agent, index) => ({ pane_id: agent.pane_id, project_id: project.id, checkout_id: index === 5 ? checkout.id : feature.id })), work: { s3: { pull: 0, more: 0, issues: [], issue_chips: [] }, s4: { pull: 0, more: 0, issues: [], issue_chips: [] }, s5: { pull: null, more: 0, issues: ["issue-219"], issue_chips: ["issue-219"] }, s6: { pull: 0, more: 0, issues: [], issue_chips: [] } }, tasks: { cards: tasks.map(([member, state, group]) => ({ root: agents[member]!.pane_id, state, group, members: [agents[member]!.pane_id], checkouts: [member === 5 ? checkout.id : feature.id], recency: "", ...(EXAMPLES[member]?.read ? { read: true as const } : {}) })), needs_you: 5, recency: "" } };
+    const scope = { ...project.agent_scope, members: agents.map((agent, index) => ({ pane_id: agent.pane_id, project_id: project.id, checkout_id: index === 5 ? checkout.id : feature.id })), work: { s3: { pull: 0, more: 0, issues: [], issue_chips: [] }, s4: { pull: 0, more: 0, issues: [], issue_chips: [] }, s5: { pull: null, more: 0, issues: ["issue-219"], issue_chips: ["issue-219"] }, s6: { pull: 0, more: 0, issues: [], issue_chips: [] } }, tasks: { cards: tasks.map(([member, state, group]) => ({ root: agents[member]!.pane_id, state, group, members: [agents[member]!.pane_id], checkouts: [member === 5 ? checkout.id : feature.id], recency: "", ...(EXAMPLES[member]?.read ? { read: true as const } : {}) })), needs_you: tasks.filter(([, , group]) => group === "needs_you").length, recency: "" } };
     project.agent_scope = scope;
     project.tasks = { source: null, overflow: false, tasks: [{ key: "issue-219", source: "github", id: `#${219}`, url: "https://example.invalid/issue/219", title: "세션 패널 구현", open: true }] };
     checkout.agent_scope = { ...scope, members: [scope.members[5]!] };

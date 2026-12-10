@@ -1067,6 +1067,7 @@ impl Runtime {
             now: None,
             plan: None,
             question: None,
+            subject: None,
             summary: None,
             pull_requests: Vec::new(),
             outputs: Vec::new(),
@@ -1209,13 +1210,22 @@ impl Runtime {
                 ),
                 _,
             ) => DeskAskKind::Question,
+            // A screen only a person ends stopped it: a block, said by why.
+            (Some(crate::model::AskSubject::Screen { .. }), _) => DeskAskKind::Blocked,
             (None, AgentStatusCode::Approval) => DeskAskKind::Approval,
             (None, AgentStatusCode::Error) => DeskAskKind::Blocked,
             (None, _) => DeskAskKind::Question,
         };
         card.ask = (card.activity == Some(DeskJobActivity::Asking)).then_some(ask);
         card.now = row.detail.clone();
-        card.question = (card.activity == Some(DeskJobActivity::Asking))
+        // What stopped it on a screen only a person ends is said by its
+        // subject, never by the label's line about the turn before.
+        card.subject = row
+            .ask_subject
+            .clone()
+            .filter(|subject| matches!(subject, crate::model::AskSubject::Screen { .. }))
+            .filter(|_| card.activity == Some(DeskJobActivity::Asking));
+        card.question = (card.activity == Some(DeskJobActivity::Asking) && card.subject.is_none())
             .then(|| {
                 row.state
                     .ask

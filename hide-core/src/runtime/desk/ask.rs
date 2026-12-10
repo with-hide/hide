@@ -29,7 +29,25 @@ impl Runtime {
         Some(match question.ask {
             DeskThreadAskKind::Bot { .. } => ThreadQuestion::Own(line.open_ask()?.question.clone()),
             DeskThreadAskKind::Question { line } => ThreadQuestion::Reply(line),
-            DeskThreadAskKind::Session { name, line, .. } => ThreadQuestion::Session { name, line },
+            DeskThreadAskKind::Session {
+                name,
+                line,
+                subject,
+                ..
+            } => ThreadQuestion::Session {
+                name,
+                // A stop on a screen only a person ends is named by its
+                // word, the agent reading English.
+                line: match subject {
+                    Some(crate::model::AskSubject::Screen { asks }) => {
+                        format!(
+                            "it stopped on a screen only a person ends ({})",
+                            asks.name()
+                        )
+                    }
+                    _ => line,
+                },
+            },
             // A mission's question is answered on the mission, from the
             // thread's card, never as the thread's reply.
             DeskThreadAskKind::Approval { .. } | DeskThreadAskKind::Mission { .. } => return None,

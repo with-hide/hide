@@ -367,7 +367,15 @@ pub(crate) fn lift(
                 .and_then(|request| request.line.clone())
                 .or_else(|| row.progress.clone())
         };
+        // A child stopped on a screen only a person ends rises said by what
+        // stopped it, whatever verb it rises with, never by the label's line
+        // about the turn before.
+        let screen = row.ask_subject.clone().filter(|subject| {
+            escalation.cause == Cause::ChildBlocked
+                && matches!(subject, crate::model::AskSubject::Screen { .. })
+        });
         let what = match verb {
+            _ if screen.is_some() => None,
             Verb::Approval | Verb::Confirm => label_line(row),
             // A question the core asks for the child is said by its
             // subject, never by the label's line about the work around it.
@@ -397,6 +405,7 @@ pub(crate) fn lift(
             verb,
             what,
             subject: match escalation.cause {
+                _ if screen.is_some() => screen,
                 Cause::HumanTurn => row
                     .declared_human_turn
                     .as_ref()

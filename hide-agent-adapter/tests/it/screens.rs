@@ -56,17 +56,22 @@ fn every_captured_screen_reads_as_the_state_the_operator_saw() {
                 .evaluate(Input::screen(&text))
                 .map_or(State::Idle, |detection| detection.state);
             assert_eq!(state, expected, "{id}/{name}");
-            // A capture of the agent's question whether to trust a folder, or
-            // of its sign-in screen, is read by the rule that says it is that
-            // screen, which is what Hide's folder trust contract and a start's
-            // answer read (docs/agent-hooks.md, docs/delivery/registration.md).
-            let says = if name.starts_with("blocked-trust-folder") {
-                Some(hide_screen_rules::Asks::FolderTrust)
-            } else if name.starts_with("blocked-sign-in") {
-                Some(hide_screen_rules::Asks::SignIn)
-            } else {
-                None
-            };
+            // A capture of a stop only a person ends is read by the rule that
+            // says which it is, which is what Hide's folder trust contract, a
+            // start's answer and a stopped row read (docs/agent-hooks.md,
+            // docs/delivery/registration.md, docs/status-model.md).
+            let says = [
+                ("blocked-trust-folder", hide_screen_rules::Asks::FolderTrust),
+                ("blocked-sign-in", hide_screen_rules::Asks::SignIn),
+                (
+                    "blocked-account-mismatch",
+                    hide_screen_rules::Asks::AnotherAccount,
+                ),
+                ("blocked-refused-send", hide_screen_rules::Asks::RefusedSend),
+                ("blocked-usage-limit", hide_screen_rules::Asks::UsageLimit),
+            ]
+            .into_iter()
+            .find_map(|(prefix, asks)| name.starts_with(prefix).then_some(asks));
             if let Some(says) = says {
                 let rule = rules
                     .evaluate(Input::screen(&text))

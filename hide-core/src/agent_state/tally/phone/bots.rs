@@ -244,6 +244,10 @@ pub enum PhoneBotAskKind {
     Session {
         name: String,
         line: String,
+        /// What stopped it on a screen only a person ends, which the phone
+        /// words in place of `line`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subject: Option<crate::model::AskSubject>,
     },
     /// A mission the thread's session conducts asks (with-hide/hide#3802):
     /// the phone answers it on the mission's page, which `mission` opens.
@@ -471,9 +475,15 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
         DeskThreadAskKind::Approval { card } => PhoneBotAskKind::Approval { card: *card },
         DeskThreadAskKind::Question { line } => PhoneBotAskKind::Question { line: cut(line) },
         DeskThreadAskKind::Bot { line } => PhoneBotAskKind::Bot { line: cut(line) },
-        DeskThreadAskKind::Session { name, line, .. } => PhoneBotAskKind::Session {
+        DeskThreadAskKind::Session {
+            name,
+            line,
+            subject,
+            ..
+        } => PhoneBotAskKind::Session {
             name: name.clone(),
             line: cut(line),
+            subject: subject.clone(),
         },
         DeskThreadAskKind::Mission {
             mission,
@@ -760,6 +770,7 @@ mod tests {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
                     line: "서명 키를 새로 만들까요?".into(),
+                    subject: None,
                 },
             }],
             bots: vec![DeskBotThreads {
@@ -806,6 +817,7 @@ mod tests {
             PhoneBotAskKind::Session {
                 name: "release-check".into(),
                 line: "서명 키를 새로 만들까요?".into(),
+                subject: None,
             }
         );
         // The list draws the post's first line, which Hide AI's title does
@@ -835,6 +847,7 @@ mod tests {
                 name: "release-check".into(),
                 pane_id: "secret-pane".into(),
                 line: "서명 키를 새로 만들까요?".into(),
+                subject: None,
             },
         };
         let threads = DeskThreadsSection {

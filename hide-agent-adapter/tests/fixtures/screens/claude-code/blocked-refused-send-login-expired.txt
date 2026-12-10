@@ -1,0 +1,23 @@
+ ▐▛███▛█   Claude Code v2.1.339
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~\.hide\worktrees\repo\w1209-claude
+
+  Updated: 40 features, 270 fixes, 117 other changes
+  code.claude.com/docs/en/changelog for details
+
+
+❯ Reply with one word: OK. Do not run any tool.
+
+∷ Login reached its time limit · Please run /login
+
+
+
+
+
+
+                                                            ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, resend your message
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 | C:\Users\example\.hide\worktrees\repo\w1209-claude | branch: w120…
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent

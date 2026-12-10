@@ -388,10 +388,12 @@ pub(super) struct Live {
     /// the settle would be refused.
     pub(super) ready: StartReady,
     /// What the screen rule its screen last matched asks, as its definition
-    /// says (`[[rules]] asks`): the agent's folder trust question or its
-    /// sign-in screen; none for any other screen. Taken from the rule the
-    /// holder's read already matched, so the screen is not evaluated again,
-    /// and kept through a read the holder could not make.
+    /// says (`[[rules]] asks`): the agent's folder trust question, its
+    /// sign-in screen or another stop only a person ends; none for any other
+    /// screen. Taken from the rule the holder's read already matched, so the
+    /// screen is not evaluated again, and kept through a read the holder
+    /// could not make. The agent's projection carries it, for the row that
+    /// says why the agent stopped.
     pub(super) asks: Option<Asks>,
     pub(super) status: Status,
     /// Blocked by a fallback rule without a visible prompt or a program report.
@@ -833,9 +835,12 @@ pub(super) fn apply(
                     .and_then(|definition| definition.screen.as_ref())
                     .and_then(|screen| screen.rules.asks_of(rule))
             });
-            // Read on request (`delivery_of`) and carried by no published
-            // projection, so a change of it alone publishes nothing.
-            current.live.asks = asks;
+            // The projection carries it, so a change of it alone publishes,
+            // as a move from one stop to another the status does not show.
+            if asks != current.live.asks {
+                current.live.asks = asks;
+                applied.changed = true;
+            }
         }
         // A start that settled on what the screen read last stays settled
         // whatever this screen reads. Facts
@@ -1720,8 +1725,10 @@ mod tests {
 
     /// What an agent's screen asks is the `asks` of the rule the holder's
     /// read already matched, as its definition names it: Codex's folder
-    /// trust question reads as that, a read the holder could not make keeps
-    /// it, and its next screen clears it.
+    /// trust question reads as that, a move to another stop its status does
+    /// not show still publishes, since the row says which stop it is, a
+    /// read the holder could not make keeps it, and its next screen clears
+    /// it.
     #[test]
     fn a_screen_asks_what_its_matched_rule_names() {
         let at = |screen: ScreenRead| PaneFacts {
@@ -1741,12 +1748,18 @@ mod tests {
         assert_eq!(asks(&pane), None);
         pane.facts(at(trust));
         assert_eq!(asks(&pane), Some(Asks::FolderTrust));
+        let limit = pane.facts(at(ScreenRead::Read {
+            state: ScreenState::Blocked,
+            rule: Some("usage_limit_reached".to_owned()),
+        }));
+        assert_eq!(asks(&pane), Some(Asks::UsageLimit));
+        assert!(limit.changed, "another stop publishes");
         pane.facts(at(ScreenRead::Unknown {
             reason: "watch_lost".to_owned(),
         }));
         assert_eq!(
             asks(&pane),
-            Some(Asks::FolderTrust),
+            Some(Asks::UsageLimit),
             "an unread screen keeps it"
         );
         pane.facts(at(unmatched()));

@@ -1,0 +1,34 @@
+  you are logged in as or to exit.
+
+  [38;5;153mThis session belongs to another account[39m
+  [38;5;153mStarted as    first@example.com[39m
+  [38;5;153mLogged in as  second@example.com (Example)[39m
+  [38;5;153mExit Claude Code[39m
+  [38;5;153mChange login[39m
+  [38;5;153m❯ Copy to second@example.com (Example) and continue[39m
+  [38;5;153mEnter to confirm · Esc to exit[39m
+
+  [38;5;153m∷ This session belongs to another account, so nothing was sent. Send a message to choose which [39m
+  [38;5;153maccount to use.[39m
+  [38;5;153m❯ Once fixed, resend your message[39m
+
+  The screen waits for a person to choose an option or resend the message.
+
+[38;5;246m✻[39m [38;5;246mBaked for 2s · done 9:21 PM[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ 
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;220m⏵⏵[39m [38;5;220mauto[39m [38;5;220mmode[39m [38;5;220mon[38;5;246m (shift+tab[39m [38;5;246mto[39m [38;5;246mcycle)[39m [38;5;246m·[39m [38;5;246m←[39m [38;5;246m7[39m [38;5;246magents[39m
+
+
+
+
+
+
+
+
+
+
+
+

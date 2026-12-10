@@ -74,6 +74,25 @@ describe("a person's turn an agent declared (PRD ask-human B9, B13)", () => {
   });
 });
 
+describe("a stop on a screen only a person ends, laid on its row (with-hide/hide#3841)", () => {
+  it("says what stopped it on the row's line and in 내 차례, whatever the turn before left as its line, in every language", async () => {
+    const { t: ko } = await createInterfaceI18n("ko");
+    const { t: en } = await createInterfaceI18n("en");
+    const agent = { status_code: "approval" as const };
+    const stop = (asks: "another_account" | "refused_send" | "usage_limit") => ({ cause: "screen", asks }) as const;
+    expect(lineText(ko, agent, { text: "", mode: "request", subject: stop("another_account") })).toBe("다른 계정 세션이라 멈췄어요");
+    expect(lineText(ko, agent, { text: "", mode: "request", subject: stop("refused_send") })).toBe("보낸 말이 거부됐어요");
+    expect(askParts(ko, { verb: "approval", what: "이전 턴의 말", more: 0, subject: stop("usage_limit") }).text).toBe("사용 한도에 닿았어요");
+    expect(askParts(en, { verb: "approval", what: null, more: 0, subject: stop("another_account") }).text).toBe("Stopped: this session belongs to another account");
+    for (const language of ["zh-CN", "ja"] as const) {
+      const { t } = await createInterfaceI18n(language);
+      for (const asks of ["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"] as const) {
+        expect(askSubjectNotice(t, { cause: "screen", asks })).not.toMatch(/agents\.screen/);
+      }
+    }
+  });
+});
+
 describe("a parent that rests without answering its child's question (mission-142)", () => {
   const unanswered = { cause: "child_unanswered", child: "m5-removal-verify" } as const;
 

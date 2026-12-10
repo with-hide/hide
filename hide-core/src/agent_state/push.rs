@@ -363,6 +363,11 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
             PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => {
                 Some(line.clone())
             }
+            // A session stopped on a screen only a person ends is said by
+            // its subject, which each window words in its language.
+            PhoneBotAskKind::Session {
+                subject: Some(_), ..
+            } => None,
             PhoneBotAskKind::Session { line, .. } => Some(line.clone()),
             PhoneBotAskKind::Approval { .. } => None,
             // A thread's mission: its title, and its decision's words when
@@ -373,7 +378,7 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
             }),
         };
         let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
-        own_row(
+        let mut row = own_row(
             LineKind::Bot,
             OWN_BOT,
             &ask.id,
@@ -381,7 +386,11 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
             Some(detail),
             [String::from("ask")],
             Some(ask.since_unix_ms),
-        )
+        );
+        if let PhoneBotAskKind::Session { subject, .. } = &ask.ask {
+            row.notice.subject.clone_from(subject);
+        }
+        row
     })
 }
 

@@ -1,6 +1,7 @@
 import { GitBranchIcon, GlobeIcon, ImageIcon } from "lucide-react";
 import { jobWorking, type DeskAsk, type DeskJob, type DeskJobFailure, type DeskOutput } from "../../desk";
 import { AgentMark } from "../../AgentMark";
+import { askSubjectText } from "../../askSubject";
 import { fileIcon } from "../../fileIcons";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -106,7 +107,7 @@ type Words = { verb: string | null; words: string | null; tone: "warning" | "des
 
 /** What the agent of a job its place does not end does, in the second line's words. */
 function doingWords(t: T, job: DeskJob): Words | null {
-  if (job.activity === "asking") return { verb: activityWords(t, job), words: job.question ?? null, tone: "warning", mono: job.ask === "approval" };
+  if (job.activity === "asking") return { verb: activityWords(t, job), words: job.subject ? askSubjectText(t, job.subject) : (job.question ?? null), tone: "warning", mono: job.ask === "approval" && !job.subject };
   if (job.activity === "done") return { verb: t("desk.job.done"), words: job.summary ?? null, tone: null, mono: false };
   if (job.activity === "sleeping") return { verb: t("desk.job.sleeping"), words: null, tone: null, mono: false };
   if (jobWorking(job)) return { verb: null, words: job.now ?? t("desk.job.working"), tone: null, mono: false };
