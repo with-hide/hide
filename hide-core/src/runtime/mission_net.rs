@@ -82,12 +82,16 @@ pub struct ParentToldView {
 }
 
 impl From<&NetParent> for ParentToldView {
+    /// The parent as the card names it, told when its letter was kept.
     fn from(told: &NetParent) -> Self {
         Self {
             agent_id: told.agent_id.clone(),
             name: told.name.clone(),
             thread: told.thread,
-            told_at_unix_ms: told.told_at_unix_ms,
+            told_at_unix_ms: match told.letter {
+                NetLetter::Sent { at_unix_ms, .. } => at_unix_ms,
+                NetLetter::Owed | NetLetter::Refused { .. } => told.told_at_unix_ms,
+            },
         }
     }
 }
@@ -153,16 +157,30 @@ impl Runtime {
             return Some(NetReach::Operator { net, told: None });
         }
         Some(match &mission.net_parent {
-            Some(told) if matches!(told.letter, NetLetter::Refused { .. }) => {
-                NetReach::Operator { net, told: None }
-            }
-            Some(told) if now.saturating_sub(told.told_at_unix_ms) >= SAFETY_NET_AFTER_MS => {
-                NetReach::Operator {
-                    net,
-                    told: Some(told),
+            // Told when its letter was kept: the operator's 20 minutes count
+            // from then.
+            Some(told) => match told.letter {
+                NetLetter::Sent { at_unix_ms, .. }
+                    if now.saturating_sub(at_unix_ms) >= SAFETY_NET_AFTER_MS =>
+                {
+                    NetReach::Operator {
+                        net,
+                        told: Some(told),
+                    }
                 }
-            }
-            Some(_) => NetReach::Parent { seat: None },
+                NetLetter::Sent { .. } => NetReach::Parent { seat: None },
+                // Owed is never told: the card waits for the letter, and a
+                // letter still owed 20 minutes after it was owed counts as
+                // refused, so nothing strands when the send never runs.
+                NetLetter::Owed
+                    if now.saturating_sub(told.told_at_unix_ms) < SAFETY_NET_AFTER_MS =>
+                {
+                    NetReach::Parent { seat: None }
+                }
+                NetLetter::Owed | NetLetter::Refused { .. } => {
+                    NetReach::Operator { net, told: None }
+                }
+            },
             None => match ledger.and_then(|ledger| self.net_seat(mission, ledger)) {
                 Some(seat) => NetReach::Parent { seat: Some(seat) },
                 None => NetReach::Operator { net, told: None },
@@ -188,10 +206,12 @@ impl Runtime {
     /// up, if it has not: 20 minutes after the notice.
     pub(super) fn net_parent_due(&self, mission: &Mission, now: u64) -> Option<u64> {
         let told = mission.net_parent.as_ref()?;
-        if matches!(told.letter, NetLetter::Refused { .. }) {
-            return None;
-        }
-        let due = told.told_at_unix_ms.saturating_add(SAFETY_NET_AFTER_MS);
+        let from = match told.letter {
+            NetLetter::Sent { at_unix_ms, .. } => at_unix_ms,
+            NetLetter::Owed => told.told_at_unix_ms,
+            NetLetter::Refused { .. } => return None,
+        };
+        let due = from.saturating_add(SAFETY_NET_AFTER_MS);
         (due > now).then_some(due)
     }
 
@@ -289,17 +309,18 @@ impl Runtime {
             .is_none_or(|newest| newest <= at)
     }
 
-    /// Sends every owed notice, off the lock, on one worker for the whole
-    /// core at a time: it sends them one after another, each within
-    /// `SEND_WITHIN`, and settles each by what became of it
-    /// (`settle_net_letter`); what is owed after it returns goes on the
-    /// next pass. One whose parent cannot be addressed now is refused at
-    /// once. The worker holds only a weak runtime, so it ends with the core.
+    /// Sends the oldest owed notice, off the lock, on one worker for the
+    /// whole core at a time, within `SEND_WITHIN`, and settles it by what
+    /// became of it the moment it returns (`settle_net_letter`); the worker
+    /// then starts the next owed one, so one slow send never holds back the
+    /// time another was told. One whose parent cannot be addressed now is
+    /// refused at once. The worker holds only a weak runtime, so it ends
+    /// with the core.
     fn send_net_letters(&mut self, ledger: Option<&Ledger>) {
         if self.missions.net_sending {
             return;
         }
-        let owed: Vec<(String, NetParent)> = self
+        let mut owed: Vec<(String, NetParent)> = self
             .missions
             .book
             .missions
@@ -309,49 +330,45 @@ impl Runtime {
                 matches!(told.letter, NetLetter::Owed).then(|| (mission.id.clone(), told.clone()))
             })
             .collect();
-        let mut letters = Vec::new();
+        owed.sort_by_key(|(_, told)| told.told_at_unix_ms);
         for (id, told) in owed {
-            match self.net_letter(&id, &told, ledger) {
-                Ok(prepared) => letters.push((id, told.told_at_unix_ms, prepared)),
+            let at = told.told_at_unix_ms;
+            let prepared = match self.net_letter(&id, &told, ledger) {
+                Ok(prepared) => prepared,
                 Err(code) => {
-                    self.settle_net_letter(&id, told.told_at_unix_ms, Err(code));
+                    self.settle_net_letter(&id, at, Err(code), super::unix_milliseconds());
+                    continue;
                 }
-            }
-        }
-        if letters.is_empty() {
-            return;
-        }
-        let started = self.spawn_issue_worker(
-            "safety-net-letters",
-            move || {
-                letters
-                    .into_iter()
-                    .map(|(id, at, prepared)| {
-                        let kept = prepared.run(SEND_WITHIN).and_then(|letter| {
-                            letter["id"]
-                                .as_str()
-                                .map(str::to_owned)
-                                .ok_or_else(|| "letter_unavailable".to_owned())
-                        });
-                        (id, at, kept)
+            };
+            let mission = id.clone();
+            let started = self.spawn_issue_worker(
+                "safety-net-letter",
+                move || {
+                    prepared.run(SEND_WITHIN).and_then(|letter| {
+                        letter["id"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| "letter_unavailable".to_owned())
                     })
-                    .collect::<Vec<_>>()
-            },
-            |runtime, settled| {
-                runtime.missions.net_sending = false;
-                let mut changed = false;
-                for (id, at, kept) in settled {
-                    changed |= runtime.settle_net_letter(&id, at, kept);
-                }
-                changed
-            },
-        );
-        match started {
-            Ok(()) => self.missions.net_sending = true,
-            // A core with no worker to send on keeps them owed.
-            Err(reason) => crate::diagnostic!(json!({
-                "component": "missions", "kind": "mission.net_parent_unsent", "reason": reason,
-            })),
+                },
+                move |runtime, kept| {
+                    runtime.missions.net_sending = false;
+                    let now = super::unix_milliseconds();
+                    let changed = runtime.settle_net_letter(&mission, at, kept, now);
+                    let ledger = runtime.delivery_state().ok();
+                    runtime.send_net_letters(ledger.as_deref());
+                    changed
+                },
+            );
+            match started {
+                Ok(()) => self.missions.net_sending = true,
+                // A core with no worker to send on keeps them owed.
+                Err(reason) => crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_parent_unsent",
+                    "mission": id, "reason": reason,
+                })),
+            }
+            return;
         }
     }
 
@@ -505,14 +522,16 @@ impl Runtime {
         Ok(true)
     }
 
-    /// What became of the notice of mission `id` told at `at`: kept as a
-    /// letter, or refused, when the operator is asked at once. A notice of
+    /// What became of the notice of mission `id` owed at `at`: kept as a
+    /// letter at `now`, which the operator's 20 minutes count from, or
+    /// refused, when the operator is asked at once. A notice of
     /// another episode since is left as it is. Whether the book changed.
     pub(super) fn settle_net_letter(
         &mut self,
         id: &str,
         at: u64,
         kept: Result<String, String>,
+        now: u64,
     ) -> bool {
         let Some(told) = self
             .missions
@@ -529,7 +548,10 @@ impl Runtime {
                     "component": "missions", "kind": "mission.net_parent_told",
                     "mission": id, "parent": told.agent_id, "letter_id": letter,
                 }));
-                told.letter = NetLetter::Sent { letter };
+                told.letter = NetLetter::Sent {
+                    letter,
+                    at_unix_ms: now,
+                };
             }
             Err(reason) => {
                 crate::diagnostic!(json!({

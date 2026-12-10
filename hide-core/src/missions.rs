@@ -2017,10 +2017,13 @@ pub struct NetParent {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum NetLetter {
-    /// Not kept yet: it is sent, or sent again after a restart.
+    /// Not kept yet: it is sent, or sent again after a restart. It never
+    /// counts as told; one still owed 20 minutes after it was owed counts
+    /// as refused.
     Owed,
-    /// Kept as letter `letter`.
-    Sent { letter: String },
+    /// Kept as letter `letter` at `at_unix_ms`, which the operator's 20
+    /// minutes count from.
+    Sent { letter: String, at_unix_ms: u64 },
     /// No letter was kept, and why: the operator is asked at once.
     Refused { reason: String },
 }
