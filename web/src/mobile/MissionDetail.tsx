@@ -89,6 +89,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {asking ? <DecisionCard mission={mission} connected={connected} /> : null}
         {open && mission.safety_net ? <SafetyNet key={safetyNetKey(mission.safety_net)} mission={mission} net={mission.safety_net} conductor={conductor} /> : null}
+        <NetRefusal mission={mission} />
         {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
         <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="pt-lg" />
         {/* The steps are the page's list; the desktop graph waits behind the head's map button (Doop 14). */}
@@ -141,9 +142,18 @@ function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: Mi
           {t("mobile.mission.chat")}
         </Button>
       ) : null}
-      {error ? <p role="alert" className="break-keep text-body text-destructive" data-phone-safety-net-error="true">{noticeText(t, error)}</p> : null}
     </section>
   );
+}
+
+/**
+ * Why the last choice on the mission's safety net card did not reach the core, where the card stands: it stays when the card
+ * leaves (another press, on the Mac or another phone, settled the net first), until a new choice is sent or the page is left.
+ */
+function NetRefusal({ mission }: { mission: PhoneMission }) {
+  const { t } = useInterfaceTranslation();
+  const error = usePhone((s) => (s.missionNetError?.mission === mission.id ? s.missionNetError.notice : null));
+  return error ? <p role="alert" className="mt-sm break-keep text-body text-destructive" data-phone-safety-net-error="true">{noticeText(t, error)}</p> : null;
 }
 
 function HeldStep({ mission, held, disabled, onChoose }: { mission: PhoneMission; held: MissionHeldNode; disabled: boolean; onChoose: (choice: HeldRowChoice) => void }) {

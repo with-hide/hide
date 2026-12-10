@@ -474,7 +474,7 @@ it("settles the safety net from the phone in one press each, says the parent tol
     expect(handBack().disabled).toBe(true);
     // hided refused it: nothing reached the core, the card says why and its choices come back.
     await serve({ type: "mission_result", request_id: settles()[0]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
-    expect(card().querySelector("[data-phone-safety-net-error]")?.textContent).toBe("This card has already changed.");
+    expect(container.querySelector("[data-phone-safety-net-error]")?.textContent).toBe("This card has already changed.");
     expect(handBack().disabled).toBe(false);
     // A row's ⋯ offers what the core lists: b `resume` alone, a both.
     const open = async (key: string) => {
@@ -496,7 +496,7 @@ it("settles the safety net from the phone in one press each, says the parent tol
     await act(async () => again[1]!.click());
     await act(async () => document.querySelector<HTMLElement>('[data-menu-item="drop"]')!.click());
     expect(settles().slice(1)).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-net", action: "drop", since_unix_ms: held[0]!.since_unix_ms, node: "a" }]);
-    expect(card().querySelector("[data-phone-safety-net-error]")).toBeNull();
+    expect(container.querySelector("[data-phone-safety-net-error]")).toBeNull();
     // The same card again (hided answered and the core moved nothing yet): its choices stay off until the next card.
     expect(handBack().disabled).toBe(true);
     // The core's next card, with a's row gone, takes a press again: b's `resume` goes with its own node and since.
@@ -510,6 +510,38 @@ it("settles the safety net from the phone in one press each, says the parent tol
     expect(card().querySelector("[data-mission-held-more]")).toBeNull();
     expect(card().querySelector("[data-phone-safety-net-line]")?.textContent).toBe("The Conductor has not settled them yet");
     expect(card().querySelector("[data-phone-safety-net-chat]")?.textContent).toBe("Chat");
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-144, verification finding: another press settled the net first, so hided refuses this one and the card leaves; the
+// refusal stays on the mission detail in either order of hided's answer and the frame without the card.
+it("keeps hided's refusal of a safety net press on the mission detail when the card leaves, in either order", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 43 * 60_000, choices: ["resume" as const] }];
+  const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const] };
+  const offered = mission("m-net", { nodes: [node("a", "working")], safety_net: net });
+  const { container, click, serve, socket, unmount } = await connect([offered]);
+  const settles = () => socket.sent.filter((message) => message.type === "settle_mission_net");
+  const refusal = () => container.querySelector("[data-phone-safety-net-error]")?.textContent ?? null;
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-net"]');
+    // The card leaves first, then hided's refusal comes.
+    await click('[data-mission-net-choice="hand_back"]');
+    await serve({ type: "missions", items: [{ ...offered, safety_net: null }], failed: false });
+    expect(container.querySelector("[data-phone-safety-net]")).toBeNull();
+    await serve({ type: "mission_result", request_id: settles()[0]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
+    expect(refusal()).toBe("This card has already changed.");
+    // The card stands again; the refusal comes first, then the card leaves, and the refusal stays.
+    await serve({ type: "missions", items: [offered], failed: false });
+    await click('[data-mission-net-choice="hand_back"]');
+    expect(refusal()).toBeNull();
+    await serve({ type: "mission_result", request_id: settles()[1]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
+    await serve({ type: "missions", items: [{ ...offered, safety_net: null }], failed: false });
+    expect(container.querySelector("[data-phone-safety-net]")).toBeNull();
+    expect(refusal()).toBe("This card has already changed.");
   } finally {
     await unmount();
   }
