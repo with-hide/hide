@@ -547,6 +547,53 @@ it("keeps hided's refusal of a safety net press on the mission detail when the c
   }
 });
 
+// mission-144 E6 with E2: with no Conductor the phone's card says so and offers no way out of its own (지휘 다시 열기 is the Mac's),
+// while each held row still offers what the core lists, sent as one `settle_mission_net` with its node.
+it("offers each held row's listed choices on a card no Conductor holds, with no way out of its own", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const, "drop" as const] }];
+  const gone = mission("m-gone", { nodes: [node("a", "working")], conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held, choices: [] } });
+  const { container, click, socket, unmount } = await connect([gone]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-gone"]');
+    const card = container.querySelector('[data-phone-safety-net="absent"]')!;
+    expect(card.querySelector("[data-phone-safety-net-head]")?.textContent).toBe("No Conductor conducts this mission · 1 stuck");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    expect(card.querySelector("[data-phone-safety-net-chat]")).toBeNull();
+    await act(async () => card.querySelector('[data-mission-held-more="a"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][0]!.click());
+    expect(socket.sent.filter((message) => message.type === "settle_mission_net")).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-gone", action: "resume", since_unix_ms: held[0]!.since_unix_ms, node: "a" }]);
+  } finally {
+    await unmount();
+  }
+});
+
+// The Conductor's ruling (letter-62255): a press the core refuses because the card moved is answered on the phone by the card's
+// next state, never by a refusal line; hided took it (ok), so the next card stands with its choices back and nothing else is said.
+it("answers a press on a moved card with the next card, its choices back and no refusal line", async () => {
+  const now = Date.now();
+  const held = { key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const] };
+  const net = { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: [held], choices: ["hand_back" as const] };
+  const offered = mission("m-net", { nodes: [node("a", "working")], safety_net: net });
+  const { container, click, serve, socket, unmount } = await connect([offered]);
+  const handBack = () => container.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!;
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-net"]');
+    await click('[data-mission-net-choice="hand_back"]');
+    const sent = socket.sent.filter((message) => message.type === "settle_mission_net");
+    await serve({ type: "mission_result", request_id: sent[0]!.request_id as string, mission: "m-net", ok: true, reason: null });
+    expect(handBack().disabled).toBe(true);
+    // The core refused it (the row moved on) and goes on: its next card has a new row since.
+    await serve({ type: "missions", items: [{ ...offered, safety_net: { ...net, nodes: [{ ...held, since_unix_ms: now - 2 * 60_000 }] } }], failed: false });
+    expect(handBack().disabled).toBe(false);
+    expect(container.querySelector("[data-phone-safety-net-error]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 it("answers a decision with one request once a marked choice is sent with 답하기, and the same answer again reuses that request id (PRD mission-human-gate B19)", async () => {
   const { container, click, answers, connection, unmount } = await connect([deciding()]);
   try {

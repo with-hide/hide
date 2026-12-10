@@ -200,3 +200,21 @@ it("keeps today's safety net card in the thread from an older core that lists no
   await act(async () => terminal.click());
   expect(sent).toEqual([{ schema_version: 2, kind: "focus_pane", payload: expect.objectContaining({ pane_id: "p1" }) }]);
 });
+
+// mission-144 E6 with E2: with no Conductor the thread's card keeps 지휘 다시 열기 and each held row's listed choices.
+it("keeps 지휘 다시 열기 in the thread's card with no Conductor and still offers each held row's listed choices", async () => {
+  const since = Date.now() - 25 * 60_000;
+  const gone = mission({
+    conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false },
+    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
+    safety_net: { conductor_present: false, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "worker_ended", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }], choices: [] },
+    asks: [{ kind: "takeover", since_unix_ms: since }],
+  });
+  const { sent, host } = await mount(gone);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
+  expect(card.querySelector("[data-mission-takeover]")).not.toBeNull();
+  expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+  await act(async () => card.querySelector("[data-mission-held-more='screen']")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await act(async () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")][0]!.click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "screen", action: "resume", since_unix_ms: since } }]);
+});

@@ -1400,6 +1400,24 @@ it("settles the safety net in one press: the card hands it back, a row's ⋯ res
   } finally { await older.unmount(); }
 });
 
+// mission-144 E6 with E2 (the Conductor's ruling on the verifier's letter-62247): with no Conductor the card's primary stays 지휘 다시
+// 열기, and each held row still offers the choices the core lists, whose press is the one `mission_attention` event.
+it("keeps 지휘 다시 열기 with no Conductor and still offers each held row's listed choices", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Node a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const, "drop" as const] }];
+  const gone = await mount({ items: [mission({ nodes: [node("a", { status: "working" })], conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held, choices: [] } })] });
+  try {
+    const card = gone.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.querySelector("[data-mission-takeover]")?.textContent).toBe("Resume command");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    await act(async () => card.querySelector('[data-mission-held-more="a"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    await act(async () => items[0]!.click());
+    expect(gone.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "a", action: "resume", since_unix_ms: held[0]!.since_unix_ms }]);
+  } finally { await gone.unmount(); }
+});
+
 it("lists beside the map what the Conductor decided on its own: each skipped line with its node, why, who and when, open or closed", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-11T00:00:00Z"));
