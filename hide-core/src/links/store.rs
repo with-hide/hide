@@ -3082,6 +3082,10 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
                 classify(error)
             })?;
     }
+    // Added by its table at any version (`ledger::THREAD_SCHEMA`).
+    connection
+        .execute_batch(ledger::THREAD_SCHEMA)
+        .map_err(classify)?;
     name_read_files(connection)
 }
 

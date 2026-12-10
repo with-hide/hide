@@ -1783,7 +1783,6 @@ pub(super) mod tests {
         let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark());
         turn.start(tag, arrivals.next());
         let (orders, _) = mpsc::channel();
-        let (worker_orders, _) = mpsc::channel();
         let grant = runtime
             .lock()
             .unwrap()
@@ -1794,7 +1793,7 @@ pub(super) mod tests {
         SeatWorker {
             seat: 0,
             platform: Arc::new(NoCapability),
-            reporter: Reporter::for_test(runtime, worker_orders),
+            reporter: Reporter::for_test(runtime),
             orders,
             queued: Arc::new(AtomicUsize::new(0)),
             arrivals,

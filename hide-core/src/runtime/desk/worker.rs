@@ -30,12 +30,6 @@ use crate::handle::ChangeNotifier;
 use crate::model::DeskAgentState;
 
 pub(super) enum Order {
-    /// Hide AI read the reply: its line and whether it asks, or none.
-    Verdict {
-        thread: u64,
-        reply: u64,
-        read: Option<crate::labels::DeskReplyRead>,
-    },
     /// Look at every agent (its adapter, Node, its own CLI), install every
     /// adapter not in place (D-80), and read the commands of each agent in
     /// place and switched on in Settings › Agents (`on`) whose list is not
@@ -92,12 +86,6 @@ pub(super) enum Order {
 
 /// What the worker and the seats' runners tell the runtime.
 pub(super) enum Report {
-    /// Hide AI's read of a finished reply (D-11, D-29, D-30).
-    Verdict {
-        thread: u64,
-        reply: u64,
-        read: Option<crate::labels::DeskReplyRead>,
-    },
     Availability(Vec<(AdapterId, DeskAgentState, Option<String>)>),
     Installing {
         adapter: AdapterId,
@@ -124,13 +112,11 @@ pub(super) enum Report {
 }
 
 /// How the worker and each runner reach the runtime: under its lock for one
-/// report, then Hide AI asked off it.
+/// report.
 #[derive(Clone)]
 pub(super) struct Reporter {
     runtime: Weak<Mutex<Runtime>>,
     notifier: ChangeNotifier,
-    /// The worker's channel, where Hide AI's answers go back.
-    orders: Sender<Order>,
 }
 
 impl Reporter {
@@ -138,39 +124,13 @@ impl Reporter {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
         };
-        let (changed, verdicts) = {
-            let mut guard = runtime
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (guard.desk_report(report), guard.take_desk_verdicts())
-        };
+        let changed = runtime
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .desk_report(report);
         drop(runtime);
         if changed {
             self.notifier.notify();
-        }
-        // Off the lock: an analyzer that is down answers at once.
-        if let Some((analyzer, language, asks)) = verdicts {
-            for ask in asks {
-                let orders = self.orders.clone();
-                let (thread, reply) = (ask.thread, ask.reply);
-                for job in crate::labels::desk_reply_jobs(
-                    language,
-                    thread,
-                    reply,
-                    &ask.operator,
-                    &ask.text,
-                    &ask.questions,
-                    move |read| {
-                        let _ = orders.send(Order::Verdict {
-                            thread,
-                            reply,
-                            read,
-                        });
-                    },
-                ) {
-                    analyzer.submit(job);
-                }
-            }
         }
     }
 
@@ -179,13 +139,12 @@ impl Reporter {
         self.runtime.strong_count() == 0
     }
 
-    /// Reports to `runtime`, Hide AI's answers going to `orders`.
+    /// Reports to `runtime`.
     #[cfg(test)]
-    pub(super) fn for_test(runtime: &Arc<Mutex<Runtime>>, orders: Sender<Order>) -> Self {
+    pub(super) fn for_test(runtime: &Arc<Mutex<Runtime>>) -> Self {
         Self {
             runtime: Arc::downgrade(runtime),
             notifier: ChangeNotifier::new(),
-            orders,
         }
     }
 }
@@ -195,9 +154,8 @@ pub(super) struct Handle {
 }
 
 impl Drop for Handle {
-    /// The worker holds a sender of its own for installs and Hide AI's
-    /// answers, so the channel never closes by itself: the runtime's end is
-    /// said.
+    /// The worker holds a sender of its own for installs, so the channel
+    /// never closes by itself: the runtime's end is said.
     fn drop(&mut self) {
         let _ = self.orders.send(Order::Shutdown);
     }
@@ -212,11 +170,7 @@ pub(super) fn start(
     let (orders, received) = mpsc::channel();
     let worker = Worker {
         platform,
-        reporter: Reporter {
-            runtime,
-            notifier,
-            orders: orders.clone(),
-        },
+        reporter: Reporter { runtime, notifier },
         orders: orders.clone(),
         stop: Arc::new(AtomicBool::new(false)),
         on: false,
@@ -295,15 +249,6 @@ impl Worker {
             }),
             Order::Install { adapter, asked } => self.install(adapter, asked),
             Order::Seat(seat, order) => self.seat(seat, order),
-            Order::Verdict {
-                thread,
-                reply,
-                read,
-            } => self.report(Report::Verdict {
-                thread,
-                reply,
-                read,
-            }),
             Order::Off => {
                 self.on = false;
                 self.lists = None;
@@ -727,7 +672,7 @@ mod tests {
         let platform: Arc<dyn DeskPlatform> = Arc::new(seat::tests::NoCapability);
         let mut worker = Worker {
             platform: Arc::clone(&platform),
-            reporter: Reporter::for_test(&runtime, orders.clone()),
+            reporter: Reporter::for_test(&runtime),
             orders,
             stop: Arc::new(AtomicBool::new(false)),
             on: true,

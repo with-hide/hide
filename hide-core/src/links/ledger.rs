@@ -96,6 +96,8 @@ pub struct PendingBacklog {
 pub struct BacklogOrigin {
     pub session: SessionIdentity,
     pub missed: MissedWork,
+    /// The Hide Bot thread the session is, with the line's item.
+    pub thread: Option<ThreadSource>,
 }
 
 /// The selected item's owner on the wire, across window holds and worker reads.
@@ -757,6 +759,21 @@ pub enum LedgerUpdate {
         ids: Vec<String>,
         at_unix_ms: u64,
     },
+    /// A Hide Bot thread's conversation ([`THREAD_AGENT`]) as its record
+    /// names and places it, written with each read of it (PRD
+    /// bot-thread-analysis D-09, D-11): its bot, by id and name, and the
+    /// folders of the projects it worked in, each on its device, which put
+    /// its open work in each of those projects in place of a session's cwd.
+    Thread {
+        session: SessionIdentity,
+        bot: String,
+        bot_name: String,
+        places: Vec<(String, String)>,
+    },
+    /// The thread was deleted or let go (D-14, B17): its open missed lines
+    /// leave every list, and what a backlog item or a suggestion kept of it
+    /// names it gone.
+    ThreadGone { session: SessionIdentity },
 }
 
 /// A request that waits for its summary, with the words the ledger keeps.
@@ -919,7 +936,9 @@ impl LedgerUpdate {
             | Self::Summaries { session, .. }
             | Self::TurnEnd { session, .. }
             | Self::MissedStatus { session, .. }
-            | Self::AsksGiven { session, .. } => session,
+            | Self::AsksGiven { session, .. }
+            | Self::Thread { session, .. }
+            | Self::ThreadGone { session } => session,
         }
     }
 }

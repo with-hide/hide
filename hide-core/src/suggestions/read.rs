@@ -127,6 +127,8 @@ pub struct EvidenceSources {
     pub kept: Option<BTreeSet<SessionRef>>,
     /// The address of each shown record's pull request.
     pub pr_urls: BTreeMap<RecordId, String>,
+    /// The Hide Bot thread each shown thread conversation is.
+    pub threads: BTreeMap<SessionRef, crate::links::ledger::ThreadSource>,
 }
 
 /// The records a line shows as its evidence: one per session or pull
@@ -297,12 +299,23 @@ fn evidence(line: &Line, input: &ReadInput<'_>) -> Vec<SuggestionEvidenceSnapsho
                     .kept
                     .as_ref()
                     .is_some_and(|kept| !kept.contains(session))
+                    || sources
+                        .threads
+                        .get(session)
+                        .is_some_and(|thread| thread.gone)
             }),
             offset: record.said.as_ref().map(|said| said.offset),
             given: record.said.as_ref().and_then(|said| said.given),
             excerpt: None,
             unreadable: false,
-            thread: None,
+            thread: record
+                .session
+                .as_ref()
+                .and_then(|session| sources.threads.get(session))
+                .map(|thread| crate::links::ledger::ThreadSource {
+                    item: record.item,
+                    ..thread.clone()
+                }),
         })
         .collect()
 }

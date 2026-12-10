@@ -1543,6 +1543,7 @@ fn read_origin(
     };
     slot.session = Some(origin.session.clone());
     slot.missed_text = Some(origin.missed.text.clone());
+    slot.thread = origin.thread.clone();
     let LedgerAnswer::Record(record) = client.call(LedgerCall::Record(origin.session.clone()))?
     else {
         return Err("backlog_origin_invalid".into());

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-10-01
-- Code: `hide-core/src/labels/`, `hide-core/src/session_names.rs`, `hide-session/src/label_transcript.rs`
+- Code: `hide-core/src/labels/`, `hide-core/src/session_names.rs`, `hide-session/src/label_transcript.rs`, `hide-core/src/runtime/desk/labels.rs`
 
 ## Decision
 
@@ -158,3 +158,14 @@ No read or analysis runs under the runtime mutex: conversation reads run on the 
 - **Diagnostics.** Reads, discarded results, provider waits and standby go to `Logs/core.jsonl` with `component` `labels`, a pane and generation, and never conversation text, secrets or paths; a failure the operator cannot act on never reaches the screen.
 
 `hide-core/src/labels/tests.rs` owns the behavior and `desktop/e2e/session-labels.spec.ts` proves it end to end; [status-model.md](../status-model.md#task-identity) names the regression owners.
+
+#### Hide Bot threads
+
+A Hide Bot thread is one more conversation of this machine's label worker, beside its panes, keyed `thread:<number>` (PRD bot-thread-analysis D-01, D-02; `labels/thread.rs`, `labels/worker/threads.rs`): the same `decide` and `handle_analysis` judge its turns, through the same view of a conversation's turns (`Turns`), with the same START and END requests, flows, request summaries, missed work and improvements, and no rule of the thread's own.
+Its transcript is the record Hide keeps of the thread, not the bot agent's session file (D-03): the reader asks the runtime for the thread's items after its checkpoint (`TranscriptSource::read_thread`), copied under a brief lock, or read from the body's file off the lock when the desk let the body go.
+Each item reads as the session pipeline reads the same fact: a post of the operator, a connection or an automation is a request; a reply is the assistant's words, and one the operator stopped or that has no words ends its turn unjudged, as an interrupted turn does; a letter of a session the thread started, and the line Hide writes for that session's end, are letters from a named sender and never a request (D-04); the bot's question to the operator is the assistant's words; the letters it handed, the keys it answered a session with and the sessions it started are tool calls, which no session's events hold either; Hide's notices and the model, profile and approval lines are no one's words.
+Every offset the pipeline keys on is an item id, so a missed line's `turn_offset` names the message its turn answered.
+There is no pane, screen or reference to prove: the desk says when a turn starts and ends (`Runtime::desk_label_turn`, taken with `take_thread_news` by the local coordinator on its wake and tick), and a thread is followed only from its first such news since the worker started, so a thread no turn ran in since an update is never read.
+The record keeps the checkpoint, the anchor a restarted reader reads again from, and the judged turns in `labels.json` under the thread's key, which an older build reads past as a pane it does not have.
+In the link record a thread is the conversation `{device, hide-bot, <number>}`, whichever agent session or profile its bot ran it in (B19), named and placed by `ledger_threads` (its bot, the bot's name and the folders of the projects its line records, D-11) in place of a cwd; a deleted thread is marked gone there and its open lines are deleted, a line a backlog item, an issue or a fold took staying (D-14).
+Its improvements reach each of those projects' suggestions as records of that conversation at the item its turn answered; the suggestion investigation does not read a thread's words, which no node holds, and answers `thread_words_not_read`.

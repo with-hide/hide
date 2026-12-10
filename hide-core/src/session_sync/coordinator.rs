@@ -307,6 +307,7 @@ fn run_coordinator(
                 }
             }
             if labels.as_mut().is_some_and(|worker| {
+                exchange_threads(&context, worker);
                 take_label_switch(&context, worker)
                     | take_session_rereads(&context, worker)
                     | worker.tick(Instant::now())
@@ -634,6 +635,7 @@ fn run_coordinator(
                     let changed = worker.drain(Instant::now(), unix_now_ms())
                         | exchange_pull_requests(&context, worker);
                     hand_memory_receipts(&context, worker);
+                    exchange_threads(&context, worker);
                     changed
                 }) && let Some(current) = pulled.as_ref()
                     && !publish_session(
@@ -1105,6 +1107,35 @@ fn take_label_switch(context: &SessionSyncContext, worker: &mut LabelWorker) -> 
         }
         worker.follow_core(on, paused, language, Instant::now())
     })
+}
+
+/// Hands the desk what this machine's worker judged of the Hide Bot
+/// threads, and the worker the threads' turn news, under one brief lock
+/// (PRD bot-thread-analysis D-01, D-03):
+/// the desk keeps the threads, and a device's worker reads none. A thread's
+/// row is the desk's section, so the notifier is told when one moved; the
+/// panes' projection does not change.
+fn exchange_threads(context: &SessionSyncContext, worker: &mut LabelWorker) {
+    if !context.is_local() {
+        return;
+    }
+    let labels = worker.take_thread_labels();
+    let Some(runtime) = context.runtime.upgrade() else {
+        return;
+    };
+    let Ok(mut guard) = runtime.lock() else {
+        return;
+    };
+    let moved = !labels.is_empty() && guard.desk_thread_labels(labels);
+    let news = guard.take_thread_news();
+    drop(guard);
+    drop(runtime);
+    if moved {
+        context.notifier.notify();
+    }
+    if !news.turns.is_empty() || !news.gone.is_empty() {
+        worker.observe_threads(news, Instant::now(), unix_now_ms());
+    }
 }
 
 /// Hands this machine's worker the panes whose sessions typed input waits
