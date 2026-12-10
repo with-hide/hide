@@ -24122,6 +24122,14 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
                 root_path: PROJECT.into(),
                 ..Default::default()
             });
+        // Both panes as their hooks name them: by their native sessions.
+        let digest = |native: &str| crate::engine::tokens::session_digest(native).unwrap();
+        let observed: SessionSnapshotPayload = serde_json::from_value(json!({"agents":[
+            {"id":"sender","pane_id":"sender","agent":"codex","agent_status":"idle","state_change_seq":2,"lineage_session":digest("sender-native")},
+            {"id":"recipient","pane_id":"recipient","agent":"codex","agent_status":"idle","state_change_seq":2,"lineage_session":digest("recipient-native")},
+        ]}))
+        .unwrap();
+        guard.observe_delivery_laid(crate::node::TEST_NODE, &observed, None, None);
         let sender = guard.delivery_observations["sender"].actor.clone();
         let recipient = guard.delivery_observations["recipient"].actor.clone();
         let mut state = crate::delivery::ledger::Ledger {
