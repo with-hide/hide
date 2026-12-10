@@ -41,6 +41,11 @@ export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection,
   return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
 }
 
+/** The face a mission's Conductor wears on its row in place of its agent's logo: its handing thread's bot's (`bot_conductor`, the core's). */
+export function conductorBotFace(row: { bot_conductor?: { bot?: string } | null }, desk: Pick<DeskSection, "bots"> | null | undefined): DeskBot | typeof HIDE_FACE | null {
+  return row.bot_conductor ? rowBotFace(row.bot_conductor, desk) : null;
+}
+
 /**
  * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
  * conversation opens, beside Desk and over its pane: its card in the snapshot's newest cards (`desk_jobs.jobs`); else

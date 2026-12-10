@@ -100,9 +100,11 @@ fn refusal(reason: &str) -> Failure {
             "Open an HTML page, an image, a PDF, a video or a text file; Hide shows no folder, audio or program",
         ),
         "not_html" => ("not_html", "Use hide file open for a file that is not HTML"),
+        // Rare since a tab not seen longest falls asleep for a new one; the
+        // window shows the operator the same refusal.
         "outside_files_full" => (
             "outside_files_full",
-            "Ask the operator to close an outside file's tab in Hide, then retry",
+            "Hide shows the operator that too many outside files are open; retry once they close an outside file's tab",
         ),
         "invalid_path" => ("invalid_path", "Use an absolute path and retry"),
         _ => (

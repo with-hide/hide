@@ -15,7 +15,8 @@ import { Button } from "../components/ui/button";
 import { humanTurnText } from "../humanTurn";
 import { useInterfaceTranslation } from "../i18n/client";
 import { finishHumanTurn } from "./connection";
-import type { PhoneAgent } from "./protocol";
+import type { PhoneAgent, PhoneBot } from "./protocol";
+import { BotFace } from "./BotFace";
 import { usePhone } from "./store";
 import { cn } from "../lib/utils";
 
@@ -47,13 +48,24 @@ export function PhoneChip({ raised = false, className, children, ...data }: { ra
 }
 
 /** What leads an agent's row and its detail's title: the status mark and the agent's logo, as the desktop's row draws them (mission-131). */
-export function AgentLead({ agent }: { agent: PhoneAgent }) {
+export function AgentLead({ agent, here = true }: { agent: PhoneAgent; here?: boolean }) {
+  const conductor = useConductorBot(agent, here);
   return (
     <>
       <AgentStatusMark agent={agent} />
-      <AgentMark kind={agent.agent_kind} />
+      {conductor ? <span className="flex shrink-0" data-phone-conductor-bot={conductor.id}><BotFace bot={conductor} size="mark" /></span> : <AgentMark kind={agent.agent_kind} />}
     </>
   );
+}
+
+/**
+ * The bot whose thread handed a mission's Conductor off (`bot_conductor`, the computer's), as the open computer sent it: its
+ * face stands in the row's logo's place and a press opens its thread, as on the desktop (operator 2026-12-10). None for any
+ * other row, a row of another computer in the gathered list (`here` false), and a bot the open computer did not send.
+ */
+export function useConductorBot(agent: PhoneAgent, here = true): PhoneBot | null {
+  const conductor = here ? agent.bot_conductor : undefined;
+  return usePhone((state) => (conductor ? state.bots?.bots.find((bot) => (conductor.bot === undefined ? bot.default : bot.id === conductor.bot)) ?? null : null));
 }
 
 /** A list row's title, cut to one line, with the ★ small after it anywhere but 다시 볼 것. */

@@ -154,6 +154,10 @@ export const documentsEnglish = {
   "documents.external.identity": "Outside file: {{path}}",
   "documents.external.elsewhereTab": "Shown only in the window that opened it",
   "documents.external.elsewhere": "This file is shown only in the Hide window that opened it: {{name}}",
+  "documents.external.missing": "The file is gone. It may have been moved or deleted.",
+  "documents.external.changed": "The file has changed and can no longer be shown here.",
+  "documents.external.wakeFull": "Too many outside files are open. Close another outside file's tab to show this one.",
+  "documents.external.full": "Too many outside files are open, so {{name}} did not open. Close an outside file's tab and open it again.",
 } as const;
 
 const ko = {
@@ -310,6 +314,10 @@ const ko = {
   "documents.external.identity": "외부 파일: {{path}}",
   "documents.external.elsewhereTab": "연 창에서만 열림",
   "documents.external.elsewhere": "이 파일은 연 Hide 창에서만 볼 수 있어요: {{name}}",
+  "documents.external.missing": "파일이 없어요. 옮겼거나 지웠을 수 있어요.",
+  "documents.external.changed": "파일이 바뀌어 여기서 더 열 수 없어요.",
+  "documents.external.wakeFull": "외부 파일이 너무 많이 열려 있어요. 다른 외부 파일 탭을 닫으면 볼 수 있어요.",
+  "documents.external.full": "외부 파일이 너무 많이 열려 있어 {{name}} 파일을 열지 못했어요. 외부 파일 탭을 닫고 다시 열어 주세요.",
 } satisfies Catalog<typeof documentsEnglish>;
 
 const zhCN = {
@@ -466,6 +474,10 @@ const zhCN = {
   "documents.external.identity": "外部文件：{{path}}",
   "documents.external.elsewhereTab": "仅在打开它的窗口中显示",
   "documents.external.elsewhere": "此文件仅在打开它的 Hide 窗口中显示：{{name}}",
+  "documents.external.missing": "文件不见了。它可能已被移动或删除。",
+  "documents.external.changed": "文件已更改，无法再在此处显示。",
+  "documents.external.wakeFull": "打开的外部文件太多。关闭另一个外部文件的标签页即可显示此文件。",
+  "documents.external.full": "打开的外部文件太多，{{name}} 未能打开。请关闭一个外部文件的标签页后再打开。",
 } satisfies Catalog<typeof documentsEnglish>;
 
 const ja = {
@@ -622,6 +634,10 @@ const ja = {
   "documents.external.identity": "外部ファイル：{{path}}",
   "documents.external.elsewhereTab": "開いたウィンドウでのみ表示",
   "documents.external.elsewhere": "このファイルは開いた Hide ウィンドウでのみ表示されます：{{name}}",
+  "documents.external.missing": "ファイルがありません。移動または削除された可能性があります。",
+  "documents.external.changed": "ファイルが変更されたため、ここでは表示できなくなりました。",
+  "documents.external.wakeFull": "開いている外部ファイルが多すぎます。ほかの外部ファイルのタブを閉じると表示できます。",
+  "documents.external.full": "開いている外部ファイルが多すぎるため、{{name}}を開けませんでした。外部ファイルのタブを閉じてから、もう一度開いてください。",
 } satisfies Catalog<typeof documentsEnglish>;
 
 export const documentsCatalogs = { en: documentsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof documentsEnglish>;

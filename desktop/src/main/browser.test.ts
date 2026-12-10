@@ -29,7 +29,7 @@ describe("native browser load generations", () => {
     try {
       let answer!: (route: ResolvedPage) => void;
       const resolve = vi.fn(() => new Promise<ResolvedPage>((done) => { answer = done; }));
-      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
       const workspace = "local\u0000/checkout";
       const requested = "file:///var/checkout/manual.html";
       const canonical = "file:///private/var/checkout/manual.html";
@@ -76,7 +76,7 @@ describe("a local file page's own files", () => {
       fs.writeFileSync(path.join(shower, "secret.css"), "");
       const address = pathToFileURL(path.join(holder, "page.html")).href;
       const resolve = vi.fn(async (): Promise<ResolvedPage> => ({ url: address, source_url: address, load: 1, root: holder }));
-      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
       const workspace = `local\u0000${shower}`;
       const loadURL = vi.fn().mockResolvedValue(undefined);
       // A root the page had resolved before its route named one is dropped.
@@ -109,7 +109,7 @@ describe("native browser load stages", () => {
     const log = { event: vi.fn() };
     const routes: { workspace: string; load: number; answer: (route: ResolvedPage) => void; refuse: (error: Error) => void }[] = [];
     const resolve = vi.fn((workspace: string, _id: string, load: number) => new Promise<ResolvedPage>((answer, refuse) => { routes.push({ workspace, load, answer, refuse }); }));
-    const subject = new BrowserViews(log as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()), { bound: 600_000, every: 60_000, now: () => now });
+    const subject = new BrowserViews(log as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()), { bound: 600_000, every: 60_000, now: () => now });
     (Reflect.get(subject, "local") as { node: string | null }).node = "local";
     const url = "https://example.test/";
     let nextContents = 7;
@@ -234,7 +234,7 @@ describe("native browser load stages", () => {
 
 describe("native browser CDP inventory", () => {
   it("stops notifying a CDP owner that leaves while it is told a page became ineligible", () => {
-    const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+    const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
     const told: unknown[] = [];
     // The gateway closes its session on the first retirement, and with it its observation.
     const stop = subject.observeCdp((retirement) => { told.push(retirement); stop(); });
@@ -251,7 +251,7 @@ describe("a phone's still of a page", () => {
   it("is the page's own capture whether or not it is in front, scaled down to its pixel cap, and else why there is none", async () => {
     vi.useFakeTimers();
     try {
-      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
       const image = (width: number, height: number, empty = false) => {
         const resized = { toJPEG: () => Buffer.from("small jpeg") };
         return { isEmpty: () => empty, getSize: () => ({ width, height }), resize: vi.fn(() => resized), toJPEG: () => Buffer.from("jpeg") };
@@ -291,7 +291,7 @@ describe("a phone's still of a page", () => {
 describe("outside file page sessions", () => {
   it("clears a released slot's storage and cache before handing it out again, and configures its session once (PRD outside-path-in-hide B4)", async () => {
     let now = 0;
-    const externals = new ExternalFiles(vi.fn(), () => now);
+    const externals = new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn(), () => now);
     const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, externals);
     let cleared!: () => void;
     const pageSession = { clearStorageData: vi.fn(() => new Promise<void>((done) => { cleared = done; })), clearCache: vi.fn(() => Promise.resolve()) };
@@ -299,7 +299,7 @@ describe("outside file page sessions", () => {
     const first = externals.grant("/outside/a/index.html", "html")!;
     (Reflect.get(subject, "configuredSessions") as Set<string>).add(externalPartition(0));
     now += UNNAMED_GRANT_GRACE_MS;
-    Reflect.get(subject, "keepGrants").call(subject, new Set());
+    externals.keep(new Set());
     expect(pageSession.clearStorageData).toHaveBeenCalledOnce();
     expect(pageSession.clearCache).toHaveBeenCalledOnce();
     // Its handlers stay, so the next page in the slot adds none.
@@ -318,7 +318,7 @@ function candidate() {
   const send = vi.fn();
   const shellFocus = vi.fn();
   let windowFocused = true;
-  const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+  const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
   const shellContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send, focus: shellFocus });
   const window = Object.assign(new EventEmitter(), { isFocused: () => windowFocused, webContents: shellContents });
   subject.attach(window as never);
@@ -581,7 +581,7 @@ describe("unloading hidden pages (PRD browser-tab-idle-unload)", () => {
     vi.useFakeTimers();
     let now = 0;
     const log = { event: vi.fn() };
-    const subject = new BrowserViews(log as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()), { bound: BOUND, every: EVERY, now: () => now });
+    const subject = new BrowserViews(log as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()), { bound: BOUND, every: EVERY, now: () => now });
     const send = vi.fn();
     const shellContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send, focus: vi.fn(), getZoomFactor: () => 1 });
     const window = Object.assign(new EventEmitter(), { isFocused: () => true, isDestroyed: () => false, webContents: shellContents, contentView: { removeChildView: vi.fn(), addChildView: vi.fn() } });
@@ -860,7 +860,7 @@ describe("a page that closes itself", () => {
       };
       Object.assign(session, { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), on: vi.fn(), webRequest: { onBeforeRequest: vi.fn() } })) });
       const resolve = vi.fn(() => new Promise<ResolvedPage>(() => undefined));
-      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+      const subject = new BrowserViews({ event: vi.fn() } as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
       const send = vi.fn();
       const shellContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send, focus: vi.fn(), getZoomFactor: () => 1 });
       const removeChildView = vi.fn();
@@ -924,7 +924,7 @@ describe("pages on no desk on screen (PRD lane-desk-pair-view B32)", () => {
     const release = vi.fn();
     const log = { event: vi.fn() };
     let now = 1;
-    const subject = new BrowserViews(log as unknown as HostLog, () => true, resolve, release, vi.fn(), () => english, new ExternalFiles(vi.fn()), { bound: 1_000_000, every: 1_000_000, now: () => now });
+    const subject = new BrowserViews(log as unknown as HostLog, () => true, resolve, release, vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()), { bound: 1_000_000, every: 1_000_000, now: () => now });
     const shellContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: vi.fn(), focus: vi.fn(), getZoomFactor: () => 1 });
     const removeChildView = vi.fn();
     const window = Object.assign(new EventEmitter(), {
@@ -1242,7 +1242,7 @@ describe("a file page's links (issue 2894)", () => {
     Object.assign(session, { fromPartition: vi.fn(() => ({ setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(), on: vi.fn(), webRequest: { onBeforeRequest: vi.fn() } })) });
     const resolve = vi.fn((_workspace: string, _id: string, load: number) => Promise.resolve<ResolvedPage>({ url: route, source_url: source, load }));
     const log = { event: vi.fn() };
-    const subject = new BrowserViews(log as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()));
+    const subject = new BrowserViews(log as unknown as HostLog, () => true, resolve, vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()));
     const send = vi.fn();
     const window = Object.assign(new EventEmitter(), {
       isFocused: () => true, isDestroyed: () => false, getContentBounds: () => ({ x: 0, y: 0, width: 1400, height: 820 }),

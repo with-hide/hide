@@ -1,6 +1,5 @@
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { StoredMissionChip } from "./components/mission-chip";
 import type { Actions } from "./actions";
 import { formatElapsed } from "./components/elapsed";
 import { ProgressCells, TONE_TEXT } from "./components/mission-tone";
@@ -147,15 +146,6 @@ export function MissionHover({ paneId, mission, actions, children }: { paneId: s
         />
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** The mission chip of the session that conducts it in Desk's head: the two-line chip with the pane's hover card. */
-export function PaneMissionCard({ paneId, mission, actions }: { paneId: string; mission: Mission; actions: Actions }) {
-  return (
-    <MissionHover paneId={paneId} mission={mission} actions={actions}>
-      {({ ref, ...anchor }) => <StoredMissionChip ref={ref} mission={mission} onOpen={actions.openMission} anchor={anchor} />}
-    </MissionHover>
   );
 }
 
