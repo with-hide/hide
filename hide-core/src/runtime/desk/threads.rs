@@ -1005,7 +1005,7 @@ fn child_session(
 fn children_in_order(
     mut children: Vec<(DeskThreadChildSession, bool)>,
 ) -> Vec<(DeskThreadChildSession, bool)> {
-    children.sort_by(|(a, _), (b, _)| b.started_at_unix_ms.cmp(&a.started_at_unix_ms));
+    children.sort_by_key(|(session, _)| std::cmp::Reverse(session.started_at_unix_ms));
     children
 }
 
