@@ -13,7 +13,7 @@
   "mission_hide_action": ["done", "attached", "woke"],
   "mission_fix_reason": ["ci_failed", "conflict", "changes_requested"],
   "mission_warning_kind": ["review_fails", "stopped"],
-  "mission_operator_action": ["done", "drop", "attach", "leave", "resume"],
+  "mission_operator_action": ["done", "drop", "attach", "leave", "resume", "hand_back"],
   "mission_verdict": ["pass", "fail"],
   "mission_landing_state": ["landed", "left", "unread"],
   "mission_landing_action": ["merge", "join"],

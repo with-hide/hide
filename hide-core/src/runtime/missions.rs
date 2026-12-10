@@ -718,6 +718,17 @@ pub struct SafetyNetView {
     /// has not heard, not that it has not settled. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notice_held: Option<crate::delivery::held::HeldFor>,
+    /// The Conductor's parent Hide told first in this episode, which did not
+    /// settle it either (mission-144 D5): the card's lower line names it.
+    /// Absent when no parent was told, and from a core before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_told: Option<super::mission_net::ParentToldView>,
+    /// The choices on the card as a whole, sent as the `mission_attention`
+    /// event with no node and `since_unix_ms` set to this card's
+    /// (`hand_back` while a Conductor holds the mission). Empty from a core
+    /// before it, which a screen reads as no choice but the terminal.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<crate::missions::OperatorAction>,
 }
 
 /// One node the safety net holds: what its unresolved cell is (its raise's
@@ -734,6 +745,11 @@ pub struct HeldNodeView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<crate::code_host::ChangeRequestRef>,
     pub since_unix_ms: u64,
+    /// The choices on this node's row (`resume`, `drop`), each sent as the
+    /// `mission_attention` event with this node and `since_unix_ms` set to
+    /// this row's. Empty from a core before it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<crate::missions::OperatorAction>,
 }
 
 /// A line the Conductor skipped on its own (no decision of the
@@ -932,6 +948,10 @@ pub(crate) struct MissionRuntime {
     pub(crate) reports_owed: Vec<String>,
     pub(crate) reporting: bool,
     pub(crate) reports_again_unix_ms: u64,
+    /// Whether the one worker that sends the safety net's owed letters to
+    /// Conductors' parents runs now (`mission_net.rs`): at most one at a
+    /// time for the whole core.
+    pub(crate) net_sending: bool,
     /// The answers the doorbell tried and held, by mission: shown as
     /// waiting for the Conductor's turn (B28). Memory only; a restart shows
     /// an answer as sending until the next pass holds it again.
@@ -1426,6 +1446,9 @@ pub(super) fn wake_words(
                     _ => "left it to you: judge what it needs",
                 },
                 Some(crate::missions::OperatorAction::Resume) => "set it to work again",
+                Some(crate::missions::OperatorAction::HandBack) => {
+                    return handed_back_words(mission, wake);
+                }
                 None => "settled it",
             };
             format!(
@@ -1986,6 +2009,28 @@ pub(super) fn round_facts(mission: &Mission, node: Node<'_>) -> (String, bool, b
     (parts.join(" · "), failed, running)
 }
 
+/// The Conductor's news of the operator's hand-back from the safety net's
+/// card (mission-144 D4): every node it held, the parent told first, and
+/// that the operator is asked again 20 minutes after it rests with them
+/// still held.
+fn handed_back_words(mission: &Mission, wake: &PendingWake) -> String {
+    let (nodes, parent) = wake.handed_back.as_ref().map_or_else(
+        || (wake.node.clone(), None),
+        |back| (back.nodes.join(", "), back.parent.as_deref()),
+    );
+    let first = match parent {
+        Some(parent) => format!(" {parent} was told first and did not settle them."),
+        None => String::new(),
+    };
+    format!(
+        "The operator handed back to you what the safety net held on mission {} \"{}\": node {nodes}; every raise stands.{first}\nRead `hide mission show {}` and settle each; the operator is asked again if they still stand {} minutes after you rest.",
+        mission.id,
+        mission.title(),
+        mission.id,
+        crate::mission_health::SAFETY_NET_AFTER_MS / 60_000,
+    )
+}
+
 /// What a Conductor woken about a pull request of its own does.
 const PR_ACT: &str = "move a stacked PR above it onto the change, or answer the review";
 
@@ -2042,6 +2087,7 @@ pub(super) fn wake_about(
         opened_seq: None,
         round: None,
         owed: Vec::new(),
+        handed_back: None,
     }
 }
 
@@ -2141,11 +2187,13 @@ pub(super) fn push_wake(mission: &mut Mission, mut wake: PendingWake) -> Option<
         wake.notified |= before.is_some_and(|kept| kept.notified);
     }
     // The cell's episode goes on while any fact of it stands; once every
-    // one went, this fact begins the next (a recurrence rings again).
+    // one went, this fact begins the next (a recurrence rings again). The
+    // operator's hand-back begins its own, so it rings a Conductor that was
+    // rung for the raises it hands back (mission-144 D4).
     wake.opened_seq = mission
         .wakes
         .iter()
-        .filter(|kept| kept.same_cell(&wake))
+        .filter(|kept| kept.same_cell(&wake) && wake.handed_back.is_none())
         .map(|kept| kept.opened_seq.unwrap_or(kept.seq))
         .min()
         .or(Some(wake.seq));
@@ -2985,6 +3033,7 @@ impl Runtime {
                     report: None,
                     folder_line: None,
                     origin_report: None,
+                    net_parent: None,
                     created_at_unix_ms: now,
                     updated_at_unix_ms: now,
                     started_at_unix_ms: None,
@@ -6028,8 +6077,14 @@ impl Runtime {
             delay_until_unix_ms: mission.delay.as_ref().and(mission.delay_until_unix_ms),
             report: mission.report.clone(),
             safety_net: self
-                .mission_safety_net(mission, now)
-                .map(|net| SafetyNetView {
+                .operator_safety_net(mission, ledger, now)
+                .map(|(net, told)| SafetyNetView {
+                    parent_told: told.map(Into::into),
+                    choices: net
+                        .conductor_present
+                        .then_some(crate::missions::OperatorAction::HandBack)
+                        .into_iter()
+                        .collect(),
                     notice_held: net.nodes.iter().find_map(|&at| {
                         match self.conductor_notice(mission, &mission.node_at(at).key, ledger) {
                             super::status_cells::ConductorNotice::Held { reason, .. } => {
@@ -6054,6 +6109,10 @@ impl Runtime {
                                 pr,
                                 reference: pr.and_then(reference_of),
                                 since_unix_ms,
+                                choices: super::mission_net::held_choices(
+                                    reason,
+                                    net.conductor_present,
+                                ),
                             })
                         })
                         .collect(),
@@ -6289,7 +6348,11 @@ impl Runtime {
             .book
             .missions
             .iter()
-            .filter_map(|mission| self.mission_safety_net_due(mission, now))
+            .filter_map(|mission| {
+                let net = self.mission_safety_net_due(mission, now);
+                let told = self.net_parent_due(mission, now);
+                net.into_iter().chain(told).min()
+            })
             .min()
             .unwrap_or(u64::MAX);
         let until = held_due.min(net_due);

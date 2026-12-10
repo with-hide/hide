@@ -264,6 +264,8 @@ pub(crate) struct StoredMission {
     folder_line: Option<FolderLine>,
     #[serde(default)]
     origin_report: Option<OriginReport>,
+    #[serde(default)]
+    net_parent: Option<NetParent>,
     created_at_unix_ms: u64,
     updated_at_unix_ms: u64,
     #[serde(default)]
@@ -435,6 +437,8 @@ struct MissionOut<'a> {
     folder_line: Option<&'a FolderLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin_report: Option<&'a OriginReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    net_parent: Option<&'a NetParent>,
     created_at_unix_ms: u64,
     updated_at_unix_ms: u64,
     started_at_unix_ms: Option<&'a u64>,
@@ -614,6 +618,7 @@ impl<'a> MissionOut<'a> {
             report,
             folder_line,
             origin_report,
+            net_parent,
             created_at_unix_ms,
             updated_at_unix_ms,
             started_at_unix_ms,
@@ -675,6 +680,7 @@ impl<'a> MissionOut<'a> {
             report: report.as_ref(),
             folder_line: folder_line.as_ref(),
             origin_report: origin_report.as_ref(),
+            net_parent: net_parent.as_ref(),
             created_at_unix_ms: *created_at_unix_ms,
             updated_at_unix_ms: *updated_at_unix_ms,
             started_at_unix_ms: started_at_unix_ms.as_ref(),
@@ -789,6 +795,7 @@ impl From<StoredMission> for Mission {
             report: stored.report,
             folder_line: stored.folder_line,
             origin_report: stored.origin_report,
+            net_parent: stored.net_parent,
             created_at_unix_ms: stored.created_at_unix_ms,
             updated_at_unix_ms: stored.updated_at_unix_ms,
             started_at_unix_ms: stored.started_at_unix_ms,

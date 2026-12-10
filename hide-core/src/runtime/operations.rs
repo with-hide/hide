@@ -523,6 +523,11 @@ impl Runtime {
         // A mission view coming due is announced, not rebuilt, here: the
         // snapshot read rebuilds it.
         let missions_due = self.tick_mission_views(now_unix_ms);
+        // A safety net comes up when its view comes due: the Conductor's
+        // parent is told then (`mission_net.rs`).
+        if missions_due {
+            self.drive_safety_net_parents(now_unix_ms);
+        }
         self.with_close_geometry(|runtime| runtime.tick_operations(now_unix_ms)) | missions_due
     }
 
