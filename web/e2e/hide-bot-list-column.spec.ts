@@ -32,7 +32,8 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
   const sent = countSent(page, last);
   const { engine, daemon, agent } = await startRooms(page, "hide-bot-list-column", true);
   const openLeft = async () => {
-    await page.locator('[data-sidebar-bot="hide"]').click();
+    // A press on the bot's tile while its room is in front leaves the room, so the tile is pressed only from outside it.
+    if ((await page.locator("[data-desk-room]").count()) === 0) await page.locator('[data-sidebar-bot="hide"]').click();
     // The room comes back with thread 1 at its right once it stood there.
     if ((await page.locator('[data-hide-bot-thread="1"]').count()) === 0) await page.locator('[data-desk-thread-open="1"]').click();
     const toggle = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-toggle]');

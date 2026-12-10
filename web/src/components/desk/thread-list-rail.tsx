@@ -14,7 +14,7 @@ import { KindIcon } from "../kind-mark";
 import { StatusMark } from "../status-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
-import type { ListPicked, ThreadListActions } from "./thread-list";
+import { PICKED, type ListPicked, type ThreadListActions } from "./thread-list";
 
 /**
  * The rail: 볼 것 as one item with one 볼 것 dot while any View is not looked at, then each mission as the mission mark
@@ -96,7 +96,7 @@ function RailSession({ session, picked, onOpen }: { session: ListSession; picked
 function RailItem({ label, picked = false, className, onClick, children, ...data }: { label: string; picked?: boolean; className?: string; onClick: () => void; children: ReactNode } & { [mark: `data-${string}`]: string | undefined }) {
   return (
     <Hint label={label} side="right">
-      <RowButton className={cn("h-(--size-sidebar-line) justify-center rounded-sm px-none py-none text-caption", picked && "bg-accent", className)} aria-current={picked ? "true" : undefined} onClick={onClick} {...data}>
+      <RowButton className={cn("h-(--size-sidebar-line) justify-center rounded-sm px-none py-none text-caption", picked && PICKED, className)} aria-current={picked ? "true" : undefined} onClick={onClick} {...data}>
         {children}
       </RowButton>
     </Hint>

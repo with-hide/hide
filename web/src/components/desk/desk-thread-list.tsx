@@ -18,7 +18,7 @@ import { StatusMark } from "../status-mark";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, waitsToBeRead, writerOf } from "../../deskThreads";
+import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, threadWash, writerOf } from "../../deskThreads";
 import type { DeskJob, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
@@ -50,9 +50,9 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
  * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
- * My post never dims. A post whose dot says to read, its reply or its question not read, stands on a faint lavender
- * wash (`unread-wash`, `waitsToBeRead`; with-hide/hide issue 3819), laid over the pointer's fill, never on the open
- * thread's post.
+ * My post never dims. A post whose dot is a finished reply not read stands on a faint green wash, one whose question is
+ * not read on a faint yellow (`threadWash`; with-hide/hide issue 3819, operator 2026-12-10), laid over the pointer's
+ * fill, never on the open thread's post, which keeps the selection's fill and edge.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
@@ -78,15 +78,17 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   // An automation's or a connection's post stands under its name with its chip, never as the operator's (PRD
   // bot-automation B9, external-connections B11).
   const author = row.opener;
+  const wash = selected ? null : threadWash(row);
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(waitsToBeRead(row) && "unread-wash", "hover:bg-accent"))}
+      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(wash, "hover:bg-accent"))}
       data-desk-thread-row={row.number}
       // The room's place, kept by its foot (`useConversationFoot`) while a thread or another bot is open, is this row.
       data-scroll-anchor={`t${row.number}`}
       data-desk-thread-grouped={grouped ? "true" : undefined}
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}
+      data-desk-thread-wash={wash ?? undefined}
       data-desk-found={found !== null || undefined}
     >
       {grouped ? (

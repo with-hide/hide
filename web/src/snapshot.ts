@@ -3626,7 +3626,7 @@ export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number
 /** What an approval card asks to do. */
 export type DeskCardKind = "command" | "edit" | "read" | "other";
 
-export type DeskJobState = "queued" | "starting" | "open" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
+export type DeskJobState = "queued" | "starting" | "open" | "ended" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
 /** `desk_job_activity`: what a job's agent does, read from its session's sidebar row (`row.state`), whatever its place. */
 export type DeskJobActivity = "working" | "asking" | "done" | "sleeping";
 /** `desk_ask_kind`: the verb an asking job's line starts with. */
@@ -3641,7 +3641,7 @@ export type DeskTurnLine =
   | { kind: "thought"; at: number; text: string }
   | { kind: "item"; at: number; id: number };
 /** `desk_job_reason`. */
-export type DeskJobReason = "spawn_failed" | "exited" | "device_disconnected";
+export type DeskJobReason = "spawn_failed" | "device_disconnected";
 /** `desk_job_failure`: why a start failed, grouped by what the operator can do (`desk.jobFailure.*`). */
 export type DeskJobFailure = "device_unavailable" | "agent_not_installed" | "agent_hook_not_ready" | "branch_in_use" | "project_unavailable" | "already_started" | "busy" | "not_started" | "invalid_request" | "other";
 /** `desk_output_kind`. */
