@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import { chooseCoreLanguage } from "./daemon-actions";
 import { setAgentState } from "./fixture-agents";
+import { connectStateDir, useControl } from "./hided-control.mjs";
 import { startRooms, type AgentRunner } from "./hide-bot-stack";
 import { screenshot } from "./wire";
 
@@ -25,6 +27,8 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
   const { daemon, engine, agent } = await startRooms(page, "bot-thread-child-work", true, false, null, true);
   const [other, live] = engine.panes;
   try {
+    // The room is read in the operator's language, Korean, as the decision drew it.
+    await useControl(await connectStateDir(daemon.stateDir), (control) => chooseCoreLanguage(control, "ko"));
     await page.locator('[data-sidebar-bot="hide"]').click();
     const lines = bar(page).locator("[data-desk-thread-child]");
     await expect(bar(page)).toBeVisible();
