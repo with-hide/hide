@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/client";
 import { MissionTakeOver } from "../MissionTakeOver";
 import { cn } from "../lib/utils";
-import { missionAsks, projectAsks, type MissionAsk, type MissionAskOf } from "../missions";
+import { missionAsks, projectAsks, safetyNetKey, safetyNetWayOut, type MissionAsk, type MissionAskOf } from "../missions";
 import { missionAskMore, missionAskText } from "../missionList";
 import { pressOwnAsk } from "../ownAsks";
 import type { Digit } from "../shortcuts";
@@ -24,6 +24,7 @@ import { KindIcon } from "./kind-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { FoldLane } from "./sidebar-agent-row";
+import { NetHandBack } from "./safety-net-choices";
 import { RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { ToolLabel } from "./tool-mark";
@@ -89,9 +90,10 @@ export function MissionAskLine({ ask, className }: { ask: Pick<MissionAskOf<Miss
  * 확인하기, which opens the mission where its 내 차례 card says what waits
  * and offers its choices, wherever the mission is its own Needs You item;
  * led by 지휘 다시 열기 while no Conductor holds the mission, and for a safety
- * net by 터미널로 이동 to the Conductor that has not settled it. The choices
- * are not drawn here: read without the card's context they left the operator
- * guessing (operator report on M41).
+ * net by the card's own way out (`safetyNetWayOut`, mission-144 E3):
+ * `Conductor에게 다시 맡기기`, or 터미널로 이동 from an older core that lists
+ * no choice. A node's choices are not drawn here: read without the card's
+ * context they left the operator guessing (operator report on M41).
  */
 export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk; actions: Actions; className?: string }) {
   const { t } = useInterfaceTranslation();
@@ -100,14 +102,32 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
     <span className={cn("flex min-w-0 flex-wrap items-center gap-xs", className)} data-mission-ask-choices={ask.mission.id}>
       {present ? null : <MissionTakeOver mission={ask.mission} actions={actions} />}
       {present && ask.lead.kind === "safety_net" ? (
-        <Button size="sm" variant="secondary" onClick={() => actions.openAgent(ask.mission.conductor.pane_id)} data-mission-ask-conductor={ask.mission.id}>
-          {t("mission.toTerminal")}
-        </Button>
+        safetyNetWayOut(ask.lead.net) === "hand_back" ? (
+          <RowHandBack key={safetyNetKey(ask.lead.net)} mission={ask.mission} since={ask.lead.net.since_unix_ms} actions={actions} />
+        ) : (
+          <Button size="sm" variant="secondary" onClick={() => actions.openAgent(ask.mission.conductor.pane_id)} data-mission-ask-conductor={ask.mission.id}>
+            {t("mission.toTerminal")}
+          </Button>
+        )
       ) : null}
       <Button size="sm" variant="secondary" onClick={() => actions.openMission(ask.mission.id)} data-mission-ask-look={ask.mission.id}>
         {t("missionScreen.pill.attention")}
       </Button>
     </span>
+  );
+}
+
+/** The safety net's `Conductor에게 다시 맡기기` on the row: one `mission_attention` event for the card the row stands for, then off until the core's next card. */
+function RowHandBack({ mission, since, actions }: { mission: MissionAsk["mission"]; since: number; actions: Actions }) {
+  const [sent, setSent] = useState(false);
+  return (
+    <NetHandBack
+      disabled={sent || mission.stale === true}
+      onPress={() => {
+        setSent(true);
+        actions.settleMissionNode(mission.id, "", "hand_back", since);
+      }}
+    />
   );
 }
 
@@ -118,7 +138,7 @@ export function MissionAskChoices({ ask, actions, className }: { ask: MissionAsk
  * row, with the Needs You mark and the line of what it asked first, the rest
  * counted after it with the next one named (`MissionAskLine`). Under it
  * are 지휘 다시 열기 while no Conductor holds the mission, which starts one,
- * 터미널로 이동 for a safety net its Conductor holds, and 확인하기; opening
+ * `Conductor에게 다시 맡기기` for a safety net its Conductor holds, and 확인하기; opening
  * the row, or 확인하기, opens the mission's map.
  * It reads as the agent rows beside it do, on a session row's three lines
  * (mission-132 ②): the mission's mark in the logo's place (shown as the logos

@@ -6,6 +6,7 @@ import { useElapsed } from "../components/elapsed";
 import { GatePlanList } from "../components/mission-gate";
 import { MissionDestinationTag } from "../components/mission-options";
 import { ProgressCells } from "../components/mission-tone";
+import { HeldRowMenu, NetHandBack } from "../components/safety-net-choices";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
@@ -15,8 +16,8 @@ import { cn } from "../lib/utils";
 import { ANSWER_LIMIT, answerView, reasonKey, usePressedAnswer, writtenAnswer } from "../missionAnswer";
 import { STATE_PILL } from "../missionList";
 import { landsInDestination } from "../missionOptions";
-import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, safetyNetLine, safetyNetUnsettledText, skipWords } from "../missions";
-import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer } from "./connection";
+import { DECISION_VIEWS_SHOWN, attentionReasonText, decisionAnswered, gatesAhead, missionCells, missionOpen, heldRowChoices, type HeldRowChoice, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, skipWords } from "../missions";
+import { answerMission, askMissionMaterial, goBack, openDetail, reopenMissionView, settleMissionAnswer, settleMissionNet } from "./connection";
 import { PhoneMissionMap } from "./PhoneMissionMap";
 import { MissionSteps } from "./MissionSteps";
 import { Composer, PageHead } from "./layout";
@@ -87,7 +88,7 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
       ) : null}
       <div className={cn("min-h-0 flex-1 overflow-auto overscroll-contain px-lg pb-lg", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
         {asking ? <DecisionCard mission={mission} connected={connected} /> : null}
-        {open && mission.safety_net ? <SafetyNet mission={mission} net={mission.safety_net} conductor={conductor} /> : null}
+        {open && mission.safety_net ? <SafetyNet key={safetyNetKey(mission.safety_net)} mission={mission} net={mission.safety_net} conductor={conductor} /> : null}
         {/* Where the operator will look, over a plan that waits for approval, as the desktop's map lists it (PRD mission-human-gate B1, B13). */}
         <GatePlanList nodes={mission.status === "planning" ? gatesAhead(mission) : []} className="pt-lg" />
         {/* The steps are the page's list; the desktop graph waits behind the head's map button (Doop 14). */}
@@ -103,44 +104,61 @@ function Page({ mission, dim, connected }: { mission: PhoneMission; dim: boolean
  * The mission's one card for the raises its Conductor has not settled, as
  * the desktop's 내 차례 draws it (the principle of 2026-11-11, hide-private
  * docs/missions.md): how many stand and since when, or that no Conductor
- * holds the mission, a row per held step with its reason and age, and the
- * Conductor's conversation while it holds the mission. The phone starts no
- * Conductor: 지휘 다시 열기 is the Mac's.
+ * holds the mission, a row per held step with its reason, age and `⋯` of
+ * the choices the core lists for it, and the card's way out on its own line
+ * under them, since the phone is narrow (mission-144 E4):
+ * `Conductor에게 다시 맡기기`, or the Conductor's conversation from an older
+ * core that lists no choice. A press sends one `settle_mission_net` and
+ * leaves every choice off until the core's next card; hided's refusal is
+ * told under the card. The phone starts no Conductor: 지휘 다시 열기 is the
+ * Mac's.
  */
 function SafetyNet({ mission, net, conductor }: { mission: PhoneMission; net: MissionSafetyNet; conductor: AgentKey | null }) {
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
+  const error = usePhone((s) => (s.missionNetError?.mission === mission.id ? s.missionNetError.notice : null));
+  const [sent, setSent] = useState(false);
   const count = net.nodes.length;
   const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
+  const way = safetyNetWayOut(net);
+  // A press hided refused never reached the core, so the card's choices come back with its reason.
+  const off = (sent && !error) || mission.stale === true;
+  const settle = (action: "hand_back" | HeldRowChoice, since: number, node?: string) => setSent(settleMissionNet(mission, action, since, node));
   return (
     <section className="mt-lg flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/40 bg-card px-md py-md" data-phone-safety-net={net.conductor_present ? "present" : "absent"}>
       <p className="flex min-w-0 items-center gap-sm text-body font-semibold text-mission-hold">
         <StatusMark mark="turn" />
         <span className="min-w-0 break-keep" data-phone-safety-net-head="true">{head}</span>
       </p>
-      {net.conductor_present && age ? <p className="break-keep text-body text-muted-foreground" data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
+      {net.conductor_present && age ? <p className={cn("break-keep text-body", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-phone-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</p> : null}
       <ul className="flex min-w-0 flex-col gap-xs">
-        {net.nodes.map((held) => <HeldStep key={held.key} mission={mission} held={held} />)}
+        {net.nodes.map((held) => <HeldStep key={held.key} mission={mission} held={held} disabled={off} onChoose={(choice) => settle(choice, held.since_unix_ms, held.key)} />)}
       </ul>
-      {net.conductor_present && conductor ? (
+      {way === "hand_back" ? (
+        <NetHandBack size="phone" disabled={off} onPress={() => settle("hand_back", net.since_unix_ms)} className="self-start" />
+      ) : way === "terminal" && conductor ? (
         <Button variant="secondary" className="min-h-(--size-touch-target) self-start" data-phone-safety-net-chat="true" onClick={() => openDetail(conductor)}>
           {t("mobile.mission.chat")}
         </Button>
       ) : null}
+      {error ? <p role="alert" className="break-keep text-body text-destructive" data-phone-safety-net-error="true">{noticeText(t, error)}</p> : null}
     </section>
   );
 }
 
-function HeldStep({ mission, held }: { mission: PhoneMission; held: MissionHeldNode }) {
+function HeldStep({ mission, held, disabled, onChoose }: { mission: PhoneMission; held: MissionHeldNode; disabled: boolean; onChoose: (choice: HeldRowChoice) => void }) {
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : held.since_unix_ms);
   return (
-    <li className="flex min-w-0 flex-col" data-phone-held-step={held.key}>
-      <span className="break-keep text-body text-foreground">{held.title}</span>
-      <span className="break-keep text-caption text-muted-foreground">
-        {attentionReasonText(held.reason, held.pr, t, 0, phonePulls(mission, held))}
-        {age ? ` · ${t("mission.net.age", { age })}` : null}
+    <li className="flex min-w-0 items-center gap-sm" data-phone-held-step={held.key}>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="break-keep text-body text-foreground">{held.title}</span>
+        <span className="break-keep text-caption text-muted-foreground">
+          {attentionReasonText(held.reason, held.pr, t, 0, phonePulls(mission, held))}
+          {age ? ` · ${t("mission.net.age", { age })}` : null}
+        </span>
       </span>
+      <HeldRowMenu held={held} choices={heldRowChoices(held)} disabled={disabled} onChoose={onChoose} size="phone" />
     </li>
   );
 }

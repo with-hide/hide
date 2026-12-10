@@ -80,6 +80,25 @@ function release(views: boolean): PhoneMission {
   });
 }
 
+/** The release mission with no decision open and its signing step stopped after its warning, held by the safety net 22 minutes (43 after a parent got it first). */
+function withNet(mission: PhoneMission, net: PhoneNetScene): PhoneMission {
+  const since = Date.now() - (net === "parent" ? 43 : 22) * MINUTE;
+  const choices = net === "old" ? {} : { choices: ["hand_back" as const] };
+  return {
+    ...mission,
+    decision: null,
+    question: null,
+    decision_views: undefined,
+    safety_net: {
+      conductor_present: true,
+      since_unix_ms: since,
+      nodes: [{ key: "sign", title: "Windows 서명 단계", reason: "warning_stopped", pr: null, since_unix_ms: since, ...(net === "old" ? {} : { choices: ["resume" as const, "drop" as const] }) }],
+      ...choices,
+      ...(net === "parent" ? { parent_told: { agent_id: "agent-thread-86", name: "#86", thread: 86, told_at_unix_ms: Date.now() - 23 * MINUTE } } : {}),
+    },
+  };
+}
+
 /** A step's end gate as the core sends it, its 👤 pin after `pin` cells of its steps bar. */
 function look(state: "ahead" | "open" | "passed", what: string, pin: number): NonNullable<PhoneMissionNode["gate"]> {
   return { state, look: what, ask: null, since_unix_ms: null, long_wait_at_unix_ms: null, via: state === "passed" ? "card" : null, said: state === "passed" ? "계속 진행" : null, pin };
@@ -105,10 +124,13 @@ function presets(): PhoneMission {
 }
 
 /** The five places the missions tab draws: one asking, one at work, one on another Mac, one waiting to merge, and finished ones past the three shown. */
-export function phoneMissions({ views = false, withPresets = false }: { views?: boolean; withPresets?: boolean } = {}): PhoneMission[] {
+/** The safety net drawn on the release mission's page (mission-144 E4): the core's choices, the same after Hide Bot thread #86 got it first, or an older core's card with none. */
+export type PhoneNetScene = "choices" | "parent" | "old";
+
+export function phoneMissions({ views = false, withPresets = false, net }: { views?: boolean; withPresets?: boolean; net?: PhoneNetScene } = {}): PhoneMission[] {
   return [
     ...(withPresets ? [presets()] : []),
-    release(views),
+    net ? withNet(release(views), net) : release(views),
     mission("mission-ui", "모바일 UI 개선", {
       created_at_unix_ms: Date.now() - 50 * MINUTE,
       started_at_unix_ms: Date.now() - 50 * MINUTE,

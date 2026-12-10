@@ -16,7 +16,7 @@ import {
   automationFailure,
   inputFailure,
   listedAgents,
-  missionAnswerFailure,
+  missionAnswerFailure, missionNetFailure,
   missionMaterialFailure,
   missionReopenFailure,
   ownTarget,
@@ -785,6 +785,22 @@ export function askMissionMaterial(mission: PhoneMission): boolean {
   return sent;
 }
 
+/** The last choice sent on a safety net card, so hided's refusal of it is told on its card. */
+let lastNet: { requestId: string; mission: string } | null = null;
+
+/**
+ * A one-press choice on a mission's safety net card (mission-144 E4): the desktop card's own `mission_attention` event, which hided
+ * builds from `settle_mission_net` only for a choice the card lists now. The card leaves when the core settles it; a card that moved
+ * meanwhile is refused by the core and the next frame draws what stands, and hided's own refusal is told on the card.
+ */
+export function settleMissionNet(mission: PhoneMission, action: "hand_back" | "resume" | "drop", since: number, node?: string): boolean {
+  const requestId = newRequestId();
+  const sent = send({ type: "settle_mission_net", request_id: requestId, mission: mission.id, action, since_unix_ms: since, ...(node === undefined ? {} : { node }) });
+  lastNet = sent ? { requestId, mission: mission.id } : null;
+  patch({ missionNetError: sent ? null : { mission: mission.id, notice: missionNetFailure("offline") } });
+  return sent;
+}
+
 /**
  * A closed View of the decision on the page, pressed: the Mac opens it again first, as the View of the
  * agent that had it open, and the row's `reopen` then says what became of this press. One at a time.
@@ -842,6 +858,12 @@ function onMissionResult(frame: Extract<ServerFrame, { type: "mission_result" }>
   if (asked && frame.request_id === asked.requestId) {
     // Accepted, the press waits for the row; refused by hided, nothing reached the core.
     if (!frame.ok) patch({ missionReopen: null, missionAnswerError: { mission: asked.mission, notice: missionReopenFailure(frame.reason) } });
+    return;
+  }
+  if (lastNet && frame.request_id === lastNet.requestId) {
+    const asked = lastNet;
+    lastNet = null;
+    if (!frame.ok) patch({ missionNetError: { mission: asked.mission, notice: missionNetFailure(frame.reason) } });
     return;
   }
   if (lastMaterial && frame.request_id === lastMaterial.requestId) {

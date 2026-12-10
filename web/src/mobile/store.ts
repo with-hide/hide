@@ -327,6 +327,8 @@ type PhoneState = {
   missionDrafts: Record<string, string>;
   missionAnswer: MissionAnswerSent | null;
   missionAnswerError: { mission: string; notice: Notice } | null;
+  /** Why the last choice on a mission's safety net card did not reach the core (`settle_mission_net`), shown on that card. */
+  missionNetError: { mission: string; notice: Notice } | null;
   /** The press on a closed decision View the page waits on: open again, the agent's 볼 것 opens; refused, its notice shows. */
   missionReopen: MissionReopenSent | null;
   /** Null until the first `automations` frame; kept across a lost connection, dimmed under the unreachable line (PRD automations B35). */
@@ -456,6 +458,7 @@ const initial: PhoneState = {
   missionDrafts: {},
   missionAnswer: null,
   missionAnswerError: null,
+  missionNetError: null,
   missionReopen: null,
   automations: null,
   automationsZone: undefined,
@@ -824,7 +827,7 @@ function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> 
   const botKept = placeTab(page) === "agents" ? null : left.kind === "bot" ? { bot: left.id, thread: null } : left.kind === "thread" ? { bot: left.bot, thread: left.thread } : state.botKept;
   const closed: Partial<PhoneState> = {
     botKept,
-    tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
+    tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, missionNetError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
     automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null, threadLooks: null,
   };
   switch (page.kind) {
@@ -920,7 +923,7 @@ export function openMission(id: string): void {
 }
 
 export function closeMission(): void {
-  usePhone.setState({ missionOpen: null, missionAnswerError: null });
+  usePhone.setState({ missionOpen: null, missionAnswerError: null, missionNetError: null });
 }
 
 /** Opens or closes a fold on the missions tab, on this phone only. */

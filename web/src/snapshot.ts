@@ -1565,7 +1565,7 @@ export type MissionFixReason = "ci_failed" | "conflict" | "changes_requested";
 /** What Hide did to a node last (`HideMark`, D-07, D-15). */
 export type MissionHideMark = { action: MissionHideAction; pr?: number; why?: MissionFixReason; at_unix_ms: number };
 /** What the operator chose for a node that waits on them (`mission_operator_action`, B15, B16). */
-export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resume";
+export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resume" | "hand_back";
 /** One of a node's pull requests (`NodePrView`), the current one last: `base` is the branch it merges into as GitHub last answered, absent until it answered and from a core before it. */
 export type MissionNodePr = { number: number; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
 
@@ -1922,7 +1922,9 @@ export type MissionWarningKind = "review_fails" | "stopped";
 export type MissionNodeWarning = { kind: MissionWarningKind; from_unix_ms: number; since_unix_ms: number; told_unix_ms?: number | null; cause?: MissionStopCause | null };
 
 /** One node the safety net holds (`HeldNodeView`): its unresolved cell (a raise's reason or a standing cell's fact) and since when it stands. */
-export type MissionHeldNode = { key: string; title: string; reason: MissionAttentionReason | MissionHeldCellReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; since_unix_ms: number };
+export type MissionHeldNode = { key: string; title: string; reason: MissionAttentionReason | MissionHeldCellReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; since_unix_ms: number; /** The row's one-press choices (`resume`, `drop`), each sent as `mission_attention` with this node and `since_unix_ms`; absent from an older core, which offers none. */ choices?: MissionOperatorAction[] };
+/** The Conductor's parent Hide told of the safety net first (`ParentToldView`): a pane agent by its registration name, a Hide Bot thread by `thread` (`name` is then `#<n>`). */
+export type MissionNetParent = { agent_id: string; name: string; thread?: number | null; told_at_unix_ms: number };
 /** The safety net (`SafetyNetView`): whether a Conductor holds the mission, what its minutes count from, and the held nodes oldest first. */
 /** `notice_held`: why the Conductor has not got Hide's notice about a held node, when the operator lifts it; absent otherwise. */
 /** One thing a mission asks of the operator (`MissionAskView`): its kind, the node it is about, a merge's nodes, a raised worker's cause and blocked line, a worker's person's turn, and when it was asked. */
@@ -1936,7 +1938,9 @@ export type MissionTurnAsk = {
   since_unix_ms: number;
 };
 
-export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[]; notice_held?: MissionLettersHeldFor };
+/** `parent_told`: the parent told first in this episode, which did not settle it either; absent when none was and from an older core. */
+/** `choices`: the card's own one-press choices (`hand_back` while a Conductor holds the mission), sent as `mission_attention` with no node and the card's `since_unix_ms`; empty or absent from an older core, whose card offers only the Conductor's terminal. */
+export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[]; notice_held?: MissionLettersHeldFor; parent_told?: MissionNetParent | null; choices?: MissionOperatorAction[] };
 /** A line the Conductor skipped on its own, with no decision of the operator's (`SkippedAloneView`); `text` is the words of a line the plan wrote. */
 export type MissionSkip = { node: string; title: string; line: string; kind: MissionCriterionKind; text?: string; reason: string; by: string; at_unix_ms: number };
 
