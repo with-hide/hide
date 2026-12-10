@@ -1672,9 +1672,13 @@ mod tests {
             (ask.what.as_deref(), ask.subject.as_ref()),
             (None, Some(&subject))
         );
+        // The runtime gives a blocked row its request verb after this
+        // projection (`turn::verb_of`), which the pane's head reads.
+        let mut headed = stopped.clone();
+        headed.state.verb = crate::agent_state::RequestVerb::Answer;
         let band = crate::agent_state::header::of(
             &crate::runtime::tests::pane("w1:p1", "/work"),
-            Some(&stopped),
+            Some(&headed),
             None,
             None,
         )
