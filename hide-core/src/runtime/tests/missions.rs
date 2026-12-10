@@ -24508,36 +24508,55 @@ fn the_cards_twenty_minutes_count_from_the_letter_kept_and_an_owed_one_counts_as
 /// rather than sending it late.
 #[test]
 fn a_notice_owed_twenty_minutes_stays_refused_and_a_late_letter_never_takes_the_card_back() {
-    use crate::missions::NetLetter;
+    use crate::missions::{NetLetter, NetParent};
+    let now = crate::runtime::unix_milliseconds();
+    let owed = now - 21 * NET_MINUTE;
+    // A notice owed 21 minutes ago whose send is still on its way.
+    let owing = |runtime: &mut Runtime| {
+        runtime
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .net_parent = Some(NetParent {
+            agent_id: "agent-2".into(),
+            name: "recipient".into(),
+            thread: None,
+            told_at_unix_ms: owed,
+            body: "The Conductor you started has rested.".into(),
+            letter: NetLetter::Owed,
+        });
+    };
+    let expired = |runtime: &Runtime| {
+        matches!(
+            net_parent(runtime).unwrap().letter,
+            NetLetter::Refused { ref reason } if reason == "expired"
+        )
+    };
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     net_standing(&mut runtime, Starter::Parent);
-    let now = crate::runtime::unix_milliseconds();
-    runtime.drive_safety_net_parents(now - 21 * NET_MINUTE);
-    let owed = net_parent(&runtime).unwrap().told_at_unix_ms;
+    owing(&mut runtime);
+    runtime.missions.net_sending = true;
     let card = net_view(&runtime).expect("owed 21 minutes: the operator's");
     assert_eq!(card.parent_told, None);
+    // Its letter is kept only now.
     assert!(runtime.settle_net_letter("mission-1", owed, Ok("letter-9".into()), now));
-    assert!(
-        matches!(net_parent(&runtime).unwrap().letter, NetLetter::Refused { ref reason } if reason == "expired"),
-        "a late letter leaves the notice refused"
-    );
+    assert!(expired(&runtime), "a late letter leaves the notice refused");
     assert!(net_view(&runtime).is_some(), "the card stays");
     net_restart(&mut runtime);
     rested_minutes_ago(&mut runtime, 40);
     assert!(net_view(&runtime).is_some(), "after a restart too");
     assert!(!runtime.drive_safety_net_parents(now), "no second notice");
+    assert!(expired(&runtime));
 
     // A pass that finds one owed that long settles it, sending nothing.
     let fixture = conducting();
     let mut runtime = fixture.runtime.lock().unwrap();
     net_standing(&mut runtime, Starter::Parent);
-    runtime.drive_safety_net_parents(now - 21 * NET_MINUTE);
+    owing(&mut runtime);
     runtime.drive_safety_net_parents(now);
-    assert!(matches!(
-        net_parent(&runtime).unwrap().letter,
-        NetLetter::Refused { ref reason } if reason == "expired"
-    ));
+    assert!(expired(&runtime), "settled refused by the pass");
     assert!(net_view(&runtime).is_some());
 }
 
