@@ -67,6 +67,9 @@
   --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--accent);
   --color-message-hover: var(--message-hover);
+  --color-wash-done: var(--wash-done);
+  --color-wash-turn: var(--wash-turn);
+  --color-wash-read: var(--wash-read);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -619,6 +622,9 @@
   --subtle-foreground: var(--gray-38);
   --accent: rgba(0, 0, 0, 0.04);
   --message-hover: rgba(0, 0, 0, 0.02);
+  --wash-done: rgba(0, 129, 67, 0.05);
+  --wash-turn: rgba(191, 82, 0, 0.05);
+  --wash-read: rgba(0, 0, 0, 0.03);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-56);
   --destructive-foreground: var(--gray-100);
@@ -757,6 +763,9 @@
   --subtle-foreground: var(--gray-82);
   --accent: rgba(255, 255, 255, 0.05);
   --message-hover: rgba(255, 255, 255, 0.025);
+  --wash-done: rgba(112, 227, 152, 0.045);
+  --wash-turn: rgba(255, 183, 86, 0.05);
+  --wash-read: rgba(255, 255, 255, 0.035);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-69);
   --destructive-foreground: var(--gray-17);
