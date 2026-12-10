@@ -11,6 +11,7 @@ import { pruneDrafts, settleDraft } from "./editor/draft";
 import { ConnectionBadge } from "./badge";
 import { configureFileBytes } from "./fileBytes";
 import { installKeyboard, observeRecent, reconcileHeldCycle } from "./keyboard";
+import { observeThreadVisit } from "./areaCycle";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
@@ -160,8 +161,11 @@ export function App() {
     // state. The operator's next press or click ends a commit's wait.
     // Focus that lands outside both areas (the sidebar, a palette) is not a
     // move between surfaces.
+    // In a Hide Bot thread, the keyboard going into one of its items (its conversation, the session at its left, a tab
+    // of its desk) is that item's visit in the thread's order; its list and file tree are where one is picked, never one.
     const observeFocus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.closest("[data-agent-area], [data-view-area]")) observeRecent(useShellStore.getState().rest, true);
+      if (event.target instanceof Element && !event.target.closest("[data-desk-tool-column]")) observeThreadVisit(useShellStore.getState().rest);
     };
     // A chord the shell answered (the next cycle) and a bare modifier are
     // not the operator acting on the surface a commit is bringing forward.
@@ -191,6 +195,10 @@ export function App() {
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
+      // A session opened at a thread's left, or another thread at the right, is a visit of the thread's order there.
+      if (state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) observeThreadVisit(useShellStore.getState().rest);
+      // A held thread cycle ends with its thread at the right, and a session it holds leaves with its line.
+      if (state.cycle?.kind === "thread" && (state.deskRoom !== previous.deskRoom || state.screen !== previous.screen)) state.setCycle(reconcileHeldCycle(state.cycle, useShellStore.getState().rest));
       if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) {
         observePaletteVisit(useShellStore.getState().rest, state.screen, state.deskRoom);
       }
@@ -224,6 +232,9 @@ export function App() {
         expectSurface(null);
         expectPlace(null);
       }
+      // A tab that leaves the desk of the thread a held cycle walks leaves its candidates too.
+      const held = useUiStore.getState().cycle;
+      if (held?.kind === "thread" && state.rest?.desk_view !== previous.rest?.desk_view) useUiStore.getState().setCycle(reconcileHeldCycle(held, state.rest));
       if (state.rest?.navigator === previous.rest?.navigator && state.rest?.workspace_view === previous.rest?.workspace_view && state.rest?.focused === previous.rest?.focused) return;
       const moved = focusSignature(state.rest) !== focusSignature(previous.rest);
       if (moved) {

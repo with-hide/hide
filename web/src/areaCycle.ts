@@ -1,17 +1,27 @@
 // The focused-area cycle. In a View area it narrows the page MRU to the tabs
-// that one drawn area's strip shows (in focus mode, the left pane's); everywhere else it walks every place the operator has been:
+// that one drawn area's strip shows (in focus mode, the left pane's); in a
+// Hide Bot thread, to that thread's items (its conversation, the sessions
+// opened at its left and its desk's tabs); everywhere else it walks every place the operator has been:
 // the agent panes the keyboard has been in across devices, projects and
 // checkouts, the missions and automations whose detail was in front, and
 // Desk (issue 301). No committed selection lives here.
 import { areaFrame } from "./areaFrames";
-import { areasOf, findArea } from "./areaLayout";
-import { displaySurface, panelItem, placeItem, placeKey, recentEntries, recentPlaces, tabSurface, type CycleItem, type Surface } from "./recent";
+import { activeDisplay, areasOf, findArea } from "./areaLayout";
+import { ENDED_JOB_STATES, laneCards, livePane } from "./desk";
+import { botOf } from "./deskBots";
+import { DESK_SCREEN, deskViewOf } from "./deskDesk";
+import { rightSide } from "./deskRoom";
+import { threadRow } from "./deskThreads";
+import { translate } from "./i18n/client";
+import { displayLabel, displaySurface, observeThreadItem, panelItem, paneItem, paneKey, placeItem, placeKey, recentEntries, recentPlaces, recentThreadItems, tabSurface, threadItemKey, threadViewKey, type CycleItem, type Surface } from "./recent";
 import { frontCheckout, type RecentPlace, type SnapshotRest } from "./snapshot";
-import { focusedPaneOf } from "./store";
+import { focusedPaneOf, useShellStore } from "./store";
+import { listKey } from "./threadList";
 import { deskOnScreen, drawnPair, stripDisplays } from "./pairView";
+import { workspaceKey } from "./viewLayout";
 import { workspaceViewOf } from "./workspace";
 import { useUiStore, type Cycle } from "./ui";
-import { keyboardOwner, type KeyboardOwner } from "./viewFocus";
+import { keyboardCommandOwner, keyboardDeskPlace, keyboardOwner, type KeyboardOwner } from "./viewFocus";
 
 export type CycleScope = { deviceId: string; checkoutId: string; path: string; kind: "agent" | "view"; areaId: string };
 
@@ -137,4 +147,133 @@ export function placeCycle(rest: SnapshotRest | null, owner: KeyboardOwner = key
   const atOrigin = items[0] !== undefined && items[0].key === originKey;
   if (items.length < (atOrigin ? 2 : 1)) return null;
   return { kind: "places", originKey, items, index: atOrigin ? 0 : -1 };
+}
+
+/**
+ * The Hide Bot thread the keyboard is in (operator decision 2026-12-10): the thread standing at the room's right, with
+ * the keyboard in it or in the room's left, which is that thread's (a session opened there, its desk's tabs, its
+ * list). There the recent chord walks that thread's items alone, as focus mode keeps it to one pane's files; from
+ * Desk's chat, the sidebar or anywhere else it walks the places, of which the bot's room, with its thread, is one.
+ */
+export type ThreadScope = { bot: string; thread: number };
+
+export function threadScope(): ThreadScope | null {
+  const room = useUiStore.getState().deskRoom;
+  const place = keyboardDeskPlace();
+  if (!threadStanding(room) || room.thread === null) return null;
+  return place === "side" || (place === "left" && room.left !== null) ? { bot: room.bot, thread: room.thread } : null;
+}
+
+/** Whether the room in front shows `scope`'s thread at its right, on Desk's screen of this window, nothing over it. */
+function threadStanding(room = useUiStore.getState().deskRoom, scope?: ThreadScope): boolean {
+  const ui = useUiStore.getState();
+  if (ui.overviewOpen || ui.remoteScreen !== null || ui.screen?.kind !== "desk") return false;
+  if (room.thread === null || rightSide(room, false) !== "thread") return false;
+  return !scope || (room.thread === scope.thread && room.bot === scope.bot);
+}
+
+/**
+ * The item of `scope` in use: with the keyboard at the right, its conversation; at the left, the session there, else
+ * the tab its desk shows where the keyboard is. None while the left shows 볼 것 all or a desk with no tab.
+ */
+export function threadOrigin(rest: SnapshotRest | null, scope: ThreadScope, owner: KeyboardOwner = keyboardOwner()): string | null {
+  if (keyboardDeskPlace() === "side") return threadItemKey(scope.thread);
+  const left = useUiStore.getState().deskRoom.left;
+  if (!left || left.views) return null;
+  if (left.session) return paneKey(left.session.pane);
+  const view = deskViewOf(rest, scope.thread);
+  if (!view) return null;
+  const area = owner.kind === "view" && owner.workspace === DESK_SCREEN ? findArea(view.layout.root, owner.areaId) : null;
+  const shown = area?.active ?? activeDisplay(view.layout)?.display.id ?? null;
+  return shown ? threadViewKey(view.path, shown) : null;
+}
+
+/** Records the item of the thread the keyboard is in as the one in use, which moves it to the front of the thread's order. */
+export function observeThreadVisit(rest: SnapshotRest | null, owner: KeyboardOwner = keyboardCommandOwner()): void {
+  const scope = threadScope();
+  const key = scope ? threadOrigin(rest, scope, owner) : null;
+  if (scope && key) observeThreadItem(scope.thread, key);
+}
+
+/** A session's key as the thread's order keeps it, the pane it runs in now once it moved (`desk_jobs.moved`); any other key as it is. */
+function liveKey(key: string): string {
+  const pane = key.startsWith(paneKey("")) ? key.slice(paneKey("").length) : null;
+  return pane === null ? key : paneKey(livePane(useShellStore.getState().deskJobs?.moved, pane));
+}
+
+/**
+ * The items of `scope` the thread cycle can go to, by key: the conversation; each session opened at its left that a
+ * row, a card or a record still names, unless `×` cleared its ended line from the list; and every tab of its desk.
+ */
+export function threadItems(rest: SnapshotRest | null, scope: ThreadScope): Map<string, CycleItem> {
+  const state = useShellStore.getState();
+  const room = useUiStore.getState().deskRoom;
+  const items = new Map<string, CycleItem>();
+  const row = threadRow(scope.thread, state.deskThreads);
+  const conversation = threadItemKey(scope.thread);
+  items.set(conversation, { key: conversation, title: row?.title || `#${scope.thread}`, detail: { kind: "thread", unread: row?.unread ?? false, bot: botOf(state.desk, scope.bot) }, kind: "thread", chip: null, agent: null, target: { kind: "thread", item: { kind: "conversation" } } });
+  const opened = [...recentThreadItems(scope.thread), ...(room.left?.session ? [paneKey(room.left.session.pane)] : [])];
+  for (const key of opened.map(liveKey)) {
+    if (items.has(key) || !key.startsWith(paneKey(""))) continue;
+    const item = threadSessionItem(rest, key.slice(paneKey("").length), room.left?.cleared ?? []);
+    if (item) items.set(key, item);
+  }
+  const view = deskViewOf(rest, scope.thread);
+  for (const display of view ? areasOf(view.layout.root).flatMap((area) => area.displays) : []) {
+    const key = threadViewKey(view!.path, display.id);
+    items.set(key, { key, title: displayLabel(display), detail: { kind: "view", surface: display.kind }, kind: display.kind, chip: null, agent: null, target: { kind: "thread", item: { kind: "view", displayId: display.id } } });
+  }
+  return items;
+}
+
+/**
+ * A session of the thread as its row says it: a live one as the place cycle's Agent pane row, with its status mark;
+ * one whose agent ended by its card's or its record's title, `끝남` beneath it, as its line in the list reads.
+ */
+function threadSessionItem(rest: SnapshotRest | null, pane: string, cleared: readonly string[]): CycleItem | null {
+  const target = { kind: "thread", item: { kind: "session", pane } } as const;
+  const live = paneItem(rest, pane);
+  if (live) return { ...live, target };
+  const jobs = useShellStore.getState().deskJobs;
+  const card = laneCards(jobs).find((one) => one.pane_id === pane) ?? null;
+  const record = jobs?.records.find((one) => one.pane_id === pane) ?? null;
+  if (!card && !record) return null;
+  const ended = record !== null || ENDED_JOB_STATES.has(card!.state);
+  if (ended && cleared.includes(listKey({ session: pane }))) return null;
+  return { key: paneKey(pane), title: card?.title ?? record!.title, detail: { kind: "text", text: ended ? translate("desk.job.done") : "" }, kind: "engine", chip: null, agent: null, target };
+}
+
+/**
+ * The thread cycle: the item in use, then the thread's items in the order they were used, then the ones never used
+ * (the conversation, the desk's tabs) in the desk's order. With no item in use (볼 것 all at the left) the first chord
+ * lands on the one used last, so the cycle starts before it. Null when there is nowhere to go; the caller never widens
+ * it to the places, as a focused View area never does.
+ */
+export function threadCycle(rest: SnapshotRest | null, scope: ThreadScope, owner: KeyboardOwner = keyboardOwner()): Cycle | null {
+  const members = threadItems(rest, scope);
+  const originKey = threadOrigin(rest, scope, owner);
+  const origin = originKey === null ? undefined : members.get(liveKey(originKey));
+  const order = origin ? [origin] : [];
+  const placed = new Set(order.map((item) => item.key));
+  for (const key of recentThreadItems(scope.thread)) {
+    const item = members.get(liveKey(key));
+    if (!item || placed.has(item.key)) continue;
+    placed.add(item.key);
+    order.push(item);
+  }
+  order.push(...[...members.values()].filter((item) => !placed.has(item.key)));
+  if (order.length < (origin ? 2 : 1)) return null;
+  return { kind: "thread", thread: scope, originKey: origin?.key, items: order, index: origin ? 0 : -1 };
+}
+
+/** The keys a held thread cycle can still go to; null once its thread no longer stands at the room's right. */
+export function threadMembers(rest: SnapshotRest | null, scope: ThreadScope): Set<string> | null {
+  return threadStanding(undefined, scope) ? new Set(threadItems(rest, scope).keys()) : null;
+}
+
+/** Whether a native page holding the keyboard is a tab of the desk of the thread the keyboard is in, so its chord walks that thread. */
+export function threadPage(rest: SnapshotRest | null, workspace: string, displayId: string): boolean {
+  const scope = threadScope();
+  const view = scope ? deskViewOf(rest, scope.thread) : null;
+  return view !== null && workspaceKey(view) === workspace && areasOf(view.layout.root).some((area) => area.displays.some((display) => display.id === displayId));
 }

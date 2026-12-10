@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
-import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { observeThreadVisit } from "./areaCycle";
+import { DESK_ROOM_CLOSED, LEFT_OPENED, type DeskLeft } from "./deskRoom";
 import { closeCovering, installKeyboard, pressBotTile } from "./keyboard";
-import type { AgentRow, DeskSection, SnapshotRest } from "./snapshot";
+import { resetRecent } from "./recent";
+import type { AgentRow, DeskJobsSection, DeskSection, DeskThreadsSection, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { workspaceKey } from "./viewLayout";
 
 vi.mock("./host", () => ({ hostKind: () => "electron", keySystem: () => "mac", hostBridge: () => null, browserBridge: () => null }));
+// Where in the room the keyboard was put last, as `viewFocus` records it from the page's focus.
+const keyboard = vi.hoisted(() => ({ place: null as "side" | "left" | null }));
 vi.mock("./viewFocus", () => ({
   installKeyboardOwner: () => () => {}, subscribeKeyboardOwner: () => () => {},
   keyboardOwner: () => ({ kind: "none" }), keyboardCommandOwner: () => ({ kind: "none" }),
   drawnViews: () => null, noteCommandDelivered: () => {},
+  keyboardDeskPlace: () => keyboard.place, moveKeyboardToDeskLeft: () => { keyboard.place = "left"; },
 }));
 
 const listeners = new Map<string, Set<(event: KeyboardEvent) => void>>();
@@ -53,6 +58,8 @@ function wake(at: number) {
 }
 
 beforeEach(() => {
+  keyboard.place = null;
+  resetRecent();
   now = 1000.3;
   sequence = 0;
   listeners.clear();
@@ -270,5 +277,118 @@ describe("leaving Desk", () => {
     expect(useUiStore.getState().deskRoom.bot).toBe("b1");
     pressBotTile(actions, "b1");
     expect(useUiStore.getState().screen?.kind).not.toBe("desk");
+  });
+});
+
+// Operator decision 2026-12-10: with the keyboard in a Hide Bot thread (its replies at the room's right, or the room's
+// left, which is that thread's), the recent chord walks that thread's items alone, the one used last first: its
+// conversation, the sessions opened at its left, its desk's tabs; held, each press steps on and the release moves once,
+// as everywhere. Anywhere else in the room it walks the places, where the bot's room is one, as before.
+describe("the recent chord in a Hide Bot thread", () => {
+  const room = () => useUiStore.getState().deskRoom;
+  const display = (id: string, kind: "file" | "browser", label: string) => ({ id, kind, label, path: kind === "file" ? `/w/${label}` : null, url: kind === "browser" ? "http://localhost:5173/" : null, state: "open", tab_id: null });
+  const desk = (active: string) => ({ device_id: "local", path: "hide:desk/thread/7", thread: 7, opened: 0, in_front_since: 0, layout: { root: { area: { id: "a1", active, displays: [display("f1", "file", "notes.md"), display("p1", "browser", "Preview")] } }, active_area: "a1", display_count: 2, limits: { areas: 6, depth: 5, displays: 64 } } });
+  const mission = { id: "m1", title: "payments refactor", device_id: "local", workspace_id: "w", project: "/w", checkout_path: "/w", status: "running", nodes: [] };
+  const rest = (active = "f1") => ({
+    navigator: {
+      focused_device_id: "local",
+      devices: [{ id: "local", label: "This Mac", kind: "local", state: "local" }],
+      workspaces: [{ id: "w", label: "fixture", device_id: "local", checkouts: [{ id: "c", workspace_id: "w", path: "/w", label: "fixture", active_tab_id: "t1", tabs: [{ id: "t1", label: "t1", panes: [{ id: "s1" }] }] }] }],
+      agents: [{ pane_id: "s1", identity_label: "fixer", agent_kind: "claude", mark: "going", status_code: "working" }],
+    },
+    desk_view: desk(active),
+    missions: { items: [mission] },
+    ui_state: { recent_places: [{ kind: "desk", bot: "hide" }, { kind: "mission", mission_id: "m1" }] },
+  }) as unknown as SnapshotRest;
+  const keys = () => useUiStore.getState().cycle?.items.map((item) => item.key);
+  /** The operator's own moves in the thread, each recorded where the keyboard lands: its box, a session at the left, the file in front. */
+  const use = (place: "side" | "left", left: DeskLeft | null) => {
+    keyboard.place = place;
+    useUiStore.setState({ deskRoom: { ...room(), left } });
+    observeThreadVisit(useShellStore.getState().rest);
+  };
+  const session = (pane: string): DeskLeft => ({ ...LEFT_OPENED, session: { pane, terminal: true }, opened: [pane] });
+
+  beforeEach(() => {
+    useShellStore.setState({
+      rest: rest(),
+      deskThreads: { rows: [{ number: 7, title: "Release notes", unread: false, bot: "hide" }], live_rows: [] } as unknown as DeskThreadsSection,
+      deskJobs: { jobs: [], workers: [], named: [], moved: [], records: [{ pane_id: "gone", title: "old fixer" }], glance: { sessions: [], files: [] } } as unknown as DeskJobsSection,
+    });
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, thread: 7 } });
+    sentEvents.length = 0;
+  });
+
+  it("walks the conversation, the session and the file, the one used last first, and goes back and forth one chord at a time", () => {
+    use("side", null);
+    use("left", session("s1"));
+    use("left", LEFT_OPENED);
+    // From the file: the session used before it is first, then the conversation, then the desk's tab never used.
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(useUiStore.getState().cycle?.kind).toBe("thread");
+    expect(keys()).toEqual(["display\u0000hide:desk/thread/7\u0000f1", "pane\u0000s1", "thread\u00007", "display\u0000hide:desk/thread/7\u0000p1"]);
+    expect(useUiStore.getState().cycle?.items.map((item) => item.title)).toEqual(["notes.md", "fixer", "Release notes", "Preview"]);
+    emit("keyup", "Control");
+    // The session opens at the left as its row in the thread's list opens it, the thread staying at the right.
+    expect(room().thread).toBe(7);
+    expect(room().left?.session).toEqual({ pane: "s1", terminal: true });
+    expect(sentEvents).toEqual([]);
+
+    // One chord back lands on the file: the desk's tab comes to the front with the keyboard, the session giving way.
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(keys()?.slice(0, 2)).toEqual(["pane\u0000s1", "display\u0000hide:desk/thread/7\u0000f1"]);
+    emit("keyup", "Control");
+    expect(room().left?.session).toBeNull();
+    expect(sentEvents).toEqual([expect.objectContaining({ kind: "view_layout", payload: expect.objectContaining({ action: "focus", display_id: "f1" }) })]);
+    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: "local\u0000hide:desk/thread/7", displayId: "f1", from: null });
+
+    // Held, each press steps on and nothing moves until the release: two presses from the file reach the conversation,
+    // whose reply box the release gives the keyboard.
+    emit("keydown", "Tab", { ctrlKey: true });
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(useUiStore.getState().cycle?.index).toBe(2);
+    expect(useUiStore.getState().cycle?.items[2]?.key).toBe("thread\u00007");
+    expect(room().reply).toBeNull();
+    emit("keyup", "Control");
+    expect(useUiStore.getState().cycle).toBeNull();
+    expect(room().reply).toBe(7);
+    expect(room().thread).toBe(7);
+  });
+
+  it("keeps an ended session opened at the left by its record until × clears its line, and stays in the thread with nowhere else to go", () => {
+    use("left", session("gone"));
+    use("side", { ...session("gone"), session: null });
+    useShellStore.setState({ rest: { ...rest(), desk_view: null } as unknown as SnapshotRest });
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(keys()).toEqual(["thread\u00007", "pane\u0000gone"]);
+    expect(useUiStore.getState().cycle?.items[1]?.title).toBe("old fixer");
+    emit("keyup", "Control");
+    expect(room().left?.session?.pane).toBe("gone");
+
+    // Its line cleared from the list, the conversation is all the thread holds: the chord does nothing, never the places.
+    keyboard.place = "side";
+    useUiStore.setState({ deskRoom: { ...room(), left: { ...room().left!, session: null, cleared: ["session:gone"] } } });
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(useUiStore.getState().cycle).toBeNull();
+    emit("keyup", "Control");
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+  });
+
+  it("walks the places from the room's chat, the bot settings at the right, or a folded left, with the bot's room one of them", () => {
+    use("side", null);
+    use("left", session("s1"));
+    const places = ["desk\u0000hide", "mission\u0000m1"];
+    for (const [place, deskRoom] of [
+      [null, { ...room() }],
+      ["side", { ...room(), thread: null, settings: { id: "hide" } }],
+      ["left", { ...room(), left: null }],
+    ] as const) {
+      keyboard.place = place;
+      useUiStore.setState({ deskRoom });
+      emit("keydown", "Tab", { ctrlKey: true });
+      expect(keys()).toEqual(places);
+      emit("keydown", "Escape");
+      expect(useUiStore.getState().cycle).toBeNull();
+    }
   });
 });

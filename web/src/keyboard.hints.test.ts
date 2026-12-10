@@ -8,7 +8,7 @@ vi.mock("./host", () => ({ hostKind: () => "electron", keySystem: () => "mac", h
 vi.mock("./viewFocus", () => ({
   installKeyboardOwner: () => () => {}, subscribeKeyboardOwner: () => () => {},
   keyboardOwner: () => ({ kind: "none" }), keyboardCommandOwner: () => ({ kind: "none" }),
-  drawnViews: () => null, noteCommandDelivered: () => {},
+  drawnViews: () => null, noteCommandDelivered: () => {}, keyboardDeskPlace: () => null, moveKeyboardToDeskLeft: () => {},
 }));
 
 const listeners = new Map<string, Set<(event: KeyboardEvent) => void>>();
