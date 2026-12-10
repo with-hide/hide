@@ -90,7 +90,7 @@ test("a jamo the input method replaces after an input source switch reaches the 
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     const view = page.locator(`[data-pane-view="${agent}"]`);
-    await expect(view).toHaveAttribute("data-focused", "true", { timeout: 20_000 });
+    await expect(view).toHaveAttribute("data-focused", "true");
     const textarea = view.locator(".xterm-helper-textarea");
     await textarea.focus();
     const before = fs.readFileSync(engine.inputLogs[0]).length;
@@ -98,7 +98,7 @@ test("a jamo the input method replaces after an input source switch reaches the 
 
     await composeKorean(page, [["하", "한"], ["ㄱ", "그", "글"]]);
     await page.keyboard.type("fable");
-    await expect.poll(read, { timeout: 10_000 }).toBe(JSON.stringify("한글fable"));
+    await expect.poll(read).toBe(JSON.stringify("한글fable"));
 
     // A key the input method takes (229) with no composition open, and the
     // text it writes over the last `replace` characters, in one task as the
@@ -115,9 +115,9 @@ test("a jamo the input method replaces after an input source switch reaches the 
       node.dispatchEvent(key("keyup"));
     }, [text, replace] as const);
     await inputMethodKey("ㄹ", 0);
-    await expect.poll(read, { timeout: 10_000 }).toBe(JSON.stringify("한글fableㄹ"));
+    await expect.poll(read).toBe(JSON.stringify("한글fableㄹ"));
     await inputMethodKey("로", 1);
-    await expect.poll(read, { timeout: 10_000 }).toBe(JSON.stringify("한글fableㄹ\x7f로"));
+    await expect.poll(read).toBe(JSON.stringify("한글fableㄹ\x7f로"));
   } finally {
     daemon?.stop();
     engine.stop();

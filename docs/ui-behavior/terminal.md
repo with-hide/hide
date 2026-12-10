@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -14,6 +14,12 @@ The composed text goes first, followed in typed order by every waiting input, wh
 A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
+
+### Text an input method changes outside a composition
+
+A key an input method takes with no composition open (keyCode 229) reaches the program as the keys that make its change: a DEL, the byte Backspace sends, for each character it took away, then the characters it wrote.
+Right after an input source switch the macOS Korean input method commits the first jamo on its own and replaces it with the syllable on the next key, so `ㄹ` then `로` reaches the program as `ㄹ`, DEL, `로`, never the line typed so far again (with-hide/hide issue 3788).
+`web/src/inputMethodEdits.ts` takes such a key from xterm, whose own read of it sent the whole hidden textarea when a change was not an addition; a composition stays xterm's to send, with what a key adds right after it.
 
 ### The doorbell's lines in a terminal
 
