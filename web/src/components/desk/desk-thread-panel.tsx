@@ -7,6 +7,7 @@
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
+import { ThreadPostHint } from "./thread-post-hint";
 import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { textMentions } from "../../desk";
@@ -276,7 +277,7 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
 /** What both sizes of the head carry. */
 type HeadBase = {
   thread: number;
-  /** The first line of its first post. */
+  /** Its title: Hide AI's, else its first post's first line (PRD bot-thread-analysis D-05, B1, B3). */
   title: string;
   /** `작업공간 ↗` and the sessions it marks; null while the thread has no session standing anywhere and no tab. */
   workspace: WorkspaceChipProps | null;
@@ -288,6 +289,8 @@ type HeadBase = {
 /** The window's head: one row (operator decision 2026-12-09, thread #66, frame 1). */
 type DesktopHead = HeadBase & {
   size?: "desktop";
+  /** Its first post as the title's hover shows it (`threadPost`, B2); null for none. */
+  post?: string | null;
   /** The panel toggle at its left end (`ThreadPanelToggle`). */
   panel: ReactNode;
   /** The mission chips and the PR chip, each opening the left's list at its item. */
@@ -312,7 +315,7 @@ type PhoneHead = HeadBase & {
  * The thread's head. In the window it is one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
  * rDxwRPDU0I, frame 1): at its left end the panel toggle, which opens and folds the left with the thread's list, and
  * `파일`, which turns that list's column into the file tree and back, both at the edge the left opens at; then
- * `#n <its first post's title>`; then the mission and PR chips, which open the left at their line of the list; then
+ * `#n <its title>`, its first post on hover; then the mission and PR chips, which open the left at their line of the list; then
  * `작업공간 ↗` and `✕`, which goes back to 개요. On the phone it keeps its two rows: `‹`, the bot's face, the title and
  * `파일`, then `작업공간 ↗`, what the sessions made and `답글 n · <time>`. A session's pane head starts its second row
  * with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
@@ -349,7 +352,9 @@ export function ThreadHead(props: DesktopHead | PhoneHead) {
     <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
       {props.panel}
       {files}
-      <h2 className="min-w-0 flex-1 truncate pl-xxs font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h2>
+      <ThreadPostHint post={props.post ?? null} label={name} reveals>
+        <h2 className="min-w-0 flex-1 truncate pl-xxs font-semibold text-foreground" data-desk-thread-title={thread}>{name}</h2>
+      </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
       <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
       {workspace ? <WorkspaceChip {...workspace} /> : null}

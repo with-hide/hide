@@ -18,7 +18,7 @@ import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useConversationFoot } from "./useConversationFoot";
-import { threadTabPlace } from "./threadTabs";
+import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, type DeskLeftSession } from "./deskRoom";
@@ -981,6 +981,7 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
           <ThreadHead
             thread={thread}
             title={row.title}
+            post={threadPost(row)}
             panel={<ThreadPanelToggle open={leftOpen} count={list.count} asks={row.mark === "turn" && !row.mark_read} unseen={madeOutputs.some((output) => !output.seen)} onToggle={() => actions.deskToggleList()} />}
             workspace={workspace}
             chips={chips}

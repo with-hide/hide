@@ -32,7 +32,8 @@ import { LookChip } from "./linked-view";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { Button } from "./ui/button";
-import { Hint } from "./ui/tooltip";
+import { ThreadPostHint } from "./desk/thread-post-hint";
+import { threadPost } from "../threadTabs";
 
 /** The Hide Bot asks the front device's tile counts (`frontDeskAsks`). */
 export function useFrontDeskAsks(frontId: string): DeskAsk[] {
@@ -93,7 +94,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
   const question = deskAskLine(ask, t);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
-      <Hint label={name} reveals>
+      <ThreadPostHint post={threadPost(full)} label={name} reveals>
         <Button
           variant="text"
           size="inline"
@@ -103,7 +104,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
           onClick={() => pressOwnAsk(actions, { kind: "desk", ask })}
         />
-      </Hint>
+      </ThreadPostHint>
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
@@ -177,7 +178,7 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
   const select = (action: ThreadRowAction) => menu.select(row, action);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-read={read.thread} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
-      <Hint label={name} reveals>
+      <ThreadPostHint post={threadPost(row)} label={name} reveals>
         <Button
           variant="text"
           size="inline"
@@ -187,7 +188,7 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
           onClick={() => pressOwnAsk(actions, { kind: "desk_read", ask: read })}
         />
-      </Hint>
+      </ThreadPostHint>
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>

@@ -106,9 +106,10 @@ export function mentionTree(section: DeskMentions, query: string, folds: Readonl
       .filter((session) => session.parent !== null && !shown.has(session.id) && hit(session.name))
       .map((session) => ({ session, depth: 0, children: 0, open: false, crumb: byId.get(session.parent!)?.name ?? null }))
     : [];
-  // A thread is found by its title or its number, `12` and `#12` alike (PRD hide-bot-threads D-14, B19).
+  // A thread is found by its title, its first post or its number, `12` and `#12` alike (PRD hide-bot-threads D-14, B19;
+  // bot-thread-analysis B4: a word only the post has still finds a thread Hide AI named).
   const number = needle.replace(/^#/u, "");
-  const threads = (section.threads ?? []).filter((thread) => hit(thread.title) || (number !== "" && String(thread.number).startsWith(number)));
+  const threads = (section.threads ?? []).filter((thread) => hit(thread.title) || hit(thread.text ?? "") || (number !== "" && String(thread.number).startsWith(number)));
   return { rows, found, threads, projects: section.projects.filter((project) => hit(project.name)) };
 }
 
