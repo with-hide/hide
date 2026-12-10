@@ -95,7 +95,7 @@ test("a thread's list column drags its width, folds to its rail past the floor, 
     expect(lands(before)).toBe(1);
     const items = column.locator("[data-thread-list-rail-session]");
     await expect(items.first()).toBeVisible();
-    await expect(column.locator("[data-thread-list-rail-view] [data-mark]")).toHaveAttribute("data-mark", "look");
+    await expect(column.locator("[data-thread-list-rail-views] [data-mark]")).toHaveAttribute("data-mark", "look");
     expect(await column.locator("[data-thread-list]").count(), "the list's words wait for it to unfold").toBe(0);
     // Each item is named by its row's words, shown on hover.
     await items.last().hover();

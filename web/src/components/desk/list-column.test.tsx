@@ -40,7 +40,7 @@ async function draw(lane: DeskLane) {
   const changes: ListColumnChange[] = [];
   const none = () => undefined;
   const actions: ThreadListActions = {
-    onView: (one) => calls.push(`view:${one.id}`), onViewClose: none, onViewsAll: none, onClear: none, onWorkspace: none, onEnd: none, onPull: none, onBrowser: none, onRevealed: none,
+    onView: none, onViewClose: none, onViewsAll: () => calls.push("views"), onClear: none, onWorkspace: none, onEnd: none, onPull: none, onBrowser: none, onRevealed: none,
     onMission: (id) => calls.push(`mission:${id}`), onSession: (pane) => calls.push(`session:${pane}`),
   };
   const host = document.createElement("div");
@@ -59,7 +59,7 @@ async function draw(lane: DeskLane) {
   return { host, calls, changes, doubleClick };
 }
 
-it("folded, draws each View's 볼 것 dot and kind mark, each mission's mark and each session's state and agent marks, named by its line's words, pressed as its line", async () => {
+it("folded, draws 볼 것 as one item with one 볼 것 dot, each mission's mark and each session's state and agent marks, named by its line's words, pressed as its line", async () => {
   const { host, calls } = await draw({ view_width: null, session_width: null, list_width: 300, list_folded: true });
   expect(host.querySelector("[data-desk-list-column]")?.getAttribute("data-desk-list-column")).toBe("rail");
   expect(host.querySelector("[data-thread-list]"), "the list waits for the column to unfold").toBeNull();
@@ -69,12 +69,13 @@ it("folded, draws each View's 볼 것 dot and kind mark, each mission's mark and
   expect(mine.querySelector("[data-mark]")?.getAttribute("data-mark"), "the turn's dot, as its row draws it").toBe("turn");
   expect(mine.getAttribute("aria-current"), "the session the left shows").toBe("true");
   expect(host.querySelector("[data-thread-list-rail-mission] [data-kind-icon='mission']")).not.toBeNull();
-  const views = [...host.querySelectorAll<HTMLElement>("[data-thread-list-rail-view]")];
-  expect(views.map((item) => [item.getAttribute("aria-label"), item.querySelector("[data-mark]")?.getAttribute("data-mark") ?? null])).toEqual([["report.md · Not seen yet", "look"], ["notes.md", null]]);
-  await act(async () => views[0]!.click());
+  const views = host.querySelector<HTMLElement>("[data-thread-list-rail-views]")!;
+  expect([views.getAttribute("aria-label"), views.querySelector("[data-mark]")?.getAttribute("data-mark")], "one dot for the View not looked at").toEqual(["To look at 2 · Not seen yet", "look"]);
+  expect(host.querySelectorAll("[data-thread-list-rail-views] [data-mark]")).toHaveLength(1);
+  await act(async () => views.click());
   await act(async () => host.querySelector<HTMLElement>("[data-thread-list-rail-mission]")!.click());
   await act(async () => mine.click());
-  expect(calls).toEqual(["view:report", "mission:mission-141", "session:mine"]);
+  expect(calls).toEqual(["views", "mission:mission-141", "session:mine"]);
 });
 
 it("unfolds to its width on a double-click of the rail's edge, and an open column's double-click returns it to the first width", async () => {

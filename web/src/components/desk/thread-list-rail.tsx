@@ -1,7 +1,7 @@
 // A Hide Bot thread's list folded to its icon rail (operator decision 2026-12-10, thread80 mockup ③): what the list's
 // 볼 것, mission and session lines draw at their left, cut to the left column's dot and the line's own mark, their words
-// in a hint. It decides nothing about a state: an item draws the mark its line carries, the 볼 것 dot of a View not
-// looked at and the dot of a session whose turn came among them.
+// in a hint. It decides nothing about a state: an item draws the mark its line carries, the 볼 것 dot while a View is
+// not looked at and the dot of a session whose turn came among them.
 
 import type { ReactNode } from "react";
 import { AgentMark } from "../../AgentMark";
@@ -9,7 +9,7 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCounts, missionNumber } from "../../missions";
 import type { ListMission, ListSession, ThreadListModel } from "../../threadList";
-import { outputLines } from "./output-shelf";
+import { FilesIcon } from "lucide-react";
 import { KindIcon } from "../kind-mark";
 import { StatusMark } from "../status-mark";
 import { RowButton } from "../ui/row-button";
@@ -17,23 +17,18 @@ import { Hint } from "../ui/tooltip";
 import type { ListPicked, ThreadListActions } from "./thread-list";
 
 /**
- * The rail: 볼 것's lines as the list shows them, each its 볼 것 dot while not looked at and its kind's mark, then each
- * mission as the mission mark and its sessions, then 작업's sessions, each session its state's mark and its agent's mark
+ * The rail: 볼 것 as one item with one 볼 것 dot while any View is not looked at, then each mission as the mission mark
+ * and its sessions, then 작업's sessions, each session its state's mark and its agent's mark
  * as its row draws them, dimmed once ended; a press opens what the line opens and the session the left shows reads as
  * picked. PR and 브라우저 have no item: they wait for the column to unfold.
  */
-export function ThreadListRail({ model, picked, actions }: { model: ThreadListModel; picked: ListPicked; actions: Pick<ThreadListActions, "onView" | "onMission" | "onSession"> }) {
+export function ThreadListRail({ model, picked, actions }: { model: ThreadListModel; picked: ListPicked; actions: Pick<ThreadListActions, "onViewsAll" | "onMission" | "onSession"> }) {
   const { t } = useInterfaceTranslation();
   return (
     <nav aria-label={t("desk.opened.label")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto px-xs py-sm" data-thread-list-rail={model.count}>
       {model.views ? (
         <section className="flex flex-col" data-thread-list-group="views">
-          {outputLines(model.views.lines, actions.onView).map((line) => (
-            <RailItem key={line.id} label={line.unseen ? `${line.label} · ${t("desk.outputs.unseen")}` : line.label} onClick={line.open} data-thread-list-rail-view={line.id}>
-              <StatusMark mark={line.unseen ? "look" : null} />
-              <span className="flex shrink-0 items-center">{line.mark}</span>
-            </RailItem>
-          ))}
+          <RailViews views={model.views} picked={picked.views} onOpen={actions.onViewsAll} />
         </section>
       ) : null}
       {model.missions.length > 0 ? (
@@ -50,7 +45,23 @@ export function ThreadListRail({ model, picked, actions }: { model: ThreadListMo
   );
 }
 
-function RailMission({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: Pick<ThreadListActions, "onView" | "onMission" | "onSession"> }) {
+/**
+ * 볼 것 as one item (operator decision 2026-12-10): the 볼 것 dot while any View is not looked at, the mark the `뷰 N`
+ * chip wears, `볼 것 N` in its hint, and a press showing them all in the content as the group's head does.
+ */
+function RailViews({ views, picked, onOpen }: { views: NonNullable<ThreadListModel["views"]>; picked: boolean; onOpen: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const unseen = views.all.some((one) => !one.seen);
+  const label = [`${t("desk.opened.views")} ${views.more ? `${views.total}+` : views.total}`, unseen ? t("desk.outputs.unseen") : null].filter(Boolean).join(" · ");
+  return (
+    <RailItem label={label} picked={picked} onClick={onOpen} data-thread-list-rail-views={views.total}>
+      <StatusMark mark={unseen ? "look" : null} />
+      <FilesIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+    </RailItem>
+  );
+}
+
+function RailMission({ entry, picked, actions }: { entry: ListMission; picked: ListPicked; actions: Pick<ThreadListActions, "onViewsAll" | "onMission" | "onSession"> }) {
   const { mission, sessions } = entry;
   const { done, total } = missionCounts(mission);
   const number = missionNumber(mission.id);
