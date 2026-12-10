@@ -450,7 +450,7 @@ const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: {
 
 /** Desk's room as a scene sets it. */
 function Room({ chat, session = null, glance = false, panel = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode }) {
-  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
+  return <DeskRoom chat={chat} side={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
 /**

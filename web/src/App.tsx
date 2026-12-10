@@ -191,7 +191,7 @@ export function App() {
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
-      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.session !== previous.deskRoom.session) {
+      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) {
         observePaletteVisit(useShellStore.getState().rest, state.screen, state.deskRoom);
       }
     });

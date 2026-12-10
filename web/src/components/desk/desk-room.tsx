@@ -193,18 +193,20 @@ function useRoomWidth() {
 
 /**
  * Desk's room (PRD desk-2-ui D-01, D-05, D-06, D-12, B1, B2, B17, B22-B24;
- * PRD desk-own-desk D-05, B16): Desk's chat in the middle, the session open
- * beside it, or 한눈에 while none is, docked at the right (the chat narrows by its width, keeping its
- * own floor, under which the session floats over it), and Desk's own desk
- * floating at the session's left edge, or at the window's right edge with no
- * session, with its left corners rounded and its shadow; while it shows, the
- * chat and the sidebar dim and a press there hides it. The two edges drag
- * the desk's and the session's widths.
+ * PRD desk-own-desk D-05, B16; operator decision 2026-12-09, thread #66):
+ * Desk's chat in the middle, its right side (a thread, 한눈에, the bot
+ * settings or an automation) docked at the right (the chat narrows by its
+ * width, keeping its own floor, under which the side floats over it), and the
+ * left (`panel`: the desk's tabs or one session, with a tree column or not)
+ * floating at the right side's left edge, or at the window's right edge with
+ * nothing at the right, with its shadow; while it shows, the chat and the
+ * sidebar dim and a press there folds it. The two edges drag the left's and
+ * the right side's widths (`view_width`, `session_width`).
  */
-export function DeskRoom({ chat, session = null, glance = false, panel = null, expanded = false, widths, onDim, onWidth }: {
+export function DeskRoom({ chat, side = null, glance = false, panel = null, expanded = false, widths, onDim, onWidth }: {
   chat: ReactNode;
-  /** What stands at the right: the session beside Desk, or 한눈에 while none is open (`glance`), at the session's width. */
-  session?: ReactNode;
+  /** What stands at the right: a thread, the bot settings or an automation, or 한눈에 (`glance`), at `session_width`. */
+  side?: ReactNode;
   glance?: boolean;
   panel?: ReactNode;
   /** The desk covers Desk's chat whole (`⤢`, PRD desk-own-desk B40). */
@@ -217,19 +219,19 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
-  const placed = roomWidths(available, reach, widths, session !== null, panel !== null);
+  const placed = roomWidths(available, reach, widths, side !== null, panel !== null);
   // The desk moves without changing size when the session beside it opens,
   // closes or changes width, which no resize of a page's slot reports: each
   // render of the room places the desk's pages again, at most once a frame,
   // and the host is sent nothing when a page's rectangle did not move.
   useLayoutEffect(() => noteShellLayer());
-  const state = panel !== null ? "panel" : session !== null ? (glance ? "glance" : "session") : "closed";
+  const state = panel !== null ? "panel" : side !== null ? (glance ? "glance" : "side") : "closed";
   return (
     <div ref={room} className="relative flex min-h-0 min-w-0 flex-1" data-desk-room={state}>
       <main className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-chat-column="true">{chat}</main>
-      {session !== null ? (
+      {side !== null ? (
         <aside
-          aria-label={glance ? t("desk.glance.title") : t("desk.room.session")}
+          aria-label={glance ? t("desk.glance.title") : t("desk.room.side")}
           className={cn("z-20 flex min-h-0 flex-col border-l border-border bg-background outline-none", placed.sessionFloats ? "absolute inset-y-0 right-0 shadow-overlay" : "relative shrink-0")}
           style={{ width: placed.session }}
           data-desk-session-panel={placed.sessionFloats ? "over" : "docked"}
@@ -239,19 +241,20 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
           {...{ [ESCAPE_PLACE]: "true" }}
           data-desk-find-scope="side"
         >
-          {session}
+          {side}
         </aside>
       ) : null}
       {panel !== null ? (
         <>
           {/* The dim covers Desk's chat and the sidebar; the session panel stands above it, bright and usable (B17). */}
           <div aria-hidden="true" className="fixed inset-0 z-10 bg-scrim" data-desk-dim="true" onPointerDown={(event) => { event.preventDefault(); onDim(); }} />
-          {/* Flush with the room's top and foot, so its tab strip lines up with Desk's head and the session's `‹ 한눈에` line. */}
+          {/* Flush with the room's top and foot, so its strip lines up with Desk's head and the thread's. On the sidebar's
+              layer and after it, so the sidebar's edge never covers the left's controls where the left reaches over it. */}
           <section
             aria-label={t("desk.room.tabs")}
-            className="absolute inset-y-0 z-20 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
+            className="absolute inset-y-0 z-30 flex min-h-0 min-w-0 overflow-hidden border-l border-border bg-background shadow-overlay"
             style={placed.panelCovers || expanded ? { left: 0, right: placed.session } : { right: placed.session, width: placed.view }}
-            data-desk-tab-panel={session !== null ? "beside_session" : "window_edge"}
+            data-desk-tab-panel="left"
             data-desk-expanded={expanded ? "true" : undefined}
           >
             {panel}
@@ -259,7 +262,7 @@ export function DeskRoom({ chat, session = null, glance = false, panel = null, e
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
       ) : null}
-      {session !== null ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
+      {side !== null ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
       {guide !== null ? (
         <div className="pointer-events-none absolute inset-y-0 z-40 flex w-sm justify-center" style={{ right: guide - EDGE_HALF }} data-desk-guide="true">
           <DividerGrip />

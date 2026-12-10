@@ -10,11 +10,11 @@ import { rightSide } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
-/** The thread whose replies this window shows now, or null: a session tab, the bot's settings, another screen or another computer's shows none. */
+/** The thread whose replies this window shows now, or null: 개요, the bot's settings, another screen or another computer's shows none. */
 export function shownThread(): number | null {
   const { screen, remoteScreen, deskRoom } = useUiStore.getState();
   if (remoteScreen !== null || screen?.kind !== "desk") return null;
-  return rightSide(deskRoom, false) === "thread" && deskRoom.session === null ? deskRoom.thread : null;
+  return rightSide(deskRoom, false) === "thread" ? deskRoom.thread : null;
 }
 
 export function installShownThread(send: (thread: number | null) => void): () => void {

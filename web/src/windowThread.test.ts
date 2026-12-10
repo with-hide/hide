@@ -17,7 +17,8 @@ it("names the thread whose replies the window draws, and again to a new connecti
   const sent: (number | null)[] = [];
   const remove = installShownThread((thread) => sent.push(thread));
   room({});
-  room({ session: "w1:p1" });
+  // A session at the left leaves the thread's replies at the right (operator decision 2026-12-09, thread #66).
+  room({ left: { session: { pane: "w1:p1", terminal: false }, tree: null, expanded: false } });
   room({});
   room({ settings: { id: "hide" } });
   room({});
@@ -28,5 +29,5 @@ it("names the thread whose replies the window draws, and again to a new connecti
   useShellStore.setState({ connection: "connecting" } as never);
   useShellStore.setState({ connection: "live" } as never);
   remove();
-  expect(sent).toEqual([null, 5, null, 5, null, 5, null, 5, null, 5, 5]);
+  expect(sent).toEqual([null, 5, null, 5, null, 5, null, 5, 5]);
 });

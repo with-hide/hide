@@ -9,6 +9,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { missionsAsking } from "../test/notices";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { CardOnDesk } from "./deskFront";
+import { DESK_ROOM_CLOSED, openThread } from "./deskRoom";
 import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { PRESSED_MS } from "./missionAnswer";
@@ -39,7 +41,7 @@ function mission(extra: Partial<Mission> = {}): Mission {
 }
 
 /** Mounts mission-1's map; the core's notice list holds each mission in 내 차례 unless `notices` says otherwise. */
-async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = [], notices = missionsAsking(missions.items.map((one) => one.id))) {
+async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = [], notices = missionsAsking(missions.items.map((one) => one.id)), onDesk = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -53,7 +55,7 @@ async function mount(missions: { items: Mission[]; failed?: string }, remote: un
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<TooltipProvider><MissionMap missionId="mission-1" actions={actions} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><CardOnDesk.Provider value={onDesk}><MissionMap missionId="mission-1" actions={actions} /></CardOnDesk.Provider></TooltipProvider>));
   const q = (selector: string) => container.querySelector<HTMLElement>(selector);
   const rerender = async (next: Mission) => { await act(async () => useShellStore.setState((state) => ({ rest: { ...state.rest!, missions: { items: [next] } } }))); };
   return { container, events, q, rerender, unmount: async () => { await act(async () => root.unmount()); } };
@@ -1665,6 +1667,28 @@ it("lights a device worker's Terminal and opens its pane there by the address it
     expect(terminal.disabled).toBe(false);
     await act(async () => terminal.click());
     expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: pane });
+    // Off Hide Bot's desk the summary has no 대화: its worker's conversation is its own pane's.
+    expect(map.q('[data-mission-detail="cpu"] [data-node-conversation]')).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+// Operator decision 2026-12-09 (thread #66): on Hide Bot's desk a node pressed on the map opens only its summary; its
+// 대화 and 터미널 open the worker at the room's left, the thread staying at the right, never its pane in the Workspace.
+it("opens only a node's summary on Hide Bot's desk, and its worker at the room's left from the summary's 대화 and 터미널", async () => {
+  const nodes = [node("cpu", { status: "working", agent_id: "agent-1", pane_id: "w1:p7", work: { state: "working" } })];
+  const map = await mount({ items: [mission({ nodes })] }, [], [], {}, [], undefined, true);
+  try {
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: {} } as never });
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: openThread(DESK_ROOM_CLOSED, 12) });
+    await act(async () => card(map, "cpu").click());
+    expect(map.q('[data-mission-detail="cpu"]')).not.toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: null });
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-conversation]') as HTMLButtonElement).click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: false } } });
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-terminal]') as HTMLButtonElement).click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: true } } });
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(map.events.filter((event) => event.kind === "focus_pane")).toEqual([]);
   } finally { await map.unmount(); }
 });
 

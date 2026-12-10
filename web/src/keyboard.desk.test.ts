@@ -79,7 +79,7 @@ beforeEach(() => {
   vi.stubGlobal("HTMLTextAreaElement", class extends Place {});
   vi.stubGlobal("document", { ...events, visibilityState: "visible" });
   useShellStore.setState({ rest: null, desk: { settings: { enabled: true }, lane: {} } as unknown as DeskSection, agents: ["w1:p2", "w1:p3"].map((pane_id) => ({ pane_id })) as unknown as AgentRow[] });
-  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, session: "w1:p2" } });
+  useUiStore.setState({ hint: null, cycle: null, overlay: "none", escapeLayers: [], escapeStops: [], workspaceDialog: null, pendingClose: null, pendingTrash: null, overviewOpen: false, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false } } });
   remove = installKeyboard(actions);
 });
 
@@ -128,7 +128,7 @@ describe("Desk with a session open beside it", () => {
     emit("keydown", "Escape");
     emit("keydown", "Escape", {}, typing(own));
     expect(answered).toEqual(["layer", "stop", "stop"]);
-    expect(room().session).toBe("w1:p2");
+    expect(room().left?.session?.pane).toBe("w1:p2");
   });
 
   // Operator 2026-12-04: on Hide Bot's screen Escape never closes or steps back, the ⚙ bot settings at the room's right
@@ -205,38 +205,38 @@ describe("Desk with a session open beside it", () => {
 });
 
 // Operator decision 2026-11-27 (mission-109, replacing 2026-11-25's close and reopen of the session): ⌘E in Desk's room
-// opens and folds Desk's desk, as it opens and folds a work tab's right lane; the session beside Desk stays, and
-// `‹ 한눈에` closes it.
+// opens and folds its left, as it opens and folds a work tab's right lane; a session at the left folds with it
+// (operator decision 2026-12-09, thread #66).
 describe("⌘E in Desk's room", () => {
   const room = () => useUiStore.getState().deskRoom;
   const layout = { root: { area: { id: "a2", active: "d1", displays: [{ id: "d1" }] } }, active_area: "a2", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
   const withTabs = (count: number) => useShellStore.setState({ rest: { desk_view: { device_id: "mac", path: "hide:desk", layout: { ...layout, display_count: count }, opened: 0 } } as unknown as SnapshotRest });
+  const desk = { session: null, tree: null, expanded: false };
 
-  it("opens Desk's desk with the keyboard in its area in front, folds it on the next ⌘E, and leaves the session beside Desk as it is", () => {
+  it("folds the left with the session there, then shows the desk's tabs with the keyboard in its area in front", () => {
     withTabs(1);
     emit("keydown", "KeyE", { metaKey: true });
-    expect([room().desk, room().session]).toEqual([true, "w1:p2"]);
-    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "mac", path: "hide:desk" }), areaId: "a2" });
+    expect(room().left).toBeNull();
     emit("keydown", "KeyE", { metaKey: true });
-    expect([room().desk, room().session]).toEqual([false, "w1:p2"]);
+    expect(room().left).toEqual(desk);
+    expect(useUiStore.getState().viewFocusRequest).toEqual({ workspace: workspaceKey({ device_id: "mac", path: "hide:desk" }), areaId: "a2" });
   });
 
-  it("opens Desk's desk with no session beside Desk too, and nothing while the desk holds no tab", () => {
+  it("opens Desk's desk with nothing at the left too, and nothing while the desk holds no tab", () => {
     useUiStore.setState({ deskRoom: DESK_ROOM_CLOSED, viewFocusRequest: null });
     withTabs(0);
     emit("keydown", "KeyE", { metaKey: true });
-    expect([room().desk, useUiStore.getState().viewFocusRequest]).toEqual([false, null]);
+    expect([room().left, useUiStore.getState().viewFocusRequest]).toEqual([null, null]);
     withTabs(2);
     emit("keydown", "KeyE", { metaKey: true });
-    expect([room().desk, room().session]).toEqual([true, null]);
+    expect(room().left).toEqual(desk);
   });
 
-  it("keeps the session beside Desk when the room is left and entered again, the desk folded", () => {
+  it("folds the left when the room is left and entered again", () => {
     withTabs(1);
-    emit("keydown", "KeyE", { metaKey: true });
     useUiStore.setState({ screen: { kind: "main" } });
     useUiStore.setState({ screen: { kind: "desk" } });
-    expect([room().session, room().desk]).toEqual(["w1:p2", false]);
+    expect(room().left).toBeNull();
   });
 });
 
