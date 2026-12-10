@@ -54,12 +54,6 @@ pub(crate) struct ThreadNews {
     pub(crate) gone: Vec<u64>,
 }
 
-/// The most questions of a thread's sessions one turn end judges: a turn
-/// lists at most [`crate::links::ledger::TURN_MISSED_LIMIT`] lines, and its
-/// own new ones take [`crate::links::ledger::NEW_MISSED_LIMIT`] of them.
-pub(crate) const RELAY_LIMIT: usize =
-    crate::links::ledger::TURN_MISSED_LIMIT - crate::links::ledger::NEW_MISSED_LIMIT;
-
 /// A question of a session the thread started that was handed to the turn
 /// that ended, which its reply may relay to the operator (PRD
 /// hide-bot-threads D-29, this PRD D-12, B8).

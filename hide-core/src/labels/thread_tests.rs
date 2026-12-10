@@ -547,3 +547,70 @@ fn a_post_while_the_last_end_is_judged_still_gets_its_start() {
         .expect("the dropped end's judgment keeps its record");
     assert_eq!(missed.turn_offset, 1);
 }
+
+/// D-12, B8: a reply that relays all but one of its sessions' questions
+/// has every one it relays judged in the one turn end, each the child's,
+/// past the nine a turn's own missed lines would leave room for, and the
+/// one it did not relay stays its session's own.
+#[test]
+fn a_reply_relays_every_child_question_it_puts_to_the_operator() {
+    for relayed in [10, 40] {
+        relays_all_but_one(relayed + 1);
+    }
+}
+
+fn relays_all_but_one(asked: usize) {
+    let harness = Harness::new();
+    let desk = Arc::new(Desk::default());
+    let mut bench = bench(&harness, &desk, harness.store());
+    desk.push(user(1, "릴리스 준비해줘"));
+    desk.push(reply(2, "worker들을 시작했어요."));
+    harness.backend.answer("릴리스 준비 작업", "done", "");
+    bench.turn(&harness, false, 1, 1);
+    bench.worker.take_thread_labels();
+
+    let questions: Vec<RelayQuestion> = (0..asked)
+        .map(|at| RelayQuestion {
+            key: (format!("w1:p{at}"), 5),
+            name: format!("worker-{at}"),
+            text: format!("{at}번 서명 키를 새로 만들까요?"),
+        })
+        .collect();
+    let said: Vec<&str> = questions[..asked - 1]
+        .iter()
+        .map(|question| question.text.as_str())
+        .collect();
+    desk.push(letter(3, "worker-0", said[0]));
+    desk.push(reply(
+        4,
+        &format!("worker들이 묻습니다. {}", said.join(" ")),
+    ));
+    *desk.relay.lock().unwrap() = Some((4, questions.clone()));
+    let relays: Vec<Value> = said
+        .iter()
+        .enumerate()
+        .map(|(at, text)| ask(text, Some(&format!("child-{at}"))))
+        .collect();
+    harness.backend.answers.lock().unwrap().push_back(json!({
+        "goal": "릴리스 준비 작업", "goal_update": "keep", "line": said[0], "end": "question",
+        "work": {"missed": relays, "resolved": []},
+    }));
+    bench.turn(&harness, false, 2, 2);
+    let input = harness
+        .backend
+        .inputs
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    let last = format!("\"id\":\"child-{}\"", asked - 1);
+    assert!(input.contains(&last), "{input}");
+    let [label] = bench.worker.take_thread_labels().try_into().unwrap();
+    let mut relayed: Vec<_> = questions[..asked - 1]
+        .iter()
+        .map(|question| question.key.clone())
+        .collect();
+    relayed.sort_unstable();
+    assert_eq!(label.relayed, relayed, "{asked} asked");
+}

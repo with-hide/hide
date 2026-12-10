@@ -310,7 +310,17 @@ fn end_schema(limits: LabelLimits) -> Value {
 /// sessions a Hide Bot thread started (`child-<n>`), which its reply may
 /// relay to the operator (PRD hide-bot-threads D-29, bot-thread-analysis
 /// D-12): `relayed_questions` reads the lines it asks for.
-pub(crate) const RELAY_INSTRUCTION: &str = " The open questions whose IDs start with child- are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.";
+const RELAY_INSTRUCTION: &str = " The open questions whose IDs start with child- are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.";
+
+/// A turn end that weighs `children` questions of the sessions a Hide Bot
+/// thread started: told which they are, and given a line for each in its
+/// missed list beside the turn's own [`TURN_MISSED_LIMIT`], so relaying them
+/// takes no line of the thread's own (PRD bot-thread-analysis D-12, B8).
+pub(crate) fn relay_children(request: &mut AiRequest, children: usize) {
+    request.system.push_str(RELAY_INSTRUCTION);
+    request.output_schema["properties"]["work"]["properties"]["missed"]["maxItems"] =
+        json!(TURN_MISSED_LIMIT + children);
+}
 
 /// One request for one pane's current context at one of its turn's two
 /// boundaries, written in `language`. `request_id` is the caller's
@@ -905,6 +915,26 @@ mod tests {
 
     fn work() -> Value {
         json!({"missed": [], "resolved": []})
+    }
+
+    /// D-12, B8: a turn end that weighs a thread's child questions has a
+    /// line for each beside the turn's own, so a relay takes none of them.
+    #[test]
+    fn a_relay_adds_a_line_for_each_child_question() {
+        let missed = |request: &AiRequest| {
+            request.output_schema["properties"]["work"]["properties"]["missed"]["maxItems"].clone()
+        };
+        let mut relayed = request(
+            AnalysisPhase::TurnEnd,
+            OutputLanguage::Korean,
+            "w1:p1",
+            "r".into(),
+            "",
+        );
+        assert_eq!(missed(&relayed), TURN_MISSED_LIMIT);
+        relay_children(&mut relayed, 11);
+        assert_eq!(missed(&relayed), TURN_MISSED_LIMIT + 11);
+        assert!(relayed.system.ends_with(RELAY_INSTRUCTION));
     }
 
     /// B12, B13: each unsummarized request comes back by its id, read like

@@ -3122,19 +3122,11 @@ impl LabelWorker {
                         .rfind(|event| event.kind == LabelEventKind::Assistant)
                         .is_some_and(|event| event.offset == *reply) =>
             {
-                if questions.len() > super::thread::RELAY_LIMIT {
-                    crate::diagnostic!(json!({
-                        "component": "labels",
-                        "kind": "analysis.relay_capped",
-                        "target": self.target,
-                        "pane_id": pane_id,
-                        "questions": questions.len(),
-                        "limit": super::thread::RELAY_LIMIT,
-                    }));
-                }
+                // Every question handed: one at most for each of the
+                // thread's sessions that asks on its own screen, so the
+                // thread's sessions bound them (D-12, B8).
                 questions
                     .iter()
-                    .take(super::thread::RELAY_LIMIT)
                     .enumerate()
                     .map(|(at, question)| (format!("child-{at}"), question.key.clone()))
                     .collect()
@@ -3189,7 +3181,7 @@ impl LabelWorker {
             &context,
         );
         if !relay.is_empty() {
-            request.system.push_str(context_label::RELAY_INSTRUCTION);
+            context_label::relay_children(&mut request, relay.len());
         }
         let meta = AnalysisMeta {
             state_change_seq: record.state_change_seq,
