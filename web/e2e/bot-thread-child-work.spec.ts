@@ -9,8 +9,8 @@ import { screenshot } from "./wire";
 // sessions its thread started or the mission one of them leads work, the post's reply bar keeps its still dot and words
 // and grows a line under it for each: the mission's chip, cells and the step at work, then the sessions, the newest at
 // work named with a breathing dot and shimmering name and `외 n개` listing them all. One waiting on the operator comes
-// first and holds still in the warning colour, a mission that asks shows its to-do, which opens the thread, a mission
-// waiting on its merges says so, and once nothing works the lines are gone. Thread 1's two sessions are the stack's two
+// first and holds still in the warning colour, a mission that asks shows its to-do, which opens the thread, and once
+// nothing works the lines are gone. Thread 1's two sessions are the stack's two
 // stand-in agents, whose states the spec draws on their screens; the second leads the mission by `hide mission`.
 
 const bar = (page: Page) => page.locator('[data-desk-thread-bar="1"]');
@@ -96,19 +96,10 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
     await page.locator("[data-desk-thread-close]").click();
 
-    // Only its merges left: still, saying so, its step counted done.
+    // All ended: no line under the bar. (A mission with no pull request closes straight to done, never waiting on
+    // merges, so 머지 대기 is the gallery's and the unit test's.)
     await mission(agent!, ["mission", "decide", "--clear"]);
-    await mission(agent!, ["mission", "record", "notes", "c1", "--pass", "--evidence", "notes.md", "--summary", "노트 작성"]);
-    await mission(agent!, ["mission", "node", "notes", "--status", "done"]);
-    await mission(agent!, ["mission", "close", "--as", "merge_wait"]);
-    await expect(missionLine.locator("[data-desk-thread-child-words]")).toHaveText("머지 대기");
-    await expect(missionLine.locator("[data-desk-thread-child-counts]")).toHaveText("1/1");
-    await expect(missionLine).not.toHaveAttribute("data-desk-thread-child-moving", "true");
-    await expect(missionLine).not.toHaveAttribute("data-desk-thread-child-turn", "true");
-    await screenshot(page, "bot-thread-child-merge-wait");
-
-    // All ended: no line under the bar.
-    await mission(agent!, ["mission", "close", "--as", "done"]);
+    await mission(agent!, ["mission", "close", "--as", "cancelled"]);
     await setAgentState(daemon, live, "idle");
     await expect(lines).toHaveCount(0);
     await screenshot(page, "bot-thread-child-done");
