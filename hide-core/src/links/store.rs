@@ -2136,6 +2136,8 @@ impl LinkStore {
 
     /// Every project's registered places, each with its project's key.
     fn registered_places(&self) -> Result<Vec<(String, DevicePath)>, String> {
+        #[cfg(test)]
+        PLACES_READ.with(|count| count.set(count.get() + 1));
         let mut places = Vec::new();
         for project in self.projects()? {
             for place in self.registered_paths(&project)? {
@@ -3644,6 +3646,18 @@ pub(super) fn deepest_owner<'a, K>(
         .filter(|(_, (at, path))| at == device && within(place, path))
         .max_by_key(|(_, (_, path))| path.trim_end_matches('/').len())
         .map(|(key, _)| key)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read every project's registered places.
+    static PLACES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread read every project's registered places.
+#[cfg(test)]
+fn places_read() -> usize {
+    PLACES_READ.with(std::cell::Cell::get)
 }
 
 /// What a pass over one project's pull requests reads once: the project row,
