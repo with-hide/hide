@@ -40,7 +40,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     title: row.title,
     // The post as it was sent (B5); a Mac before the post rode the row sends its first line as the title.
     text: row.text ?? row.title,
-    text_cut: row.text_cut ?? false,
+    text_cut: false,
     ...(row.working_line ? { working_line: row.working_line } : {}),
     files: row.files,
     attachments: [],

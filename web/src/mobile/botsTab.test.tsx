@@ -442,7 +442,7 @@ it("draws a room with the desktop's list: one dot per thread, the core's mark le
 it("keeps the post in the room, the AI title in the head, and Hide AI's turn line while the bot answers", async () => {
   const { q, serve, click, answer, unmount } = await connect();
   try {
-    const working = row(12, { title: "서명 키 점검", text: "Check the 1.3.1 signing\nand the notarization", state: "thinking", mark: "going", replies: 0, working_line: "서명 키 비교하는 중" });
+    const working = row(12, { title: "서명 키 점검", text: "Check the 1.3.1 signing and the notarization", state: "thinking", mark: "going", replies: 0, working_line: "서명 키 비교하는 중" });
     await serve({ ...BOTS, rows: [working], asks: [] });
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');

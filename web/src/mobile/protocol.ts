@@ -721,11 +721,10 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   /** The outside connection that posted it, by its name then (PRD external-connections B11); absent for the operator's and an automation's post. */
   connection?: string;
   /**
-   * Its first post as the desktop row holds it (400 bytes, `text_cut` when it goes on), which the room's list shows as the
-   * post while `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is the post's first line.
+   * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while
+   * `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is that line.
    */
   text?: string;
-  text_cut?: boolean;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
   /** What the sessions it started made (`DeskThreadMade`, mission-135), absent while they made nothing and from a computer before it. */
