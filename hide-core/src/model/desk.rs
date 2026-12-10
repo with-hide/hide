@@ -712,8 +712,9 @@ pub enum DeskMissionTurn {
 }
 
 /// Where a job stands for Desk: in its queue, starting, open, or ended for
-/// Desk by a failure, a cancel, the operator's close or move, or the archive.
-/// What its agent does is [`DeskJobActivity`], a separate fact.
+/// Desk by its session's end, a failure, a cancel, the operator's close or
+/// move, or the archive. What its agent does is [`DeskJobActivity`], a
+/// separate fact.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobState {
@@ -722,6 +723,12 @@ pub enum DeskJobState {
     Starting,
     /// Its session is open where Desk follows it.
     Open,
+    /// Its session started and ended: its agent's registration ended and its
+    /// pane is gone, whether Hide ended it (`hide agent end`, which keeps its
+    /// conversation) or its program ended on its own, which the thread's
+    /// session end line says. A start that failed is `Failed`.
+    Ended,
+    /// Its start failed (`reason`, `failure`); `다시 시도` queues it again.
     Failed,
     Cancelled,
     /// The operator closed its tab (B38).
@@ -807,7 +814,6 @@ impl DeskJobSnapshot {
 #[serde(rename_all = "snake_case")]
 pub enum DeskJobReason {
     SpawnFailed,
-    Exited,
     DeviceDisconnected,
 }
 

@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { useConversationFoot } from "./useConversationFoot";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, ENDED_JOB_STATES, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, type DeskLeftSession } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -30,7 +30,7 @@ import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
-import { ENDED_STATES, standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
+import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
 import { ThreadViews, type ViewOrigin } from "./components/desk/thread-views";
 import { layoutDisplays, listKey, staleListKeys, threadList, type ListSession, type ThreadListModel } from "./threadList";
@@ -642,11 +642,12 @@ type RoomActions = {
   /** A card: its session at the left; `답하기` gives its input box the keyboard. */
   job: (job: DeskJob, answer?: boolean) => void;
   /**
-   * A session a thread names by its pane, pressed by its mark, its chip, its line over the box or its card: at the
-   * left where it runs now, the thread staying at the right (operator decision 2026-12-09, thread #66); one whose pane
-   * is gone opens its record there. `answer` gives its input box the keyboard.
+   * A session a thread names by its pane, pressed by its mark, its chip, its line over the box, its card or its row in
+   * the thread's list: at the left where it runs now, the thread staying at the right (operator decision 2026-12-09,
+   * thread #66); one whose pane is gone opens its record there. `answer` gives its input box the keyboard; `terminal`
+   * shows its terminal, as a row of the thread's list does (operator decision 2026-12-10, thread #80).
    */
-  pane: (pane: string | null, answer?: boolean) => void;
+  pane: (pane: string | null, how?: { answer?: boolean; terminal?: boolean }) => void;
   /** A mission chip: its map in front of Desk's desk. */
   mission: (missionId: string) => void;
   /** A chip, a letter's name, a handed line: that session at the left, by its pane, or by the name its sidebar row carries. */
@@ -655,15 +656,15 @@ type RoomActions = {
 
 function useRoomActions(actions: Actions): RoomActions {
   return useMemo(() => {
-    const open = (pane: string, answer = false) => actions.openDeskSession(pane, { answer });
+    const open = (pane: string, how: { answer?: boolean; terminal?: boolean } = {}) => actions.openDeskSession(pane, how);
     // A session that moved panes is opened where it runs now, as the left's own session follows it.
-    const pane = (paneId: string | null, answer = false) => {
+    const pane = (paneId: string | null, how: { answer?: boolean; terminal?: boolean } = {}) => {
       if (paneId === null) return useShellStore.getState().noteDiagnostic("desk session: the session pressed has no pane");
-      open(livePane(useShellStore.getState().deskJobs?.moved, paneId), answer);
+      open(livePane(useShellStore.getState().deskJobs?.moved, paneId), how);
     };
     return {
       job: (job, answer = false) => {
-        if (job.pane_id) open(job.pane_id, answer);
+        if (job.pane_id) open(job.pane_id, { answer });
         else useShellStore.getState().noteDiagnostic("desk job: no pane behind the card pressed");
       },
       pane,
@@ -809,7 +810,9 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     },
     onViewsAll: () => actions.deskShowViews(),
     onMission: room.mission,
-    onSession: (pane) => room.pane(pane),
+    // A session's row opens its terminal, its conversation a press of `터미널 ⌘J` away; one asleep or ended has no
+    // terminal to show and opens on its conversation or its record (operator decision 2026-12-10, thread #80).
+    onSession: (pane) => room.pane(pane, { terminal: true }),
     onClear: (pane) => actions.deskListClear(listKey({ session: pane })),
     onWorkspace: (pane) => actions.openAgent(pane),
     onEnd: (pane) => actions.closeSession(pane),
@@ -1001,7 +1004,7 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
 /** A session as a list draws it: its sidebar row's name, the mark its card or row wears, and that mark in the task list's words; an ended one in its card's words. */
 function sessionLine(t: TFunction<"translation">, pane: string, card: DeskJob | null, row: AgentRow | undefined): ListSession | null {
   if (!card && !row) return null;
-  const ended = card !== null && ENDED_STATES.has(card.state);
+  const ended = card !== null && ENDED_JOB_STATES.has(card.state);
   const mark = ended ? null : (card?.mark ?? row?.mark ?? null);
   const read = card?.mark_read ?? false;
   const words = (ended ? null : taskListWord(t, mark, read)) ?? (card ? jobStateWords(t, card) : "");
@@ -1230,7 +1233,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   };
   const chatActions: DeskChatActions = {
     onOpen: (job) => room.pane(job.pane_id),
-    onAnswer: (job) => room.pane(job.pane_id, true),
+    onAnswer: (job) => room.pane(job.pane_id, { answer: true }),
     onCancel: (job) => actions.deskJobCancel(job.id),
     onRequeue: (job) => actions.deskJobRequeue(job.id),
     onRetry: (job) => actions.deskJobRequeue(job.id),
@@ -1290,7 +1293,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
     question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier, work,
-    onSessionAsk: (pane) => room.pane(pane, true),
+    onSessionAsk: (pane) => room.pane(pane, { answer: true }),
     // The mission's own card stands over the box (`threadMission.ask`), which the tray leaves its question to.
     onMission: null,
     onOpen: openRunning, face: ROW_FACE,
@@ -1747,9 +1750,10 @@ function DeskLivePanel({ paneId, terminalAsked, expanded, identity, asleep, acti
   // Most agents sleep in their own pane, which stays (PRD agent-sleep) and wakes there; an agent whose sleep closes
   // its pane (Pi's) is found among the sleeping sessions (`asleep`) and wakes in a new one (B43). `conversationSleep` decides.
   const sleeping = conversationSleep(paneId, { row, job, session: asleep }, actions) !== null;
-  // `터미널 ⌘J`: the pane's terminal in place of the conversation, as the head offers it, while the session is awake; a
-  // session that falls asleep shows its conversation again (a pane that goes takes this panel with it).
-  const terminal = terminalAsked && !sleeping;
+  // `터미널 ⌘J`: the pane's terminal in place of the conversation, as the head offers it, while the session is awake in a
+  // pane that stands; a session that falls asleep, or one opened after its pane went with no record to read in its
+  // place, shows its conversation (a pane that goes while shown takes this panel with it).
+  const terminal = terminalAsked && !sleeping && (row !== null || pane !== null);
   useEffect(() => {
     if (terminalAsked && !terminal) useUiStore.getState().setDeskRoom(endTerminal);
   }, [terminalAsked, terminal]);
