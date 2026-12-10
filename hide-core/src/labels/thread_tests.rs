@@ -465,3 +465,85 @@ fn a_threads_start_reads_the_running_turns_words_and_its_end_the_reply() {
         "{end}"
     );
 }
+
+/// B6, B7: a post that lands while the last turn's end is still judged
+/// drops that end's sentence from the row, the newer turn running, and
+/// keeps its record; the new turn still gets its start once it has worked
+/// the start's delay, as a pane's turn does.
+#[test]
+fn a_post_while_the_last_end_is_judged_still_gets_its_start() {
+    let mut harness = Harness::new();
+    harness.start_delay = Duration::from_secs(15);
+    let desk = Arc::new(Desk::default());
+    let mut bench = bench(&harness, &desk, harness.store());
+    desk.push(user(1, "README 한 줄 만들어줘"));
+    harness.backend.begin("README 한 줄 작성");
+    bench.turn(&harness, true, 1, 1);
+
+    desk.push(reply(2, "만들었어요. config/app.json이 깨져 있어요."));
+    let broken = "config/app.json이 올바른 JSON이 아님";
+    harness.backend.answers.lock().unwrap().push_back(json!({
+        "goal": "README 한 줄 작성", "goal_update": "keep", "line": "README 한 줄 작성 끝",
+        "end": "done",
+        "work": {"missed": [{"kind": "problem", "text": broken, "same_as": null,
+            "quote": "", "ask_type": null, "addressed_to": null}], "resolved": []},
+    }));
+    harness.backend.hold();
+    let news = |working, seq| ThreadNews {
+        turns: vec![(THREAD, ThreadTurn { working, seq })],
+        gone: Vec::new(),
+    };
+    let run_until = |bench: &mut Bench, calls: usize, ahead: Duration| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while harness.backend.calls() < calls {
+            assert!(Instant::now() < deadline, "the model was not asked");
+            let _ = bench.woken.recv_timeout(Duration::from_millis(50));
+            bench.worker.drain(Instant::now(), now());
+            bench.worker.tick(Instant::now() + ahead);
+        }
+    };
+    bench
+        .worker
+        .observe_threads(news(false, 2), Instant::now(), now());
+    run_until(&mut bench, 2, Duration::from_secs(1));
+
+    desk.push(user(3, "테스트 문서도 써줘"));
+    let running = "테스트 문서 초안을 쓰는 중이에요";
+    *desk.running.lock().unwrap() = Some(running.into());
+    bench
+        .worker
+        .observe_threads(news(true, 3), Instant::now(), now());
+    for _ in 0..5 {
+        let _ = bench.woken.recv_timeout(Duration::from_millis(50));
+        bench.worker.drain(Instant::now(), now());
+    }
+    harness.backend.begin("README 한 줄 작성");
+    harness.backend.release();
+    settle(&mut bench.worker, &bench.woken);
+    assert_eq!(harness.backend.calls(), 2, "the start waits its delay");
+
+    run_until(&mut bench, 3, Duration::from_secs(16));
+    let start = harness.backend.inputs.lock().unwrap()[2].clone();
+    assert!(
+        start.contains("테스트 문서도 써줘") && start.contains(running),
+        "{start}"
+    );
+    settle(&mut bench.worker, &bench.woken);
+    let label = bench
+        .worker
+        .take_thread_labels()
+        .into_iter()
+        .rfind(|label| label.working_line.is_some())
+        .expect("the start's line reaches the thread");
+    assert_eq!(
+        label.working_line.as_deref(),
+        Some("README 한 줄 작성 진행")
+    );
+    let record = bench.record(|record| record.missed.iter().any(|missed| missed.text == broken));
+    let missed = record
+        .missed
+        .iter()
+        .find(|missed| missed.text == broken)
+        .expect("the dropped end's judgment keeps its record");
+    assert_eq!(missed.turn_offset, 1);
+}
