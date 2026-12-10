@@ -2164,6 +2164,26 @@ describe("Hide Bot's room", () => {
     expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
   });
 
+  // PRD bot-thread-analysis D-07, B6, B7: the reply bar and the conversation's foot say Hide AI's line for the turn once it
+  // came, timed as before; at the turn's end the bar is its replies again.
+  it("says Hide AI's turn line on the reply bar and at the conversation's foot while the bot answers", async () => {
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([answered], { state: "thinking", row: { mark: "going" } }));
+    await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "", step: "other", sent_at_ms: Date.now() - 7_000 }) }));
+    const foot = () => document.body.querySelector(`${OPEN} [data-working-line]`);
+    expect(foot()?.textContent).toContain("Running a command");
+    await show(desk(), thread([answered], { state: "thinking", row: { mark: "going", working_line: "시안 두 개 만드는 중" } }));
+    expect(foot()?.getAttribute("data-working-line-ai")).toBe("true");
+    expect(foot()?.textContent).toMatch(/^시안 두 개 만드는 중·\ds$/);
+    await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
+    const bar = () => document.body.querySelector("[data-desk-thread-row='1'] [data-desk-thread-bar]")!;
+    expect(bar().querySelector("[data-working-line]")?.textContent).toMatch(/^시안 두 개 만드는 중·\ds$/);
+    await act(async () => useShellStore.setState({ deskLive: null }));
+    await show(desk(), thread([answered], { state: "done", row: { mark: "quiet" } }));
+    expect(bar().querySelector("[data-working-line]")).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
+  });
+
   it("keeps one working line from the send to the turn's end, saying its step, and drops it while an approval waits (feedback 1 c3)", async () => {
     await render(desk(), undefined, thread());
     const line = () => document.body.querySelector(`${OPEN} [data-working-line]`)?.getAttribute("data-working-line") ?? null;
@@ -2400,6 +2420,41 @@ describe("Hide Bot's room", () => {
     await settle();
     expect(lit()).toEqual(["5"]);
     expect(tray(), "the tray's row goes out with the go the quote took over").toBeNull();
+  });
+
+  // PRD bot-thread-analysis B10, B15: a record line's source chip opens the thread at the message its turn answered, the
+  // reply that follows it brought into view and lit once, on the thread already open too; the press is then spent.
+  it("goes to the reply that follows a source chip's item and lights it, each press again", async () => {
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const asked: DeskItem = { kind: "user", id: 3, text: "tray 동작도 봐 줘", at_ms: 0, mentions: [] };
+    const answered: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "tray 동작은 직접 확인하지 못했어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const next: DeskItem = { kind: "user", id: 5, text: "고마워", at_ms: 0, mentions: [] };
+    const last: DeskItem = { kind: "reply", id: 6, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([asked, answered, next, last]));
+    const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
+    expect(lit()).toEqual([]);
+    await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 3 }));
+    await settle();
+    expect(lit()).toEqual(["4"]);
+    expect(useUiStore.getState().deskRoom.seek, "the press is spent").toBeNull();
+    await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 5 }));
+    await settle();
+    expect(lit()).toEqual(["6"]);
+  });
+
+  // A line from the turn the first post started names the first post, the page's head, which the held items leave out:
+  // the chip lands on the first reply (live check, mission-143).
+  it("goes from a source chip naming the first post to the first reply", async () => {
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const notice: DeskItem = { kind: "notice", id: 2, notice: "started", text: "", at_ms: 0 } as unknown as DeskItem;
+    const answered: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "config/app.json이 올바른 JSON이 아니에요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const next: DeskItem = { kind: "user", id: 4, text: "고마워", at_ms: 0, mentions: [] };
+    const last: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([notice, answered, next, last]));
+    const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
+    await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 1 }));
+    await settle();
+    expect(lit()).toEqual(["3"]);
   });
 
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {

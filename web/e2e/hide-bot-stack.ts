@@ -37,17 +37,19 @@ export const SPAWNS = 7;
 const intent = (at: number) => `rooms-intent-${at}`;
 
 /**
- * The ledger with Hide Bot registered and its spawns: the last runs in `live`, the fixture's second pane; the ones
- * before it ran in panes that are gone, whose tabs stay dimmed.
+ * The ledger with Hide Bot registered and its spawns: the last runs in `live`, the fixture's second pane; with `also`,
+ * the one before it runs in that pane, the fixture's first, on its reported session; the others ran in panes that are
+ * gone, whose tabs stay dimmed.
  */
-function ledger(node: string, live: string, repo: string, liveSession: string): string {
+function ledger(node: string, live: string, repo: string, liveSession: string, also: { pane: string; session: string } | null): string {
   const desk = { pane_id: "hide:desk", name: "hide:desk", kind: "hide", device_id: node, session: digest("hide:desk") };
   const agents: unknown[] = [{ id: "agent-1", name: "hide:desk", machine: node, host_scope: "hide", native_machine: "hide", session: "hide:desk", instance: "hide:desk", pane: "hide:desk", parent: null, origin: null, project: null, actor: desk, ended: false, forked: false }];
   const spawns: unknown[] = [];
   for (let at = 0; at < SPAWNS; at += 1) {
-    const running = at === SPAWNS - 1;
-    const pane = running ? live : `gone-${at}`;
-    const session = running ? liveSession : `gone-session-${at}`;
+    const second = also !== null && at === SPAWNS - 2;
+    const running = at === SPAWNS - 1 || second;
+    const pane = at === SPAWNS - 1 ? live : second ? also.pane : `gone-${at}`;
+    const session = at === SPAWNS - 1 ? liveSession : second ? also.session : `gone-session-${at}`;
     const name = `rooms-session-${at}`;
     // One counter numbers agents and spawns alike: spawn-2, agent-3, spawn-4, agent-5, …
     const spawn = 2 + 2 * at;
@@ -110,9 +112,10 @@ export type ThreadFiles = { index: string; bodies: string[] };
 /**
  * Hide Bot on, and with `thread` its thread 1 and spawns, and with `second` a thread 2 beside it: both shell panes run
  * the stand-in agent, the second thread 1's live session on the session it reported, whose `hide` runs come back as
- * `agent`. Without `thread`, `seeded` is written as Hide's threads instead.
+ * `agent`, and with `bothLive` the first pane's agent is a session thread 1 started too. Without `thread`, `seeded` is
+ * written as Hide's threads instead.
  */
-export async function startRooms(page: Page, name: string, thread: boolean, second = false, seeded: ThreadFiles | null = null): Promise<Stack> {
+export async function startRooms(page: Page, name: string, thread: boolean, second = false, seeded: ThreadFiles | null = null, bothLive = false): Promise<Stack> {
   const engine = await startFixture({ agents: false });
   // The project's folder as the core spells it, as `openProject` registered it: a spawn the core records holds that
   // spelling, `/` between names on Windows too, and a session's card finds its project by it.
@@ -141,7 +144,8 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
       seeded.bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));
     }
     if (!thread) return;
-    seedLedger(stateDir, ledger(first.node, live, repo, fs.readFileSync(reportedMarker(engine.root, live), "utf8")));
+    const also = bothLive ? { pane: other, session: fs.readFileSync(reportedMarker(engine.root, other), "utf8") } : null;
+    seedLedger(stateDir, ledger(first.node, live, repo, fs.readFileSync(reportedMarker(engine.root, live), "utf8"), also));
     const { index, bodies } = threadFiles(other, second);
     fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), index);
     bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));

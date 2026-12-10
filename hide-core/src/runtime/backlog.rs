@@ -1235,6 +1235,7 @@ impl Runtime {
             flow_name: None,
             request: None,
             answer: None,
+            thread: None,
         };
         match self.origin_slot(&owner) {
             Some(known) => *known = slot,
@@ -1532,6 +1533,7 @@ fn read_origin(
         flow_name: None,
         request: None,
         answer: None,
+        thread: None,
     };
     let LedgerAnswer::Origin(origin) = client.call(LedgerCall::BacklogOrigin { target })? else {
         return Err("backlog_origin_invalid".into());
@@ -1541,6 +1543,7 @@ fn read_origin(
     };
     slot.session = Some(origin.session.clone());
     slot.missed_text = Some(origin.missed.text.clone());
+    slot.thread = origin.thread.clone();
     let LedgerAnswer::Record(record) = client.call(LedgerCall::Record(origin.session.clone()))?
     else {
         return Err("backlog_origin_invalid".into());

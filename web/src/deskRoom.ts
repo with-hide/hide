@@ -69,6 +69,12 @@ export type DeskRoomWindow = {
    */
   reply: number | null;
   /**
+   * The item of `thread` a record line's source chip asked to be gone to and its replies have not shown yet (PRD
+   * bot-thread-analysis B10, B15): the thread pages back to it, brings the reply that follows it to the middle and lights
+   * it once (`takeSeek`); any other open, a close or leaving the room lets it go.
+   */
+  seek: { thread: number; item: number } | null;
+  /**
    * The lefts of the other desks this window moved away from, each by its thread (null for the room's own), the one
    * left last at the end: a move back shows it again as it was, a session there on its conversation, and a desk not
    * listed comes back folded (operator decisions 2026-12-04, 2026-12-09). Leaving the room folds them all.
@@ -114,7 +120,7 @@ const KEPT_DESKS = 32;
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, reveal: null, answer: null, reply: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null };
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right; null for the room's
@@ -140,7 +146,7 @@ function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 }
 
 /** Every move of the right side starts from this: nothing at the right asks for a keyboard any more. */
-const RIGHT_CLEARED = { answer: null, reply: null, settings: null, week: false, now: false, automation: null, reveal: null } as const;
+const RIGHT_CLEARED = { answer: null, reply: null, seek: null, settings: null, week: false, now: false, automation: null, reveal: null } as const;
 
 /**
  * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
@@ -205,10 +211,20 @@ export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskR
  * A thread opened at the right on its replies (B11, B12, B14, B54), with its desk's left as this window left it; given
  * its bot, that bot's room comes forward (PRD Hide Bot 2 B7, B18).
  */
-export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean } = {}): DeskRoomWindow {
+export function openThread(room: DeskRoomWindow, thread: number, bot: string = room.bot, options: { reply?: boolean; item?: number } = {}): DeskRoomWindow {
   const reply = options.reply ? thread : null;
-  if (room.thread === thread && room.bot === bot && room.settings === null && room.automation === null) return reply === null || room.reply === reply ? room : { ...room, reply };
-  return withLeft(room, { ...room, ...RIGHT_CLEARED, bot, thread, reply });
+  // A source chip's press goes to its item each time, so it is a new seek even on the thread already open (B10).
+  const seek = options.item === undefined ? null : { thread, item: options.item };
+  if (room.thread === thread && room.bot === bot && room.settings === null && room.automation === null) {
+    if (seek) return { ...room, seek, ...(reply === null ? {} : { reply }) };
+    return reply === null || room.reply === reply ? room : { ...room, reply };
+  }
+  return withLeft(room, { ...room, ...RIGHT_CLEARED, bot, thread, reply, seek });
+}
+
+/** The thread's replies went to the item a source chip asked for (`seek`), or could not: nothing goes there again. */
+export function takeSeek(room: DeskRoomWindow, seek: NonNullable<DeskRoomWindow["seek"]>): DeskRoomWindow {
+  return room.seek === seek ? { ...room, seek: null } : room;
 }
 
 /** The reply box of `thread` took the keyboard a press asked for: nothing takes it again. */
@@ -470,7 +486,7 @@ export function closeSide(room: DeskRoomWindow): DeskRoomWindow {
  * yet is let go with the room, and a session's terminal goes back to its tab.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.left !== null || room.reveal !== null || room.answer !== null || room.reply !== null || room.kept.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, reveal: null, answer: null, reply: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
+  return room.left !== null || room.reveal !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
 }
 
 /**

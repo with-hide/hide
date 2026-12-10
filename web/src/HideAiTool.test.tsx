@@ -7,7 +7,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { GITLAB } from "./gallery/PrCardScene";
 import { HideAiTool } from "./HideAiTool";
 import { clientI18n } from "./i18n/translator";
-import type { ProjectSuggestions, SnapshotRest } from "./snapshot";
+import type { DeskSection, ProjectSuggestions, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { ToolRail } from "./Tools";
 import { useUiStore } from "./ui";
@@ -219,6 +219,30 @@ describe("the Hide AI tool", () => {
     expect(open).toHaveBeenCalledWith("https://github.com/acme/one/pull/924", "_blank", "noopener,noreferrer");
     await act(async () => evidence[2]!.click());
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  // PRD bot-thread-analysis D-10, B15, B17: a Hide Bot thread's evidence names its thread by the chip, the bot's face and
+  // `<bot name> #n`, which opens the thread at the item of its words; a thread deleted since dims it and opens nothing.
+  it("names a bot thread's evidence by its thread chip, which opens the thread at its item", async () => {
+    const at = Date.now();
+    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [{ id: "jekyll", default: false, name: "지킬", look: { animal: "fox", color: "teal" }, photo: null }] } as unknown as DeskSection });
+    await render(suggestionsProject({ rows: [suggestionRow("s1", { evidence: [
+      { kind: "session", signal: "correction", improvement: null, agent: "hide-bot", session_id: "81", pr_number: null, url: null, at_unix_ms: at, gone: false, thread: { bot: "jekyll", bot_name: "지킬", number: 81, item: 12 } },
+      { kind: "session", signal: "correction", improvement: null, agent: "hide-bot", session_id: "75", pr_number: null, url: null, at_unix_ms: at, gone: false, thread: { bot: "jekyll", bot_name: "지킬", number: 75, item: 3, gone: true } },
+      { kind: "session", signal: "failed_tool", improvement: null, agent: "codex", session_id: "c", pr_number: null, url: null, at_unix_ms: at, gone: false },
+    ] })] }));
+    await click('[data-suggestion-toggle="s1"]');
+    const rows = [...document.body.querySelectorAll<HTMLElement>("[data-suggestion-evidence]")];
+    expect(rows.map((row) => row.getAttribute("data-suggestion-evidence"))).toEqual(["thread", "thread", "session"]);
+    const chips = rows.slice(0, 2).map((row) => row.querySelector<HTMLButtonElement>("[data-pane-thread]")!);
+    expect(chips.map((chip) => chip.textContent)).toEqual(["지킬#81", "지킬#75"]);
+    expect(rows[0]?.textContent).toContain("My corrections");
+    expect(rows[1]?.getAttribute("data-suggestion-evidence-gone")).toBe("true");
+    expect(chips[1]!.className).toContain("opacity-(--opacity-dimmed)");
+    await act(async () => chips[1]!.click());
+    expect(useUiStore.getState().deskRoom.thread).not.toBe(75);
+    await act(async () => chips[0]!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "jekyll", thread: 81, seek: { thread: 81, item: 12 } });
   });
 
   it("names each improvement's kind on its evidence row in place of the signal (B25)", async () => {

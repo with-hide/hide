@@ -472,13 +472,19 @@ pub mod phone {
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
+        /// The Hide Bot thread whose work this row is
+        /// (`SidebarAgentSnapshot::bot_work`), whose bot's face the phone's
+        /// row wears in its logo's place, as the desktop's does. Absent on
+        /// every other row, so a phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bot_work: Option<crate::model::BotThreadSnapshot>,
         /// The Hide Bot thread that handed this mission's Conductor off
         /// (`SidebarAgentSnapshot::bot_conductor`), whose bot's face the
         /// phone's row wears and whose thread it opens, as the desktop's
         /// does. Absent on every other row, so a phone that predates it
         /// reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub bot_conductor: Option<crate::model::BotConductorSnapshot>,
+        pub bot_conductor: Option<crate::model::BotThreadSnapshot>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -1064,6 +1070,14 @@ pub mod phone {
         value.get(field).and_then(Value::as_str).unwrap_or("")
     }
 
+    /// A row's Hide Bot thread with its bot (`bot_work`, `bot_conductor`).
+    fn bot_thread_of(value: &Value) -> Option<crate::model::BotThreadSnapshot> {
+        Some(crate::model::BotThreadSnapshot {
+            bot: value.get("bot").and_then(Value::as_str).map(str::to_owned),
+            thread: value.get("thread")?.as_u64()?,
+        })
+    }
+
     /// The desktop sidebar's second-line rule (`sidebarLine`): a sleeping
     /// row has none unless the operator's turn outranks its moon (D-10), a
     /// waking, failed or unknown one says its state (status-marks B16, B31),
@@ -1271,15 +1285,8 @@ pub mod phone {
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                bot_conductor: agent.get("bot_conductor").and_then(|conductor| {
-                    Some(crate::model::BotConductorSnapshot {
-                        bot: conductor
-                            .get("bot")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                        thread: conductor.get("thread")?.as_u64()?,
-                    })
-                }),
+                bot_work: agent.get("bot_work").and_then(bot_thread_of),
+                bot_conductor: agent.get("bot_conductor").and_then(bot_thread_of),
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

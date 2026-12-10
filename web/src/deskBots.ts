@@ -41,9 +41,13 @@ export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection,
   return botsOf(desk).find((one) => one.id === rowBot(row)) ?? HIDE_FACE;
 }
 
-/** The face a mission's Conductor wears on its row in place of its agent's logo: its handing thread's bot's (`bot_conductor`, the core's). */
-export function conductorBotFace(row: { bot_conductor?: { bot?: string } | null }, desk: Pick<DeskSection, "bots"> | null | undefined): DeskBot | typeof HIDE_FACE | null {
-  return row.bot_conductor ? rowBotFace(row.bot_conductor, desk) : null;
+/**
+ * The face a row a Hide Bot thread started wears in place of its agent's logo: its thread's bot's, the core's `bot_work` for a
+ * session the thread keeps and `bot_conductor` for a mission's Conductor it handed off (operator decision 2026-12-10).
+ */
+export function threadBotFace(row: { bot_work?: { bot?: string } | null; bot_conductor?: { bot?: string } | null }, desk: Pick<DeskSection, "bots"> | null | undefined): DeskBot | typeof HIDE_FACE | null {
+  const thread = row.bot_conductor ?? row.bot_work;
+  return thread ? rowBotFace(thread, desk) : null;
 }
 
 /**

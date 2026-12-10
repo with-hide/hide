@@ -57,8 +57,12 @@ const ADD_GENERATIONS: u32 = 32;
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "verb", rename_all = "snake_case")]
 pub enum MemoryCommand {
+    /// Card `number` in full: of the caller's project, or of bot `bot`'s
+    /// own Memory, which only that bot's Hide Bot seat reads ([`CardId`]).
     Show {
         number: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
     },
     Search {
         words: String,
@@ -131,8 +135,10 @@ impl MemoryCommand {
     /// Whether the command's own values are ones a parser could have made.
     pub fn valid(&self) -> bool {
         match self {
-            Self::Show { number }
-            | Self::Forget { number }
+            Self::Show { number, bot } => {
+                *number > 0 && bot.as_deref().is_none_or(hide_memory::card_owner)
+            }
+            Self::Forget { number }
             | Self::Undo { number }
             | Self::Release { number }
             | Self::Recheck { number } => *number > 0,
@@ -183,9 +189,32 @@ pub fn branch_name(branch: &str) -> bool {
     hide_memory::branch_name(branch)
 }
 
-/// The number a card name such as `m12` (or a bare `12`) gives.
+/// A card as an agent names it: `m12`, or a bare `12`, in the caller's
+/// project's Memory; `b3:m12` in Hide Bot bot `b3`'s own Memory, the name
+/// that bot's seat is shown its cards by beside its project's (ADR 0068).
+/// The one reading of a card's name: a name that does not parse is refused,
+/// never read as a card of the other Memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardId {
+    pub bot: Option<String>,
+    pub number: u64,
+}
+
+impl CardId {
+    pub fn parse(value: &str) -> Option<Self> {
+        hide_memory::parse_owned_card_name(value).map(|(bot, number)| Self {
+            bot: bot.map(str::to_owned),
+            number,
+        })
+    }
+}
+
+/// The number a card of the caller's project is named by: none for a bot's
+/// card, which only `show` reads.
 pub fn parse_card(value: &str) -> Option<u64> {
-    hide_memory::parse_card_name(value).filter(|number| *number > 0)
+    CardId::parse(value)
+        .filter(|card| card.bot.is_none())
+        .map(|card| card.number)
 }
 
 /// Who runs a `hide memory` command, as its credential and the core's agent
@@ -222,19 +251,96 @@ impl MemoryCaller {
     }
 }
 
+/// One Memory a caller reads, on the machine that holds it, with the link
+/// that reads its files.
+pub(crate) struct MemoryPlace {
+    pub(crate) node: NodeId,
+    pub(crate) sessions_node: Arc<dyn NodeLink>,
+    pub(crate) memory: PlaceMemory,
+}
+
+pub(crate) enum PlaceMemory {
+    /// The project of the caller's checkout at this path, as its node
+    /// reads it now.
+    Checkout(String),
+    /// Bot `bot`'s own Memory: the project it was turned on as, none while
+    /// it is off.
+    Bot {
+        bot: String,
+        memory: Option<crate::desk::bots::BotMemory>,
+    },
+}
+
+impl MemoryPlace {
+    /// The id its cards are named with, none for a project's.
+    fn owner(&self) -> Option<&str> {
+        match &self.memory {
+            PlaceMemory::Checkout(_) => None,
+            PlaceMemory::Bot { bot, .. } => Some(bot),
+        }
+    }
+
+    /// The caller's checkout, which only a project's Memory has.
+    fn checkout(&self) -> Result<&str, String> {
+        match &self.memory {
+            PlaceMemory::Checkout(path) => Ok(path),
+            PlaceMemory::Bot { .. } => Err("memory_bot_card_not_own".into()),
+        }
+    }
+
+    /// Its project while its Memory is on, none while off.
+    fn open(&self, store: &MemoryStore) -> Result<Option<hide_project::ProjectIdentity>, String> {
+        let identity = match &self.memory {
+            PlaceMemory::Checkout(path) => crate::runtime::memory::project_identity(
+                self.sessions_node.as_ref(),
+                &self.node,
+                path,
+            ),
+            PlaceMemory::Bot { memory: None, .. } => return Ok(None),
+            PlaceMemory::Bot {
+                memory: Some(memory),
+                ..
+            } => memory.identity(&self.node),
+        }
+        .map_err(|message| {
+            crate::diagnostic!(json!({
+                "component": "memory",
+                "kind": "command.project_unavailable",
+                "message": message,
+            }));
+            "memory_project_unavailable".to_owned()
+        })?;
+        match store.project_enabled(&identity.id) {
+            Ok(true) => Ok(Some(identity)),
+            Ok(false) | Err(hide_memory::MemoryError::ProjectMissing) => Ok(None),
+            Err(error) => Err(store_failure(&identity.id, &error)),
+        }
+    }
+
+    /// What a command on it says while its Memory is off.
+    fn off(&self) -> &'static str {
+        match self.memory {
+            PlaceMemory::Checkout(_) => "memory_off",
+            PlaceMemory::Bot { .. } => "desk_bot_memory_off",
+        }
+    }
+}
+
 /// What one command needs, taken under the core's lock.
 pub struct PreparedMemory {
     pub(crate) command: MemoryCommand,
-    /// The machine holding the caller's checkout, with the link that reads
-    /// its files.
-    pub(crate) node: NodeId,
-    pub(crate) sessions_node: Arc<dyn NodeLink>,
+    /// The caller's project's Memory, whose cards are named `m<n>`: a
+    /// pane's checkout's, or a Hide Bot seat's bot's default project's;
+    /// none for a seat whose bot has none.
+    pub(crate) project: Option<MemoryPlace>,
+    /// A Hide Bot seat's own bot's Memory, whose cards are named
+    /// `<bot>:m<n>` (ADR 0068); none for any other caller.
+    pub(crate) bot: Option<MemoryPlace>,
     /// The core's own node, which asks the provider for an `add`.
     pub(crate) ai_machines: crate::ai::AiMachines,
     /// Where the provider boundary tells what an `add` spent.
     pub(crate) ai_usage: Arc<dyn hide_ai::AiUsageSink>,
     pub(crate) database: PathBuf,
-    pub(crate) checkout_path: String,
     pub(crate) caller: MemoryCaller,
     /// Hide AI's settings while it is on.
     pub(crate) settings: Option<AiSettings>,
@@ -266,20 +372,6 @@ impl PreparedMemory {
         if !MemoryStore::exists(&self.database) {
             return Err("memory_off".into());
         }
-        let identity = crate::runtime::memory::project_identity(
-            self.sessions_node.as_ref(),
-            &self.node,
-            &self.checkout_path,
-        )
-        .map_err(|message| {
-            crate::diagnostic!(json!({
-                "component": "memory",
-                "kind": "command.project_unavailable",
-                "message": message,
-            }));
-            "memory_project_unavailable".to_owned()
-        })?;
-        let root = identity.root.to_string_lossy().into_owned();
         let mut store =
             crate::runtime::memory::open_memory_store(&self.database).map_err(|error| {
                 crate::diagnostic!(json!({
@@ -289,17 +381,16 @@ impl PreparedMemory {
                 }));
                 "memory_unavailable".to_owned()
             })?;
-        let enabled = match store.project_enabled(&identity.id) {
-            Ok(enabled) => enabled,
-            Err(hide_memory::MemoryError::ProjectMissing) => false,
-            Err(error) => return Err(store_failure(&identity.id, &error)),
+        let place = match &self.command {
+            MemoryCommand::Search { words } => return self.search(&store, words),
+            MemoryCommand::Show { bot, .. } => self.memory_of(bot.as_deref())?,
+            _ => self.memory_of(None)?,
         };
-        if !enabled {
-            return Err("memory_off".into());
-        }
+        let identity = place.open(&store)?.ok_or(place.off())?;
+        let root = identity.root.to_string_lossy().into_owned();
         let now = crate::runtime::memory::now_ms();
         match self.command.clone() {
-            MemoryCommand::Show { number } => {
+            MemoryCommand::Show { number, .. } => {
                 let item = store
                     .show(&identity.id, number, self.caller.session(), now)
                     .map_err(|error| store_failure(&identity.id, &error))?
@@ -312,7 +403,7 @@ impl PreparedMemory {
                     .detail(&identity.id, &item.id)
                     .map_err(|error| store_failure(&identity.id, &error))?
                     .evidence;
-                let mut answer = card(&item);
+                let mut answer = card(&item, place.owner());
                 answer["evidence"] = json!(evidence);
                 answer["hold"] = match store
                     .hold(&identity.id, number, now)
@@ -369,7 +460,7 @@ impl PreparedMemory {
                     stale_refused(&identity.id, number, None, "memory_stale_session_required");
                     return Err("memory_stale_session_required".into());
                 };
-                let report_offset = self.report_offset(&identity, runtime, session_id);
+                let report_offset = self.report_offset(place, &identity, runtime, session_id);
                 let outcome = store
                     .report_stale(
                         &identity.id,
@@ -494,8 +585,8 @@ impl PreparedMemory {
                 // The file must be in the caller's checkout, the worktree the
                 // promotion's agent changed it in.
                 let inside = crate::runtime::memory_analysis::paths_inside(
-                    self.sessions_node.as_ref(),
-                    &self.checkout_path,
+                    place.sessions_node.as_ref(),
+                    place.checkout()?,
                     std::slice::from_ref(&path),
                 );
                 if !inside.contains(&path) {
@@ -577,7 +668,7 @@ impl PreparedMemory {
                     .iter()
                     .find(|(name, _)| *name == branch)
                     && !crate::runtime::memory_analysis::paths_inside(
-                        self.sessions_node.as_ref(),
+                        place.sessions_node.as_ref(),
                         checkout,
                         std::slice::from_ref(&path),
                     )
@@ -602,18 +693,7 @@ impl PreparedMemory {
                     json!({"card": card_name(number), "outcome": "building", "branch": branch, "path": path}),
                 )
             }
-            MemoryCommand::Search { words } => {
-                let items = store
-                    .search(&identity.id, &words, hide_memory::SEARCH_RESULT_LIMIT)
-                    .map_err(|error| store_failure(&identity.id, &error))?;
-                Ok(json!({
-                    "cards": items.iter().map(|item| json!({
-                        "card": card_name(item.number),
-                        "title": item.title,
-                        "kind": item.kind.as_str(),
-                    })).collect::<Vec<_>>(),
-                }))
-            }
+            MemoryCommand::Search { .. } => unreachable!("a search reads each Memory above"),
             MemoryCommand::Add { text } => {
                 let router = router(self.settings.as_ref().ok_or("memory_ai_off")?);
                 let group = [json!({
@@ -642,7 +722,13 @@ impl PreparedMemory {
                         0 => ADD_SESSION.to_owned(),
                         n => format!("{ADD_SESSION}-{n}"),
                     };
-                    let source = self.add_source(&identity.id, &root, &session_id, deadline);
+                    let source = self.add_source(
+                        place.checkout()?,
+                        &identity.id,
+                        &root,
+                        &session_id,
+                        deadline,
+                    );
                     let (_, batch_id) = batch_identity(&source, &serialized);
                     if !store
                         .has_batch(&batch_id)
@@ -664,10 +750,16 @@ impl PreparedMemory {
                 };
                 let written = write_cards(
                     &mut store,
-                    self.sessions_node.as_ref(),
+                    place.sessions_node.as_ref(),
                     &router,
                     self.language,
-                    &self.add_source(&identity.id, &root, &session_id, deadline),
+                    &self.add_source(
+                        place.checkout()?,
+                        &identity.id,
+                        &root,
+                        &session_id,
+                        deadline,
+                    ),
                     &group,
                     &CancelToken::new(),
                     &mut |store| admit_call(store),
@@ -688,13 +780,14 @@ impl PreparedMemory {
     /// `None` when the node cannot say, and the hold lasts to its deadline.
     fn report_offset(
         &self,
+        place: &MemoryPlace,
         identity: &hide_project::ProjectIdentity,
         runtime: &str,
         session_id: &str,
     ) -> Option<u64> {
         let deadline = Instant::now() + REPORT_OFFSET_BUDGET;
         let stat = crate::runtime::memory::project_sessions(
-            self.sessions_node.as_ref(),
+            place.sessions_node.as_ref(),
             identity,
             REPORT_LISTING_TIMEOUT,
         )
@@ -709,7 +802,7 @@ impl PreparedMemory {
             if remaining.is_zero() {
                 return Err("report_offset_budget_spent".to_owned());
             }
-            crate::runtime::memory::session_stat(self.sessions_node.as_ref(), &session, remaining)
+            crate::runtime::memory::session_stat(place.sessions_node.as_ref(), &session, remaining)
         });
         match stat {
             Ok(stat) => Some(stat.size),
@@ -733,6 +826,7 @@ impl PreparedMemory {
 
     fn add_source<'a>(
         &'a self,
+        checkout_path: &'a str,
         project_id: &'a str,
         root: &'a str,
         session_id: &'a str,
@@ -742,7 +836,7 @@ impl PreparedMemory {
             project_id,
             provider: ADD_PROVIDER,
             session_id,
-            checkout_path: &self.checkout_path,
+            checkout_path,
             evidence_root: root,
             new_card_limit: None,
             deadline: Some(deadline),
@@ -783,6 +877,53 @@ impl PreparedMemory {
             })
             .map(|(_, promotion)| promotion)
             .ok_or_else(|| "memory_card_not_promoting".to_owned())
+    }
+
+    /// The Memory a card named with `bot`, or bare, is in: the seat's own
+    /// bot's, or the caller's project's. A card of another bot, a bot's card
+    /// outside its seat, or a bare one where the caller has no project is
+    /// refused, never read as a card of the other Memory.
+    fn memory_of(&self, bot: Option<&str>) -> Result<&MemoryPlace, String> {
+        match bot {
+            None => self
+                .project
+                .as_ref()
+                .ok_or_else(|| "desk_project_unresolved".to_owned()),
+            Some(bot) => self
+                .bot
+                .as_ref()
+                .filter(|own| own.owner() == Some(bot))
+                .ok_or_else(|| "memory_bot_card_not_own".to_owned()),
+        }
+    }
+
+    /// The cards matching `words` in each Memory the caller reads, a seat's
+    /// own bot's first, each named as it is shown; a Memory that is off is
+    /// left out, and refused only when every one is.
+    fn search(&self, store: &MemoryStore, words: &str) -> Result<Value, String> {
+        let mut cards = Vec::new();
+        let (mut read, mut off) = (false, None);
+        for place in self.bot.iter().chain(&self.project) {
+            let Some(identity) = place.open(store)? else {
+                off.get_or_insert(place.off());
+                continue;
+            };
+            read = true;
+            let items = store
+                .search(&identity.id, words, hide_memory::SEARCH_RESULT_LIMIT)
+                .map_err(|error| store_failure(&identity.id, &error))?;
+            cards.extend(items.iter().map(|item| {
+                json!({
+                    "card": hide_memory::owned_card_name(place.owner(), item.number),
+                    "title": item.title,
+                    "kind": item.kind.as_str(),
+                })
+            }));
+        }
+        if !read {
+            return Err(off.unwrap_or("desk_project_unresolved").into());
+        }
+        Ok(json!({"cards": cards}))
     }
 
     fn report(&self, project_id: &str, change: MemoryChange) {
@@ -829,9 +970,9 @@ fn live_cards(store: &MemoryStore, project_id: &str, batch_id: &str) -> Result<V
     Ok(live)
 }
 
-fn card(item: &MemoryItem) -> Value {
+fn card(item: &MemoryItem, owner: Option<&str>) -> Value {
     json!({
-        "card": card_name(item.number),
+        "card": hide_memory::owned_card_name(owner, item.number),
         "title": item.title,
         "kind": item.kind.as_str(),
         "state": item.lifecycle.as_str(),
@@ -993,7 +1134,13 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "desk_not_running" => "Your Hide Bot seat closed; the thread's next turn can ask",
         "desk_project_unresolved" => {
-            "This bot has no default project on this machine; read Memory from a session in the project, or ask the operator to set the bot's project"
+            "This bot has no default project on this machine, so a bare m<n> card names none; this bot's own cards are named <bot>:m<n> as its session start lists them, and the operator can set the bot's project"
+        }
+        "desk_bot_memory_off" => {
+            "This bot's Memory is off; only the operator can turn it on in the bot's settings"
+        }
+        "memory_bot_card_not_own" => {
+            "A <bot>:m<n> card is that Hide Bot bot's own, read only with hide memory show in its own threads; a card of the project is named m<n>"
         }
         "agent_pane_required" | "caller_context_changed" => {
             "Run the command from the agent's own pane and retry"
@@ -1148,12 +1295,15 @@ mod tests {
             let backend: Arc<dyn AiBackend> = self.backend.clone();
             PreparedMemory {
                 command,
-                node: crate::node::test_node(),
-                sessions_node: Arc::clone(&self.node),
+                project: Some(MemoryPlace {
+                    node: crate::node::test_node(),
+                    sessions_node: Arc::clone(&self.node),
+                    memory: PlaceMemory::Checkout(self.root.clone()),
+                }),
+                bot: None,
                 ai_machines: crate::ai::AiMachines::own(Arc::clone(&self.node)),
                 ai_usage: crate::usage_ledger::ai_usage::AiUsageQueue::new(),
                 database: self.database.clone(),
-                checkout_path: self.root.clone(),
                 caller,
                 settings: ai.then(AiSettings::default),
                 language: hide_ai::OutputLanguage::English,
@@ -1260,7 +1410,13 @@ mod tests {
             "waiting"
         );
         let card = fixture
-            .run(MemoryCommand::Show { number: 1 }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
         assert_eq!(card["verifying"], true);
         // Asked again while waiting, it stays as it is.
@@ -1294,7 +1450,13 @@ mod tests {
         assert_eq!(held["card"], "m1");
         assert_eq!(held["outcome"], "held");
         let shown = fixture
-            .run(MemoryCommand::Show { number: 1 }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
         let reason = shown["hold"]["reason"].as_str().unwrap();
         assert!(reason.starts_with("The operator now says"));
@@ -1320,7 +1482,13 @@ mod tests {
         );
         assert_eq!(
             fixture
-                .run(MemoryCommand::Show { number: 1 }, false)
+                .run(
+                    MemoryCommand::Show {
+                        number: 1,
+                        bot: None
+                    },
+                    false
+                )
                 .unwrap()["hold"],
             Value::Null
         );
@@ -1532,7 +1700,13 @@ mod tests {
             hide_memory::PromotionState::Outdated
         );
         let card = fixture
-            .run(MemoryCommand::Show { number: 1 }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
         assert_eq!(card["verifying"], true);
         assert!(
@@ -1701,7 +1875,13 @@ mod tests {
         let fixture = Fixture::new();
 
         let card = fixture
-            .run(MemoryCommand::Show { number: 1 }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
 
         assert_eq!(card["card"], "m1");
@@ -1723,13 +1903,37 @@ mod tests {
         assert_eq!((item.pull_count, item.provided_session_count), (1, 1));
 
         assert_eq!(
-            fixture.run(MemoryCommand::Show { number: 9 }, false),
+            fixture.run(
+                MemoryCommand::Show {
+                    number: 9,
+                    bot: None
+                },
+                false
+            ),
             Err("memory_card_not_found".to_owned())
+        );
+        // A bot's own card is read only in its seat, never as the pane's
+        // project card of the same number.
+        assert_eq!(
+            fixture.run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: Some("b3".into())
+                },
+                false
+            ),
+            Err("memory_bot_card_not_own".to_owned())
         );
         let id = item.id;
         fixture.store().forget(&fixture.project_id, &id).unwrap();
         assert_eq!(
-            fixture.run(MemoryCommand::Show { number: 1 }, false),
+            fixture.run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None
+                },
+                false
+            ),
             Err("memory_card_forgotten".to_owned())
         );
     }
@@ -1834,7 +2038,11 @@ mod tests {
             json!({"card": "m1", "outcome": "restored"})
         );
         assert_eq!(
-            run(MemoryCommand::Show { number: 1 }).unwrap()["card"],
+            run(MemoryCommand::Show {
+                number: 1,
+                bot: None
+            })
+            .unwrap()["card"],
             "m1"
         );
         assert_eq!(
@@ -1935,7 +2143,10 @@ mod tests {
             .set_enabled(&fixture.project_id, false, true)
             .unwrap();
         for command in [
-            MemoryCommand::Show { number: 1 },
+            MemoryCommand::Show {
+                number: 1,
+                bot: None,
+            },
             MemoryCommand::Search {
                 words: "nextest".to_owned(),
             },
@@ -1962,7 +2173,20 @@ mod tests {
             }
             .valid()
         );
-        assert!(!MemoryCommand::Show { number: 0 }.valid());
+        assert!(
+            !MemoryCommand::Show {
+                number: 0,
+                bot: None
+            }
+            .valid()
+        );
+        assert!(
+            !MemoryCommand::Show {
+                number: 1,
+                bot: Some("b-3".into())
+            }
+            .valid()
+        );
         assert!(!MemoryCommand::Forget { number: 0 }.valid());
         for path in [
             "../outside.md",

@@ -160,6 +160,14 @@ impl Runtime {
             );
             return false;
         }
+        // Its thread calls the operator for it (`sessions::revisit_of`).
+        if row.bot_thread.is_some() {
+            self.push_diagnostic(
+                "revisit.star.thread_work",
+                format!("Pane {pane} is a Hide Bot thread's work"),
+            );
+            return false;
+        }
         let session = row.lineage_session.clone();
         let mut mark = self.revisit_mark(pane).cloned().unwrap_or_default();
         if mark.starred_at_unix_ms.is_some() {

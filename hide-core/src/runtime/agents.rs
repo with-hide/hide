@@ -3277,6 +3277,8 @@ impl Runtime {
     pub(super) fn refresh_background_ai(&mut self) {
         let settings = self.ai_settings.clone().unwrap_or_default();
         self.memory_ai_settings_changed(&settings);
+        // A thread is titled by Hide AI only while its summaries are on.
+        self.desk_titles_follow_summaries();
         // Whether the sessions' open questions are asked follows summaries.
         self.plans.asks_edit += 1;
         self.refresh_plan_reviews();

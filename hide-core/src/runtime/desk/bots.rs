@@ -435,12 +435,12 @@ impl Runtime {
             memory: None,
         };
         let memory = bot
-            .memory_project
-            .clone()
-            .filter(|_| bot.memory)
+            .own_memory()
+            .cloned()
             .map(|memory| super::seat::SeatMemory {
                 database: self.memory_database_path(),
                 node: self.node.clone(),
+                bot: bot.id.clone(),
                 memory,
             });
         super::seat::SeatBot {
@@ -461,6 +461,25 @@ impl Runtime {
             .line(thread)
             .and_then(|line| line.bot.as_deref());
         self.desk_bot_registered_project(self.desk.bots.owner(named))
+    }
+
+    /// The bot of the seat holding `grant`, its thread's or, for a seat its
+    /// box opened ahead of a new post, that box's (mission-132), with its own
+    /// Memory while that is on: what a `<bot>:m<n>` card of the seat names
+    /// (ADR 0068). None for a grant no seat holds, or a bot being deleted.
+    pub(crate) fn desk_seat_bot(
+        &self,
+        grant: u64,
+    ) -> Option<(String, Option<crate::desk::bots::BotMemory>)> {
+        if !self.desk_grant_live(grant) {
+            return None;
+        }
+        let bot = match self.desk_grant_thread(grant) {
+            Some(thread) => self.desk_thread_bot(thread)?,
+            None => self.desk_grant_post(grant)?.to_owned(),
+        };
+        let bot = self.desk.bots.list.get(&bot)?;
+        Some((bot.id.clone(), bot.own_memory().cloned()))
     }
 
     /// Bot `bot`'s default project while it is a registered project of this
@@ -1027,6 +1046,9 @@ impl Runtime {
         for number in numbers {
             self.desk.cleared.remove(number);
         }
+        // Their conversation leaves the label worker and the record's lists
+        // (PRD bot-thread-analysis D-14, B17).
+        self.desk_label_gone(numbers);
         let waits = self.desk.threads.remove_all_written(numbers)?;
         self.drop_left_thread_desks();
         if !self.hide_started.bot_work.is_empty() {
@@ -1275,7 +1297,8 @@ impl Runtime {
                 Some(crate::model::DeskBotFilter::Project { id }) => Some(id.as_str()),
                 Some(crate::model::DeskBotFilter::NoProject) | None => None,
             };
-            (entry.parts, entry.parts_more) = parts.compose(start, picked, &self.desk.projects);
+            (entry.parts, entry.parts_more) =
+                parts.compose(start, picked, &self.desk.projects, self.agent_summary());
         }
         by_bot
     }

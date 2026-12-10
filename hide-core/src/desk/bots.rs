@@ -64,6 +64,24 @@ pub(crate) struct BotMemory {
     pub root: String,
 }
 
+impl BotMemory {
+    /// The Memory project it is, on this machine's node `node`: the one it
+    /// was turned on as, never its folder's path read again.
+    pub(crate) fn identity(
+        &self,
+        node: &crate::node::NodeId,
+    ) -> Result<hide_project::ProjectIdentity, String> {
+        let root = hide_platform::path::from_wire(&self.root).map_err(|error| error.to_string())?;
+        Ok(hide_project::ProjectIdentity {
+            id: self.id.clone(),
+            checkout_root: root.clone(),
+            root,
+            device_id: node.as_str().to_owned(),
+            kind: hide_project::ProjectKind::Folder,
+        })
+    }
+}
+
 /// A bot's default project (D-15): the registered Project's id, with the
 /// name and folder it had when it was picked, so a Project that is gone
 /// still says which it was.
@@ -127,6 +145,12 @@ pub(crate) struct Bot {
 }
 
 impl Bot {
+    /// Its own Memory while that is on: what its new sessions are given and
+    /// its seat's `<bot>:m<n>` cards are read from.
+    pub(crate) fn own_memory(&self) -> Option<&BotMemory> {
+        self.memory_project.as_ref().filter(|_| self.memory)
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self.id == DEFAULT_BOT
     }

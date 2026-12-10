@@ -105,7 +105,16 @@ pub struct PhoneThreadRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
+    /// The desktop row's title: Hide AI's short title once it named the
+    /// thread (PRD bot-thread-analysis D-05, B22).
     pub title: String,
+    /// The words a room's list draws for the post (B5): its first line, the
+    /// title it had before Hide AI named it ([`post_title`]), so no more of
+    /// the post reaches the phone than its title did; a phone that predates
+    /// it draws `title`.
+    ///
+    /// [`post_title`]: crate::desk::thread_store::post_title
+    pub text: String,
     /// The automation that posted it, by its name then (PRD bot-automation
     /// B9, B20), which the row names as the post's author; none for the
     /// operator's post.
@@ -121,6 +130,11 @@ pub struct PhoneThreadRow {
     /// line of words, else the letter it handed; none for a reply that only
     /// started a session.
     pub line: Option<PhoneThreadLine>,
+    /// Hide AI's line for the turn its bot runs now, as the desktop's row
+    /// has it (`DeskThreadRow::working_line`, PRD bot-thread-analysis B22);
+    /// absent otherwise, so a phone that predates it reads nothing new.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_line: Option<String>,
     pub replies: u32,
     pub sessions: u32,
     pub state: DeskThreadState,
@@ -409,6 +423,7 @@ impl PhoneThreadRow {
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
+            text: crate::desk::thread_store::post_title(&row.opener, &row.text),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
                 crate::model::DeskThreadOpener::Operator
@@ -421,6 +436,7 @@ impl PhoneThreadRow {
             },
             files: row.files,
             line,
+            working_line: row.working_line.clone(),
             replies: row.replies,
             sessions: row.sessions,
             state: row.state,
@@ -563,8 +579,9 @@ mod tests {
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
-            text: "secret first post past its title".into(),
+            text: "첫 줄\nsecret first post past its title".into(),
             text_cut: false,
+            working_line: None,
             files: 1,
             attachments: vec![DeskAttachment {
                 name: "a.png".into(),
@@ -593,6 +610,7 @@ mod tests {
             asking_missions: Vec::new(),
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            child_work: Default::default(),
             rev: number,
         }
     }
@@ -723,8 +741,8 @@ mod tests {
 
     /// B36, B37: the bots with their dots and counts, every listed row
     /// once, oldest first, and the 내 차례 lines, as the core decided them;
-    /// no path, project, words, first post or session pane reaches the
-    /// phone.
+    /// no path, project, words, first post past its first line or session
+    /// pane reaches the phone.
     #[test]
     fn the_phone_gets_the_bots_rows_and_asks_and_nothing_private() {
         let threads = DeskThreadsSection {
@@ -790,6 +808,9 @@ mod tests {
                 line: "서명 키를 새로 만들까요?".into(),
             }
         );
+        // The list draws the post's first line, which Hide AI's title does
+        // not replace (PRD bot-thread-analysis B5, B22).
+        assert_eq!(bots.row(5).unwrap().text, "첫 줄");
         let wire = serde_json::to_string(&bots).unwrap();
         for private in ["secret", "/desk/", "face.png", "\"menu\""] {
             assert!(!wire.contains(private), "{private} in {wire}");

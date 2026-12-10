@@ -1274,6 +1274,17 @@ impl LinkStore {
             }
         }
         let reach = self.pr_reach(&projects)?;
+        // A Hide Bot thread's conversation has no file and no end: it lives
+        // with its thread, and once the thread went, as long as the default
+        // keeps an ended session's (PRD bot-thread-analysis D-14).
+        let threads_gone: HashMap<(String, String), u64> = self
+            .connection
+            .prepare_cached("SELECT device,id,gone FROM ledger_threads")
+            .map_err(failed)?
+            .query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))
+            .map_err(failed)?
+            .collect::<Result<_, _>>()
+            .map_err(failed)?;
         let policy = |session: &SessionRow| {
             owner
                 .get(&session.key)
@@ -1302,7 +1313,11 @@ impl LinkStore {
         for session in &sessions {
             let policy = policy(session);
             let ended = session.ended_at.unwrap_or(0);
-            let keep = if policy == 0 {
+            let keep = if session.key.conversation().thread().is_some() {
+                threads_gone
+                    .get(&(session.key.device.clone(), session.key.id.clone()))
+                    .is_none_or(|gone| *gone == 0 || now.saturating_sub(*gone) < 90 * DAY_MS)
+            } else if policy == 0 {
                 match (checked(session, local_device), session.path.as_deref()) {
                     (Some(path), _) => present.contains(path),
                     (None, Some(_)) => !session.file_gone,
@@ -1588,6 +1603,13 @@ impl LinkStore {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE device=?1 AND agent=?2 AND id=?3"),
                     params![key.device, key.agent, key.id],
+                )
+                .map_err(failed)?;
+            }
+            if key.conversation().thread().is_some() {
+                tx.execute(
+                    "DELETE FROM ledger_threads WHERE device=?1 AND id=?2",
+                    params![key.device, key.id],
                 )
                 .map_err(failed)?;
             }
@@ -2739,6 +2761,24 @@ impl LinkStore {
                 .map_err(failed)?;
             reach.branches.extend(found);
             let mut ids = BTreeSet::from([key.id.clone()]);
+            // A Hide Bot thread's conversation is in the projects its record
+            // names, not under a cwd (PRD bot-thread-analysis D-11).
+            if key.conversation().thread().is_some() {
+                let places: Option<String> = self
+                    .connection
+                    .query_row(
+                        "SELECT places FROM ledger_threads WHERE device=?1 AND id=?2",
+                        params![key.device, key.id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(failed)?;
+                if let Some(places) = places {
+                    let places: Vec<DevicePath> = serde_json::from_str(&places)
+                        .map_err(|_| "ledger_thread_places_invalid".to_owned())?;
+                    reach.places.extend(places);
+                }
+            }
             if let Some(row) = self.session(&key)? {
                 if let Some(cwd) = row.cwd {
                     reach.places.push((key.device.clone(), cwd));
@@ -3082,6 +3122,10 @@ fn migrate(connection: &Connection) -> Result<(), OpenFailure> {
                 classify(error)
             })?;
     }
+    // Added by its table at any version (`ledger::THREAD_SCHEMA`).
+    connection
+        .execute_batch(ledger::THREAD_SCHEMA)
+        .map_err(classify)?;
     name_read_files(connection)
 }
 
@@ -3590,6 +3634,11 @@ struct SessionKey {
 }
 
 impl SessionKey {
+    /// What this conversation is.
+    pub(in crate::links) fn conversation(&self) -> crate::links::ledger::Conversation<&Self> {
+        crate::links::ledger::Conversation::stored(&self.agent, &self.id, self)
+    }
+
     fn identity(self) -> SessionIdentity {
         SessionIdentity {
             device_id: self.device,
