@@ -2213,22 +2213,92 @@ fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
     assert_eq!(runtime.desk_seat_context(u64::MAX), None);
 }
 
-/// ADR 0068: a seat reads the Memory of its bot's default project, the one
-/// its hooks are answered for, and changes no card; a seat whose bot has no
-/// project, and a grant no seat holds, are refused.
+/// ADR 0068: a seat reads its bot's own Memory, whose cards it is shown as
+/// `<bot>:m<n>`, and the Memory of its bot's default project, the one its
+/// hooks are answered for, whose cards keep their bare `m<n>`; the same
+/// number never reads as the other Memory's card. A search lists both, the
+/// bot's first, and only the bot's where it has no default project. A seat
+/// changes no card, and a card of another bot, a bare card with no project
+/// and a grant no seat holds are refused.
 #[test]
-fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
+fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_changes_none() {
     use crate::memory_command::{MemoryCommand, PreparedMemory};
     use hide_memory::{AnalysisBatch, Candidate, CandidateKind, CandidateRelation, MemoryStore};
     let root = tempfile::tempdir().unwrap();
-    let project = root.path().join("app");
-    std::fs::create_dir_all(&project).unwrap();
-    let project = hide_platform::fs::identity::canonical(project)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
     let (mut runtime, received) = started(root.path());
     runtime.desk.stored.settings.threads_cap = Some(8);
+    // Each Memory holds one card, m1 in all three.
+    let seed = |runtime: &Runtime, name: &str, text: &str, title: &str| {
+        let folder = root.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = hide_platform::fs::identity::canonical(folder)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let identity = crate::runtime::memory::project_identity(
+            runtime.own_node().as_ref(),
+            &runtime.node,
+            &folder,
+        )
+        .unwrap();
+        let mut store = MemoryStore::open(&runtime.memory_database_path()).unwrap();
+        store
+            .ensure_project(&identity.id, &identity.root, runtime.node.as_str())
+            .unwrap();
+        store.set_enabled(&identity.id, true, true).unwrap();
+        store
+            .apply_candidates(
+                &AnalysisBatch {
+                    id: format!("seed-{name}"),
+                    project_id: identity.id.clone(),
+                    provider: "codex".to_owned(),
+                    analysis_provider: "codex".to_owned(),
+                    session_id: "seed".to_owned(),
+                    content_hash: format!("seed-{name}"),
+                    created_at_unix_ms: 1,
+                },
+                &[Candidate {
+                    text: text.to_owned(),
+                    title: title.to_owned(),
+                    aliases: Vec::new(),
+                    kind: CandidateKind::Rule,
+                    confidence: 0.9,
+                    salience: 0.9,
+                    source_offsets: vec![1],
+                    human_offsets: vec![1],
+                    source_times: Default::default(),
+                    source_words: Default::default(),
+                    cited_paths: Vec::new(),
+                    relation: CandidateRelation::New,
+                }],
+            )
+            .unwrap();
+        (
+            folder,
+            crate::desk::bots::BotMemory {
+                id: identity.id,
+                root: hide_platform::path::to_wire_lossy(&identity.root),
+            },
+        )
+    };
+    let (project, _) = seed(
+        &runtime,
+        "app",
+        "Run tests with nextest before a merge",
+        "Tests run with nextest",
+    );
+    let (_, ops_memory) = seed(
+        &runtime,
+        "ops",
+        "Deploy only after a merge to the release branch",
+        "Deploys go from release",
+    );
+    let (_, hide_memory) = seed(
+        &runtime,
+        "hide",
+        "Answer in Korean after a merge",
+        "Answers in Korean",
+    );
     runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
         "ws-app",
         "app",
@@ -2237,46 +2307,12 @@ fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
             "ws-app", "ws-app", &project, None,
         )],
     )];
-    let identity = crate::runtime::memory::project_identity(
-        runtime.own_node().as_ref(),
-        &runtime.node,
-        &project,
-    )
-    .unwrap();
-    let mut store = MemoryStore::open(&runtime.memory_database_path()).unwrap();
-    store
-        .ensure_project(&identity.id, &identity.root, runtime.node.as_str())
-        .unwrap();
-    store.set_enabled(&identity.id, true, true).unwrap();
-    store
-        .apply_candidates(
-            &AnalysisBatch {
-                id: "seed".to_owned(),
-                project_id: identity.id.clone(),
-                provider: "codex".to_owned(),
-                analysis_provider: "codex".to_owned(),
-                session_id: "seed".to_owned(),
-                content_hash: "seed".to_owned(),
-                created_at_unix_ms: 1,
-            },
-            &[Candidate {
-                text: "Run tests with nextest before a merge".to_owned(),
-                title: "Tests run with nextest".to_owned(),
-                aliases: Vec::new(),
-                kind: CandidateKind::Rule,
-                confidence: 0.9,
-                salience: 0.9,
-                source_offsets: vec![1],
-                human_offsets: vec![1],
-                source_times: Default::default(),
-                source_words: Default::default(),
-                cited_paths: Vec::new(),
-                relation: CandidateRelation::New,
-            }],
-        )
-        .unwrap();
-    drop(store);
     make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+    for (bot, memory) in [("b1", ops_memory), ("hide", hide_memory)] {
+        let bot = runtime.desk.bots.list.get_mut(bot).unwrap();
+        bot.memory = true;
+        bot.memory_project = Some(memory);
+    }
     post(&mut runtime, Some("b1"), "deploy").unwrap();
     sent(&received);
     let ops = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
@@ -2295,15 +2331,59 @@ fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
             )
             .and_then(PreparedMemory::run)
     };
-
-    let shown = run(&runtime, ops, MemoryCommand::Show { number: 1 }).unwrap();
-    assert_eq!(
-        (&shown["card"], &shown["body"]),
-        (
-            &json!("m1"),
-            &json!("Run tests with nextest before a merge")
+    let show = |runtime: &Runtime, grant: u64, card: &str| {
+        let card = crate::memory_command::CardId::parse(card).unwrap();
+        run(
+            runtime,
+            grant,
+            MemoryCommand::Show {
+                number: card.number,
+                bot: card.bot,
+            },
         )
+        .map(|shown| (shown["card"].clone(), shown["body"].clone()))
+    };
+    let search = |runtime: &Runtime, grant: u64, words: &str| {
+        run(
+            runtime,
+            grant,
+            MemoryCommand::Search {
+                words: words.into(),
+            },
+        )
+        .map(|found| {
+            found["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|card| card["card"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    // A bare card is the project's, and the bot's own card is named by the
+    // bot, though both are m1 in their store.
+    assert_eq!(
+        show(&runtime, ops, "m1"),
+        Ok((json!("m1"), json!("Run tests with nextest before a merge")))
     );
+    assert_eq!(
+        show(&runtime, ops, "b1:m1"),
+        Ok((
+            json!("b1:m1"),
+            json!("Deploy only after a merge to the release branch")
+        ))
+    );
+    assert_eq!(
+        show(&runtime, ops, "hide:m1"),
+        Err("memory_bot_card_not_own".to_owned())
+    );
+    assert_eq!(
+        show(&runtime, ops, "b1:m2"),
+        Err("memory_card_not_found".to_owned())
+    );
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["b1:m1".to_owned(), "m1".to_owned()]));
+    assert_eq!(search(&runtime, ops, "nextest"), Ok(vec!["m1".to_owned()]));
     let found = run(
         &runtime,
         ops,
@@ -2316,6 +2396,25 @@ fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
         found["cards"],
         json!([{"card": "m1", "title": "Tests run with nextest", "kind": "rule"}])
     );
+    // With no default project, only the bot's own Memory answers, and a bare
+    // card names none rather than another Memory's.
+    assert_eq!(
+        show(&runtime, plain, "hide:m1"),
+        Ok((json!("hide:m1"), json!("Answer in Korean after a merge")))
+    );
+    assert_eq!(search(&runtime, plain, "merge"), Ok(vec!["hide:m1".to_owned()]));
+    assert_eq!(
+        show(&runtime, plain, "m1"),
+        Err("desk_project_unresolved".to_owned())
+    );
+    // A bot whose Memory is off reads none of its own.
+    runtime.desk.bots.list.get_mut("hide").unwrap().memory = false;
+    assert_eq!(
+        show(&runtime, plain, "hide:m1"),
+        Err("desk_bot_memory_off".to_owned())
+    );
+    assert_eq!(search(&runtime, plain, "merge"), Err("desk_bot_memory_off".to_owned()));
+    // A seat changes no card, its own bot's or its project's.
     assert_eq!(
         run(
             &runtime,
@@ -2331,11 +2430,15 @@ fn a_seat_reads_its_bot_s_default_project_s_memory_and_changes_none() {
         Err(crate::access::NEEDS_AGENT.to_owned())
     );
     assert_eq!(
-        run(&runtime, plain, MemoryCommand::Show { number: 1 }),
-        Err("desk_project_unresolved".to_owned())
+        run(
+            &runtime,
+            ops,
+            MemoryCommand::Stale {
+                number: 1,
+                reason: "moved".into()
+            }
+        ),
+        Err(crate::access::NEEDS_AGENT.to_owned())
     );
-    assert_eq!(
-        run(&runtime, u64::MAX, MemoryCommand::Show { number: 1 }),
-        Err("desk_not_running".to_owned())
-    );
+    assert_eq!(show(&runtime, u64::MAX, "m1"), Err("desk_not_running".to_owned()));
 }

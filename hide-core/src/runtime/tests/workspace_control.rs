@@ -1923,7 +1923,7 @@ fn hide_memory_refuses_a_disconnected_or_unknown_caller_and_a_changed_checkout()
             },
             host_consent: None,
         });
-    let command = || crate::memory_command::MemoryCommand::Show { number: 1 };
+    let command = || crate::memory_command::MemoryCommand::Show { number: 1, bot: None };
     let expected = runtime
         .workspace_control_query(crate::node::TEST_NODE, "pane-b", Query::Info)
         .unwrap()

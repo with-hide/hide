@@ -441,6 +441,7 @@ impl Runtime {
             .map(|memory| super::seat::SeatMemory {
                 database: self.memory_database_path(),
                 node: self.node.clone(),
+                bot: bot.id.clone(),
                 memory,
             });
         super::seat::SeatBot {
@@ -455,12 +456,40 @@ impl Runtime {
     /// seat's hooks are answered for (ADR 0068). None for a bot with no
     /// project, or one whose project is gone or on another machine.
     fn desk_thread_project(&self, thread: u64) -> Option<&crate::model::WorkspaceSnapshot> {
+        self.desk_bot_registered_project(self.desk_thread_bot(thread))
+    }
+
+    /// The bot thread `thread` is with.
+    fn desk_thread_bot(&self, thread: u64) -> &str {
         let named = self
             .desk
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        self.desk_bot_registered_project(self.desk.bots.owner(named))
+        self.desk.bots.owner(named)
+    }
+
+    /// The bot of the seat holding `grant`, its thread's or, for a seat its
+    /// box opened ahead of a new post, that box's (mission-132), with its own
+    /// Memory while that is on: what a `<bot>:m<n>` card of the seat names
+    /// (ADR 0068). None for a grant no seat holds.
+    pub(crate) fn desk_seat_bot(
+        &self,
+        grant: u64,
+    ) -> Option<(String, Option<crate::desk::bots::BotMemory>)> {
+        if !self.desk_grant_live(grant) {
+            return None;
+        }
+        let bot = match self.desk_grant_thread(grant) {
+            Some(thread) => self.desk_thread_bot(thread),
+            None => self.desk_grant_post(grant)?,
+        };
+        let bot = self.desk.bots.list.get(bot)?;
+        let memory = bot
+            .memory_project
+            .clone()
+            .filter(|_| bot.memory && !bot.deleting);
+        Some((bot.id.clone(), memory))
     }
 
     /// Bot `bot`'s default project while it is a registered project of this

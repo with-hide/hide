@@ -8154,7 +8154,7 @@ mod tests {
             .needs_renderer()
         );
         assert!(
-            !ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Show { number: 1 })
+            !ScopedRequest::Memory(hide_core::memory_command::MemoryCommand::Show { number: 1, bot: None })
                 .needs_renderer()
         );
         let hook = hide_core::memory_hook::Ask::from_wire(&json!({

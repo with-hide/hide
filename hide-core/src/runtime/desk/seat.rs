@@ -499,6 +499,9 @@ pub(super) struct SeatBot {
 pub(super) struct SeatMemory {
     pub database: PathBuf,
     pub node: crate::node::NodeId,
+    /// The bot's id, which names its cards in the index (`b3:m12`), apart
+    /// from its project's that the seat's hooks give (`m12`).
+    pub bot: String,
     /// The project the bot's Memory was turned on as, read as it is, never
     /// by the folder's path again (review round 1).
     pub memory: crate::desk::bots::BotMemory,
@@ -533,21 +536,16 @@ impl SeatMemory {
     /// The index and receipt the bot's Memory renders for a session start.
     fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
         let until = std::time::Instant::now() + MEMORY_READ;
-        let root = hide_platform::path::from_wire(&self.memory.root)
+        let identity = self
+            .memory
+            .identity(&self.node)
             .inspect_err(|error| {
                 crate::diagnostic!(json!({
                     "component": "desk", "kind": "desk.bot_memory_unread",
-                    "error": error.to_string(),
+                    "error": error,
                 }));
             })
             .ok()?;
-        let identity = hide_project::ProjectIdentity {
-            id: self.memory.id.clone(),
-            checkout_root: root.clone(),
-            root,
-            device_id: self.node.as_str().to_owned(),
-            kind: hide_project::ProjectKind::Folder,
-        };
         hide_memory::hook::context_until(
             &self.database,
             &identity,
@@ -557,6 +555,7 @@ impl SeatMemory {
                 session_id,
                 prompt: None,
                 task_context: None,
+                card_owner: Some(&self.bot),
             },
             move || std::time::Instant::now() >= until,
         )
@@ -3275,6 +3274,7 @@ pub(super) mod tests {
         let memory = SeatMemory {
             database: database.clone(),
             node,
+            bot: "b1".to_owned(),
             memory: crate::desk::bots::BotMemory {
                 id: project.id.clone(),
                 root: hide_platform::path::to_wire_lossy(&project.root),
@@ -3282,7 +3282,9 @@ pub(super) mod tests {
         };
 
         // The thread's next message opens a new session of the bot.
-        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        let record = root.path().join("requests.jsonl");
+        let mut worker =
+            worker_recording(&runtime, root.path(), AdapterId::CLAUDE, one, Some(&record));
         let mut two = the_next_message(&runtime, &received, one);
         two.resume = None;
         two.bot.memory = Some(memory);
@@ -3320,6 +3322,17 @@ pub(super) mod tests {
         assert!(aged.staled.is_empty(), "{aged:?}");
         let card = store.item_by_number(&project.id, 1).unwrap().unwrap();
         assert_eq!(card.aging, hide_memory::Aging::Fresh);
+        // The index names the bot's card by the bot, apart from its
+        // project's bare `m1`, while the receipt keeps the store's name.
+        let first = std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|request| request["method"] == "session/prompt")
+            .and_then(|request| request["params"]["prompt"][0]["text"].as_str().map(str::to_owned))
+            .expect("the first message");
+        assert!(first.contains("\nb1:m1 "), "{first}");
+        assert!(first.contains("items=\"m1@"), "{first}");
         worker.end_process();
     }
 

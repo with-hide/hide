@@ -1101,8 +1101,11 @@ fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comman
     let rest = words.join(" ");
     let command =
         match (verb, words.as_slice()) {
-            (Some("show"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Show { number }),
+            (Some("show"), [card]) => hide_core::memory_command::CardId::parse(card)
+                .map(|card| MemoryCommand::Show {
+                    number: card.number,
+                    bot: card.bot,
+                }),
             (Some("forget"), [card]) => hide_core::memory_command::parse_card(card)
                 .map(|number| MemoryCommand::Forget { number }),
             (Some("undo"), [card]) => hide_core::memory_command::parse_card(card)
@@ -5056,7 +5059,18 @@ mod tests {
         assert_eq!(
             parse(&["hide", "memory", "show", "m3"]),
             Ok(CommandKind::Memory {
-                command: MemoryCommand::Show { number: 3 },
+                command: MemoryCommand::Show { number: 3, bot: None },
+                json: false
+            })
+        );
+        // A Hide Bot seat is shown its bot's own cards as `<bot>:m<n>`.
+        assert_eq!(
+            parse(&["hide", "memory", "show", "b3:m13"]),
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Show {
+                    number: 13,
+                    bot: Some("b3".into())
+                },
                 json: false
             })
         );
@@ -5164,6 +5178,13 @@ mod tests {
             &["hide", "memory"],
             &["hide", "memory", "show", "m0"],
             &["hide", "memory", "show", "m1", "m2"],
+            // A name that does not parse is never read as another card, and
+            // only `show` reads a bot's card.
+            &["hide", "memory", "show", "b3:"],
+            &["hide", "memory", "show", "b-3:m1"],
+            &["hide", "memory", "forget", "b3:m1"],
+            &["hide", "memory", "stale", "b3:m1", "moved"],
+            &["hide", "memory", "release", "b3:m1"],
             &["hide", "memory", "search"],
             &["hide", "memory", "add", " "],
             &["hide", "memory", "edit", "m1"],
@@ -5186,7 +5207,7 @@ mod tests {
     fn memory_answers_read_as_text_with_the_files_a_card_cites() {
         use hide_core::memory_command::MemoryCommand;
         let shown = memory_text(
-            &MemoryCommand::Show { number: 3 },
+            &MemoryCommand::Show { number: 3, bot: None },
             &serde_json::json!({
                 "card": "m3", "title": "Tests run with nextest", "kind": "rule",
                 "state": "active", "body": "Run tests with nextest.",
@@ -5199,7 +5220,7 @@ mod tests {
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
         );
         let compared = memory_text(
-            &MemoryCommand::Show { number: 9 },
+            &MemoryCommand::Show { number: 9, bot: None },
             &serde_json::json!({
                 "card": "m9", "title": "Backlog follows one source", "kind": "decision",
                 "state": "active", "body": "Missed work offers 백로그로.",
@@ -5297,7 +5318,7 @@ mod tests {
             "a person at an outside terminal learns where a release gives the report back"
         );
         let shown = memory_text(
-            &MemoryCommand::Show { number: 5 },
+            &MemoryCommand::Show { number: 5, bot: None },
             &serde_json::json!({
                 "card": "m5", "kind": "rule", "state": "active", "sources": 1,
                 "operator_sources": 1, "title": "Commits", "body": "Write commits in Korean",
