@@ -502,6 +502,7 @@ impl Runtime {
                         head: pr.head_oid.clone(),
                         improvement: None,
                         said: None,
+                        item: None,
                     };
                     let open = pr.merged_at_unix_ms.is_none() && pr.closed_at_unix_ms.is_none();
                     if open {
@@ -1063,6 +1064,45 @@ impl Sink for RuntimeSink {
             }
             Outcome::Local => false,
         })
+    }
+
+    fn thread_sources(
+        &self,
+        node: &str,
+        sessions: &std::collections::BTreeSet<crate::suggestions::ledger::SessionRef>,
+    ) -> std::collections::BTreeMap<
+        crate::suggestions::ledger::SessionRef,
+        crate::links::ledger::ThreadSource,
+    > {
+        let threads: Vec<_> = sessions
+            .iter()
+            .filter(|session| session.agent == crate::links::ledger::THREAD_AGENT)
+            .collect();
+        if threads.is_empty() {
+            return Default::default();
+        }
+        let store = match crate::links::store::LinkStore::open_read_only(&self.links) {
+            Ok(store) => store,
+            Err(code) => {
+                crate::diagnostic!(json!({
+                    "component": "suggestions", "kind": "evidence.threads_unread",
+                    "node": node, "code": code,
+                }));
+                return Default::default();
+            }
+        };
+        threads
+            .into_iter()
+            .filter_map(|session| {
+                let identity = crate::links::ledger::SessionIdentity {
+                    device_id: node.to_owned(),
+                    agent: session.agent.clone(),
+                    session_id: session.id.clone(),
+                };
+                let source = store.thread_source(&identity).ok().flatten()?;
+                Some((session.clone(), source))
+            })
+            .collect()
     }
 
     fn kept_sessions(

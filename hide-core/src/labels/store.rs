@@ -187,6 +187,15 @@ pub(crate) struct PaneRecord {
     /// with the write does not have them summarized again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) summarized: Vec<u64>,
+    /// For a Hide Bot thread's conversation (`super::thread`), the last item
+    /// read, which the next read goes on after (PRD bot-thread-analysis
+    /// B18); an older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_checkpoint: Option<u64>,
+    /// For a thread's conversation, its last message read, where a reader
+    /// that lost its events (a restart) starts again, as a pane's `anchor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_anchor: Option<u64>,
 }
 
 /// Summarized request offsets a record keeps.

@@ -862,6 +862,22 @@ pub(super) fn thread_title(line: &ThreadLine) -> String {
     crate::desk::thread_store::post_title(&line.opener, &line.text)
 }
 
+/// The title a thread's row and every reader of it show (PRD
+/// bot-thread-analysis D-05, D-13, B1, B3): Hide AI's short title while
+/// Hide AI's summaries are on (`ai`) and it named the thread; today's title
+/// ([`thread_title`]) before then, with them off, and for an automation's
+/// thread, which its name and day title.
+pub(super) fn shown_title(line: &ThreadLine, ai: bool) -> String {
+    let automation = matches!(
+        line.opener,
+        crate::model::DeskThreadOpener::Automation { .. }
+    );
+    match &line.ai_title {
+        Some(title) if ai && !automation && !title.trim().is_empty() => title.clone(),
+        _ => thread_title(line),
+    }
+}
+
 /// What the runtime knows of a thread besides its line, read once per
 /// compose.
 #[derive(Clone, Copy, Debug, Default)]
@@ -1511,10 +1527,10 @@ impl Runtime {
             last_at_unix_ms: line.last_at_ms,
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line.agent,
-            title: thread_title(line),
+            title: shown_title(line, self.agent_summary()),
             text: line.text.clone(),
             text_cut: line.text_cut,
-            working_line: None,
+            working_line: self.desk_working_line(line.number),
             files: line.files,
             attachments: line.attachments.clone(),
             preview: line.preview.clone(),
@@ -1826,7 +1842,7 @@ impl Runtime {
                         .ok()
                         .and_then(|state| state.as_str().map(str::to_owned))
                         .unwrap_or_default(),
-                    title: thread_title(line),
+                    title: shown_title(line, self.agent_summary()),
                     result: line.summary().map(str::to_owned).or_else(|| {
                         line.preview.as_ref().map(|preview| match preview {
                             DeskThreadPreview::Text { text } => {
@@ -2106,7 +2122,7 @@ impl Runtime {
             id: ask_id(line.number, item),
             thread: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-            title: thread_title(line),
+            title: shown_title(line, self.agent_summary()),
             since_unix_ms,
             ask,
             menu: crate::model::DeskThreadAskMenu {
@@ -2539,7 +2555,7 @@ impl Runtime {
                 Some(crate::model::DeskMentionThread {
                     number: line.number,
                     bot: bot.to_owned(),
-                    title: thread_title(line),
+                    title: shown_title(line, self.agent_summary()),
                     text: line.text.clone(),
                     state: desk_thread_state(line, facts.get(&line.number).unwrap_or(&none)),
                 })
@@ -2796,6 +2812,7 @@ mod tests {
             last_reply_cut: false,
             seen: 0,
             verdict: None,
+            ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,

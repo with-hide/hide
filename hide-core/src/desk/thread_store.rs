@@ -288,6 +288,12 @@ pub(crate) struct ThreadLine {
     pub seen: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
+    /// Hide AI's short title of the thread, its conversation's goal, renamed
+    /// as a session's when its flow changes (PRD bot-thread-analysis D-05);
+    /// none before its first analysis, and for a line an older Hide wrote,
+    /// which reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_title: Option<String>,
     /// Since when the thread waits for a seat (the seat line, D-09).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_since_ms: Option<u64>,
@@ -565,6 +571,7 @@ impl ThreadLine {
             last_reply_cut: false,
             seen: 0,
             verdict: None,
+            ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,

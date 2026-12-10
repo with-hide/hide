@@ -100,9 +100,9 @@ A held file leaves its hold only once the message that names it is taken, so a r
 ### A thread's state
 
 The core decides one state per thread, read by every window and `hide thread list` alike (D-11), in this order: asking (a waiting card, a reply Hide AI read as a question, or a question of a session the thread started), thinking (its seat starts or writes), waiting in line, stopped, working (a session it started is working, starting, waiting, or open on a device that is not connected), done.
-Hide AI reads the closing text of each finished reply on the label worker's path ([Desk reply lines and silent wakes](0032-desk.md)).
-The turn's end queues one ask per thread, and the worker submits it off the lock.
-Its answer, one line and whether the reply ends on a question, stays on the thread's index line while the reply is still its last.
+Hide AI reads a thread as one conversation of the label pipeline, as it reads a session ([0021, Hide Bot threads](0021-agent-labels.md#hide-bot-threads)): the desk tells this core's label worker when a thread's turn starts (`desk_start_turn`) and ends (`finish_turn`), and the worker judges the turn's start and end from the thread's items, off the lock.
+What a judgment says comes back to the desk (`Runtime::desk_thread_labels`): the conversation's goal, which the thread's index line keeps as its title (`ai_title`) and its row, its `@` entry, its 내 차례 line, its tab and the phone show while Hide AI's summaries are on, a thread an automation posted keeping its name and day; the turn start's line, the row's `working_line` while that turn runs, in memory only; and at the turn's end the reply's one line and whether it ends on a question, which stays on the index line while the reply is still its last.
+Before the first judgment, with Hide AI off and for a thread no turn ran in since the update, the row is titled by its first post's first line as before (`thread_store::post_title`), and the first post stays the row's `text`, which the title's hover shows and the searches match.
 The line is the reply's summary on the thread's row (`summary`) and moves the row's `rev`, so every window reads it; the question counts only while no turn runs in that thread and no reply of the operator's waits in it, and the next turn's start ends the question while the line stays until a newer reply.
 A row carries the status mark the sidebar draws for a task row in the same state (`mark`, from the state alone) and, while it asks, whether that ask has left Needs You (`mark_read`, a hollow `!`), decided once in the core from the facts Needs You reads (the thread's own ask row, and whether a session it started has its row in the Needs You group), so the screen draws it without a rule of its own; unread is the row's own dot and never in the mark.
 A verdict written by a build that kept only questions reads as a question.
@@ -115,9 +115,9 @@ The phone names the thread its page shows (`bot_viewing`), which the core reads 
 A thread that calls the operator contributes one line to `desk_threads.asks` and `agent_scope.desk_asks`; the phone consumes that list in the agents tab's Needs You group.
 A thread that holds a reply no window has read, asks nothing and has nothing at work contributes one line to `desk_threads.reads` and `agent_scope.desk_reads`, counted in Done as a session's finished turn (mission-132 bot-reads); no phone frame carries it yet.
 The core keeps a card, a native prompt or an unanswered request ahead of a read question, and an unread thread verdict also takes precedence over a read child question.
-For a session question Hide AI read, the thread's reply judgment names the specific child question it put to the operator and quotes the words that conveyed it.
+For a session question Hide AI read, the thread's turn-end judgment names the specific child question its reply put to the operator and quotes the words that conveyed it.
 The core checks the quote against the completed reply and records its item for that question alone.
-It judges all handed questions in batches up to the existing turn-answer limit, using the whole stored reply with the same masking as the summary context.
+It judges the handed questions in that one turn end, at most the turn's line limit less its own new lines (nine), using the whole stored reply with the same masking as the summary context; a question past them is not relayed and reaches the operator as its session's own.
 A silent turn or a reply about another question leaves it unread.
 Once the operator reads the associated item and nothing else calls them, the core puts the ask in `desk_threads.resting` for the desktop task list and sends the dimmed mark as `mark_read` to both clients.
 

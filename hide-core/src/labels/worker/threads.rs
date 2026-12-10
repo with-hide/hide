@@ -1,0 +1,499 @@
+//! The Hide Bot threads a worker follows beside its panes (PRD
+//! bot-thread-analysis D-01 to D-04, `super::super::thread`): the desk's
+//! turn news makes and moves each one, the reader thread reads its record
+//! from its checkpoint, and the same `decide` and `handle_analysis` judge
+//! its turns as a pane's. What a judgment says of the thread goes back to
+//! the desk as a [`ThreadLabel`] (`Runtime::take_thread_labels`).
+
+use std::collections::VecDeque;
+use std::time::Instant;
+
+use hide_session::label_transcript::{LabelEvent, LabelEventKind};
+use serde_json::json;
+
+use super::super::analysis::{LabelEnd, retain_bounded, turn_key};
+use super::super::store::PaneRecord;
+use super::super::thread::{
+    RelayQuestion, ThreadFacts, ThreadNews, ThreadTranscript, ThreadTurn, key, number_of,
+};
+use super::{LabelWorker, READ_RETRY_BACKOFF, ReadFailure, ReaderJob, UNAVAILABLE_RETRY};
+use crate::links::ledger::{LedgerUpdate, RecordedRequest, SessionIdentity, WorkAuthor};
+
+/// Why a read refused a thread the desk no longer keeps.
+pub(crate) const THREAD_GONE: &str = "thread_gone";
+
+/// The most thread labels waiting between two takes: one a thread, kept
+/// newest; past it the oldest go, logged.
+const LABELS_WAITING: usize = 64;
+
+/// A thread the worker follows: made by the desk's first turn news of it
+/// since this worker started, so a thread with no new turn since an update
+/// is never read (PRD Non-goals, B3).
+pub(super) struct ThreadState {
+    pub(super) turn: ThreadTurn,
+    pub(super) generation: u64,
+    /// The conversation since the anchor, bounded, as a pane's.
+    pub(super) events: VecDeque<LabelEvent>,
+    pub(super) events_loaded: bool,
+    pub(super) needs_read: bool,
+    /// The newest reply after the newest message ended unjudged.
+    pub(super) unanswered: bool,
+    pub(super) facts: Option<ThreadFacts>,
+    /// The reply the relay questions were handed with, and those questions.
+    pub(super) relay: Option<(u64, Vec<RelayQuestion>)>,
+    pub(super) next_analysis_at: Option<Instant>,
+    pub(super) start_held: Option<(u64, Instant)>,
+    pub(super) context_wait: Option<(u64, Instant)>,
+    pub(super) end_retried: Option<u64>,
+    pub(super) follow_up_at: Option<Instant>,
+    pub(super) read_retries: u8,
+    pub(super) last_failure: Option<String>,
+}
+
+/// What Hide AI's judgment of a thread's turn says of the thread, for the
+/// desk to show and keep (D-05, D-07, D-12).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ThreadLabel {
+    pub(crate) number: u64,
+    /// The conversation's goal, the thread's short title.
+    pub(crate) title: Option<String>,
+    /// The line of the turn that runs, at its start.
+    pub(crate) working_line: Option<String>,
+    /// At a turn's end, the reply it read.
+    pub(crate) reply: Option<u64>,
+    /// That reply's line and whether it asks, when the judgment stands for
+    /// the thread's newest turn.
+    pub(crate) verdict: Option<(String, bool)>,
+    /// The questions of the thread's sessions that reply relayed.
+    pub(crate) relayed: Vec<(String, u64)>,
+}
+
+/// What a judgment of thread `number`'s turn says of it, read from its
+/// record once the judgment landed: the goal as its title and, when the
+/// judgment stands for the thread's newest turn (`current`), the turn
+/// start's line while the turn works or the turn end's line and question of
+/// `reply`; the questions that reply relayed in any case.
+pub(super) fn thread_label(
+    number: u64,
+    record: &PaneRecord,
+    phase: super::super::analysis::AnalysisPhase,
+    reply: Option<u64>,
+    relayed: Vec<(String, u64)>,
+    current: bool,
+) -> ThreadLabel {
+    use super::super::analysis::AnalysisPhase;
+    let line = Some(record.line.clone()).filter(|line| current && !line.trim().is_empty());
+    ThreadLabel {
+        number,
+        title: record.goal.clone(),
+        working_line: line.clone().filter(|_| phase == AnalysisPhase::TurnStart),
+        reply: reply.filter(|_| phase == AnalysisPhase::TurnEnd),
+        verdict: line
+            .filter(|_| phase == AnalysisPhase::TurnEnd && reply.is_some())
+            .map(|line| (line, record.end == Some(LabelEnd::Question))),
+        relayed,
+    }
+}
+
+impl ThreadState {
+    pub(super) fn turns(&mut self, number: u64) -> super::Turns<'_> {
+        super::Turns {
+            events: &mut self.events,
+            events_loaded: self.events_loaded,
+            working: self.turn.working,
+            generation: self.generation,
+            reference: Some(key(number)),
+            next_analysis_at: &mut self.next_analysis_at,
+            start_held: &mut self.start_held,
+            context_wait: &mut self.context_wait,
+            end_retried: &mut self.end_retried,
+            tools: None,
+            agent: None,
+            relay: self.relay.as_ref(),
+        }
+    }
+
+    fn new(turn: ThreadTurn, generation: u64) -> Self {
+        Self {
+            turn,
+            generation,
+            events: VecDeque::new(),
+            events_loaded: false,
+            needs_read: true,
+            unanswered: false,
+            facts: None,
+            relay: None,
+            next_analysis_at: None,
+            start_held: None,
+            context_wait: None,
+            end_retried: None,
+            follow_up_at: None,
+            read_retries: 0,
+            last_failure: None,
+        }
+    }
+}
+
+/// A thread's record in the worker's map: its key proves itself, since a
+/// thread is one conversation whatever session its bot ran it in (B19).
+fn record_of(number: u64, now_unix_ms: u64) -> PaneRecord {
+    let owner = key(number);
+    PaneRecord {
+        owner: Some(owner.clone()),
+        proven_reference: Some(owner),
+        ..PaneRecord::first_seen(0, now_unix_ms)
+    }
+}
+
+impl LabelWorker {
+    /// Takes the desk's turn news: a thread whose turn started or ended is
+    /// read again, one met for the first time is followed from now, and a
+    /// gone one leaves the worker, `labels.json` and the record's lists.
+    /// Returns whether anything a row shows changed.
+    pub(crate) fn observe_threads(
+        &mut self,
+        news: ThreadNews,
+        now: Instant,
+        now_unix_ms: u64,
+    ) -> bool {
+        let mut changed = false;
+        for number in news.gone {
+            let key = key(number);
+            if self.threads.remove(&key).is_some() {
+                self.waiting.retain(|id| id != &key);
+            }
+            if self.records.remove(&key).is_some() {
+                self.dirty = true;
+            }
+            self.thread_labels.retain(|label| label.number != number);
+            if let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone())
+                && let Err(code) = client.ledger(LedgerUpdate::ThreadGone {
+                    session: self.thread_session(number),
+                })
+            {
+                crate::diagnostic!(
+                    json!({"component":"labels","kind":"ledger.enqueue_failed","thread":number,"code":code})
+                );
+            }
+        }
+        for (number, turn) in news.turns {
+            let key = key(number);
+            let record = self.records.entry(key.clone()).or_insert_with(|| {
+                changed = true;
+                record_of(number, now_unix_ms)
+            });
+            if record.state_change_seq != turn.seq {
+                record.state_change_seq = turn.seq;
+                record.changed_unix_ms = now_unix_ms;
+                self.dirty = true;
+            }
+            // A turn that started ends the last one's line and end, as a
+            // pane that runs again does.
+            if turn.working && record.end.is_some_and(|end| end != LabelEnd::Working) {
+                record.line.clear();
+                record.end = None;
+                self.dirty = true;
+                changed = true;
+            }
+            match self.threads.get_mut(&key) {
+                Some(thread) => {
+                    if thread.turn != turn {
+                        thread.turn = turn;
+                        thread.needs_read = true;
+                        thread.read_retries = 0;
+                    }
+                    if turn.working {
+                        thread.context_wait = None;
+                    }
+                }
+                None => {
+                    self.next_generation += 1;
+                    self.threads
+                        .insert(key, ThreadState::new(turn, self.next_generation));
+                }
+            }
+        }
+        self.schedule(now);
+        self.persist(now);
+        changed
+    }
+
+    /// The labels the judgments since the last take made, oldest first.
+    pub(crate) fn take_thread_labels(&mut self) -> Vec<ThreadLabel> {
+        std::mem::take(&mut self.thread_labels)
+    }
+
+    /// Thread `number`'s conversation in the record, on this worker's node.
+    pub(super) fn thread_session(&self, number: u64) -> SessionIdentity {
+        SessionIdentity::thread(
+            self.target.strip_prefix("device:").unwrap_or(&self.target),
+            number,
+        )
+    }
+
+    /// Keeps what a judgment said of a thread for the desk, one label a
+    /// thread: a newer one takes an older one's place, keeping what it does
+    /// not say again.
+    pub(super) fn note_thread_label(&mut self, label: ThreadLabel) {
+        if let Some(held) = self
+            .thread_labels
+            .iter_mut()
+            .find(|held| held.number == label.number)
+        {
+            let mut relayed = std::mem::take(&mut held.relayed);
+            relayed.extend(label.relayed.iter().cloned());
+            relayed.sort_unstable();
+            relayed.dedup();
+            let (reply, verdict) = match label.reply {
+                Some(_) => (label.reply, label.verdict.clone()),
+                None => (held.reply, held.verdict.take()),
+            };
+            *held = ThreadLabel {
+                relayed,
+                reply,
+                verdict,
+                ..label
+            };
+            return;
+        }
+        if self.thread_labels.len() >= LABELS_WAITING {
+            self.thread_labels.remove(0);
+            crate::diagnostic!(json!({
+                "component": "labels",
+                "kind": "thread.labels_capped",
+                "limit": LABELS_WAITING,
+            }));
+        }
+        self.thread_labels.push(label);
+    }
+
+    /// Hands the reader the first thread that owes a read; whether one went.
+    pub(super) fn schedule_thread_read(&mut self) -> bool {
+        let Some(key) = self
+            .threads
+            .iter()
+            .find(|(_, thread)| thread.needs_read)
+            .map(|(key, _)| key.clone())
+        else {
+            return false;
+        };
+        let Some(number) = number_of(&key) else {
+            return false;
+        };
+        let thread = self.threads.get_mut(&key).expect("found above");
+        thread.needs_read = false;
+        let record = self.records.get(&key);
+        // As a pane's reader: one with its events goes on after its
+        // checkpoint, one that lost them (a restart) at its last message,
+        // and one with no goal yet from the start, so its first context
+        // holds the requests from the first on.
+        let after = if thread.events_loaded {
+            record.and_then(|record| record.thread_checkpoint)
+        } else if self.summaries && record.is_none_or(PaneRecord::needs_initial_context) {
+            None
+        } else {
+            record
+                .and_then(|record| record.thread_anchor)
+                .map(|anchor| anchor.saturating_sub(1))
+        };
+        self.read_in_flight = Some(key.clone());
+        self.reader.submit_thread(ReaderJob::Thread {
+            key,
+            number,
+            generation: thread.generation,
+            after,
+            from_start: !thread.events_loaded,
+        });
+        true
+    }
+
+    /// A thread's read landed: its events join the conversation, the record
+    /// learns its requests and places, and its turn is decided.
+    pub(super) fn accept_thread_read(
+        &mut self,
+        key: &str,
+        generation: u64,
+        from_start: bool,
+        result: Result<ThreadTranscript, ReadFailure>,
+        now: Instant,
+    ) -> bool {
+        if self.read_in_flight.as_deref() == Some(key) {
+            self.read_in_flight = None;
+        }
+        let Some(number) = number_of(key) else {
+            return false;
+        };
+        let asks = self.asks();
+        let Some(thread) = self
+            .threads
+            .get_mut(key)
+            .filter(|thread| thread.generation == generation)
+        else {
+            return false;
+        };
+        let transcript = match result {
+            Ok(transcript) => transcript,
+            // A thread the desk let go past its cap since is gone as a
+            // deleted one is.
+            Err(ReadFailure::Refused(reason)) if reason == THREAD_GONE => {
+                return self.observe_threads(
+                    ThreadNews {
+                        turns: Vec::new(),
+                        gone: vec![number],
+                    },
+                    now,
+                    crate::links::now_ms(),
+                );
+            }
+            Err(failure) => {
+                let (kind, reason) = match &failure {
+                    ReadFailure::Unavailable(reason) => ("read.unavailable", reason),
+                    ReadFailure::Pending(reason) => ("read.pending", reason),
+                    ReadFailure::Refused(reason) => ("read.refused", reason),
+                };
+                let logged = format!("{kind}:{reason}");
+                if thread.last_failure.as_deref() != Some(logged.as_str()) {
+                    crate::diagnostic!(json!({
+                        "component": "labels",
+                        "kind": kind,
+                        "target": self.target,
+                        "thread": number,
+                        "reason": reason,
+                    }));
+                    thread.last_failure = Some(logged);
+                }
+                // A thread gone since is told as gone; any other failure is
+                // tried again on the backoff, then waits for its next turn.
+                if !matches!(failure, ReadFailure::Refused(_)) {
+                    let wait = READ_RETRY_BACKOFF
+                        .get(usize::from(thread.read_retries))
+                        .copied()
+                        .unwrap_or(UNAVAILABLE_RETRY);
+                    thread.read_retries = thread.read_retries.saturating_add(1);
+                    if usize::from(thread.read_retries) <= READ_RETRY_BACKOFF.len() {
+                        thread.follow_up_at = Some(now + wait);
+                    }
+                }
+                return false;
+            }
+        };
+        thread.last_failure = None;
+        thread.read_retries = 0;
+        if from_start {
+            thread.events.clear();
+        }
+        thread.events.extend(transcript.events.iter().cloned());
+        retain_bounded(&mut thread.events);
+        thread.events_loaded = true;
+        thread.unanswered = transcript.unanswered;
+        if transcript.relay.is_some() {
+            thread.relay.clone_from(&transcript.relay);
+        }
+        thread.facts = Some(transcript.facts.clone());
+        let anchor = thread
+            .events
+            .iter()
+            .rfind(|event| event.kind == LabelEventKind::Human)
+            .map(|event| event.offset);
+        let events = thread.events.make_contiguous().to_vec();
+        let unanswered = thread.unanswered;
+        let record = self
+            .records
+            .entry(key.to_owned())
+            .or_insert_with(|| record_of(number, crate::links::now_ms()));
+        record.thread_checkpoint = transcript.checkpoint.or(record.thread_checkpoint);
+        record.thread_anchor = anchor.or(record.thread_anchor);
+        self.dirty = true;
+        // A turn the operator stopped, or one that left no words, is settled
+        // unjudged, as a session's interrupted turn is.
+        let mut changed = false;
+        if unanswered
+            && let Some(turn) = turn_key(&events)
+            && (record.analysis_turn_start != Some(turn) || record.analysis_turn_end != Some(turn))
+        {
+            record.analysis_turn_start = Some(turn);
+            record.analysis_turn_end = Some(turn);
+            changed |= !record.line.is_empty() || record.end.is_some();
+            record.line.clear();
+            record.end = None;
+        }
+        self.record_thread(number, &transcript, asks);
+        changed | self.decide(key, now)
+    }
+
+    /// Writes what the read found to the record: the thread's requests and
+    /// letters (D-04), its title before Hide AI named it, and its bot and
+    /// places (D-09, D-11).
+    fn record_thread(&self, number: u64, transcript: &ThreadTranscript, asks: bool) {
+        let Some(client) = self.ledger.lock().ok().and_then(|client| client.clone()) else {
+            return;
+        };
+        let session = self.thread_session(number);
+        let requests: Vec<RecordedRequest> = transcript
+            .events
+            .iter()
+            .filter(|event| {
+                event.kind == LabelEventKind::Human
+                    && (!event.text.trim().is_empty() || event.images > 0)
+            })
+            .map(|event| RecordedRequest {
+                offset: event.offset,
+                at_unix_ms: event.at_unix_ms,
+                text: hide_session::links::cut(&event.text),
+                author: WorkAuthor::Operator,
+                images: event.images,
+                letter_from: event.sender.clone(),
+                count: 1,
+                ..RecordedRequest::default()
+            })
+            .collect();
+        let unjudged = requests
+            .iter()
+            .filter(|request| {
+                request.letter_from.is_none()
+                    && (!asks || request.at_unix_ms < self.summaries_on_since)
+            })
+            .map(|request| request.offset)
+            .collect();
+        let facts = &transcript.facts;
+        for update in [
+            LedgerUpdate::Thread {
+                session: session.clone(),
+                bot: facts.bot.clone(),
+                bot_name: facts.bot_name.clone(),
+                places: facts.places.clone(),
+            },
+            LedgerUpdate::Requests {
+                session: session.clone(),
+                cwd: String::new(),
+                path: None,
+                requests,
+            },
+            LedgerUpdate::Unjudged {
+                session: session.clone(),
+                offsets: unjudged,
+            },
+            LedgerUpdate::Title {
+                session,
+                native_title: Some(facts.title.clone()).filter(|title| !title.is_empty()),
+                manual_title: None,
+                settled: true,
+                state: if self
+                    .threads
+                    .get(&key(number))
+                    .is_some_and(|thread| thread.turn.working)
+                {
+                    "working".to_owned()
+                } else {
+                    "done".to_owned()
+                },
+            },
+        ] {
+            if let Err(code) = client.ledger(update) {
+                crate::diagnostic!(
+                    json!({"component":"labels","kind":"ledger.enqueue_failed","thread":number,"code":code})
+                );
+            }
+        }
+    }
+}
