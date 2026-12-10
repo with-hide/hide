@@ -35,8 +35,9 @@ ALTER TABLE ledger_titles ADD COLUMN hide_over_read INTEGER NOT NULL DEFAULT 1;
 type ThreadPlaces = BTreeMap<(String, String), (ThreadSource, Vec<(String, String)>)>;
 
 /// Each Hide Bot thread's conversation as the record names and places it
-/// ([`LedgerUpdate::Thread`]): added by its table, so a store an earlier
-/// build of version 20 made takes it, and an earlier build reads past it.
+/// ([`LedgerUpdate::Thread`]), and when it went (`gone`, 0 while it lives):
+/// added by its table, so a store an earlier build of version 20 made takes
+/// it, and an earlier build reads past it.
 pub(super) const THREAD_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS ledger_threads(device TEXT NOT NULL, id TEXT NOT NULL,
  bot TEXT NOT NULL, bot_name TEXT NOT NULL, places TEXT NOT NULL DEFAULT '[]',
@@ -1644,9 +1645,14 @@ impl LinkStore {
                 if session.thread_number().is_none() {
                     return Err("ledger_thread_invalid".to_owned());
                 }
+                // When it went, which the record's retention counts from.
                 tx.execute(
-                    "UPDATE ledger_threads SET gone=1 WHERE device=?1 AND id=?2",
-                    params![session.device_id, session.session_id],
+                    "UPDATE ledger_threads SET gone=?3 WHERE device=?1 AND id=?2 AND gone=0",
+                    params![
+                        session.device_id,
+                        session.session_id,
+                        crate::links::now_ms().max(1) as i64
+                    ],
                 )
                 .map_err(failed)?;
                 // Its open lines leave every list; a line a backlog item, an

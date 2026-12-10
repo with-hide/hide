@@ -1274,6 +1274,17 @@ impl LinkStore {
             }
         }
         let reach = self.pr_reach(&projects)?;
+        // A Hide Bot thread's conversation has no file and no end: it lives
+        // with its thread, and once the thread went, as long as the default
+        // keeps an ended session's (PRD bot-thread-analysis D-14).
+        let threads_gone: HashMap<(String, String), u64> = self
+            .connection
+            .prepare_cached("SELECT device,id,gone FROM ledger_threads")
+            .map_err(failed)?
+            .query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))
+            .map_err(failed)?
+            .collect::<Result<_, _>>()
+            .map_err(failed)?;
         let policy = |session: &SessionRow| {
             owner
                 .get(&session.key)
@@ -1302,7 +1313,11 @@ impl LinkStore {
         for session in &sessions {
             let policy = policy(session);
             let ended = session.ended_at.unwrap_or(0);
-            let keep = if policy == 0 {
+            let keep = if session.key.agent == crate::links::ledger::THREAD_AGENT {
+                threads_gone
+                    .get(&(session.key.device.clone(), session.key.id.clone()))
+                    .is_none_or(|gone| *gone == 0 || now.saturating_sub(*gone) < 90 * DAY_MS)
+            } else if policy == 0 {
                 match (checked(session, local_device), session.path.as_deref()) {
                     (Some(path), _) => present.contains(path),
                     (None, Some(_)) => !session.file_gone,
@@ -1588,6 +1603,13 @@ impl LinkStore {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE device=?1 AND agent=?2 AND id=?3"),
                     params![key.device, key.agent, key.id],
+                )
+                .map_err(failed)?;
+            }
+            if key.agent == crate::links::ledger::THREAD_AGENT {
+                tx.execute(
+                    "DELETE FROM ledger_threads WHERE device=?1 AND id=?2",
+                    params![key.device, key.id],
                 )
                 .map_err(failed)?;
             }

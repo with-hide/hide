@@ -173,13 +173,22 @@ impl Bench {
     ) -> crate::links::ledger::SessionRecord {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            if let Ok(LedgerAnswer::Record(record)) = self.client.call(LedgerCall::Record(
-                SessionIdentity::thread(super::LOCAL_TARGET, THREAD),
-            )) && ready(&record)
+            let read = self.client.call(LedgerCall::Record(SessionIdentity::thread(
+                super::LOCAL_TARGET,
+                THREAD,
+            )));
+            if let Ok(LedgerAnswer::Record(record)) = &read
+                && ready(record)
             {
+                let Ok(LedgerAnswer::Record(record)) = read else {
+                    unreachable!("matched above");
+                };
                 return *record;
             }
-            assert!(Instant::now() < deadline, "the record was not written");
+            assert!(
+                Instant::now() < deadline,
+                "the record was not written: {read:?}"
+            );
             let _ = self.woken.recv_timeout(Duration::from_millis(50));
         }
     }
