@@ -1673,7 +1673,10 @@ impl LinkStore {
     /// through [`LinkStore::pass_of`], not once per pull request.
     fn places(&self, project: &ProjectRow) -> Result<(Vec<DevicePath>, Fences), String> {
         let mut paths = self.registered_paths(project)?;
-        let fences = self.fences(project)?;
+        let fences = Fences {
+            project: project.key.clone(),
+            registered: self.registered_places()?,
+        };
         if let Some(repo) = project.repo.as_deref() {
             let mut statement = self
                 .connection
@@ -1746,21 +1749,6 @@ impl LinkStore {
             names.entry(repo).or_default().push(name);
         }
         Ok(names)
-    }
-
-    fn fences(&self, project: &ProjectRow) -> Result<Fences, String> {
-        let mut fences = Fences {
-            every: self.registered_paths(project)?,
-            others: Vec::new(),
-        };
-        for other in self.projects()? {
-            if other.key != project.key {
-                let registered = self.registered_paths(&other)?;
-                fences.every.extend(registered.iter().cloned());
-                fences.others.extend(registered);
-            }
-        }
-        Ok(fences)
     }
 
     /// A project's own places: its root and the worktrees recorded for it.
@@ -1936,7 +1924,7 @@ impl LinkStore {
             })
             .map(|(key, _)| key.clone())
             .collect();
-        let named = self.named_sessions(&pass.project, pr, &names)?;
+        let named = self.named_sessions(pass, pr, &names)?;
         let reviewed = self.reviewed_sessions(pr, &names)?;
         let start = self.window_start(pr)?;
         let end = pr.end().unwrap_or(u64::MAX);
@@ -2070,14 +2058,15 @@ impl LinkStore {
     /// The sessions whose tool calls named `pr` (`hide_session::NamedPr`),
     /// each with its first call's time and the request before it: by the
     /// pull request's repository (`names`), or by its number alone from a
-    /// folder that is `project`'s, the deepest registered place holding it
-    /// on the session's device being this project's.
+    /// folder that is the pass's project's, the deepest registered place
+    /// holding it on the session's device being this project's.
     fn named_sessions(
         &self,
-        project: &ProjectRow,
+        pass: &ProjectPass,
         pr: &PrRow,
         names: &[String],
     ) -> Result<BTreeMap<SessionKey, (u64, Option<String>)>, String> {
+        let project = &pass.project;
         let mut statement = self
             .connection
             .prepare_cached(
@@ -2104,7 +2093,6 @@ impl LinkStore {
             })
             .and_then(Iterator::collect)
             .map_err(failed)?;
-        let mut places: Option<Vec<(String, DevicePath)>> = None;
         let mut named: BTreeMap<SessionKey, (u64, Option<String>)> = BTreeMap::new();
         // A number named alone is of the folder's project only when the
         // command that named it is of that project's host: `glab mr view 12`
@@ -2128,11 +2116,8 @@ impl LinkStore {
                 let Some(place) = place else {
                     continue;
                 };
-                let places = match places.as_ref() {
-                    Some(places) => places,
-                    None => places.insert(self.registered_places()?),
-                };
-                deepest_owner(places, &row.key.device, &place) == Some(&project.key)
+                deepest_owner(&pass.fences.registered, &row.key.device, &place)
+                    == Some(&project.key)
             } else {
                 names.contains(&row.repo_name)
             };
@@ -3662,8 +3647,9 @@ pub(super) fn deepest_owner<'a, K>(
 }
 
 /// What a pass over one project's pull requests reads once: the project row,
-/// its places and fences, and the repository names. The publish and prune
-/// passes ask for these on every pull request, so each is read once per project.
+/// its places and fences (every project's registered places among them), and
+/// the repository names. The publish and prune passes ask for these on every
+/// pull request, so each is read once per project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProjectPass {
     project: ProjectRow,
@@ -3706,20 +3692,18 @@ impl ProjectPass {
 /// registered place, or lying inside another project's, is not this one's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Fences {
-    every: Vec<DevicePath>,
-    others: Vec<DevicePath>,
+    /// The project's key.
+    project: String,
+    /// Every project's registered places, this one's included, each with its
+    /// project's key: what the fences and a number named alone are judged by.
+    registered: Vec<(String, DevicePath)>,
 }
 
 impl Fences {
     fn admit(&self, (device, cwd): &DevicePath) -> bool {
-        !self
-            .every
-            .iter()
-            .any(|(at, path)| at == device && within(path, cwd))
-            && !self
-                .others
-                .iter()
-                .any(|(at, path)| at == device && within(cwd, path))
+        !self.registered.iter().any(|(key, (at, path))| {
+            at == device && (within(path, cwd) || (*key != self.project && within(cwd, path)))
+        })
     }
 }
 
