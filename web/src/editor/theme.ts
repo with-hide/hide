@@ -7,6 +7,7 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { Compartment } from "@codemirror/state";
 import { EditorView, ViewPlugin } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
+import type { GapStep } from "./markdownLive";
 
 // CodeMirror draws a few things of its own (bracket and selection matches, fold
 // markers) in a light or a dark variant; which one follows the page theme, so
@@ -87,7 +88,9 @@ const highlighting = syntaxHighlighting(
     { tag: [t.tagName], color: "var(--file-orange)" },
     { tag: [t.heading], color: "var(--file-blue)", fontWeight: "bold" },
     { tag: [t.emphasis], fontStyle: "italic" },
-    { tag: [t.strong], fontWeight: "bold" },
+    { tag: [t.strong], fontWeight: "600" },
+    // Struck words read as set aside: crossed out and one step dimmer.
+    { tag: [t.strikethrough], textDecoration: "line-through", color: "var(--muted-foreground)" },
     { tag: [t.link, t.url], color: "var(--file-blue)", textDecoration: "underline" },
     { tag: [t.invalid], color: "var(--destructive)" },
   ]),
@@ -109,24 +112,81 @@ export function scaleTheme(scale: number) {
   });
 }
 
-const COLUMN_INSET = "max(var(--spacing-none), calc((100% - var(--size-editor-measure) - var(--size-control-sm)) / 2))";
+// The page's column: as wide as the display leaves after a margin on each side, never narrower than a comfortable
+// line nor wider than one the eye can follow, and centred with the comment gutter beside it.
+const MEASURE = "clamp(var(--size-document-measure-min), 100% - 2 * var(--size-document-margin), var(--size-document-measure-max))";
+const COLUMN_INSET = `max(var(--spacing-none), calc((100% - ${MEASURE} - var(--size-control-sm)) / 2))`;
+
+/** How tall a blank line between two blocks is, in the document's own text size (`GAP_STEPS`, `markdownLive.ts`). */
+const GAP_HEIGHTS: Record<GapStep, string> = { tight: "0.667em", flow: "1em", minor: "1.667em", break: "2em", major: "2.5em", title: "3em" };
+
+const documentHeading = (lineHeight: string) => ({ fontWeight: "600", lineHeight, paddingTop: "var(--spacing-none)" });
 
 /**
- * A Markdown document in Live reads as a page, not as source: the interface's
- * sans-serif font, a looser line, one centred column (`--size-editor-measure`,
- * the comment gutter beside it) and no current-line band. Source mode keeps
- * the monospaced editor; an issue body (`MarkdownText.tsx`) takes only the
- * drawn styles below.
+ * A Markdown document in Live reads as a page, not as source: the interface's sans-serif font at a reading line (a
+ * looser one in a Korean, Chinese or Japanese interface), one centred column and no current-line band. The room
+ * between blocks is the blank lines that part them, each drawn at the height of what it stands for (`gap`); headings
+ * take that room above them and none of their own. Lists hang their words a mark's width in and step 5 px apart; a done
+ * task is crossed out; a quote stands behind a wide, quiet bar; inline code is its fill alone; a fenced block keeps its
+ * head row in a wider radius with denser lines; a table stands in a rounded frame with a filled header row; and Korean
+ * words stay whole when a line wraps, as `break-keep` keeps them (`web/src/index.css`). Source mode keeps the
+ * monospaced editor; an issue body (`MarkdownText.tsx`) takes only the drawn styles of `liveTheme`. Each rule names
+ * the editor (`&.cm-editor`) so it outranks the drawn style it replaces, which CodeMirror mounts after this one.
  */
 export const liveDocumentTheme = EditorView.theme({
-  "& .cm-scroller": { paddingLeft: COLUMN_INSET, paddingRight: COLUMN_INSET },
+  // The comment gutter keeps the text off the left edge; the right keeps a margin of its own in a narrow display.
+  "& .cm-scroller": { paddingLeft: COLUMN_INSET, paddingRight: `max(var(--spacing-lg), ${COLUMN_INSET})` },
   "&.cm-editor .cm-content": {
     fontFamily: "var(--font-sans)",
-    lineHeight: "1.75",
-    paddingTop: "var(--spacing-lg)",
-    paddingBottom: "var(--spacing-xxxl)",
+    lineHeight: "var(--document-leading)",
+    paddingTop: "var(--spacing-xxxl)",
+    paddingBottom: "calc(2 * var(--spacing-xxxl))",
+    wordBreak: "keep-all",
+    overflowWrap: "anywhere",
   },
+  "&.cm-editor:lang(ko) .cm-content, &.cm-editor:lang(ja) .cm-content, &.cm-editor:lang(zh) .cm-content": { lineHeight: "var(--document-leading-cjk)" },
   "&.cm-editor .cm-activeLine": { backgroundColor: "transparent" },
+  // A line's words start at the column's edge, where a code block's and a table's frames stand.
+  "&.cm-editor .cm-line": { paddingLeft: "var(--spacing-none)" },
+  ...Object.fromEntries(Object.entries(GAP_HEIGHTS).map(([step, height]) => [`&.cm-editor .cm-line.cm-md-gap-${step}`, { lineHeight: height }])),
+  "&.cm-editor .cm-md-heading-1": documentHeading("1.25"),
+  "&.cm-editor .cm-md-heading-2": { ...documentHeading("1.25"), paddingBottom: "var(--spacing-none)", borderBottom: "none" },
+  "&.cm-editor .cm-md-heading-3": documentHeading("1.3"),
+  "&.cm-editor .cm-md-heading-4": documentHeading("1.3"),
+  "&.cm-editor .cm-md-heading-5": documentHeading("1.3"),
+  "&.cm-editor .cm-md-heading-6": { ...documentHeading("1.3"), color: "var(--muted-foreground)" },
+  "&.cm-editor .cm-line .cm-md-link, &.cm-editor .cm-line .cm-md-link *": { textDecorationColor: "color-mix(in srgb, currentColor 40%, transparent)", textUnderlineOffset: "0.2em" },
+  "&.cm-editor .cm-md-code-inline": { border: "none", padding: "var(--size-hairline) var(--spacing-xs)" },
+  // A list's mark stands right in its box, a mark's gap from the words, in the words' colour.
+  "&": { "--md-list-step": "2.5em" },
+  "&.cm-editor .cm-md-list-mark": { textAlign: "right", paddingRight: "0.75em" },
+  "&.cm-editor .cm-md-bullet": { color: "var(--foreground)" },
+  "&.cm-editor .cm-line.cm-md-list + .cm-line.cm-md-list": { paddingTop: "0.333em" },
+  "&.cm-editor .cm-line.cm-md-task-done": { color: "var(--muted-foreground)", textDecoration: "line-through", textDecorationColor: "color-mix(in srgb, currentColor 70%, transparent)" },
+  "&.cm-editor .cm-md-quote": {
+    marginLeft: "0.5em",
+    paddingLeft: "1em",
+    borderLeft: "var(--size-document-quote-rule) solid var(--border)",
+    color: "var(--muted-foreground)",
+  },
+  "&.cm-editor .cm-line.cm-md-code-head": { borderStartStartRadius: "var(--radius-md)", borderStartEndRadius: "var(--radius-md)" },
+  "&.cm-editor .cm-line.cm-md-code-head [data-code-block-head]": { paddingInline: "var(--spacing-lg)" },
+  "&.cm-editor .cm-line.cm-md-code": { lineHeight: "var(--document-leading)", paddingInline: "var(--spacing-lg)" },
+  "&.cm-editor .cm-line.cm-md-code-first, &.cm-editor .cm-line.cm-md-code-only": { paddingTop: "var(--spacing-md)" },
+  "&.cm-editor .cm-line.cm-md-code-last, &.cm-editor .cm-line.cm-md-code-only": { paddingBottom: "var(--spacing-md)", borderEndStartRadius: "var(--radius-md)", borderEndEndRadius: "var(--radius-md)" },
+  "&.cm-editor .cm-md-table": { padding: "var(--spacing-none)", lineHeight: "inherit" },
+  "&.cm-editor .cm-md-table table": {
+    borderCollapse: "separate",
+    borderSpacing: "0",
+    border: "var(--size-hairline) solid var(--hairline)",
+    borderRadius: "var(--radius-md)",
+    fontVariantNumeric: "tabular-nums",
+  },
+  "&.cm-editor .cm-md-table th, &.cm-editor .cm-md-table td": { padding: "0.4375em 0.75em" },
+  "&.cm-editor .cm-md-table th": { backgroundColor: "var(--secondary)", color: "var(--foreground)", fontWeight: "600", borderBottom: "var(--size-hairline) solid var(--hairline)" },
+  "&.cm-editor .cm-md-table thead th:first-child": { borderStartStartRadius: "calc(var(--radius-md) - var(--size-hairline))" },
+  "&.cm-editor .cm-md-table thead th:last-child": { borderStartEndRadius: "calc(var(--radius-md) - var(--size-hairline))" },
+  "&.cm-editor .cm-md-table tbody tr + tr td": { borderTop: "var(--size-hairline) solid var(--hairline)" },
 });
 
 /**
@@ -210,6 +270,17 @@ export const liveTheme = EditorView.theme({
   ".cm-line.cm-md-list": { "--md-list-depth": "0", paddingLeft: "calc((var(--md-list-depth) + 1) * var(--md-list-step, 1.5em))", textIndent: "calc(-1 * var(--md-list-step, 1.5em))" },
   ".cm-md-list-mark": { display: "inline-block", width: "var(--md-list-step, 1.5em)", textIndent: "0" },
   ".cm-md-checkbox": { verticalAlign: "middle" },
+  // A task's checkbox stands where its mark would, its words where an item's words start: the mark gives up the
+  // checkbox's width and the gap after it.
+  ".cm-line.cm-md-task .cm-md-list-mark": { width: "max(var(--spacing-none), var(--md-list-step, 1.5em) - 1.375em)", paddingRight: "var(--spacing-none)" },
+  ".cm-line.cm-md-task .cm-md-checkbox": { margin: "0 0.5em 0 0" },
+  // A rule is a hairline across the column, a little in from its edges, on a line of its own.
+  ".cm-line.cm-md-rule": {
+    backgroundImage: "linear-gradient(var(--border), var(--border))",
+    backgroundSize: "calc(100% - 0.75em) var(--size-hairline)",
+    backgroundPosition: "center",
+    backgroundRepeat: "no-repeat",
+  },
   // Drawn HTML and images. The page's reset makes an image a block and strips
   // list and table styling, so each of those is put back to what HTML means.
   // The editor keeps a text's newlines (`pre-wrap`); HTML collapses them.
@@ -236,8 +307,11 @@ export const liveTheme = EditorView.theme({
   ".cm-md-alt[data-state='loading']": { display: "none" },
   // A table, drawn by the phone's renderer: the page's prose at a reading
   // leading, with links in the document's link colour and code at the size
-  // inline code has outside a table.
-  ".cm-md-table": { display: "block", padding: "var(--spacing-xs) 0", fontFamily: "var(--font-sans)", lineHeight: "1.5", whiteSpace: "normal" },
+  // inline code has outside a table. Its cells keep a word of prose whole, so
+  // a word no line can break would make the table wider than the column; the
+  // table never widens the column for it (`contain`), it scrolls sideways in
+  // its own box, and every other line keeps wrapping at the column's edge.
+  ".cm-md-table": { display: "block", contain: "inline-size", padding: "var(--spacing-xs) 0", fontFamily: "var(--font-sans)", lineHeight: "1.5", whiteSpace: "normal" },
   ".cm-md-table a[href]": { color: "var(--file-blue)", textDecoration: "underline" },
   ".cm-md-table code": { fontSize: "calc(var(--code-scale) * 1em)" },
   // A Mermaid diagram: centred in the column and never wider than it; it

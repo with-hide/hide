@@ -5,10 +5,21 @@ import { markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT, type LiveRange } from "./ma
 
 const markdown = parser.configure([GFM]);
 
+/** The plan's ranges but the room between blocks, which `gaps` reads on its own. */
 function plan(source: string, selection = 0): LiveRange[] {
+  return everything(source, selection).filter((range) => range.kind !== "gap");
+}
+
+function everything(source: string, selection = 0): LiveRange[] {
   const doc = Text.of(source.split("\n"));
   const tree = markdown.parse(source);
   return markdownLivePlan(tree, doc, { from: selection, to: selection });
+}
+
+/** Each blank line's number and the room it stands for. */
+function gaps(source: string): [number, string | undefined][] {
+  const doc = Text.of(source.split("\n"));
+  return everything(source).filter((range) => range.kind === "gap").map((range) => [doc.lineAt(range.from).number, range.gap]);
 }
 
 /** The ranges as `kind:slice` strings, which is what a reader can check. */
@@ -30,8 +41,13 @@ describe("markdown live plan", () => {
     expect(shown("# Title", 3)).toEqual(["heading:# Title"]);
   });
 
-  it("draws a bullet in place of the list marker, and marks each item's lead for a read-only text to hang its lines", () => {
-    expect(shown(`${AWAY}- one\n- two`)).toEqual(["bullet:-", "listItem:- ", "bullet:-", "listItem:- "]);
+  it("draws each item's lead as one mark, a bullet in place of the list marker, so its wrapped lines hang under its words", () => {
+    expect(shown(`${AWAY}- one\n- two`)).toEqual(["listItem:- ", "listItem:- "]);
+    expect(plan(`${AWAY}- one`).find((range) => range.kind === "listItem")).toMatchObject({ source: "•", shown: false });
+  });
+
+  it("keeps the lead of the item under the caret as text, in the same mark's box", () => {
+    expect(plan("- one", 3).find((range) => range.kind === "listItem")).toMatchObject({ from: 0, to: 2, shown: true });
   });
 
   it("leaves an ordered list's number alone in the editor, and marks its lead with the number it draws", () => {
@@ -41,12 +57,24 @@ describe("markdown live plan", () => {
 
   it("gives a nested item's lead its indent and its depth, and an item after a quote's mark none", () => {
     const leads = plan(`${AWAY}- top\n  - inner\n\n> - quoted`).filter((range) => range.kind === "listItem");
-    expect(leads.map((range) => [range.depth, range.source, range.to - range.from])).toEqual([[0, "•", 2], [1, "•", 4]]);
+    expect(leads.map((range) => [range.depth, range.source, range.to - range.from])).toEqual([[0, "•", 2], [1, "◦", 4]]);
   });
 
-  it("draws a checkbox for a task item in either state", () => {
+  it("draws a checkbox for a task item in either state, in place of the item's mark", () => {
     const ranges = plan(`${AWAY}- [ ] open\n- [x] done`);
     expect(ranges.filter((range) => range.kind === "checkbox").map((range) => range.checked)).toEqual([false, true]);
+    expect(ranges.filter((range) => range.kind === "listItem").map((range) => [range.source, range.checked])).toEqual([["", false], ["", true]]);
+  });
+
+  it("marks a nested list's items a circle and then a square, as a page does", () => {
+    const leads = plan(`${AWAY}- a\n  - b\n    - c\n      - d`).filter((range) => range.kind === "listItem");
+    expect(leads.map((range) => range.source)).toEqual(["•", "◦", "▪", "▪"]);
+  });
+
+  it("draws a top-level `---` as a rule, and leaves it as written under the caret and inside a quote", () => {
+    expect(shown(`${AWAY}above\n\n---\n\nbelow`)).toEqual(["rule:---"]);
+    expect(shown("---\n\nbelow", 1)).toEqual([]);
+    expect(shown(`${AWAY}> ---`).filter((range) => range.startsWith("rule:"))).toEqual([]);
   });
 
   it("hides emphasis, code and link markup while the caret is elsewhere", () => {
@@ -172,16 +200,17 @@ describe("markdown live plan: HTML and images", () => {
     const source = "![a](b.png)\n\n<p>x</p>";
     const doc = Text.of(source.split("\n"));
     const nowhere = markdownLivePlan(markdown.parse(source), doc, { from: -1, to: -1 });
-    expect(nowhere.map((range) => range.kind)).toEqual(["image", "html"]);
+    expect(nowhere.map((range) => range.kind)).toEqual(["image", "gap", "html"]);
   });
 
   it("keeps a block and an image drawn under the caret until the operator has moved the caret, and still hides other markup there", () => {
     const source = "![a](b.png)\n\n<p>x</p>\n\n# Head";
     const doc = Text.of(source.split("\n"));
     const unfocused = markdownLivePlan(markdown.parse(source), doc, { from: 0, to: 0 }, false);
-    expect(unfocused.map((range) => range.kind)).toEqual(["image", "html", "hide", "heading"]);
+    const drawn = (ranges: LiveRange[]) => ranges.filter((range) => range.kind !== "gap").map((range) => range.kind);
+    expect(drawn(unfocused)).toEqual(["image", "html", "hide", "heading"]);
     const focused = markdownLivePlan(markdown.parse(source), doc, { from: 0, to: 0 }, true);
-    expect(focused.map((range) => range.kind)).toEqual(["html", "hide", "heading"]);
+    expect(drawn(focused)).toEqual(["html", "hide", "heading"]);
   });
 
   it("draws a top-level mermaid fence as one diagram over its whole lines, with the text between the fences as its source", () => {
@@ -245,5 +274,31 @@ describe("markdown live plan: HTML and images", () => {
     for (const source of [`${AWAY}\`\`\`mermaidish\ngraph TD\n\`\`\``, `${AWAY}\`\`\`mermaid\n\n\`\`\``, `${AWAY}- item\n\n  \`\`\`mermaid\n  graph TD\n  \`\`\``]) {
       expect(plan(source).some((range) => range.kind === "mermaid")).toBe(false);
     }
+  });
+});
+
+describe("markdown live plan: the room between blocks", () => {
+  it("names each blank line between two blocks by what stands around it", () => {
+    const source = ["# Title", "", "words", "", "## Part", "", "- item", "", "more", "", "### Small", "", "#### Smaller", "", "| a |", "| - |", "", "---", "", "end"].join("\n");
+    expect(gaps(source)).toEqual([
+      [2, "tight"],
+      [4, "major"],
+      [6, "tight"],
+      [8, "break"],
+      [10, "break"],
+      [12, "tight"],
+      [14, "tight"],
+      [17, "break"],
+      [19, "flow"],
+    ]);
+  });
+
+  it("gives a heading after a list the wider of the two rooms, and a further blank line a paragraph's room", () => {
+    expect(gaps("- item\n\n# Title\n\n\nwords")).toEqual([[2, "title"], [4, "tight"], [5, "flow"]]);
+    expect(gaps("- item\n\n#### Small")).toEqual([[2, "break"]]);
+  });
+
+  it("leaves the blank lines inside a block and before the first one as they are", () => {
+    expect(gaps("\nwords\n\n```\na\n\nb\n```\n\n- one\n\n- two")).toEqual([[3, "flow"], [9, "flow"]]);
   });
 });

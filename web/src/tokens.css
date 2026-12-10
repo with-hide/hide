@@ -222,11 +222,13 @@
   --text-editor-heading-2: 20px;
   --text-editor-heading-3: 17px;
   --text-editor-heading-4: 15px;
-  --text-editor-heading-5: 15px;
-  --text-editor-heading-6: 15px;
+  --text-editor-heading-5: 13px;
+  --text-editor-heading-6: 13px;
   --text-editor-property: 13px;
   --code-scale: 0.9;
   --code-leading: 1.6;
+  --document-leading: 1.4;
+  --document-leading-cjk: 1.6;
   --text-preview-slant: 12;
   --proposed-conversation-measure: 640px;
   --proposed-conversation-time-rail: 64px;
@@ -350,6 +352,10 @@
   --size-editor-quote-rule: 2px;
   --size-editor-measure: 680px;
   --size-editor-property-key: 128px;
+  --size-document-measure-min: 540px;
+  --size-document-measure-max: 840px;
+  --size-document-margin: 80px;
+  --size-document-quote-rule: 4px;
   --ratio-editor-italic-skew: 0.2;
   --size-hint-gap: 4px;
   --size-hint-window-inset: 8px;

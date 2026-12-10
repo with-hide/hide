@@ -18,7 +18,7 @@ import { holdsCommandKey } from "../host";
 import { useShellStore } from "../store";
 import { hasVisibleHtml, imageTarget, liveLinkAddress, resolveInCheckout, sanitizeHtml, type ImageBase } from "./liveHtml";
 import { LiveImages, readImageFile } from "./liveImages";
-import { enclosingLink, linkHref, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
+import { enclosingLink, linkHref, LIST_BULLETS, markdownLivePlan, MARKDOWN_LIVE_BYTE_LIMIT } from "./markdownLive";
 import { drawMermaid, showMermaidSvg, watchPalette } from "../markdownMermaid";
 import { renderMarkdown, type InlinePart } from "../mobile/markdown";
 import { CodeBlockHead, INLINE_CODE } from "../components/code-block";
@@ -63,14 +63,14 @@ class BulletWidget extends WidgetType {
   }
 }
 
-/** A list item's mark in a read-only text, one width for every item, so the line can hang its wrapped words under its first. */
+/** A list item's mark, one width for every item, so the line can hang its wrapped words under its first. */
 class ListMarkWidget extends WidgetType {
   constructor(readonly mark: string) {
     super();
   }
   toDOM(): HTMLElement {
     const span = document.createElement("span");
-    span.className = this.mark === "•" ? "cm-md-list-mark cm-md-bullet" : "cm-md-list-mark";
+    span.className = (LIST_BULLETS as readonly string[]).includes(this.mark) ? "cm-md-list-mark cm-md-bullet" : "cm-md-list-mark";
     span.textContent = this.mark;
     return span;
   }
@@ -548,13 +548,23 @@ function build(state: EditorState, reveal: boolean, drawing: Drawing): Decoratio
         // A read-only text draws the bullet as its item's lead (`listItem`).
         if (reveal) ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(range.from, range.to));
         break;
-      case "listItem":
-        // A read-only text hangs the item's wrapped lines under its words: its lead becomes a mark of one width and the line
-        // indents by its depth and that width. The editor keeps the lead as text the caret goes into.
-        if (!reveal) {
-          ranges.push(Decoration.line({ class: "cm-md-list", attributes: { style: `--md-list-depth: ${range.depth ?? 0}` } }).range(range.from));
-          ranges.push(Decoration.replace({ widget: new ListMarkWidget(range.source ?? "•") }).range(range.from, range.to));
-        }
+      case "listItem": {
+        // The item's wrapped lines hang under its words: its lead takes one mark's width and the line indents by its depth
+        // and that width. A task's line says so, and a done one is drawn done. While the caret is on the line the editor
+        // keeps the lead as text the caret goes into, in the same box, so the words do not move.
+        const task = range.checked === undefined ? "" : range.checked ? " cm-md-task cm-md-task-done" : " cm-md-task";
+        ranges.push(Decoration.line({ class: `cm-md-list${task}`, attributes: { style: `--md-list-depth: ${range.depth ?? 0}` } }).range(range.from));
+        if (range.shown) ranges.push(Decoration.mark({ class: "cm-md-list-mark" }).range(range.from, range.to));
+        else ranges.push(Decoration.replace({ widget: new ListMarkWidget(range.source ?? LIST_BULLETS[0]) }).range(range.from, range.to));
+        break;
+      }
+      case "rule":
+        // The `---` gives way to the line it stands for.
+        ranges.push(Decoration.line({ class: "cm-md-rule" }).range(range.from));
+        ranges.push(Decoration.replace({}).range(range.from, range.to));
+        break;
+      case "gap":
+        ranges.push(Decoration.line({ class: `cm-md-gap cm-md-gap-${range.gap ?? "flow"}` }).range(range.from));
         break;
       case "checkbox":
         ranges.push(
