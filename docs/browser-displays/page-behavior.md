@@ -53,7 +53,7 @@ A second connection while that load runs waits for the same load, and a capabili
 A page loaded again this way counts as just seen, so the next check does not close it again.
 When that load fails, the connection is refused with `Display page failed to load`, the View reports `failed`, and the next connection loads it again; so does a load that fails after the five-second wait.
 A display in a background Workspace whose load the core moved while its page was unloaded keeps the stamp the host last saw, so loading it for an agent fails its route until the operator shows the display once.
-A checkout's file page is loaded again only for a file capability, never for Comment, which drives a page on screen; an outside page leaves no record when it unloads, and loads again for the agent that opened it by the grant hided reads from the core's display and passes beside the file purpose, while this window still holds that grant.
+A checkout's file page is loaded again only for a file capability, never for Comment, which drives a page on screen; an outside page leaves no record when it unloads, and loads again for the agent that opened it by the grant hided reads from the core's display and passes beside the file purpose, while its file is awake in this window; an asleep one wakes only when the operator shows it ([Outside pages](file-boundary.md#outside-pages)).
 A web page opened before the app started, which no slot has shown since, is loaded the same way for an agent's connection, at the bounds an off-screen load uses; until then it stays `pending`.
 Each unload is logged as `browser.unloaded {id, reason: idle | cap}` and each load for an agent as `browser.reloaded_for_agent {id}`; neither names the address.
 

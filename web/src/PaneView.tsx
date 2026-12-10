@@ -5,7 +5,7 @@ import { usePaneMove } from "./PaneMoveControls";
 import { keyboardCommandOwner, keyboardInputRevision, useKeyboardOwner } from "./viewFocus";
 import type { TFunction } from "i18next";
 import { agentWithProfile, markWords } from "./agentRow";
-import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, MessageCircleMoreIcon, TerminalSquareIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, Columns2Icon, EllipsisIcon, GripVerticalIcon, Maximize2Icon, TerminalSquareIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useOutsidePressSurface } from "./components/ui/layer";
 import type { Actions } from "./actions";
@@ -30,6 +30,7 @@ import { useUiStore } from "./ui";
 import { PaneThreadChip } from "./PaneThreadChip";
 import { PaneAskMark, PaneForkMark, PaneOpenAsksMark, PaneHeadChildren, PaneHeaderBand, PanePrChip, PaneRecordButton, usePaneAgents } from "./PaneHeaderBand";
 import { PaneWorkChip } from "./PaneMissionChip";
+import { ConversationToggle, PaneHeadBar } from "./PaneHead";
 import { MadeParts } from "./components/made-parts";
 import { PaneViews, usePaneViewRows } from "./ViewComments";
 import { PaneConnectionChip } from "./PaneConnection";
@@ -396,10 +397,8 @@ export const PaneView = memo(function PaneView({
       }}
       onDrop={drop}
     >
-      <header
-        className={`group/header relative flex h-[var(--size-pane-header)] shrink-0 items-center gap-sm pl-sm pr-[calc((var(--size-tab-overflow-control)-var(--size-control-sm))/2)] text-caption ${
-          input ? "bg-primary/[var(--opacity-selected-fill)] text-foreground" : "bg-card text-muted-foreground"
-        }`}
+      <PaneHeadBar
+        focused={input}
         onPointerDown={(event) => {
           if (paneMoveStartTarget(event.currentTarget, event.target)) move?.press(paneId, title, event);
         }}
@@ -414,12 +413,10 @@ export const PaneView = memo(function PaneView({
           event.preventDefault();
           if (!owned) paneMenu.openAt(event.clientX, event.clientY);
         }}
-      >
-        {/* The header's first row is this pane: its state on the left, what can be done to it on the right, each in a place that does not move.
-            The left side is one row that gives up its width first and clips at its end, so the right side's controls stay whole at any width;
-            below the pane head breakpoints its chips drop their words, then go, and the title keeps what is left.
-            The grip says the header moves the pane; it shows while the header is pointed at or holds the keyboard, its place kept. */}
-        <div data-pane-move-row="true" className="flex min-w-0 flex-1 items-center gap-sm self-stretch overflow-hidden">
+        // The header's first row is this pane: its state on the left, what can be done to it on the right, each in a place that does not move.
+        // Below the pane head breakpoints its chips drop their words, then go, and the title keeps what is left.
+        // The grip says the header moves the pane; it shows while the header is pointed at or holds the keyboard, its place kept.
+        left={<>
         <Hint label={t("panes.move.grip")}>
           <span data-pane-move-grip="true" className={`-mx-xxs flex shrink-0 cursor-grab text-subtle-foreground ${tools}`}>
             <GripVerticalIcon className="size-(--size-icon-sm)" aria-hidden="true" />
@@ -486,16 +483,13 @@ export const PaneView = memo(function PaneView({
         {agentKind ? <PaneOpenAsksMark paneId={paneId} header={header} actions={actions} /> : null}
         {agentKind && lettersWaiting + noticesWaiting > 0 ? <PaneLetterButton paneId={paneId} letters={lettersWaiting} notices={noticesWaiting} unreadable={lettersUnreadable} onDeliver={actions.deliverLettersNow} /> : null}
         <span data-pane-move-blank="true" className="h-full flex-1" />
-        </div>
+        </>}
+      >
         {/* The zoom shows only on the pane that holds the keyboard or is pointed at, so it leads the right side: the controls
             always drawn stay at its end, and the place it keeps while hidden reads as the title's own margin (B20). */}
         {!zoomed && paneCount > 1 ? <Hint label={t("panes.menu.zoom")}><Button variant="ghost" size="icon-sm" className={`shrink-0 text-subtle-foreground hover:bg-accent ${tools} pane-head-narrow:hidden`} aria-label={t("panes.menu.zoom")} data-pane-zoom="false" disabled={moving} onClick={() => actions.toggleZoom(paneId)}><Maximize2Icon aria-hidden="true" /></Button></Hint> : null}
         {recordAgent?.thread_capability && recordAgent.thread_capability !== "none" ? (
-          <Hint label={t(recordAgent.thread_capability === "pending" ? "panes.conversation.pending" : "panes.conversation.show")} shortcut={conversationChord || undefined}>
-            <Button variant={selected ? "tint" : "ghost"} size="icon-sm" className="shrink-0 aria-disabled:opacity-(--opacity-disabled)" aria-label={t("panes.conversation.show")} aria-pressed={selected} aria-disabled={moving || recordAgent.thread_capability !== "ready"} data-pane-conversation-toggle={paneId} onClick={() => { if (!moving && recordAgent.thread_capability === "ready") actions.togglePaneConversation(paneId); }}>
-              <MessageCircleMoreIcon aria-hidden="true" />
-            </Button>
-          </Hint>
+          <ConversationToggle shown={selected} pending={recordAgent.thread_capability === "pending"} blocked={moving} chord={conversationChord} onToggle={() => actions.togglePaneConversation(paneId)} data-pane-conversation-toggle={paneId} />
         ) : null}
         <PaneThreadChip paneId={paneId} actions={actions} turnRow={false} />
         {agentKind ? <PaneHeadChildren paneId={paneId} actions={actions} /> : null}
@@ -554,8 +548,7 @@ export const PaneView = memo(function PaneView({
         {paneMenu.menu}
         </>
         )}
-      </header>
-      <div className="h-[var(--size-hairline)] shrink-0 bg-border" />
+      </PaneHeadBar>
       {/* ⌘F's bar is the pane's own, at its width (docs/ui-behavior/agent-panes.md): under the head over the terminal, under the turn row over the conversation. */}
       {focused && !conversation ? <FindBar actions={actions} paneId={paneId} /> : null}
       <div className="relative min-h-0 flex-1">

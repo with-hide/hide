@@ -783,6 +783,27 @@ const MADE_MISSION: PhoneMission = {
   conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
 };
 
+// child-working-10 (operator 2026-12-10): a room's reply bar ends in the PR mark of what the thread's sessions made, as its
+// head draws it, those the phone's PR list holds, and a press opens that pull request's page.
+it("ends a room's reply bar in the PR mark of its sessions' pull requests the phone holds, which opens its page", async () => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    await serve({ type: "prs", projects: [project()], items: [pr(3733)], feedback: null });
+    const made = { pulls: [madePull(pr(3733).url, 3733, "Fix login"), madePull("https://github.com/o/r/pull/9", 9, "Not listed")] };
+    await serve({ ...BOTS, rows: [row(11), row(12, { made })] } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q('[data-desk-thread-pr="11"]')).toBeNull();
+    const mark = q('[data-desk-thread-pr="12"] [data-agent-pr]')!;
+    expect(mark.textContent).toContain("3733");
+    expect(mark.textContent).not.toContain("9");
+    await click('[data-desk-thread-pr="12"] [data-agent-pr]');
+    expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
+  } finally {
+    await unmount();
+  }
+});
+
 // mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `뷰 N` opens the
 // thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds, in the desktop's chip
 // and PR mark at the phone's size, open their pages; a computer before it sends no `made`, and the head keeps its replies alone.

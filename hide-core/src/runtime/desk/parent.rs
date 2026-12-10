@@ -260,6 +260,9 @@ impl Runtime {
     /// pane and the session its registration holds, so an agent that took
     /// the pane later is not the thread's; a start's pane is the thread's
     /// while the start waits for its agent's session (`BotWork::agent_id`).
+    /// A thread's start it no longer keeps, a mission's Conductor, gets the
+    /// thread and its bot instead (`bot_conductor`), so its listed row wears
+    /// the bot's face and opens that thread.
     pub(in crate::runtime) fn lay_bot_work(&self, agents: &mut [SidebarAgentSnapshot]) {
         let kept = self.bot_work_kept();
         let node = self.node.as_str();
@@ -268,6 +271,11 @@ impl Runtime {
             .filter(|work| work.agent_id.is_none())
             .map(|work| (work.pane(node), work.thread))
             .collect();
+        // A thread's own start its threads no longer keep is a mission's
+        // Conductor (D-39): `bot_starts` less `bot_work_kept`, the records
+        // that place it in its thread's tab, a handoff or a session under
+        // the thread that went on to conduct.
+        let starts = self.bot_starts();
         for agent in agents {
             agent.bot_thread = kept
                 .iter()
@@ -283,6 +291,27 @@ impl Runtime {
                         .find(|(pane, _)| *pane == agent.pane_id)
                         .map(|(_, thread)| *thread)
                 });
+            agent.bot_conductor = if agent.bot_thread.is_some() {
+                None
+            } else {
+                starts
+                    .iter()
+                    .find(|work| match &work.session {
+                        Some(session) => {
+                            work.pane_id == agent.pane_id
+                                && agent.lineage_session.as_ref() == Some(session)
+                        }
+                        None => work.agent_id.is_none() && work.pane(node) == agent.pane_id,
+                    })
+                    .map(|work| crate::model::BotConductorSnapshot {
+                        bot: self
+                            .desk
+                            .threads
+                            .line(work.thread)
+                            .and_then(|line| line.bot.clone()),
+                        thread: work.thread,
+                    })
+            };
         }
     }
 

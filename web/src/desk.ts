@@ -164,12 +164,13 @@ function rowSession(row: AgentRow): DeskSessionRef {
 }
 
 /**
- * The job states that end a job for Desk: no pane is coming for it, until a
- * failed or cancelled one is started again, or its tab left Desk. Desk's room
- * passes over such a job for the turn's next session, and its card is dimmed
- * while its agent is not at work or asking (`jobDimmed`).
+ * The job states that end a job for Desk: its session ended, or no pane is
+ * coming for it until a failed or cancelled one is started again, or its tab
+ * left Desk. Desk's room passes over such a job for the turn's next session,
+ * a thread's list dims it with `×`, and its card is dimmed while its agent is
+ * not at work or asking (`jobDimmed`).
  */
-export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["failed", "cancelled", "closed", "moved_out", "archived"]);
+export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["ended", "failed", "cancelled", "closed", "moved_out", "archived"]);
 
 /**
  * Whether a job's agent is at work as Desk counts it: its row says it works,

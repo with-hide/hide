@@ -474,6 +474,65 @@ fn a_conductor_a_thread_handed_off_joins_the_thread_s_tab() {
     assert_eq!(bot_group(&runtime, "hide").unwrap().tabs, [TABS[1]]);
 }
 
+/// A Conductor a thread handed off is the operator's and listed (D-39), and
+/// its row names the thread that started it and that thread's bot
+/// (`bot_conductor`), so it wears the bot's face and opens the thread; the
+/// thread's own session stays the thread's work and names no Conductor.
+#[test]
+fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
+    let (runtime, _) = tab_order_runtime(PATH);
+    let mut runtime = with_new_views(runtime, "desk-group");
+    runtime.live = Some(FakeEngine::absent().live());
+    runtime.ingest_session(Ok(tab_order_payload(PATH, &TABS, &TABS, TABS[0])));
+    runtime.sync_workspace_view();
+    runtime.start_test_desk();
+    let thread = runtime.test_new_thread();
+    started_as(&mut runtime, thread, &[], &[TABS[1], TABS[2]], &[TABS[2]]);
+    runtime.test_thread_started(thread, Some("planner"), "intent-named");
+    let mut rows = runtime.snapshot.navigator.agents.clone();
+    let started = &runtime.hide_started;
+    for row in &mut rows {
+        row.bot_thread = None;
+        row.lineage_session = started
+            .bot_work
+            .iter()
+            .chain(&started.bot_handoffs)
+            .find(|work| work.pane(crate::node::TEST_NODE) == row.pane_id)
+            .and_then(|work| work.session.clone());
+    }
+    runtime.lay_bot_work(&mut rows);
+    let of = |pane: &str| rows.iter().find(|row| row.pane_id == pane).unwrap();
+    assert_eq!(
+        of("w-order:t2:p").bot_thread,
+        Some(thread),
+        "the thread's own session"
+    );
+    assert_eq!(of("w-order:t2:p").bot_conductor, None);
+    assert_eq!(
+        of("w-order:t3:p").bot_thread,
+        None,
+        "the Conductor is the operator's"
+    );
+    assert_eq!(
+        of("w-order:t3:p").bot_conductor,
+        Some(crate::model::BotConductorSnapshot {
+            bot: Some("planner".into()),
+            thread
+        })
+    );
+
+    runtime.test_desk_stored().settings.enabled = false;
+    runtime.lay_bot_work(&mut rows);
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.pane_id == "w-order:t3:p")
+            .unwrap()
+            .bot_conductor,
+        None,
+        "with Hide Bot off no thread names it"
+    );
+}
+
 /// A session whose thread tab's layout a pass did not read is asked to join
 /// on the next pass that reads it, however soon: nothing else wakes the step,
 /// so a wait there would leave it in its own tab until some unrelated update.

@@ -10,7 +10,7 @@
 import { ThreadPostHint } from "./thread-post-hint";
 import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { textMentions } from "../../desk";
+import { ENDED_JOB_STATES, textMentions } from "../../desk";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -197,9 +197,6 @@ function goneOf(held: { gone_threads: readonly number[] }, read: { gone_threads:
 /** A session the thread started (D-15, D-28): its card, its pane once it has one, ended or not. */
 export type ThreadSession = { job: string; pane: string | null; card: DeskJob | null };
 
-/** A card's states that say its session ended: it no longer stands anywhere, and the thread's list dims it with `×`. */
-export const ENDED_STATES: ReadonlySet<string> = new Set(["failed", "cancelled", "closed", "archived", "moved_out"]);
-
 /** Every session the thread started, in the order it started them (D-15, D-28). */
 export function threadSessions(page: DeskThreadPage | null, cards: Readonly<Record<string, DeskJob>>): ThreadSession[] {
   return (page?.spawned ?? []).map((one) => ({ job: one.job_id, pane: cards[one.job_id]?.pane_id ?? one.pane_id, card: cards[one.job_id] ?? one.card }));
@@ -207,7 +204,7 @@ export function threadSessions(page: DeskThreadPage | null, cards: Readonly<Reco
 
 /** The sessions of the thread still standing somewhere, awake or asleep, each of which `작업공간 ↗` wears a status mark for. */
 export function standingSessions(sessions: readonly ThreadSession[]): ThreadSession[] {
-  return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED_STATES.has(one.card.state));
+  return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED_JOB_STATES.has(one.card.state));
 }
 
 /** A session in the list under the workspace marks: its mark, its name and its state in the task list's words. */

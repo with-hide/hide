@@ -1252,6 +1252,17 @@ describe("Hide Bot's room", () => {
     await act(async () => chips.find((chip) => chip.dataset.deskSessionChip === "asker")!.click());
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p5", terminal: false } } });
     expect(focused()).toHaveLength(before);
+
+    // A session's row in the thread's list opens it on its terminal, its conversation a press of `터미널 ⌘J` away
+    // (operator decision 2026-12-10, thread #80).
+    await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p6'] [data-slot='row-overlay-button']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p6", terminal: true } } });
+    expect(document.body.querySelector("[data-desk-session-terminal-panel='w1:p6']")).not.toBeNull();
+    expect(focused()).toHaveLength(before);
+    // An ended one has no pane to show the terminal of: its conversation stands, never an empty terminal.
+    await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p7'] [data-slot='row-overlay-button']");
+    expect(document.body.querySelector("[data-desk-session-terminal-panel]")).toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p7", terminal: false } } });
   });
 
   // The activity lines, option B (operator 2026-12-04): a session the bot started, its letter and its end stand as one
@@ -3176,10 +3187,12 @@ describe("Hide Bot's room", () => {
     expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p20");
     stubTabStripTokens();
     // `터미널 ⌘J` (operator decision 2026-12-01): the live pane's terminal stands in the panel, Hide Bot staying in front, and
-    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go.
+    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go. The head's
+    // switch is the pane head's conversation toggle, drawn pressed while the conversation shows.
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
     await press("[data-desk-session-terminal]");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("false");
     expect(shownTerminals).toEqual(["w1:p20"]);
     expect(sent("pane_viewing").at(-1)).toEqual({ pane_id: "w1:p20", on: true });
     await press("[data-desk-session-terminal]");

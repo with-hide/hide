@@ -199,8 +199,8 @@ pub(crate) use operations::{BesideRefusal, BesideTurn};
 #[cfg(test)]
 pub(crate) use terminal::NoTerminals;
 use view_areas::{
-    BrowserOpenPayload, BrowserStatePayload, ExternalGrantsPayload, ExternalOpenPayload,
-    ViewLayoutPayload,
+    BrowserOpenPayload, BrowserStatePayload, ExternalForgottenPayload, ExternalGrantsPayload,
+    ExternalOpenPayload, ViewLayoutPayload,
 };
 use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 

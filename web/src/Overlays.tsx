@@ -36,6 +36,7 @@ import { composingKey } from "./keys";
 const CYCLE_TITLE: Record<Cycle["kind"], MessageKey> = {
   area: "shell.recentViewTabs",
   places: "shell.recentPlaces",
+  thread: "shell.recentThreadItems",
   panels: "shell.globalRecentPanels",
   projects: "shell.recentProjects",
 };
@@ -62,6 +63,10 @@ function cycleDetail(detail: CycleDetail, t: TFunction<"translation">): string {
     case "desk":
       // Under the bot's name, what it is, so the row keeps its two lines as every other row does.
       return detail.unread ? t("desk.list.unread") : t("desk.name");
+    case "thread":
+      return detail.unread ? t("desk.list.unread") : t("shell.cycle.conversation");
+    case "view":
+      return t(SURFACE_LABEL[detail.surface]);
     case "text":
       return detail.text;
   }
@@ -81,7 +86,7 @@ export function CycleOverlay() {
   if (!cycle) return null;
   const { start, rows } = visibleWindow(cycle.items, cycle.index);
   const title = t(CYCLE_TITLE[cycle.kind]);
-  const chord = commandLabel(cycle.kind === "area" || cycle.kind === "places" ? "recent_area_tab" : cycle.kind === "panels" ? "recent_panel" : "recent_project", uiState);
+  const chord = commandLabel(cycle.kind === "area" || cycle.kind === "places" || cycle.kind === "thread" ? "recent_area_tab" : cycle.kind === "panels" ? "recent_panel" : "recent_project", uiState);
   return createPortal(
     <div className="fixed inset-x-0 top-[var(--size-tab-strip)] z-30 flex justify-center" data-cycle={cycle.kind}>
       <div role="listbox" aria-label={title} data-slot="cycle-overlay" className="w-[var(--size-pr-popover)] rounded-md bg-popover py-xs shadow-overlay">
@@ -134,6 +139,10 @@ function cycleRowId(item: CycleItem): string {
       return item.target.automationId;
     case "desk":
       return `desk:${item.target.bot}`;
+    case "thread": {
+      const { item: one } = item.target;
+      return one.kind === "conversation" ? "conversation" : one.kind === "session" ? one.pane : one.displayId;
+    }
     default:
       return item.key;
   }
@@ -153,7 +162,7 @@ function CycleMarks({ item, title }: { item: CycleItem; title: string }) {
   );
 }
 
-/** The Overview, a Project's Overview, a mission, an automation and Desk wear the marks their sidebar rows wear; an agent's row has its status mark in this slot instead (above). */
+/** The Overview, a Project's Overview, a mission, an automation and Desk (and a thread's conversation, its bot's face) wear the marks their sidebar rows wear; an agent's row has its status mark in this slot instead (above). */
 function KindMark({ item, title }: { item: CycleItem; title: string }) {
   // A tab with no single agent keeps the neutral mark the tab strip draws (PRD agent-mark-quiet D-09).
   if (item.kind === "engine") return <AgentMark kind={null} />;
@@ -161,7 +170,7 @@ function KindMark({ item, title }: { item: CycleItem; title: string }) {
   if (item.kind === "main") return <HouseIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
   if (item.kind === "automation") return <RepeatIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />;
-  if (item.kind === "desk") return item.detail.kind === "desk" && item.detail.bot ? <BotFace bot={item.detail.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
+  if (item.kind === "desk" || item.kind === "thread") return (item.detail.kind === "desk" || item.detail.kind === "thread") && item.detail.bot ? <BotFace bot={item.detail.bot} size="mark" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />;
   return displayMark({ kind: item.kind, label: title });
 }
 

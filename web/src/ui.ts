@@ -282,11 +282,15 @@ export type WorkspaceDialog =
  * operator has been (agent panes, missions, automations, Desk); both compare
  * the highlight with `originKey`, while Recent Panels and Recent Projects
  * start on the row in use. A `places` cycle with no place in use starts at
- * -1, before its first row.
+ * -1, before its first row. `thread` is the items of the Hide Bot thread the
+ * keyboard is in, which takes the `area` family's chord there, as a View area
+ * does; it too starts at -1 when no item of it is in use.
  */
 export type Cycle = {
-  kind: "panels" | "projects" | "area" | "places";
+  kind: "panels" | "projects" | "area" | "places" | "thread";
   scope?: import("./areaCycle").CycleScope;
+  /** The thread a `thread` cycle walks. */
+  thread?: import("./areaCycle").ThreadScope;
   originKey?: string;
   items: CycleItem[];
   index: number;

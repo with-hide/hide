@@ -325,7 +325,7 @@ describe("a chip's session (D-86, B50)", () => {
 // The audit's 사소 3: one set of ended job states for Desk's room and its job card.
 describe("an ended job", () => {
   it("is every state no pane comes for, and its card is dimmed unless it failed or its agent still works or asks", () => {
-    expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "failed", "moved_out"]);
+    expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "ended", "failed", "moved_out"]);
     const states = ["queued", "starting", "working", "asking", "done", "sleeping", "failed", "cancelled", "closed", "moved_out", "archived"] as const;
     expect(states.filter((state) => jobDimmed(job(state, state)))).toEqual(["cancelled", "closed", "moved_out", "archived"]);
     // Moved out of Desk's group, a session goes on: dimmed only once its agent rests.

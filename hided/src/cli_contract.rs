@@ -4190,7 +4190,7 @@ fn body() -> Value {
             "unsigned32": "a decimal integer from 0 to 4294967295",
             "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
             "filled": "any one word but an empty one, line breaks included; one that starts with -- goes after the command's --",
-            "card": "a Project Memory card: its number above 0, bare or as m12",
+            "card": "a Memory card: its number above 0, bare or as m12; show also takes a Hide Bot bot's own card as <bot>:m12, in that bot's threads",
             "thread": "a Hide Bot thread: its number above 0, bare or as #12",
             "period": "whole minutes, hours or days, such as 30m, 2h or 3d",
             "word": "one word, taken as written even when it starts with -",

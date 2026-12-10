@@ -150,6 +150,9 @@ export type RowTurn = {
   left: { background: number; children: number; subagents: number };
 };
 
+/** The thread a mission's Conductor was handed off by (`SidebarAgentSnapshot::bot_conductor`): its bot, absent for the default bot's, and its number. */
+export type BotConductor = { bot?: string; thread: number };
+
 export type AgentRow = {
   /** Absent on older cores; the shell offers no conversation toggle then. */
   thread_capability?: ThreadCapability;
@@ -161,6 +164,8 @@ export type AgentRow = {
   tool?: ToolWork;
   /** The operator's lists leave this row out (`agent_state::listed_for_operator`); the core's scopes already did, and the phone reads it. */
   unlisted?: boolean;
+  /** The Hide Bot thread that handed this mission's Conductor off, from the core's record of the handoff: the row wears that bot's face and opens the thread. */
+  bot_conductor?: BotConductor;
   resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
   /** Resolved within the last 24 hours, so Sessions still lists it. */
   resolved_recent?: boolean;
@@ -3632,7 +3637,7 @@ export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number
 /** What an approval card asks to do. */
 export type DeskCardKind = "command" | "edit" | "read" | "other";
 
-export type DeskJobState = "queued" | "starting" | "open" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
+export type DeskJobState = "queued" | "starting" | "open" | "ended" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
 /** `desk_job_activity`: what a job's agent does, read from its session's sidebar row (`row.state`), whatever its place. */
 export type DeskJobActivity = "working" | "asking" | "done" | "sleeping";
 /** `desk_ask_kind`: the verb an asking job's line starts with. */
@@ -3647,7 +3652,7 @@ export type DeskTurnLine =
   | { kind: "thought"; at: number; text: string }
   | { kind: "item"; at: number; id: number };
 /** `desk_job_reason`. */
-export type DeskJobReason = "spawn_failed" | "exited" | "device_disconnected";
+export type DeskJobReason = "spawn_failed" | "device_disconnected";
 /** `desk_job_failure`: why a start failed, grouped by what the operator can do (`desk.jobFailure.*`). */
 export type DeskJobFailure = "device_unavailable" | "agent_not_installed" | "agent_hook_not_ready" | "branch_in_use" | "project_unavailable" | "already_started" | "busy" | "not_started" | "invalid_request" | "other";
 /** `desk_output_kind`. */
@@ -3664,10 +3669,14 @@ export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thum
  * window reads past and sends as null since a session opens at the left (operator decision 2026-12-09, thread #66).
  */
 export type DeskBotSide = { thread?: number; session?: string; from?: number; glance_folded?: boolean };
-/** The widths of Desk's two panels as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
+/** The widths of Desk's two panels and a thread's list column as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {
   view_width: number | null;
   session_width: number | null;
+  /** A thread's list column's width, kept while it is folded to its rail; null (or absent from an older core) until dragged. */
+  list_width?: number | null;
+  /** The thread's list column folded to its icon rail; absent while unfolded. */
+  list_folded?: boolean;
   /**
    * Each bot room's right side, by bot id; a bot with none shows 개요, unfolded. The core still keeps 한눈에's tab and
    * group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47).
@@ -4172,8 +4181,30 @@ export type DeskThreadRow = {
   missions?: string[];
   /** The operator's last answer to each of those missions, kept by the thread once the mission delivered and forgot it; absent while none. */
   mission_answers?: { mission: string; text: string; at_unix_ms: number }[];
+  /**
+   * What its missions and the sessions it started do now while any works or waits on the operator (`DeskThreadChildWork`,
+   * operator decision 2026-12-10): the lines under its reply bar, whatever its bot does; absent while none does and from
+   * an older core.
+   */
+  child_work?: DeskThreadChildWork;
   rev: number;
 };
+
+/**
+ * A thread's missions and sessions at work (`DeskThreadChildWork`), each list in the order its lines read it: `missions`
+ * the open ones it records, the one that asks the operator first, then the newest, each drawn from the mission's own
+ * record; `sessions` the ones it started that conduct none of them and work, newest started first, after the one its
+ * 내 차례 line calls the operator about, which comes first with its `ask`. A session that asks only its bot is not listed,
+ * so the lines and the row's dot never disagree on whose turn it is.
+ */
+export type DeskThreadChildWork = { missions?: string[]; sessions?: DeskThreadChildSession[] };
+
+/**
+ * One session a thread started at work (`DeskThreadChildSession`): its card's id, the pane a press opens (null while it
+ * waits in Desk's queue or starts), its name, agent and sidebar mark, and `ask`, what it asks the operator, while its
+ * thread's 내 차례 line calls them about it.
+ */
+export type DeskThreadChildSession = { job: string; pane_id: string | null; title: string; agent_kind: string; mark: RowMark | null; ask?: DeskAskKind; started_at_unix_ms: number };
 
 /** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
 export type DeskThreadAsk = {

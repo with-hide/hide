@@ -86,6 +86,8 @@ import { StatusMark } from "./components/status-mark";
 import { botGroupTurn, isBotGroup, threadPost, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
 import { ThreadPostHint } from "./components/desk/thread-post-hint";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
+import { ColumnEdge } from "./components/column-edge";
+import { tokenPx } from "./tokenPx";
 import { useUiStore } from "./ui";
 import { revealSidebarFocus, sidebarFocusPane, sidebarPanes } from "./sidebarFocus";
 import { SidebarLensSwitch, TaskLens } from "./TaskLens";
@@ -136,9 +138,10 @@ export function Sidebar({ actions }: { actions: Actions }) {
   // center, so nothing beside it (a terminal above all) reflows per move; the
   // box beside the center takes the width once the core carries it.
   const [preview, setPreview] = useState<number | null>(null);
-  const dragging = useRef(false);
+  const drag = useRef<{ start: number; landed: number } | null>(null);
+  const navRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!dragging.current) setPreview(null);
+    if (drag.current === null) setPreview(null);
   }, [storedWidth]);
   const focusRequest = useUiStore((s) => s.sidebarFocus);
   useEffect(() => {
@@ -154,6 +157,11 @@ export function Sidebar({ actions }: { actions: Actions }) {
     if (send === null) setPreview(null);
     else actions.setSidebarWidth(send);
   };
+  // The width the operator sets is the content column's: the nav less the rail column while one shows.
+  const navWidth = () => {
+    const nav = navRef.current!;
+    return Math.round(nav.getBoundingClientRect().width - (nav.querySelector("[data-device-rail]")?.getBoundingClientRect().width ?? 0));
+  };
   // Every device's sidebar lists its Needs You, its Done and its projects (PRD sidebar-titlebar-refresh D-06: no Home row);
   // a device that is not connected shows its name and the way to reconnect, and no stale tree (quick device-rail-badges B3).
   // Under the head, the 프로젝트 | 태스크 | PR switch picks the list (PRD sidebar-task-lens B1, D-10;
@@ -166,6 +174,7 @@ export function Sidebar({ actions }: { actions: Actions }) {
     // e2e overflow check sets to try other widths (PRD sidebar-typography D-13).
     <div className="relative h-full w-(--sidebar-total) shrink-0" style={columns} data-sidebar-box="true">
       <nav
+        ref={navRef}
         className={cn("absolute inset-y-0 left-0 flex w-(--sidebar-total) border-r border-input bg-sidebar text-foreground", preview !== null && "z-30")}
         style={
           preview === null
@@ -216,21 +225,33 @@ export function Sidebar({ actions }: { actions: Actions }) {
             )}
           </div>
         </div>
-        <SidebarEdge
-          onBegin={(start) => {
-            dragging.current = true;
+        {/* The edge (PRD sidebar-typography B10-B12) follows the pointer between `--size-sidebar-min` and
+            `--size-sidebar-max` and lands once on release; a double-click returns it to `--size-sidebar-ideal`. Widths
+            are measured on the content column, so the start is what the operator sees. */}
+        <ColumnEdge
+          label={t("sidebar.resize")}
+          data-sidebar-edge="true"
+          onBegin={() => {
+            const start = navWidth();
+            drag.current = { start, landed: start };
             setPreview(start);
           }}
-          onPreview={setPreview}
-          onLand={(start, landed) => {
-            dragging.current = false;
-            land(start, landed);
+          onMove={(travel) => {
+            const current = drag.current;
+            if (!current) return;
+            current.landed = draggedSidebarWidth(current.start, travel, { min: tokenPx("--size-sidebar-min"), max: tokenPx("--size-sidebar-max") });
+            setPreview(current.landed);
+          }}
+          onLand={() => {
+            const current = drag.current;
+            drag.current = null;
+            if (current) land(current.start, current.landed);
           }}
           onCancel={() => {
-            dragging.current = false;
+            drag.current = null;
             setPreview(null);
           }}
-          onReset={(current) => land(current, tokenPx("--size-sidebar-ideal"))}
+          onReset={() => land(navWidth(), tokenPx("--size-sidebar-ideal"))}
         />
       </nav>
     </div>
@@ -335,87 +356,6 @@ function SidebarBotSection({ actions, selected, off }: { actions: Actions; selec
         }
       }}
     />
-  );
-}
-
-function tokenPx(name: string): number {
-  const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
-  if (!Number.isFinite(value)) throw new Error(`token ${name} is not a length`);
-  return value;
-}
-
-/**
- * The sidebar's right edge (PRD sidebar-typography B10-B12): the pane
- * divider's part, a `--size-resize-grab` hit area over the edge and a
- * `--size-resize-handle` line in the accent under the pointer and while
- * dragging. The edge follows the pointer between `--size-sidebar-min` and
- * `--size-sidebar-max` and lands once on release; a double-click returns it
- * to `--size-sidebar-ideal`. Widths are measured on the content column (the nav less the rail), so the start is
- * what the operator sees.
- */
-function SidebarEdge({
-  onBegin,
-  onPreview,
-  onLand,
-  onCancel,
-  onReset,
-}: {
-  onBegin: (start: number) => void;
-  onPreview: (width: number) => void;
-  onLand: (start: number, landed: number) => void;
-  onCancel: () => void;
-  onReset: (current: number) => void;
-}) {
-  const { t } = useInterfaceTranslation();
-  const drag = useRef<{ start: number; x: number; landed: number } | null>(null);
-  const [active, setActive] = useState(false);
-  // The width the operator sets is the content column's: the nav less the rail column while one shows.
-  const navWidth = (edge: HTMLElement) => {
-    const nav = edge.parentElement!;
-    return Math.round(nav.getBoundingClientRect().width - (nav.querySelector("[data-device-rail]")?.getBoundingClientRect().width ?? 0));
-  };
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={t("sidebar.resize")}
-      data-sidebar-edge="true"
-      className="group/edge absolute inset-y-0 z-30 flex w-(--size-resize-grab) cursor-col-resize justify-center"
-      style={{ right: "calc(var(--size-resize-grab) / -2)" }}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        const start = navWidth(event.currentTarget);
-        drag.current = { start, x: event.clientX, landed: start };
-        setActive(true);
-        onBegin(start);
-      }}
-      onPointerMove={(event) => {
-        const current = drag.current;
-        if (!current) return;
-        current.landed = draggedSidebarWidth(current.start, event.clientX - current.x, {
-          min: tokenPx("--size-sidebar-min"),
-          max: tokenPx("--size-sidebar-max"),
-        });
-        onPreview(current.landed);
-      }}
-      onPointerUp={(event) => {
-        const current = drag.current;
-        if (!current) return;
-        event.currentTarget.releasePointerCapture(event.pointerId);
-        drag.current = null;
-        setActive(false);
-        onLand(current.start, current.landed);
-      }}
-      onPointerCancel={() => {
-        drag.current = null;
-        setActive(false);
-        onCancel();
-      }}
-      onDoubleClick={(event) => onReset(navWidth(event.currentTarget))}
-    >
-      <span aria-hidden="true" className={cn("h-full w-(--size-resize-handle) bg-primary opacity-0 group-hover/edge:opacity-100", active && "opacity-100")} />
-    </div>
   );
 }
 
