@@ -1381,8 +1381,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
     // While commitPending, keep xterm's commit and protocol replies direct.
     // term.open installs xterm's compositionend listener before ours
-    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149;
-    // terminals.ts:1435-1438),
+    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149; the
+    // compositionend listener `attachTerminal` adds after `term.open`),
     // so its flush task precedes our clearing task even without an onKey.
     // Otherwise every follower uses the same hold, with no new allocation
     // or task on the ordinary path when nothing is waiting.
@@ -1445,7 +1445,7 @@ export function attachTerminal(
     shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
     // Added after xterm's own listener, so this clearing task runs right
     // after xterm's send of the composed text (`commitPending`).
-    shown.term.textarea?.addEventListener("compositionend", () => {
+    area.addEventListener("compositionend", () => {
       shown.commitPending = true;
       setTimeout(() => {
         shown.commitPending = false;
@@ -1457,7 +1457,7 @@ export function attachTerminal(
     // Clicking into a pane is the operator moving keyboard focus; the core
     // owns the focus pane, so the click is an event and the header follows
     // the snapshot, not the click.
-    shown.term.textarea?.addEventListener("focus", () => {
+    area.addEventListener("focus", () => {
       holdKept(shown);
       noteTerminalFocus(shown.paneId);
       // Another machine's pane is no pane of this core's: the keyboard is
