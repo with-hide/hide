@@ -297,13 +297,14 @@ async function composed(syllables: string[]) {
   return textarea;
 }
 
-/** A key the input method takes (229) outside a composition, writing `value` into the textarea as it does. */
-function inputMethodKey(textarea: HTMLTextAreaElement, value: string, data: string) {
+/** A key the input method takes (229) outside a composition, writing `value` into the textarea as it does, and the moment before the next key. */
+async function inputMethodKey(textarea: HTMLTextAreaElement, value: string, data: string) {
   textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code: "KeyF", keyCode: 229, bubbles: true }));
   textarea.value = value;
   // A browser's own input event crosses shadow roots (`composed`), which is how xterm tells it from a pasted one.
   textarea.dispatchEvent(new InputEvent("input", { inputType: "insertText", data, bubbles: true, composed: true }));
   textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Process", code: "KeyF", keyCode: 229, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
 }
 
 // with-hide/hide issue 3788: right after an input source switch the macOS
@@ -314,9 +315,8 @@ it("an input method replacing the jamo it committed reaches the program as Backs
   const sent = terminal("w1:p1");
   vi.useFakeTimers();
   const textarea = await composed(["한", "글"]);
-  inputMethodKey(textarea, "한글ㄹ", "ㄹ");
-  inputMethodKey(textarea, "한글로", "로");
-  await vi.advanceTimersByTimeAsync(1);
+  await inputMethodKey(textarea, "한글ㄹ", "ㄹ");
+  await inputMethodKey(textarea, "한글로", "로");
   expect(sent().map((payload) => payload.bytes_base64).join("")).toBe("한글ㄹ\x7f로");
 });
 
