@@ -3,10 +3,10 @@ import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missio
 import { heldBy, useDelayWords, type MissionDelay } from "./mission-hold";
 import { useMissionListed } from "../notices";
 import type { DeskMission } from "../desk";
-import type { Mission, MissionTurn } from "../snapshot";
+import type { Mission, MissionBrief, MissionTurn } from "../snapshot";
 import { cn } from "../lib/utils";
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
-import type { ComponentProps, ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 import { useRemaining } from "./elapsed";
 import { MissionChipFace, ProgressCells, TONE_TEXT } from "./mission-tone";
 import { useShellStore } from "../store";
@@ -28,25 +28,25 @@ export function MissionChip({ agent, onOpen }: { agent: ConductorOwner; onOpen: 
   return mission ? <HeldMissionChip mission={mission} onOpen={onOpen} /> : null;
 }
 
-/** What a hover card puts on the chip that anchors it: its handlers and states, and the ref it is placed by. */
-type ChipAnchor = { anchor?: ComponentProps<"button">; ref?: Ref<HTMLButtonElement> };
-
-/** How many lines Desk's mission chip takes: two on a card or a session's head, one where an answer names the mission (Doop Q 가). */
+/** How many lines Desk's mission chip takes: two on a card, one where an answer names the mission (Doop Q 가). */
 export type ChipLines = 1 | 2;
+
+/** The phone's chip (operator 2026-12-07, mission-135): the same chip at the phone's size, its cells left out and its count kept. */
+export type ChipSize = "phone";
 
 /**
  * Desk's mission chip, in two lines (Doop N2 가): the mission's mark, number
  * and name, then its cells, `k/n` or its state's word, and `! 내 차례` while
  * the operator's turn waits, edged in the warning colour then. One rule
  * (`chipLine`, `web/src/missions.ts`) for a job card's mission, a mission an
- * answer names and the session beside Desk that conducts one; the sidebar's
+ * answer names; the sidebar's
  * Conductor row keeps its one-line chip. Only the name is cut short, its
  * whole in the hint. `lines={1}` draws the same chip on one line, in the
  * place of the mission's name wherever an answer names it (Doop Q 가):
  * its cells on a fixed track so a table's rows line them up, and the
  * operator's turn as the warning edge and `!` alone, its words in the hint.
  */
-function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, onOpen, anchor, ref }: ChipAnchor & { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; onOpen: (missionId: string) => void }) {
+function MissionChipCard({ id, title, status, done, total, cells, tone, turn, delay, lines = 2, size, onOpen }: { id: string; title: string; status: Mission["status"]; done: number; total: number; cells: readonly CellTone[]; tone: CellTone; turn: MissionTurn | null; delay: MissionDelay | null; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
   const { t } = useInterfaceTranslation();
   const held = useDelayWords(delay);
   const left = useRemaining(delay?.until);
@@ -70,7 +70,6 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
       <Button
         variant="text"
         size="inline"
-        ref={ref}
         {...marks}
         data-mission-chip-lines="1"
         className={cn(
@@ -79,12 +78,11 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
           status === "cancelled" && "opacity-(--opacity-dimmed)",
         )}
         onClick={press}
-        {...anchor}
       >
         {mark}
         {numbered}
         {name}
-        {line.cells ? <ProgressCells tones={cells} size="track" /> : null}
+        {line.cells && size !== "phone" ? <ProgressCells tones={cells} size="track" /> : null}
         {counts}
         {turn ? <span aria-hidden="true" className="shrink-0 font-semibold text-warning" data-mission-chip-word="true">!</span> : word ? <span className={cn("shrink-0 text-micro", wordTone)} data-mission-chip-word="true">{word}</span> : null}
         {paused()}
@@ -93,7 +91,6 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
       <Button
         variant="text"
         size="inline"
-        ref={ref}
         {...marks}
         data-mission-chip-card="true"
         className={cn(
@@ -102,7 +99,6 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
           status === "cancelled" && "opacity-(--opacity-dimmed)",
         )}
         onClick={press}
-        {...anchor}
       >
         <span className="flex min-w-0 items-center gap-xs text-caption">
           {mark}
@@ -110,22 +106,32 @@ function MissionChipCard({ id, title, status, done, total, cells, tone, turn, de
           {name}
         </span>
         <span className="flex min-w-0 items-center gap-xs text-micro" data-mission-chip-line="true">
-          {line.cells ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
+          {line.cells && size !== "phone" ? <ProgressCells tones={cells} size="head" className="min-w-(--size-chip-bar)" /> : null}
           {counts}
           {word ? <span className={cn("min-w-0 truncate", turn ? "font-semibold text-warning" : wordTone)} data-mission-chip-word="true">{turn ? `! ${word}` : word}</span> : null}
           {paused("ml-auto")}
         </span>
       </Button>
   );
-  // Given the pane's hover card as its anchor, the card is the hover; else the hint says the chip.
-  return anchor ? button : <Hint label={label}>{button}</Hint>;
+  return <Hint label={label}>{button}</Hint>;
 }
 
-/** Desk's chip of a mission as the store holds it now: its cells are the nodes', its colour the one every chip wears; `anchor` and `ref` make it the anchor of a hover card (the Conductor pane's). */
-export function StoredMissionChip({ mission, lines, onOpen, anchor, ref }: ChipAnchor & { mission: Mission; lines?: ChipLines; onOpen: (missionId: string) => void }) {
+/** A mission as its chip draws it: the shared rules' brief, its name and the delay holding it, as the window's store or the phone's holds it. */
+export type ChipMission = MissionBrief & Pick<Mission, "title"> & Partial<Pick<Mission, "delay" | "delay_until_unix_ms">>;
+
+/**
+ * Desk's chip of a mission from its values (`listed`: whether it stands in 내 차례), wherever they are held: its cells are the
+ * nodes', its colour the one every chip wears.
+ */
+export function MissionChipOf({ mission, listed, lines, size, onOpen }: { mission: ChipMission; listed: boolean; lines?: ChipLines; size?: ChipSize; onOpen: (missionId: string) => void }) {
   const { done, total } = missionCounts(mission);
+  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission, listed)} turn={missionTurn(mission, listed)} delay={heldBy(mission)} lines={lines} size={size} onOpen={onOpen} />;
+}
+
+/** Desk's chip of a mission as the window's store holds it now. */
+export function StoredMissionChip({ mission, ...chip }: { mission: Mission; lines?: ChipLines; onOpen: (missionId: string) => void }) {
   const listed = useMissionListed(mission.id);
-  return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} done={done} total={total} cells={missionCells(mission)} tone={missionTone(mission, listed)} turn={missionTurn(mission, listed)} delay={heldBy(mission)} lines={lines} onOpen={onOpen} anchor={anchor} ref={ref} />;
+  return <MissionChipOf mission={mission} listed={listed} {...chip} />;
 }
 
 /** Desk's job card carries a mission's counts, not its nodes' states, so a mission the store does not hold draws its cells from the counts and a running one in the working colour. */
@@ -189,12 +195,6 @@ export function MissionRowFace({ mission, end = null }: { mission: DeskMission; 
       </span>
     </span>
   );
-}
-
-/** The chip of the mission `id` as the store holds it now (a Desk answer's `@mission`, on one line in the name's place; the session beside Desk's head), nothing for a mission it does not hold. */
-export function MissionChipOf({ id, lines, onOpen }: { id: string; lines?: ChipLines; onOpen: (missionId: string) => void }) {
-  const mission = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === id) ?? null);
-  return mission ? <StoredMissionChip mission={mission} lines={lines} onOpen={onOpen} /> : null;
 }
 
 function HeldMissionChip({ mission, onOpen }: { mission: Mission; onOpen: (missionId: string) => void }) {

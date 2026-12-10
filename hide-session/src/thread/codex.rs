@@ -48,11 +48,14 @@ fn record(record: &Value, header: &Value, thread: &mut Thread) {
     match (record["type"].as_str(), payload["type"].as_str()) {
         // Each turn starts by naming the model and the effort it runs with.
         (Some("turn_context"), _) => {
-            if let Some(model) = payload["model"].as_str() {
-                thread.named_model(model);
+            match payload["model"].as_str() {
+                Some(model) => thread.named_model(model),
+                None => thread.model_unnamed(),
             }
-            if let Some(effort) = payload["effort"].as_str() {
-                thread.named_effort(effort);
+            // A turn with no effort set names none: the model's own.
+            match payload["effort"].as_str() {
+                Some(effort) => thread.named_effort(effort),
+                None => thread.effort_unknown(),
             }
         }
         (Some("response_item"), Some("message")) => message(payload, thread),

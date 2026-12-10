@@ -12,7 +12,7 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
 import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
 import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
-import { checkoutOfPane, localDeviceId, type DeskAgentId, type SleepingSession } from "../../snapshot";
+import { checkoutOfPane, localDeviceId, type DeskAgentId, type SessionThreadSection, type SleepingSession } from "../../snapshot";
 import { threadRowReference } from "../../agentReference";
 import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
@@ -26,6 +26,7 @@ import { useUiStore } from "../../ui";
 import { threadFound, threadInputHeld, threadScreen } from "../../threadView";
 import type { ReactNode } from "react";
 import type { AskLine } from "../open-asks";
+import type { TrayViews } from "./output-shelf";
 import { useComposerMenus } from "./composer-menus";
 import { SessionAgentBar } from "./desk-composer";
 import { FileDropZone } from "./file-drop";
@@ -38,7 +39,7 @@ import type { SessionBots } from "../conversation/writers";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 
-const NO_CHOICE: { model?: string; effort?: string } = {};
+const NO_CHOICE: SessionThreadSection["choice"] = {};
 
 /** The refusals a thread's input words itself; any other is an attachment's, worded as a terminal attachment's is. */
 // Refusals the strip over the box says itself, words left in the terminal's input: no notice repeats them.
@@ -58,7 +59,7 @@ const INPUT_WORDS = new Set(["pane_changed", "pane_gone", "closed", "asleep", "u
  * shelf under it), the agent's choice card, the questions Hide found and
  * what stands in an ended session's box's place are the caller's.
  */
-export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_id ?? null, actions, handedBy = null, focused = false, answer = false, onAnswered, head = null, asks, onAsk, foot = null, asleep = null, onSessionWake, onTerminal, ...parts }: {
+export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_id ?? null, actions, handedBy = null, focused = false, answer = false, onAnswered, head = null, asks, onAsk, views, foot = null, asleep = null, onSessionWake, onTerminal, ...parts }: {
   /** The session's card; a session that is no job of Desk's opens before its card arrives, by its pane (D-87). */
   job: DeskJob | null;
   paneConversation?: boolean;
@@ -75,8 +76,10 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
   /** The panel's head, drawn once the card is here. */
   head?: ReactNode;
   asks?: readonly AskLine[];
-  /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it no question line is drawn. */
+  /** 무시하기 and 되돌리기 on one of `asks`, for the session they wait in; without it a question has no `×`. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
+  /** The Views to look at the tray over the box lists (`ThreadAsks`' `views`): the ones the panel's head chip lists, null with none. */
+  views: TrayViews | null;
   foot?: ReactNode;
   /** The sleeping session this one is while its sleep closed its pane (Grok, Pi, omp), which wakes in a new pane; read only while the pane has no agent row. */
   asleep?: SleepingSession | null;
@@ -410,6 +413,7 @@ export function ThreadPanel({ paneConversation = false, job, paneId = job?.pane_
         ask={ask}
         asks={asks}
         onAsk={onAsk}
+        views={views}
         foot={foot}
         composer={sleep ? null : {
           value: text,

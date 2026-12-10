@@ -4,7 +4,7 @@
 
 import { addChunk, beginAssembly, finishAssembly, type Assembly } from "./lookContent";
 import type { ServerFrame } from "./protocol";
-import { showLook, usePhone } from "./store";
+import { lookOn, showLook } from "./store";
 
 let assembly: Assembly | null = null;
 
@@ -14,7 +14,7 @@ export function dropTransfer(): void {
 }
 
 function current(requestId: string): boolean {
-  return usePhone.getState().detail?.look?.requestId === requestId;
+  return lookOn()?.look?.requestId === requestId;
 }
 
 /** Applies a head, a chunk or an end of the read in flight; `confirm` sends the phone's `look_ack` for a chunk it took. */

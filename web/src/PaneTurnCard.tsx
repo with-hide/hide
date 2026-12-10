@@ -399,7 +399,7 @@ export function TurnCard({ agent, header, onRecord, onReadWhole, onAsk, answerOp
   const later = letters !== undefined;
   const rail = raw !== null || response !== null || earlier.length > 0 || answer !== null || later || open !== null;
   return (
-    <div className="flex min-w-0 flex-col [word-break:keep-all]" data-turn-card="true">
+    <div className="flex min-w-0 flex-col break-keep" data-turn-card="true">
       <div className="flex flex-col gap-sm px-sm pt-sm">
         {rail ? (
           <ol className="relative flex min-w-0 flex-col gap-sm pl-lg before:absolute before:top-sm before:bottom-sm before:left-xs before:w-px before:bg-muted-foreground/40">

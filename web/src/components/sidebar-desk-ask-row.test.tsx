@@ -6,7 +6,7 @@ import { createActions } from "../actions";
 import { SCENE_BOTS } from "../gallery/botFixtures";
 import { clientI18n } from "../i18n/translator";
 import type { DeskAsk, DeskRead } from "../ownAsks";
-import type { DeskGlanceFile, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "../snapshot";
+import type { DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "../snapshot";
 import { useShellStore } from "../store";
 import { SidebarDeskAskRow, SidebarDeskReadRow } from "./sidebar-desk-ask-row";
 import { TooltipProvider } from "./ui/tooltip";
@@ -123,30 +123,32 @@ it("reads and undoes a retained ask from both menu entry points after its full r
 });
 
 // mission-132 bot-reads: a thread is a session whose parent is its bot, so its finished reply not read is a line to
-// read drawn as a session's finished turn is, with the 볼 것 chip a session row shows for a View its bot opened.
+// read drawn as a session's finished turn is, with the 볼 것 chip a session row shows for a View its bot opened, from
+// what the core says the thread made (its row's `made`, mission-135).
 const finished: DeskThreadRow = { ...threadRowOf(true), title: "3장 슬라이드 정리해줘", state: "done", mark: "quiet", mark_read: false, bot: "b2", preview: { kind: "text", text: "**3장**을 12장으로 줄였어요\n다음은 4장" }, last_reply_at_unix_ms: Date.now() };
 const read: DeskRead = { thread: 7, row: finished, since_unix_ms: Date.now(), device_id: "local" };
-const file = (seen: boolean, thread = 7): DeskGlanceFile => ({ id: "v1", kind: "page", label: "chapter3.html", thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/lecture", path: "/work/lecture/chapter3.html", url: null, pane_id: null, thread, bot: "b2" });
-const jobsWith = (files: DeskGlanceFile[]): DeskJobsSection => ({ jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files } });
+const file = (seen: boolean, id = "v1") => ({ id, kind: "page" as const, label: `chapter-${id}.html`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/lecture", path: `/work/lecture/chapter-${id}.html` as string | null, url: null as string | null, project: null });
+// The bot opened them, so 한눈에 lists them too, where opening one finds it.
+const jobsWith = (outputs: ReturnType<typeof file>[]): DeskJobsSection => ({ jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: outputs.map((output) => ({ ...output, project: undefined, pane_id: null, thread: 7, bot: "b2" })) } });
 
-async function renderRead(files: DeskGlanceFile[], send: (event: { kind: string; payload: unknown }) => boolean = () => true, row: DeskThreadRow = finished) {
+async function renderRead(outputs: ReturnType<typeof file>[], send: (event: { kind: string; payload: unknown }) => boolean = () => true, row: DeskThreadRow = finished) {
   const actions = createActions(send as never);
   await act(async () => {
-    useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith(files) });
-    root.render(<TooltipProvider><ul><SidebarDeskReadRow read={{ ...read, row }} inset="0" actions={actions} /></ul></TooltipProvider>);
+    useShellStore.setState({ desk: { bots: SCENE_BOTS, settings: { enabled: true } } as DeskSection, deskJobs: jobsWith(outputs) });
+    root.render(<TooltipProvider><ul><SidebarDeskReadRow read={{ ...read, row: { ...row, made: { outputs } } }} inset="0" actions={actions} /></ul></TooltipProvider>);
   });
   return actions;
 }
 
 it("draws the done mark and its bot's face, #N and its first post, the reply's line and the View it opened, with no line naming the bot", async () => {
-  await renderRead([file(false), file(false, 8)]);
+  await renderRead([file(false), file(false, "v2")]);
   const row = document.querySelector("[data-desk-read='7']")!;
   expect(row.querySelector("[data-mark='done']")).not.toBeNull();
   expect(row.querySelector('[data-bot-face="penguin:teal"]')).not.toBeNull();
   expect(row.querySelector("[data-session-row-head]")?.textContent).toContain("#7 3장 슬라이드 정리해줘");
   expect(row.querySelector("[data-desk-read-line]")?.textContent).toBe("3장을 12장으로 줄였어요");
-  expect(row.querySelector("[data-session-row-foot]")?.textContent).toBe("chapter3.html");
-  // Another thread's View is not this line's.
+  expect(row.querySelector("[data-session-row-foot]")?.textContent).toBe("chapter-v1.html외 1개");
+  // One chip names the first View not looked at, and how many more there are.
   expect(row.querySelectorAll("[data-look-chip]")).toHaveLength(1);
 });
 
@@ -158,9 +160,12 @@ it("prefers Hide AI's summary of the reply, and shows no chip once every View it
   expect(document.querySelector("[data-session-row-foot]")).toBeNull();
 });
 
+// Verify round 2 of mission-135, V2-1: the View is a page the core lists in the thread's made and 한눈에 no longer holds; it
+// opens by its id all the same.
 it("opens the View at once on the thread's desk from its chip, and the thread's replies from the line", async () => {
   const sent: { kind: string; payload: unknown }[] = [];
-  const actions = await renderRead([file(false)], (event) => { sent.push(event); return true; });
+  const actions = await renderRead([{ ...file(false), path: null, url: "https://example.org/v1" }], (event) => { sent.push(event); return true; });
+  await act(async () => useShellStore.setState({ deskJobs: jobsWith([]) }));
   const opened = vi.spyOn(actions, "openDeskThread");
   await act(async () => document.querySelector<HTMLElement>("[data-look-chip='v1']")!.click());
   expect(opened).toHaveBeenCalledWith(7);

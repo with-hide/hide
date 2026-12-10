@@ -63,7 +63,7 @@ test("an agent's open the operator has not looked at waits on its row until its 
     // B10: the pane's View list marks the View the operator has not looked at, and so does its `N views` chip.
     await expect(page.locator(`[data-pane-views="${pane}"]`)).toHaveAttribute("data-pane-views-unseen", "true");
     await page.locator(`[data-pane-views="${pane}"]`).click();
-    await expect(page.locator(`[data-pane-views-list="${pane}"] [data-pane-view-unseen]`)).toHaveCount(1);
+    await expect(page.locator(`[data-pane-views-list="${pane}"] [data-desk-view-unseen]`)).toHaveCount(1);
     await page.keyboard.press("Escape");
     await screenshot(page, "unseen-view-row");
 

@@ -9,7 +9,7 @@ import type { Actions } from "./actions";
 import { deviceScope } from "./agentScope";
 import { AgentRowMark } from "./AgentRowMark";
 import { agentProductName } from "./agentAdapters";
-import { QUIET_LINE_TONE, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
+import { QUIET_LINE_TONE, taskLineTone, agentWithProfile, detailLine, leftTail, asksBehindTail, recordWords, forkLabel, leadWord, lineParts, markTone, markWords, rowDimmed, rowLine, rowSentence, stateLine, withoutLook, type LineParts } from "./agentRow";
 import { AgentForkMark } from "./components/fork-mark";
 import { RevisitStar, starred } from "./components/revisit-mark";
 import { AskLine, askParts, DecisionViewsCount, TreeChevron, TreeRails, type TreePlace } from "./components/agent-tree";
@@ -22,9 +22,10 @@ import { RowPlace, SessionRowBody } from "./components/session-row";
 import { SidebarMissionRow, useFrontMissionAsks, useMissionAsks } from "./components/sidebar-mission-row";
 import { LookChip } from "./components/linked-view";
 import { SidebarAutomationLookRow, SidebarAutomationRow, useFrontAutomationAsks, useFrontAutomationLooks } from "./components/sidebar-automation-row";
-import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, missionOwnAsks, ownAskKey, type OwnAsk } from "./ownAsks";
+import { connectionOwnAsks, automationOwnAsks, deskOwnAsks, listedRests, missionOwnAsks, ownAskKey, peerUpdateAsks, peerUpdateOwnAsks, type OwnAsk } from "./ownAsks";
 import { noticesOf } from "./notices";
 import { SidebarConnectionRow, useFrontConnectionAsks } from "./components/sidebar-connection-row";
+import { SidebarPeerUpdateRow } from "./components/sidebar-peer-update-row";
 import { SidebarDeskAskRow, SidebarDeskReadRow, useFrontDeskAsks, useFrontDeskReads } from "./components/sidebar-desk-ask-row";
 import { DeviceChip } from "./components/device-chip";
 import { RowLineText } from "./components/row-line-text";
@@ -57,11 +58,11 @@ import { revealRow, sidebarFocusPane } from "./sidebarFocus";
 import { siblingsShown, type SidebarTreeLine } from "./sidebarTree";
 import { catalogWorkspaces, listedCatalog, localDeviceId, SIDEBAR_LENSES, type AgentRow, type TaskView } from "./snapshot";
 import { useShellStore } from "./store";
+import { useShallow } from "zustand/react/shallow";
 import { drawnTasks, elsewhereTasks, restingRows, rowCount, TASK_GROUPS, taskFoldKey, taskList, taskSections, type ArchivedEntry, type BandRow, type TaskEntry, type TaskGroup, type TaskGroupState } from "./taskList";
 import { useUiStore } from "./ui";
 import { ToolLabel } from "./components/tool-mark";
-import type { TaskState } from "./agentScope";
-import { PeerWorkRows, usePeerRows } from "./GuestWorkRows";
+import { PeerWorkRows, usePeerEntries } from "./GuestWorkRows";
 import { ListMotion, motionKey } from "./components/list-motion";
 
 const NO_FOLDS: string[] = [];
@@ -73,7 +74,6 @@ const MISSION_INSET = "calc(var(--size-lineage-chevron) + var(--spacing-xs))";
 const taskMotion = (entry: TaskEntry) => motionKey("task", entry.agent.pane_id);
 const askMotion = (own: OwnAsk) => motionKey("ask", ownAskKey(own));
 /** A row's second line by the task's state: a question and a block are the operator's turn, both in the warning colour (B8; status-marks B32). */
-const LINE_TONE: Partial<Record<TaskState, string>> = { needs_you: "text-warning", blocked: "text-warning" };
 
 /** A group's name. */
 function groupLabel(state: TaskGroupState, t: TFunction<"translation">): string {
@@ -146,7 +146,10 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const ownGroups = deviceScope(rest, deviceId)?.own_groups;
   // A connection request waits there too (PRD external-connections B21); it is no project's.
   const everyConnection = useFrontConnectionAsks(deviceId);
-  const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...connectionOwnAsks(ownGroups, everyConnection), ...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk, everyDeskRead)]), [ownGroups, filter, ownAsks, everyConnection, everyAsk, everyAutomation, everyLook, everyDesk, everyDeskRead]);
+  // A paired machine's failed update stands there too (issue 3786); it is no project's.
+  const devices = useShellStore(useShallow((s) => tileDevices(s.rest, deviceId)));
+  const everyPeerUpdate = useMemo(() => peerUpdateAsks(devices), [devices]);
+  const asks = useMemo(() => (filter ? missionOwnAsks(ownGroups, ownAsks) : [...connectionOwnAsks(ownGroups, everyConnection), ...peerUpdateOwnAsks(ownGroups, everyPeerUpdate), ...missionOwnAsks(ownGroups, everyAsk), ...automationOwnAsks(ownGroups, everyAutomation, everyLook), ...deskOwnAsks(ownGroups, everyDesk, everyDeskRead)]), [ownGroups, filter, ownAsks, everyConnection, everyPeerUpdate, everyAsk, everyAutomation, everyLook, everyDesk, everyDeskRead]);
   // An automation's run looked at after it came to 내 차례, and a Hide Bot thread's line read there, rest in 쉬는 중 on
   // the machine that runs them, whose core keeps the automations and the threads this window reads; they are no
   // project's, so a project filter leaves them out.
@@ -157,9 +160,10 @@ export function TaskLens({ actions }: { actions: Actions }) {
   const rests = useMemo(() => (filter || !local ? [] : listedRests(notices, section, threads, deviceId)), [filter, local, notices, section, threads, deviceId]);
   const elsewhere = useMemo(() => (filter ? [] : elsewhereTasks(tileDevices(rest, deviceId), deviceId, (id) => machineName(rest?.navigator?.devices, id, t))), [filter, rest, deviceId, t]);
   const list = useMemo(() => taskList(scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests), [scope?.tasks, deviceId, byPane, projects, view, archived, asks, elsewhere, rests]);
-  // A connected machine's own rows are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49).
+  // A connected machine's own rows and lines are listed with this computer's, so a list with nothing of its own, or a computer with no project yet, still draws them (PRD device-connect-iroh B49, mission-135 peer):
+  // the same entries the groups draw (`usePeerEntries`), so a machine that tells only its own line is drawn too.
   // The work another machine started here is not: it is that machine's, in its own list, and stands only in the 프로젝트 tab (B10).
-  const otherMachines = useShellStore((s) => (s.rest?.navigator?.peer_work ?? []).some((peer) => (peer.rows?.length ?? 0) > 0));
+  const otherMachines = usePeerEntries("needs_you").length + usePeerEntries("done").length > 0;
   const noProject = rest !== null && projects.every((project) => project.device_id !== deviceId);
   const unresponsive = rest !== null && !connected ? (rest.navigator?.devices?.find((device) => device.id === deviceId) ? machineName(rest.navigator?.devices, deviceId, t) : deviceId) : null;
   return (
@@ -298,6 +302,8 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
   const archivedList = (entries: ArchivedEntry[]) => entries.map((entry) => <ArchivedRow key={entry.row.id} entry={entry} showProject={showProject} disabled={disabled} actions={actions} />);
   const item = (own: OwnAsk) => (own.kind === "connection"
     ? <SidebarConnectionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
+    : own.kind === "peer_update"
+    ? <SidebarPeerUpdateRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} task inset={MISSION_INSET} actions={actions} data-task-focus="row" />
     : own.kind === "mission"
     ? <SidebarMissionRow key={ownAskKey(own)} motionKey={askMotion(own)} ask={own.ask} inset={MISSION_INSET} actions={actions} place={showProject} data-task-focus="row" />
     : own.kind === "automation"
@@ -324,7 +330,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
       ))}
       {view === "project" ? <Folds group={group} resting={drawRows(resting.rows)} cleanup={rows(cleanup)} archived={archivedList(archived)} open={openFolds} onToggle={toggleFold} /> : null}
       {/* A connected machine's own rows of the same state follow this computer's (PRD device-connect-iroh D-50, B49). */}
-      {view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} actions={actions} treeIndent /></ul> : null}
+      {view === "status" && (group.state === "needs_you" || group.state === "done") ? <ul className="flex min-w-0 flex-col"><PeerWorkRows group={group.state} list="tasks" actions={actions} treeIndent /></ul> : null}
     </section>
   );
   // A state this computer has no row in is still drawn for another machine's rows, in its place among the states.
@@ -351,7 +357,7 @@ const TaskGroups = memo(function TaskGroups({ list, view, showProject, byPane, a
 /** Another machine's rows of a state this computer has none in: the state's name, their count and the rows (PRD device-connect-iroh D-50). */
 function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const count = usePeerRows(state).length;
+  const count = usePeerEntries(state).length;
   if (count === 0) return null;
   const name = groupLabel(state, t);
   return (
@@ -361,7 +367,7 @@ function PeerSection({ state, actions }: { state: "needs_you" | "done"; actions:
         <span className="tabular-nums">{count}</span>
       </h3>
       <ul className="flex min-w-0 flex-col">
-        <PeerWorkRows group={state} actions={actions} treeIndent />
+        <PeerWorkRows group={state} list="tasks" actions={actions} treeIndent />
       </ul>
     </section>
   );
@@ -418,7 +424,7 @@ function GroupHead({ group, stack }: { group: TaskGroup; stack: number }) {
   const { t } = useInterfaceTranslation();
   // A connected machine's own rows of the state are drawn under it, so the head counts them too (PRD device-connect-iroh D-50).
   const peerGroup = group.state === "needs_you" || group.state === "done" ? group.state : null;
-  const peers = usePeerRows(peerGroup ?? "needs_you");
+  const peers = usePeerEntries(peerGroup ?? "needs_you");
   if (group.state) {
     const name = groupLabel(group.state, t);
     const count = rowCount(group.bands) + (peerGroup ? peers.length : 0);
@@ -727,7 +733,7 @@ function useTaskLines(entry: TaskEntry, showProject: boolean, actions: Actions):
   const place = tool ? <ToolLabel tool={tool} separated={false} /> : origin ? <RowPlace data-task-origin="automation">{origin}</RowPlace> : showProject && project ? <RowPlace data-task-project={project.id}>{project.label}</RowPlace> : null;
   const detail = human && ask ? <span className="flex min-w-0 flex-1" data-task-line={card.state}><AskLine ask={ask} copy={actions.copyText} className="min-w-0 flex-1" /></span>
     : parts ? <span className="flex min-w-0 flex-1 items-baseline gap-xs" data-task-line={card.state}>
-      <RowLineText parts={parts} className={cn("min-w-0 flex-1", LINE_TONE[card.state] ?? QUIET_LINE_TONE)} title={partsTitle(parts)} />
+      <RowLineText parts={parts} className={cn("min-w-0 flex-1", taskLineTone(card.state))} title={partsTitle(parts)} />
       {ask ? <DecisionViewsCount subject={ask.subject} /> : null}
     </span> : null;
   const foot = place || entry.device || look ? <>

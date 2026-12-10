@@ -111,19 +111,6 @@ fn safe_component(value: &str) -> Option<String> {
     Some(value.to_owned())
 }
 
-/// Whether `name` has the shape `begin` gives a stage's file: a UUID the
-/// web made for the stage, `-`, and the rest of one plain component.
-fn sent_name(name: &str) -> bool {
-    name.len() <= 255
-        && name.is_char_boundary(36)
-        && valid_request_id(&name[..36])
-        && name[36..].len() > 1
-        && name.as_bytes()[36] == b'-'
-        && !name
-            .chars()
-            .any(|c| c == '/' || c == '\\' || c.is_control())
-}
-
 /// One staged file a commit hands on with its name (`commit_named`).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct CommittedFile {
@@ -979,8 +966,22 @@ impl Attachments {
     /// in those folders, a link there refused as not a file; a file their
     /// bounds removed is not found. Blocks on the disk.
     pub fn open_sent(&self, name: &str) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
+        if !hide_node_link::attachments::picture_name(name) {
+            return Err(crate::boundary::Refusal::OutsideCheckout);
+        }
+        self.open_sent_file(name)
+    }
+
+    /// Any file a window or a phone sent under `name`, as [`Self::open_sent`]
+    /// opens a picture: the phone's viewer reads a sent file that is not a
+    /// picture by it (mission-135 tray-phone), from those folders alone and
+    /// by that shape of name alone. Blocks on the disk.
+    pub fn open_sent_file(
+        &self,
+        name: &str,
+    ) -> Result<(PathBuf, File, u64), crate::boundary::Refusal> {
         use crate::boundary::Refusal;
-        if !sent_name(name) || !hide_node_link::attachments::picture_name(name) {
+        if !hide_node_link::attachments::sent_name(name) {
             return Err(Refusal::OutsideCheckout);
         }
         for folder in [&self.input_dir, &self.desk_dir, &self.dir] {
@@ -1622,5 +1623,81 @@ mod tests {
             service.commit(&["r0".to_owned(), "r1".to_owned(), "r2".to_owned()], false),
             Err("batch_too_large")
         );
+    }
+
+    /// A sent picture is read only as a file directly in Hide's own folders
+    /// of sent files: a folder under a picture's name in any of them is not
+    /// a file, and a file beside them reads (mission-135 phone-files, the
+    /// phone's `still_open` with `sent`).
+    #[test]
+    fn a_sent_picture_is_a_file_directly_in_hides_folders_and_nothing_else() {
+        let (dir, service) = attachments();
+        let state = dir.path();
+        let folders = [
+            hide_kit::layout::screen_attachments(state),
+            hide_kit::layout::desk_attachments(state),
+            hide_kit::layout::input_attachments(state),
+        ];
+        for (index, folder) in folders.iter().enumerate() {
+            let name = format!("{index}2222222-2222-4222-8222-222222222222-dir.png");
+            std::fs::create_dir(folder.join(&name)).unwrap();
+            assert!(
+                matches!(
+                    service.open_sent(&name),
+                    Err(crate::boundary::Refusal::NotAFile)
+                ),
+                "{name}"
+            );
+        }
+        let real = "33333333-3333-4333-8333-333333333333-real.png";
+        std::fs::write(folders[1].join(real), b"PNG").unwrap();
+        assert_eq!(service.open_sent(real).unwrap().2, 3);
+        assert!(matches!(
+            service.open_sent("44444444-4444-4444-8444-444444444444-never.png"),
+            Err(crate::boundary::Refusal::NotFound)
+        ));
+        // A sent file that is not a picture reads through `open_sent_file`
+        // alone, by the same shape of name (mission-135 tray-phone).
+        let notes = "55555555-5555-4555-8555-555555555555-notes.md";
+        std::fs::write(folders[0].join(notes), b"# hi").unwrap();
+        assert!(matches!(
+            service.open_sent(notes),
+            Err(crate::boundary::Refusal::OutsideCheckout)
+        ));
+        assert_eq!(service.open_sent_file(notes).unwrap().2, 4);
+        assert!(matches!(
+            service.open_sent_file("notes.md"),
+            Err(crate::boundary::Refusal::OutsideCheckout)
+        ));
+    }
+
+    /// A link in any of Hide's folders of sent files is refused, never
+    /// followed to the file it names outside them; Windows opens a link as
+    /// itself, which `hide_platform::fs::open_regular`'s contract tests hold.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_among_the_sent_files_is_never_followed() {
+        let (dir, service) = attachments();
+        let state = dir.path();
+        let secret = state.join("secret.png");
+        std::fs::write(&secret, b"SECRET").unwrap();
+        for (index, folder) in [
+            hide_kit::layout::screen_attachments(state),
+            hide_kit::layout::desk_attachments(state),
+            hide_kit::layout::input_attachments(state),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let name = format!("{index}1111111-1111-4111-8111-111111111111-link.png");
+            std::os::unix::fs::symlink(&secret, folder.join(&name)).unwrap();
+            assert!(
+                matches!(
+                    service.open_sent(&name),
+                    Err(crate::boundary::Refusal::NotAFile)
+                ),
+                "{name}"
+            );
+        }
     }
 }

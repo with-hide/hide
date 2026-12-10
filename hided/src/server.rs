@@ -1358,8 +1358,16 @@ async fn screen_loop(
                                 view_reads.retain(|read| !read.is_finished());
                                 let bulk = seat.as_ref().and_then(crate::remote_screen::Seat::bulk);
                                 let mut answer = None;
+                                let outside = outside_read(&event);
                                 match (bulk, event_device(&state.boundary, &event)) {
                                     (None, _) => answer = Some(file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "bulk_missing")),
+                                    (Some(_), _) if outside && view_reads.len() >= crate::remote_screen::VIEW_READS => {
+                                        answer = Some(file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "busy"));
+                                    }
+                                    (Some(bulk), _) if outside => match seat.as_ref() {
+                                        Some(seat) => view_reads.push(start_outside_read(&state, bulk, seat.owner(), event)),
+                                        None => answer = Some(file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "view_unavailable")),
+                                    },
                                     (Some(bulk), Some(device)) => {
                                         answer = start_device_read(&state, &mut device_reads, bulk, (device, None), event);
                                     }
@@ -1375,7 +1383,15 @@ async fn screen_loop(
                                 }
                             }
                             Ok(ClientAction::FileBytes(event)) => {
-                                if let Some(device) = event_device(&state.boundary, &event) {
+                                // This machine's own window reads an outside
+                                // file by its grant; only another machine's
+                                // view reads one by its View.
+                                if outside_read(&event) {
+                                    let refused = file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "view_unavailable");
+                                    if socket.send(refused).await.is_err() {
+                                        break;
+                                    }
+                                } else if let Some(device) = event_device(&state.boundary, &event) {
                                     let slot = relay.as_ref().map(RelayScreen::slot);
                                     if matches!(slot, Some(None)) {
                                         let refused = file_bytes_error(&payload_str(&event, "request_id"), &payload_str(&event, "path"), "relay_busy");
@@ -1400,10 +1416,10 @@ async fn screen_loop(
                                 // Answered off this loop, which keeps the
                                 // terminals moving while a share waits for
                                 // the relay; the answer is this client's.
-                                let pairing = Arc::clone(&state.pairing);
+                                let answering = state.pairing.window_event(&event, own, connection);
                                 let answers = device_frames_tx.clone();
                                 tokio::spawn(async move {
-                                    let answer = pairing.window_event(&event, own).await;
+                                    let answer = answering.await;
                                     let _ = answers.send(answer.to_string()).await;
                                 });
                             }
@@ -1656,6 +1672,11 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "machine_unavailable" => {
             "Check that the device is connected in Settings > Devices and its helper is allowed, then run the same command again"
         }
+        // A paired machine's Hide from before the command it was asked, such
+        // as its own agent catalog (with-hide/hide#3747).
+        "update_needed" => {
+            "That device runs an older Hide that cannot take this command; update Hide on that device, then run the same command again"
+        }
         "repository_unavailable" => {
             "Pass --repo as the path of a Git repository on that device, with --branch, then run the command again; a plain folder, not a Git repository, takes no --branch once it is added as a project on that device"
         }
@@ -1705,6 +1726,10 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "letter_unavailable" => {
             "No letter with that id was sent by you or to you, or it has left the ledger; ask the agent that named it to send you its body in a letter of its own"
         }
+        "recipient_required" => {
+            "Only the letter's recipient can do that; a sender can acknowledge a letter with hide letter ack only after it came back undelivered, or cancel it with hide letter cancel"
+        }
+        "sender_required" => "Only the letter's sender can cancel it",
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
@@ -1745,6 +1770,29 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         // no spawn: the same key answers the same until it names one.
         "agent_unavailable" => {
             "Hide knows no agent by that: take its id from hide agent list (agent-N); hide agent show also takes a spawn's id (spawn-N), the agent's name or its pane"
+        }
+        "agent_ended" => "The registration has ended; check live agents with hide agent list",
+        "adopt_self_or_ancestor" => "You cannot adopt yourself or one of your own ancestors",
+        "adopt_no_parent" => {
+            "That agent never had a parent and belongs to the operator; only an agent whose parent existed and has ended can be adopted"
+        }
+        "adopt_parent_alive" => {
+            "That agent's parent is still alive (an asleep agent counts as alive); ask its parent, or wait until its parent has ended"
+        }
+        "adopt_mission_role" => {
+            "That agent works or checks a node of an open mission; take the mission over with hide mission take <mission> instead"
+        }
+        "adopt_other_project" => {
+            "That agent belongs to another project; only an agent of the same project can adopt it"
+        }
+        "adopt_intent_taken" => {
+            "You already started an agent under the intent that agent was started with, so one retry of that intent would answer two agents; end or finish your own first, then adopt it"
+        }
+        "parent_authority_required" => {
+            "Only the agent itself or its parent may do that; when the agent's parent has ended, take it over first with hide agent adopt <id>, then run the same command again"
+        }
+        "mission_unavailable" => {
+            "Hide could not read its mission records, so it cannot verify whether that agent holds an open mission role; fix the mission store and retry"
         }
         "target_unavailable" => {
             "No agent answers to that; a bare pane ID names a pane on your own machine. Find the recipient in hide agent list and send to its name or registration ID"
@@ -3172,6 +3220,88 @@ fn start_view_read(
     tokio::spawn(async move {
         let _ = send_own_file_bytes(&mut bulk, &state, &event).await;
     })
+}
+
+/// Whether a `file_bytes` read names an outside file's View (`outside`)
+/// rather than a path.
+fn outside_read(event: &Value) -> bool {
+    event.pointer("/payload/outside").is_some()
+}
+
+/// Another machine's view's read of an image, a PDF or a text file outside
+/// every checkout that an agent of this machine opened: it names the View
+/// (`outside` {device_id, checkout_path, display_id, load}), never a path or
+/// a grant, and this machine decides and reads it as it does that view's
+/// outside page (`BrowserRoutes::read_outside_for_screen`), answering on the
+/// view's bulk stream as any of its file reads.
+fn start_outside_read(
+    state: &AppState,
+    mut bulk: tokio::sync::mpsc::Sender<Message>,
+    owner: crate::browser_routes::Owner,
+    event: Value,
+) -> tokio::task::JoinHandle<()> {
+    let routes = Arc::clone(&state.browser_routes);
+    tokio::spawn(async move {
+        let request_id = payload_str(&event, "request_id");
+        let path = payload_str(&event, "path");
+        let field = |name: &str| event.pointer(&format!("/payload/outside/{name}"));
+        let text = |name: &str| field(name).and_then(Value::as_str).map(str::to_owned);
+        let asked = (
+            text("device_id"),
+            text("checkout_path"),
+            text("display_id"),
+            field("load").and_then(Value::as_u64),
+        );
+        let read = match asked {
+            (Some(device), Some(checkout), Some(display), Some(load)) => {
+                routes
+                    .read_outside_for_screen(device, checkout, display, load, owner)
+                    .await
+            }
+            _ => Err("view_unavailable"),
+        };
+        let _ = match read {
+            Ok(read) => deliver_read(&mut bulk, &request_id, &path, &read.bytes).await,
+            Err(reason) => {
+                let reason = match reason {
+                    "view_unavailable" | "too_large" => reason,
+                    _ => "read_failed",
+                };
+                bulk.deliver(file_bytes_error(&request_id, &path, reason))
+                    .await
+            }
+        };
+    })
+}
+
+/// Answers a `file_bytes` read with `bytes`, read whole already, in the
+/// frames a read from a file sends.
+async fn deliver_read(
+    sink: &mut impl FrameSink,
+    request_id: &str,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), ()> {
+    let mut chunks = bytes.chunks(BYTES_CHUNK as usize).peekable();
+    let mut offset = 0u64;
+    loop {
+        let chunk = chunks.next().unwrap_or_default();
+        let eof = chunks.peek().is_none();
+        let header = json!({
+            "type": "file_bytes",
+            "request_id": request_id,
+            "path": path,
+            "offset": offset,
+            "total": bytes.len() as u64,
+            "eof": eof,
+        });
+        sink.deliver(Message::Binary(bytes_frame(&header, chunk).into()))
+            .await?;
+        offset += chunk.len() as u64;
+        if eof {
+            return Ok(());
+        }
+    }
 }
 
 /// Constant in the token's length, so a byte-by-byte mismatch does not leak
@@ -6721,6 +6851,10 @@ const NO_SCREEN: &str =
 const NO_PAGE_RENDERER: &str = "Open the Hide desktop app here, or show this computer's screen in Hide on another computer, and retry";
 
 pub(crate) fn client_gone(state: &AppState, connection: u64, renderer: bool, desktop: bool) {
+    // A report of the app's updates lives as long as the window that sent it.
+    if desktop {
+        state.pairing.window_closed(connection);
+    }
     if renderer {
         renderer_count(state, false);
     }
@@ -7761,6 +7895,26 @@ mod tests {
         assert_eq!(
             delivery_next_action("caller_identity_conflict"),
             "Check the current agent pane and retry the same intent"
+        );
+        // An agent whose parent ended is ended by whoever adopts it first
+        // (with-hide/hide#3720).
+        assert!(
+            delivery_next_action("parent_authority_required").contains("hide agent adopt"),
+            "{}",
+            delivery_next_action("parent_authority_required")
+        );
+        assert!(
+            delivery_next_action("recipient_required").contains("hide letter ack"),
+            "{}",
+            delivery_next_action("recipient_required")
+        );
+        assert_ne!(
+            delivery_next_action("recipient_required"),
+            delivery_next_action("caller_identity_conflict")
+        );
+        assert_ne!(
+            delivery_next_action("sender_required"),
+            delivery_next_action("caller_identity_conflict")
         );
     }
 

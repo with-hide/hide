@@ -26,6 +26,7 @@ A letter is stored delivery from your pane to another agent's, with an answer, a
 ```
 hide letter send <target> --intent <key> --body <text> [--kind request|block|report|progress] [--now | --force]
 hide letter reply <id> --intent <key> --body <text>
+hide letter ack|cancel|show <id>
 hide inbox
 ```
 
@@ -34,13 +35,13 @@ hide inbox
 - `request` asks and waits for a reply; `block` says you cannot go on without one; `progress` is an interim report, such as a plan, ends nothing and rings no bell: it reaches the recipient with its next letter or `hide inbox`, so anything the recipient has to act on is a `request` or `block`; `report` says the work is finished and ends your parent's watch on you.
 - Send `progress` at a plan, a change of direction, or before a long wait, not at every step: the recipient reads only your newest three in full.
 - A recipient that is working reads a letter after five minutes of its work; `--now` hands it over at its next tool call instead, so keep `--now` for what cannot wait.
-- `--force` puts the letter into the recipient's input now, even while it works, and keeps it as a letter with its reply and retry. Hide reads the recipient's input first: while someone is typing there the send is refused with `composer_not_empty`, and one it cannot read as empty with `composer_unconfirmed`; nothing is typed or recorded then, so send it again without `--force`. Someone who starts typing just before Hide types it keeps their text, and the letter waits as one sent with `--now`.
+- `--force` puts the letter into the recipient's input now, even while it works, and keeps it as a letter with its reply and retry. Hide reads the recipient's input first: while someone is typing there the send is refused with `composer_not_empty`, and one it cannot read as empty with `composer_unconfirmed`; nothing is typed or recorded then, so send it again without `--force`. Someone who starts typing just before Hide types it keeps their text, and the letter waits as one sent with `--now`. Sending a waiting letter again with the same intent, kind and body and `--force` makes no second letter: that letter is forced after the same read, or the send is refused with the same codes and the letter keeps waiting. One forced already is read the same way and gets nothing more. One its recipient already took is answered as it stands.
 - A prompt that begins with 🦉 is Hide waking you for a letter: the letter comes with it, and `hide inbox` shows it if it did not; answer with `hide letter reply`.
 - Letters come as one bundle: each sender's questions and blocks in full, its newest three other letters in full, and older ones folded into one line you open with `hide letter show <id>`. Taking the bundle takes the folded letters too; an agent with no prompt hook takes it with the one `hide inbox ack <bundle>` that `hide inbox` prints.
 - Once you send your parent a `report`, Hide puts you to sleep at your next rest off the operator's screen, after your pull request's running checks end, ending your process and keeping your conversation; send `progress` instead while you still have work to do; a letter that would wake you (a `request` or `block`, or the operator's Done on your person's turn) keeps you awake when it comes first, and wakes you when it comes after.
 - An agent Hide put to sleep still takes letters: a `request` or `block` wakes it, resuming its conversation, and is handed over once it is awake; a `report` or `progress` waits for its next wake, and the hour a letter waits does not run while it sleeps. Each `request` or `block` wakes it once: one that already rang or already woke it does not wake it again, and its hour runs while it sleeps.
   When it cannot be woken, the letter ends undelivered and Hide's own letter tells you whom and why; send again to try once more.
-- When Hide cannot bring a letter of yours to its recipient, after its wake failed or its three bells were spent, the letter ends undelivered at once and Hide's own letter tells you whom, in which pane, why and what to do now; `hide inbox` lists your letters that came back under `returned`, apart from the letters you received.
+- When a letter of yours comes back undelivered (`no_recipient`, or `expired` from an earlier build), `hide inbox` lists it under `returned`, apart from the letters you received; clear it with `hide letter ack <id>`, which takes it off `returned` while keeping its returned state (unlike `hide letter cancel <id>`, which rewrites it to `cancelled`).
 
 ## Agents
 
@@ -50,6 +51,7 @@ hide ps [--all] [--here] [--json]
 hide agent list [--all]
 hide agent show <id|here|spawn id|intent>
 hide agent catalog [--device <device id>]
+hide agent adopt <id>
 hide agent sleep <id> [--actor <id>]
 hide agent archive <id> [--actor <id>]
 hide agent end <id> [--actor <id>] [--keep-pane]
@@ -69,6 +71,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 - `hide agent catalog` lists the agent items here, each agent's built-in default and each of its profiles a start can take, with the `--profile` value that starts it (`profile`, `default` for the built-in), its models, efforts and its account's weekly usage, so you can choose `--kind`, `--profile`, `--model` and `--effort`. A model is passed as listed; `model_labels` gives the name the agent shows for it, and `models_from_default` says a profile's own list could not be read and its agent's is listed instead.
 - The same answer's `candidates` is the operator's list of agents to hand work to (Settings › Models by purpose): each row's `agent`, `profile`, `model`, `effort` and `purpose`. Read it before you start an agent, and take the row whose `purpose` fits the work, passing its `agent` as `--kind` with its `profile`, and its `model` and `effort` where it names them. It is a reference, not a limit: what the operator names wins, and you may choose outside it when no row fits. A row with `profile_gone` names a profile this machine no longer has. The `profile` values are those of the machine that runs Hide, so for `--device` take one only if that machine's items list it. An empty list leaves the choice to you.
 - A child of yours belongs to you: answer its letters, and tell the operator only what they have to decide.
+- `hide agent adopt <id>` takes over a live agent of your project whose parent existed and has ended with no agent after it: its parent, spawn receipt and watch move to you, so its letters and reports to `parent`, `hide agent sleep`, `hide agent archive` and `hide agent end` go through you. It refuses an agent whose parent is still alive (asleep counts as alive, `adopt_parent_alive`), an agent that never had a parent (`adopt_no_parent`), an agent working or checking a node of an open mission (`adopt_mission_role`; use `hide mission take`), an agent of another project (`adopt_other_project`), yourself or one of your ancestors (`adopt_self_or_ancestor`), or an agent started under an intent you already started another agent under (`adopt_intent_taken`). Asking again after it landed answers the agent as it is.
 - `hide agent sleep <id>` puts a resting child of yours (or yourself) to sleep: its process ends, its conversation is kept, and a `request` or `block` letter wakes it; it answers `{"state":"ending"}`, or `asleep` when asked again, and refuses with a reason while the agent works, waits for the operator or is on the operator's screen.
   `hide agent end <id>` instead ends its registration and closes its pane, which ends the agent and every program it started; its conversation waits under Archived, where Resume brings it back, and `--keep-pane` ends only the registration.
   To end yourself, run `hide agent end <your id> --keep-pane`: without it your own pane closes, and the command never gets its answer.

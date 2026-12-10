@@ -4,8 +4,8 @@
 // posted, each with my face, `나` and when, the words and the files it
 // carried, then its reply bar: the bot's face with the status and agent,
 // the reply count, the last reply's time and Hide AI's line about it.
-// Posts minutes apart group, a day's caption heads its first post and `새 글 N`
-// the first one with an unread reply. The rows are the core's
+// Posts minutes apart group, a day's caption heads its first post, and a post
+// with a reply or a question not read yet stands on a faint wash. The rows are the core's
 // (`desk_threads`); a press on the reply bar alone opens the thread at the
 // right, so the row's words stay there to select and copy.
 
@@ -18,7 +18,7 @@ import { StatusMark } from "../status-mark";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
-import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, writerOf } from "../../deskThreads";
+import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, threadWash, writerOf } from "../../deskThreads";
 import type { DeskJob, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
@@ -50,10 +50,14 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
  * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
- * My post never dims.
+ * My post never dims. A post whose dot is a finished reply not read stands on a faint green wash, one whose question is
+ * not read on a faint yellow (`threadWash`; with-hide/hide issue 3819, operator 2026-12-10), laid over the pointer's
+ * fill, never on the open thread's post, which keeps the selection's fill and edge.
  */
-export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, onOpen, onCancel, onFilter }: {
+export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
+  /** The phone's room: its reply bar a finger's height (DESIGN_GUIDE, The phone). */
+  size?: ListSize;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
   /** The room's bot, whose face stands at its reply bar (PRD Hide Bot 2 B6); Hide's when null. */
@@ -74,13 +78,17 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
   // An automation's or a connection's post stands under its name with its chip, never as the operator's (PRD
   // bot-automation B9, external-connections B11).
   const author = row.opener;
+  const wash = selected ? null : threadWash(row);
   return (
     <div
-      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : "hover:bg-accent")}
+      className={cn("group/thread relative grid grid-cols-[var(--size-control)_1fr] gap-md px-xl pb-[calc(var(--spacing-sm)+var(--spacing-xxs))]", grouped ? "pt-none" : "pt-[calc(var(--spacing-sm)+var(--spacing-xxs))]", selected ? "bg-selected shadow-[inset_var(--size-selected-edge)_0_0_var(--primary)]" : cn(wash, "hover:bg-accent"))}
       data-desk-thread-row={row.number}
+      // The room's place, kept by its foot (`useConversationFoot`) while a thread or another bot is open, is this row.
+      data-scroll-anchor={`t${row.number}`}
       data-desk-thread-grouped={grouped ? "true" : undefined}
       data-desk-thread-selected={selected ? "true" : undefined}
       data-desk-thread-unread={row.unread ? "true" : undefined}
+      data-desk-thread-wash={wash ?? undefined}
       data-desk-found={found !== null || undefined}
     >
       {grouped ? (
@@ -99,7 +107,7 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
             <SentFiles attachments={row.attachments} small row more={row.files - shownFiles} />
           </div>
         ) : row.files > 0 ? <p className="mt-xxs text-caption text-muted-foreground" data-desk-thread-files={row.files}>{t("desk.list.files", { count: row.files })}</p> : null}
-        <ReplyBar row={row} places={places} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
+        <ReplyBar row={row} places={places} jobs={jobs} bot={bot ?? HIDE_FACE} selected={selected} cancelFailed={cancelFailed} size={size} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} />
       </div>
     </div>
   );
@@ -109,16 +117,17 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
  * A post's reply bar (Doop ReplyBar): the thread's one status mark at its front, the core's, as a sidebar row draws it
  * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
  * session at work still, a finished reply not read green, the faint ring at rest; operator 2026-12-05 and 2026-12-06,
- * final.html 3), then the bot's face, and while its turn runs the conversation's working line beside it (`불러오는 중`,
+ * final.html 3), then the bot's face with the thread's agent's logo at its lower-right corner, at rest and while a turn
+ * runs alike (operator 2026-12-07, mission-135), and while its turn runs the conversation's working line beside it (`불러오는 중`,
  * `대기 n번째`, `생각 중`, `명령 실행 중` and the time from the send, `WorkingLine`) in place of what follows (operator
  * 2026-12-05, mission-132); at rest, `답글 n` in bold, a seat's
- * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, the replying agent's logo
- * at the face's lower-right corner, Hide AI's
+ * wait in its words `대기 중 · n번째`, a stopped thread's red `멈춤`, the last reply's time, Hide AI's
  * line about it, `취소` on a post still waiting for a seat, and where its sessions went at the right end. A press, or
  * Enter or Space on it, opens the thread, a post with no reply yet too; hovered it lights with a thin edge and `›`.
  */
-function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCancel, onFilter }: {
+function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;
+  size: ListSize;
   places: RowNames;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf;
@@ -139,11 +148,11 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, onOpen, onCa
   const showReplyDetails = !waiting && !turn && row.replies > 0;
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   return (
-    <div className="group/bar relative mt-xs -ml-xs flex h-(--size-control) min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
+    <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 items-center gap-sm rounded-sm px-xs text-caption text-muted-foreground", size === "phone" ? "min-h-(--size-touch-target)" : "h-(--size-control)")} data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
-        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails ? row.agent : null} badge={null} />
+        <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails || turn ? row.agent : null} badge={null} />
         {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
           // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
           <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>
@@ -209,6 +218,9 @@ function RowPost({ thread, text, cut, unread, found = null }: { thread: number; 
   );
 }
 
+/** The size a room's list is drawn at: the window's, or the phone's, whose presses reach a finger's height. */
+export type ListSize = "desktop" | "phone";
+
 /** What a thread row's bar names of its projects: those other than its bot's start folder (drawing ⑫). */
 type RowNames = { add: boolean; projects: readonly DeskThreadProject[] };
 
@@ -268,6 +280,7 @@ export type RoomFound = { thread: number; term: string; at: string };
  */
 const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCancel, onFilter, onAction, ...view }: {
   row: DeskThreadRow;
+  size: ListSize;
   selected: boolean;
   jobs: Readonly<Record<string, DeskJob>>;
   bot: DeskBotFaceOf | null;
@@ -277,20 +290,20 @@ const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCanc
   cancelFailed: boolean;
   found: string | null;
   onOpen: (thread: number) => void;
-  onCancel: (thread: number) => void;
+  onCancel?: (thread: number) => void;
   onFilter?: (project: string) => void;
   onAction?: (row: DeskThreadRow, action: ThreadRowAction) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const open = useSteady(onOpen)!;
-  const cancel = useSteady(onCancel)!;
+  const cancel = useSteady(onCancel);
   const filter = useSteady(onFilter);
   const act = useSteady(onAction);
   const number = row.number;
   const openThis = useCallback(() => open(number), [open, number]);
-  const cancelThis = useCallback(() => cancel(number), [cancel, number]);
+  const cancelThis = useCallback(() => cancel?.(number), [cancel, number]);
   const places = useMemo(() => rowProjectNames(row, working), [row, working]);
-  const drawn = <DeskThreadRowView {...view} row={row} places={places} onOpen={openThis} onCancel={cancelThis} onFilter={filter} />;
+  const drawn = <DeskThreadRowView {...view} row={row} places={places} onOpen={openThis} onCancel={cancel ? cancelThis : undefined} onFilter={filter} />;
   if (!act) return drawn;
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => act(row, action)} data-desk-thread-menu={String(number)}>
@@ -302,8 +315,9 @@ const ThreadListRow = memo(function ThreadListRow({ row, working, onOpen, onCanc
 /** A press on the list the core refused: a 취소 too late, or older threads it could not read. */
 export type ListFailure = { kind: "cancel"; thread: number } | { kind: "read" };
 
-export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, found = null, onMore, onOpen, onCancel, onFilter, onAction }: {
+export function DeskThreadList({ rows, more, loading = false, failure = null, open, jobs, bot = null, working = null, empty, filtered = null, found = null, size = "desktop", onMore, onOpen, onCancel, onFilter, onAction }: {
   rows: readonly DeskThreadRow[];
+  size?: ListSize;
   more: boolean;
   /** The room's bot (PRD Hide Bot 2 D-06). */
   bot?: DeskBotFaceOf | null;
@@ -323,7 +337,8 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
   empty: ReactNode;
   onMore: () => void;
   onOpen: (thread: number) => void;
-  onCancel: (thread: number) => void;
+  /** A waiting post's `취소`; absent where no post is taken back (the phone), so a waiting post offers none. */
+  onCancel?: (thread: number) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const list = useRef<HTMLDivElement>(null);
@@ -342,29 +357,24 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
     );
   }
   if (rows.length === 0 && !more) return <>{empty}</>;
-  // `새 글 N` stands over the first post with a reply not read yet and counts them all.
-  const firstUnread = rows.findIndex((row) => row.unread);
-  const unread = rows.filter((row) => row.unread).length;
   return (
     <PicturePreview>
     <div ref={list} className="flex min-w-0 flex-col pb-md" aria-label={t("desk.list.label")} data-desk-thread-list={rows.length}>
       {more ? (
         <div className="flex flex-col items-center gap-xs px-xl pt-lg">
-          <Button variant="outline" size="sm" className="rounded-full" disabled={loading} data-desk-thread-more="true" onClick={onMore}>{t("desk.list.more")}</Button>
+          <Button variant="outline" size="sm" className={cn("rounded-full", size === "phone" && "min-h-(--size-touch-target)")} disabled={loading} data-desk-thread-more="true" onClick={onMore}>{t("desk.list.more")}</Button>
           {failure?.kind === "read" ? <p className="text-caption text-warning" data-desk-thread-more-failed="true">{t("desk.list.readFailed")}</p> : null}
         </div>
       ) : null}
       {rows.map((row, index) => {
         const before = index > 0 ? rows[index - 1]! : null;
         const day = before === null || !sameDay(before.at_unix_ms, row.at_unix_ms);
-        const fresh = index === firstUnread;
         // A post groups under the one before only when the same writer wrote both: the operator, or the same automation.
         const sameWriter = before !== null && writerOf(before) === writerOf(row);
         return (
           <Fragment key={row.number}>
             {day ? <DayCaption at={row.at_unix_ms} /> : null}
-            {fresh ? <RuleLine align="start" tone="new" className="px-xl py-sm" data-desk-thread-new={String(unread)}>{t("desk.list.newPosts", { count: unread })}</RuleLine> : null}
-            <ThreadListRow row={row} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && !fresh && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
+            <ThreadListRow row={row} size={size} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
           </Fragment>
         );
       })}

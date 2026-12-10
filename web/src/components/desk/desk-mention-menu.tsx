@@ -17,7 +17,6 @@ import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { DeskMenuList, MENTION_ROWS, type DeskMenuIds } from "./desk-menu";
 import type { MentionGroup, MentionMore } from "./composer-menus";
-import { useEffect, useRef } from "react";
 
 /** A menu whose groups all show whole. */
 const NO_MORE: Readonly<Record<MentionGroup, MentionMore>> = { files: 0, sessions: 0, threads: 0, projects: 0 };
@@ -66,13 +65,6 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
   onIds?: (ids: DeskMenuIds | null) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  // The composer moves the highlight from the box, past cmdk's own keys, so the highlighted row is brought into view
-  // here, whichever way it moved.
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const row = [...(root.current?.querySelectorAll<HTMLElement>("[cmdk-item]") ?? [])].find((one) => one.getAttribute("data-value") === active);
-    row?.scrollIntoView?.({ block: "nearest" });
-  }, [active]);
   const moreRow = (group: MentionGroup) => {
     const held = more[group];
     if (held === 0) return null;
@@ -123,7 +115,7 @@ export function DeskMentionMenu({ tree, threadFace = null, files = [], more = NO
   };
   const enteredRows = (entered?.sessions ?? []).map((one) => ({ session: one, depth: 0, children: 0, open: false, crumb: null }));
   return (
-    <Command ref={root} value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
+    <Command value={active} onValueChange={onActive} shouldFilter={false} loop aria-label={t("desk.mention.menu")} className="bg-transparent" data-desk-mention-menu={entered ? "project" : "top"}>
       <DeskMenuList className={MENTION_ROWS} active={active} onIds={onIds}>
         {entered ? (
           <>

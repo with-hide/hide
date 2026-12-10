@@ -460,9 +460,8 @@ pub(crate) fn subagents_waited_on(agent: &SidebarAgentSnapshot) -> u32 {
 
 /// What a row the lineage found quiet over moving work waits on: its
 /// children, unless its own turn completed, the label read it as finished
-/// and the operator has not read that turn yet, which they do not hide, as background tasks do
-/// not (`background_wait`). Once read, the row waits on them again until they
-/// end. A child finishing turns the root unread through its descendant
+/// and the operator has not read that turn yet (`turn_to_read_over_work_below`).
+/// Once read, the row waits on them again until they end. A child finishing turns the root unread through its descendant
 /// signals, not its own turn (`own_unread`), so it never brings an old result
 /// back. Its own wait, a reply or running checks, still holds whatever the
 /// verdict. Called first by `derive_from_axes`, the one place derived again
@@ -475,14 +474,25 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     if !agent.children_moving && !subagents {
         return;
     }
-    agent.wait =
-        if agent.own_unread && agent.completed && turn_read_finished(agent.row_facts.as_ref()) {
-            agent.own_wait
-        } else if agent.children_moving {
-            Some(AgentWait::Children)
-        } else {
-            Some(AgentWait::Subagents)
-        };
+    let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
+    agent.wait = if turn_to_read_over_work_below(agent.own_unread, finished) {
+        agent.own_wait
+    } else if agent.children_moving {
+        Some(AgentWait::Children)
+    } else {
+        Some(AgentWait::Subagents)
+    };
+}
+
+/// Whether a row's own finished turn that the operator has not read stands
+/// over the work still moving under it, its children or its subagents: it
+/// does, as background tasks do not hide it either (`background_wait`), so the
+/// row is a turn to read (green) until read, and then waits on that work again
+/// until it ends. The one rule a session's row (`settle_wait`) and a Hide Bot
+/// thread's row (`thread_mark`) follow, a thread read as a session whose
+/// children are the sessions it started (with-hide/hide#3821).
+pub(crate) fn turn_to_read_over_work_below(unread: bool, finished: bool) -> bool {
+    unread && finished
 }
 
 /// Whether the label read the turn's end as finished, before any wait is
@@ -497,7 +507,7 @@ pub(super) fn turn_read_finished(facts: Option<&crate::request_view::RowFacts>) 
 /// request's running checks. A demand waits on someone else, and one whose
 /// activity the engine cannot classify is not vouched for, so neither is
 /// progress.
-fn progressing(agent: &SidebarAgentSnapshot) -> bool {
+pub(crate) fn progressing(agent: &SidebarAgentSnapshot) -> bool {
     let (demand, activity, _) = axes_of(agent);
     (demand == AgentDemand::None && activity == AgentActivity::Working)
         || subagents_running(agent)

@@ -6,8 +6,8 @@
 import { BotFace as DeskBotFace, type BotFaceSize } from "../components/bot-mark";
 import type { BotFaceOf } from "./gather";
 
-/** `tile` the bot tab's tile, `head` a room's head, `line` inside a line of words, `mark` beside a row's status mark, as the desktop's 내 차례 row, and `bar` in a reply line. */
-const SIZE = { tile: "app", head: "tile", line: "row", mark: "mark", bar: "bar" } satisfies Record<string, BotFaceSize>;
+/** `tile` the 에이전트 tab's tile, `head` a room's head, `line` inside a line of words, `mark` beside a row's status mark, as the desktop's 내 차례 row, and `bar` in a reply line. */
+const SIZE = { tile: "phone", head: "tile", line: "row", mark: "mark", bar: "bar" } satisfies Record<string, BotFaceSize>;
 
 /** Decorative: the bot's name is always beside it or in the control's name. */
 export function BotFace({ bot, size, className }: { bot: Pick<BotFaceOf, "default" | "name" | "look">; size: keyof typeof SIZE; className?: string }) {

@@ -66,6 +66,20 @@ pub struct Agent {
 ///
 /// `usage` is sent only to a machine whose hello named
 /// [`crate::hello::USAGE_DAYS`]: a build before it cannot read the kind.
+///
+/// `catalog` asks the answering machine for its own agent catalog, which
+/// it keeps since it runs a Hide of its own (with-hide/hide#3747), answered
+/// once that machine's own wait for a model read is over; it names no one
+/// and takes no command. It is sent only to a machine whose hello named
+/// [`crate::hello::AGENT_CATALOG`]: a build before it cannot read the kind.
+///
+/// `project` asks what a path is among the answering machine's own
+/// projects, which only its own Hide lists, for a start with no branch that
+/// the asking core makes there (with-hide/hide#3755). It names no one; its
+/// command is `{"path": …}` and its answer `{"kind": …}`: `folder`, `git`,
+/// `unread` while that machine still reads it, `unreadable`, or null where
+/// no project of it holds the path. It is sent only to a machine whose
+/// hello named [`crate::hello::PROJECT_KIND`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
@@ -74,6 +88,8 @@ pub enum Ask {
     Settings,
     Store,
     Usage,
+    Catalog,
+    Project,
 }
 
 /// The first message of a [`crate::StreamKind::Store`] stream: the
@@ -136,10 +152,11 @@ pub enum CoreMessage {
         refused: Option<String>,
     },
     /// The sending machine's own work that waits on a person or is done,
-    /// whole each time, for a machine that may open it (D-50): two counts
-    /// and its top rows as its core made them. The receiving core checks
-    /// every bound, keeps it only for a machine it opens, and forgets it
-    /// with the connection.
+    /// whole each time, for a machine that may open it (D-50): a
+    /// [`crate::told::Told`], its agent rows' two counts and top rows and
+    /// its own lines' count and top lines as its core made them. The
+    /// receiving core checks every bound, keeps it only for a machine it
+    /// opens, and forgets it with the connection.
     Work { work: Value },
     /// The sending computer's seat, for a machine it may open (D-60,
     /// D-78), sent when it changes and never per input. Every value is a
@@ -779,6 +796,17 @@ mod tests {
         .unwrap();
         assert!(serde_json::from_slice::<Earlier>(&usage).is_err());
         assert!(crate::hello::CAPABILITIES.contains(&crate::hello::USAGE_DAYS));
+        // And the catalog ask, which goes only to a machine whose hello
+        // named `agent_catalog` (`hello::AGENT_CATALOG`).
+        let catalog = serde_json::to_vec(&CoreMessage::Call {
+            call: 11,
+            from: None,
+            ask: Ask::Catalog,
+            command: serde_json::json!({}),
+        })
+        .unwrap();
+        assert!(serde_json::from_slice::<Earlier>(&catalog).is_err());
+        assert!(crate::hello::CAPABILITIES.contains(&crate::hello::AGENT_CATALOG));
     }
 
     #[test]

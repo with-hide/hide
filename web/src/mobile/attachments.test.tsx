@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
 // Files attached to a reply from the phone (docs/UI_BEHAVIOR.md, The phone app; Doop 08, 09): the `+` only on a computer whose hello
-// says `attachments`, the reply's words and files leaving as one input once every file is in, and the sent files over the bubble.
+// says `attachments`, the reply's words and files leaving as one input once every file is in, and the sent files under the words as
+// the desktop draws them, a photo opening large (mission-135 phone-files).
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
+  // jsdom makes no object URLs; a sent photo is kept as one, as the browser keeps it.
+  let made = 0;
+  URL.createObjectURL = () => `blob:sent-${(made += 1)}`;
+  URL.revokeObjectURL = () => undefined;
 });
 
 // Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
@@ -38,6 +44,7 @@ const listed: PhoneAgent = { device_id: "local", pane_id: "w1:p1", root_pane_id:
 async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>>) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   FakeSocket.instances = [];
   pairingPage();
   vi.resetModules();
@@ -68,7 +75,15 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   return { container, serve, type, submit, of, send, uploads, unmount: () => act(async () => root.unmount()) };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -86,6 +101,7 @@ it("sends the words and the files as one input once every file is in, and draws 
   const { container, serve, type, submit, of, send, uploads, unmount } = await openDetail({ attachments: true });
   try {
     expect(container.querySelector("[data-phone-attach]")!.getAttribute("aria-label")).toBe("Attach files");
+    uploads.attachIn(uploads.REPLY_BAR);
     const photo = uploads.reserveFile("IMG_0001.jpg", "photo")!;
     await act(async () => uploads.addFile(photo, { name: "IMG_0001.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
     const log = uploads.reserveFile("holder.log", "file")!;
@@ -113,10 +129,15 @@ it("sends the words and the files as one input once every file is in, and draws 
       type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null,
       messages: [{ id: 1, who: "you", text: `"${folder}/${shot!.stage}-IMG_0001.jpg" "${folder}/${logStage}-holder.log" 어제 잰 화면이랑 오늘 holder 로그야.`, truncated: false, at_ms: Date.now() }],
     });
-    const bubble = container.querySelector<HTMLElement>('[data-phone-message="you"]')!;
-    expect(bubble.querySelector<HTMLImageElement>('[data-phone-sent-photo="IMG_0001.jpg"] img')!.src).toBe("data:image/jpeg;base64,AA==");
-    expect(bubble.querySelector('[data-phone-sent-file="holder.log"]')!.textContent).toContain("holder.log");
-    expect(bubble.querySelector('[data-phone-sent-file="later.log"]')).toBeNull();
+    // The desktop's sent files: the photo at once from the bytes this phone sent, a press that opens it large; the log its chip.
+    const bubble = container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
+    expect(bubble.querySelector<HTMLImageElement>('[data-desk-attachment-open="IMG_0001.jpg"] img')!.src).toMatch(/^blob:/);
+    expect(bubble.querySelector('[data-desk-attachment-kind="file"] [aria-label="holder.log"]')).not.toBeNull();
+    expect(bubble.querySelector('[aria-label="later.log"]')).toBeNull();
+    await act(async () => bubble.querySelector<HTMLElement>('[data-desk-attachment-open="IMG_0001.jpg"]')!.click());
+    expect(document.querySelector<HTMLImageElement>("[data-image-preview] img")!.src).toMatch(/^blob:/);
+    await act(async () => document.querySelector<HTMLElement>('[data-image-preview] button[aria-label="Close"]')!.click());
+    expect(document.querySelector("[data-image-preview]")).toBeNull();
     expect(bubble.querySelector("p")!.textContent).toBe("어제 잰 화면이랑 오늘 holder 로그야.");
   } finally {
     await unmount();
@@ -133,6 +154,7 @@ it("offers the same + on a page the agent opened, sending a photo and a log with
     await act(async () => container.querySelector<HTMLElement>('[data-phone-look="v1"]')!.click());
     expect(container.querySelector<HTMLTextAreaElement>("[data-phone-reply]")!.placeholder).toBe("Reply about this page");
     expect(container.querySelector("[data-phone-attach]")!.getAttribute("aria-label")).toBe("Attach files");
+    uploads.attachIn(uploads.REPLY_BAR);
     const photo = uploads.reserveFile("IMG_0002.jpg", "photo")!;
     await act(async () => uploads.addFile(photo, { name: "IMG_0002.jpg", bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
     const log = uploads.reserveFile("build.log", "file")!;
@@ -160,6 +182,7 @@ it("draws a photo the agent took in as an image over the message that names its 
     const conversation = (mode: "reset" | "append", ...messages: ReturnType<typeof said>[]) =>
       serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode, before: null, running: null, messages });
     const reply = async (name: string, words: string) => {
+      uploads.attachIn(uploads.REPLY_BAR);
       const photo = uploads.reserveFile(name, "photo")!;
       await act(async () => uploads.addFile(photo, { name, bytes: new Uint8Array([1, 2, 3]), kind: "photo", thumb: "data:image/jpeg;base64,AA==" }));
       const stage = (of("attach_begin").at(-1) as { stage: string }).stage;
@@ -175,30 +198,92 @@ it("draws a photo the agent took in as an image over the message that names its 
     // The agent took the photo in as an image and recorded its path beside the words; later the same words come with a photo whose
     // path no record kept, and a photo pasted on the computer stands alone.
     await conversation("append", said(200, "you", "확인해줘", 1, [`${first}-IMG_0001.jpg`]), said(300, "agent", "봤어요"), said(400, "you", "확인해줘", 1), said(500, "you", "", 1));
-    const mine = () => [...container.querySelectorAll<HTMLElement>('[data-phone-message="you"]')];
+    const mine = () => [...container.querySelectorAll<HTMLElement>('[data-desk-thread-line="user"]')];
     const drawn = (message: HTMLElement) => [
       message.querySelector("p")?.textContent ?? null,
-      message.querySelectorAll("[data-phone-sent-photo]").length,
-      [...message.querySelectorAll("[data-phone-sent-image]")].map((chip) => chip.textContent),
+      message.querySelectorAll('[data-desk-attachment-kind="image"]').length,
+      [...message.querySelectorAll('[data-desk-attachment-kind="file"] [role="img"]')].map((chip) => chip.getAttribute("aria-label")),
     ];
     expect(mine().map(drawn)).toEqual([
       ["확인해줘", 1, []],
-      ["확인해줘", 0, ["Photo"]],
-      [null, 0, ["Photo"]],
+      ["확인해줘", 0, ["Image"]],
+      [null, 0, ["Image"]],
     ]);
 
     const second = await reply("IMG_0002.jpg", "");
     await conversation("append", said(600, "you", "", 1, [`${second}-IMG_0002.jpg`]));
     const alone = mine().at(-1)!;
-    expect(alone.querySelector<HTMLImageElement>('[data-phone-sent-photo="IMG_0002.jpg"] img')!.src).toBe("data:image/jpeg;base64,AA==");
+    expect(alone.querySelector<HTMLImageElement>('[data-desk-attachment-open="IMG_0002.jpg"] img')!.src).toMatch(/^blob:/);
     expect(alone.querySelector("p")).toBeNull();
 
     // A log the agent recorded beside no words and no image stands as its chip alone.
     await conversation("append", said(700, "you", "", 0, ["holder.log"]));
     const onlyLog = mine().at(-1)!;
-    expect(onlyLog.querySelector('[data-phone-sent-file="holder.log"]')!.textContent).toContain("holder.log");
+    expect(onlyLog.querySelector('[data-desk-attachment-kind="file"] [aria-label="holder.log"]')).not.toBeNull();
     expect(onlyLog.querySelector("p")).toBeNull();
   } finally {
     await unmount();
+  }
+});
+
+// mission-135 phone-files: a picture another screen sent stands under the operator's words as the desktop draws it, read back by
+// the name Hide kept it under from the computer, and opens large; a computer before it is asked for none.
+it("reads a picture another screen sent by its stored name, and opens it large", async () => {
+  const stored = "01234567-0123-4123-8123-0123456789ab-0-desk.png";
+  const message = { id: 1, who: "you" as const, text: `"/Users/me/.hide/state/attachments/${stored}" 이거 봐 줘.`, truncated: false, at_ms: Date.now() };
+  for (const sends of [false, true]) {
+    const { container, serve, of, unmount } = await openDetail({ attachments: true, ...(sends ? { sent_files: true } : {}) });
+    try {
+      await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, messages: [message] });
+      const bubble = () => container.querySelector<HTMLElement>('[data-desk-thread-line="user"]')!;
+      expect(bubble().querySelector('[role="img"][aria-label="desk.png"]'), "its name while it is read").not.toBeNull();
+      if (!sends) {
+        expect(of("still_open")).toEqual([]);
+        continue;
+      }
+      expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), sent: stored }]);
+      const request = (of("still_open")[0] as { request_id: string }).request_id;
+      const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2];
+      await serve({ type: "look_head", request_id: request, view_id: stored, mode: "image", size: png.length, total: png.length, truncated: false, chunks: 1 });
+      await serve({ type: "look_chunk", request_id: request, seq: 0, data: btoa(String.fromCharCode(...png)) });
+      await serve({ type: "look_end", request_id: request, view_id: stored });
+      await act(async () => bubble().querySelector<HTMLElement>('[data-desk-attachment-open="desk.png"]')!.click());
+      expect(document.querySelector<HTMLImageElement>("[data-image-preview] img")!.src).toMatch(/^blob:/);
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+// mission-135 tray-phone: a file the operator sent that is not a picture opens in the full-screen viewer a View opens in, read by
+// the name Hide kept it under and nothing else; back returns to the conversation. A computer before it is asked for nothing.
+it("opens a sent file that is not a picture full screen by its stored name, and goes back to the conversation", async () => {
+  const stored = "01234567-0123-4123-8123-0123456789ab-0-notes.md";
+  const message = { id: 1, who: "you" as const, text: `"/Users/me/.hide/state/attachments/${stored}" 이거 읽어 줘.`, truncated: false, at_ms: Date.now() };
+  for (const sends of [false, true]) {
+    const { container, serve, of, unmount } = await openDetail({ attachments: true, ...(sends ? { sent_files: true } : {}) });
+    try {
+      await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", before: null, running: null, messages: [message] });
+      const chip = () => container.querySelector<HTMLElement>('[data-desk-thread-line="user"] [data-desk-attachment-open="notes.md"]');
+      if (!sends) {
+        expect(chip(), "its name alone").toBeNull();
+        continue;
+      }
+      await act(async () => chip()!.click());
+      expect(of("still_open")).toEqual([{ type: "still_open", request_id: expect.any(String), sent: stored }]);
+      expect(container.querySelector("[data-phone-sent-file]")!.getAttribute("data-phone-sent-file")).toBe(stored);
+      const request = (of("still_open")[0] as { request_id: string }).request_id;
+      const text = "# 메모\n\n다시 봐 줘";
+      const bytes = new TextEncoder().encode(text);
+      await serve({ type: "look_head", request_id: request, view_id: stored, mode: "markdown", size: bytes.length, total: bytes.length, truncated: false, chunks: 1 });
+      await serve({ type: "look_chunk", request_id: request, seq: 0, data: btoa(String.fromCharCode(...bytes)) });
+      await serve({ type: "look_end", request_id: request, view_id: stored });
+      expect(container.querySelector("[data-phone-sent-file]")!.textContent).toContain("다시 봐 줘");
+      expect(container.querySelector("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("notes.md");
+      await act(async () => container.querySelector<HTMLElement>('[data-phone-sent-file] [data-phone-back="sent"]')!.click());
+      expect(container.querySelector("[data-phone-sent-file]")).toBeNull();
+    } finally {
+      await unmount();
+    }
   }
 });

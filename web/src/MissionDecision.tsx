@@ -222,8 +222,9 @@ export function DecisionBanner({ mission, device, actions, onNode }: { mission: 
  * turn mark while the operator has not looked at it, a check once they have,
  * `닫힘` once it closed, and who linked it. Pressing an open one brings it
  * forward; pressing a closed one opens it again from what its link kept.
+ * A Hide Bot thread's mission card draws the same list (`thread-mission.tsx`).
  */
-function DecisionViews({ views, onOpen }: { views: LinkedView[]; onOpen: (view: LinkedView) => void }) {
+export function DecisionViews({ views, onOpen }: { views: LinkedView[]; onOpen: (view: LinkedView) => void }) {
   const { t } = useInterfaceTranslation();
   const [all, setAll] = useState(false);
   const shown = all ? views : views.slice(0, DECISION_VIEWS_SHOWN);

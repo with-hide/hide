@@ -85,7 +85,7 @@ export function NoticeLine({ notice, onToggle, size = "desktop" }: { notice: Not
       data-notice-open={notice.open ? "true" : undefined}
     >
       <span className="shrink-0 font-semibold text-subtle-foreground" data-notice-from="true">{who}</span>
-      <span className={cn("min-w-0 flex-1", notice.open ? "pointer-events-auto select-text whitespace-pre-wrap break-keep [overflow-wrap:anywhere]" : "truncate")} data-notice-text={notice.open ? "whole" : "line"}>{notice.open ? notice.text : notice.first}</span>
+      <span className={cn("min-w-0 flex-1", notice.open ? "pointer-events-auto select-text whitespace-pre-wrap break-keep" : "truncate")} data-notice-text={notice.open ? "whole" : "line"}>{notice.open ? notice.text : notice.first}</span>
     </LogLine>
   );
 }

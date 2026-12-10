@@ -2,6 +2,103 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.4.1",
+      "date": "2026-12-07",
+      "highlights": [],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Your turn is one list everywhere: the sidebar, Tasks and each device's tile count the same things, whether an agent asks, a mission has a question, an automation stopped for you or a bot asks in a thread.",
+            "ko": "내 차례가 어디서나 한 목록이에요. 에이전트의 질문, 미션의 질문, 나를 기다리며 멈춘 자동화, 봇 스레드의 질문을 사이드바와 태스크, 기기 칸이 똑같이 세어요.",
+            "zh-CN": "“轮到你”在各处都是同一个列表：无论是智能体提问、任务有问题、自动化停下等你，还是机器人在线程里询问，侧栏、任务和每台设备的格子计数都相同。",
+            "ja": "「あなたの番」がどこでも一つのリストになりました。エージェントの質問、ミッションの質問、あなたを待って止まった自動化、スレッドでのボットの質問を、サイドバー、タスク、各デバイスの枠が同じように数えます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Over the input box, a tray shows what needs you: To check for questions, To look at for Views you have not opened yet, and Running with what each running session is doing now. One item is a row you press, and two or more fold under one line.",
+            "ko": "입력칸 위 트레이에 확인할 것(질문), 볼 것(아직 안 연 보기), 도는 중(돌고 있는 세션이 지금 하는 일)이 보여요. 하나면 그 줄을 바로 누르고, 둘부터는 한 줄로 묶여 펼쳐져요.",
+            "zh-CN": "输入框上方的托盘会显示需要你处理的内容：待确认是提问，待查看是你还没打开的视图，运行中是每个运行中的会话正在做的事。只有一项时直接点那一行，两项以上会收进一行，点开即可展开。",
+            "ja": "入力欄の上のトレイに、確認すること（質問）、確認待ち（まだ開いていないビュー）、実行中（各セッションが今していること）が表示されます。1件ならその行をそのまま押し、2件以上は1行にまとまって開けます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "On the phone, an agent's conversation and a bot's room and thread look like the desktop's, with the same tray over the input box; a thread's head shows its Views, mission and pull request, and you can attach files and open what was sent full screen.",
+            "ko": "폰에서도 에이전트 대화와 봇 방·스레드가 데스크톱과 같은 모습이고, 입력칸 위에 같은 트레이가 있어요. 스레드 머리에 보기·미션·PR이 보이고, 파일을 붙이거나 보낸 파일을 크게 열 수 있어요.",
+            "zh-CN": "在手机上，智能体的对话以及机器人的房间和线程与桌面版外观相同，输入框上方也有同样的托盘；线程顶部显示其视图、任务和拉取请求，还可以附加文件，并全屏打开已发送的内容。",
+            "ja": "スマホでも、エージェントの会話とボットのルーム・スレッドがデスクトップと同じ見た目になり、入力欄の上に同じトレイがあります。スレッドの見出しにビュー、ミッション、プルリクエストが表示され、ファイルを添付したり、送ったものを全画面で開いたりできます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The phone's agent list orders bot questions, missions and automations among the agents by time, as the desktop does, and messages use more of the screen's width.",
+            "ko": "폰 에이전트 목록이 데스크톱처럼 봇 질문, 미션, 자동화를 에이전트 사이에 시간 순으로 섞어 보여 주고, 메시지는 화면 너비를 더 넓게 써요.",
+            "zh-CN": "手机上的智能体列表会像桌面版一样，把机器人提问、任务和自动化按时间排在智能体之间，消息也能使用更宽的屏幕。",
+            "ja": "スマホのエージェント一覧が、デスクトップと同じようにボットの質問、ミッション、自動化をエージェントの間に時間順で並べ、メッセージは画面の幅をより広く使います。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A paired computer's missions, automations and bot questions show under it in the sidebar and Tasks and count in its tile.",
+            "ko": "연결한 다른 컴퓨터의 미션, 자동화, 봇 질문이 사이드바와 태스크에서 그 컴퓨터 아래에 보이고 그 기기 칸 숫자에 들어가요.",
+            "zh-CN": "已配对电脑的任务、自动化和机器人提问会显示在侧栏和任务中该电脑下方，并计入它的格子。",
+            "ja": "つないだ別のコンピューターのミッション、自動化、ボットの質問が、サイドバーとタスクでそのコンピューターの下に表示され、その枠の数に入ります。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Opening an automation inside a bot keeps you in that bot, and the reply bar keeps the agent's logo while a turn runs.",
+            "ko": "봇 안에서 자동화를 누르면 그 봇에 머물러요. 답장 칸은 턴이 도는 동안에도 에이전트 로고를 보여 줘요.",
+            "zh-CN": "在机器人中打开自动化时会留在该机器人里；回合运行期间，回复栏也会保留智能体的标志。",
+            "ja": "ボットの中で自動化を開くと、そのボットにとどまります。返信欄はターンの実行中もエージェントのロゴを表示します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The highlighted row of the input box's / menu stays in view as you move with the arrow keys.",
+            "ko": "입력칸의 / 메뉴에서 화살표로 움직여도 선택한 줄이 화면 안에 남아요.",
+            "zh-CN": "在输入框的 / 菜单中用方向键移动时，选中的行会保持在可见范围内。",
+            "ja": "入力欄の / メニューで矢印キーを動かしても、選んだ行が画面内に残ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Japanese and Chinese text in settings and other panels wraps inside its box instead of running past it.",
+            "ko": "설정 등 여러 화면에서 일본어와 중국어 글자가 상자 밖으로 넘치지 않고 안에서 줄을 바꿔요.",
+            "zh-CN": "设置等面板中的日文和中文文字会在框内换行，不再超出边框。",
+            "ja": "設定などの画面で、日本語と中国語の文字が枠からはみ出さず、枠の中で折り返します。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A web page open in a View no longer covers the Start panel.",
+            "ko": "보기에 연 웹 페이지가 시작 패널을 가리지 않아요.",
+            "zh-CN": "在视图中打开的网页不再遮住启动面板。",
+            "ja": "ビューで開いたウェブページが、開始パネルを隠さなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An agent can mark a letter that came back undelivered as read, instead of only cancelling it.",
+            "ko": "전달되지 못하고 돌아온 편지를 보낸 에이전트가 취소하지 않고 확인 처리할 수 있어요.",
+            "zh-CN": "未能送达而退回的信件，发信的智能体现在可以标记为已读，而不必只能取消。",
+            "ja": "届かずに戻ってきた手紙を、送ったエージェントが取り消さずに既読にできるようになりました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.4.0",
       "date": "2026-12-06",
       "summary": {

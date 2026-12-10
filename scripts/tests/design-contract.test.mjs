@@ -93,3 +93,30 @@ test('the web token check refuses a modal drawn on bg-dialog that does not mark 
   const marked = check('export const Panel = () => <ModalSurface><div role="dialog" data-modal-surface="true" className="bg-dialog shadow-modal" /></ModalSurface>;\n');
   assert.equal(marked.status, 0, marked.stdout + marked.stderr);
 });
+
+test('the web token check takes break-keep alone and refuses a second spelling of keeping Korean words whole', t => {
+  const repo = path.resolve(import.meta.dirname, '../..');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hide-web-keep-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  fs.mkdirSync(path.join(root, 'design'));
+  fs.copyFileSync(path.join(repo, 'design/tokens.json'), path.join(root, 'design/tokens.json'));
+  fs.mkdirSync(path.join(root, 'web/src/generated'), {recursive: true});
+  fs.copyFileSync(path.join(repo, 'web/src/tokens.css'), path.join(root, 'web/src/tokens.css'));
+  fs.copyFileSync(path.join(repo, 'web/src/generated/accents.ts'), path.join(root, 'web/src/generated/accents.ts'));
+  const check = source => {
+    fs.writeFileSync(path.join(root, 'web/src/note.tsx'), source);
+    return spawnSync(process.execPath, [path.join(repo, 'scripts/check-web-tokens.mjs'), root], {encoding: 'utf8'});
+  };
+  for (const [source, refusal] of [
+    ['<p className="break-keep text-body wrap-anywhere" />', /a wrap class beside break-keep/],
+    ['<p className={`break-words break-keep ${tone}`} />', /a wrap class beside break-keep/],
+    ['<p className="text-body [word-break:keep-all]" />', /write break-keep/],
+    ['<div className="[&:lang(ko)]:break-keep" />', /write break-keep/],
+  ]) {
+    const refused = check(`export const Note = () => ${source};\n`);
+    assert.notEqual(refused.status, 0, source);
+    assert.match(refused.stderr, refusal);
+  }
+  const alone = check('export const Note = () => <p className="break-keep text-body [&_a]:wrap-anywhere" />;\n');
+  assert.equal(alone.status, 0, alone.stdout + alone.stderr);
+});

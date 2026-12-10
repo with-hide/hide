@@ -79,11 +79,13 @@ export function deskTabCount(view: DeskViewSnapshot | null): number {
  * B39): a file of a checkout, an output a session opened, or one of Hide's
  * cards (a mission's map, a pull request). `project` is the project of the
  * session whose output it is, where a pull request the catalog does not list
- * is looked for.
+ * is looked for. `listed` says the core lists the output as a View of its own
+ * (a Hide Bot thread's `made`), so it opens by its id though no card the
+ * window holds lists it now.
  */
 export type DeskOpen =
   | { kind: "file"; device_id: string; root: string; path: string }
-  | { kind: "output"; output: DeskOutput; project?: string | null }
+  | { kind: "output"; output: DeskOutput; project?: string | null; listed?: true }
   | { kind: "card"; card: DetailItem }
   /** A file outside every checkout, as this computer's desktop host granted it: the grant, never the path. */
   | { kind: "outside"; grant: string; name: string; file_kind: ExternalKind };
@@ -123,7 +125,7 @@ export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOp
     }
     return url ? { link: url } : { refused: "desk open: a pull request with no address" };
   }
-  if (output.device_id !== null && output.checkout !== null && listed(output)) {
+  if (output.device_id !== null && output.checkout !== null && (open.listed || listed(output))) {
     // The core places it under a display id the window cannot know ahead,
     // and names it in the open's receipt, which the keyboard follows.
     return { send: { kind: "output", device_id: output.device_id, checkout: output.checkout, id: output.id }, focus: { receipt: true } };

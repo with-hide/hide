@@ -9,7 +9,8 @@ import { Hint } from "./ui/tooltip";
  * 1. `head`: the title and, at its end, the PR chip, the mission chip of the mission it conducts and the time; no
  *    other chip, so a project never pushes the title out, and the title is cut first, the chips and the time never.
  * 2. `detail`: the question while the row asks the operator, the result while it waits to be read, nothing
- *    otherwise (`detailLine` in `agentRow.ts` decides it from the core's line).
+ *    otherwise (`detailLine` in `agentRow.ts` decides it from the core's line); the `도는 중` tray, which lists a
+ *    session only while it works, puts what it does now there when that leaves it empty (`SessionLine`, `thread-asks.tsx`).
  * 3. `foot`: where the session belongs, its project, or the tool or automation that owns it, and then its
  *    chips (branch, device, the View to look at); a bot thread's row names no bot there, its face says it. Inside the project tree the
  *    rows above already say the project, so it is left out there and the row is indented instead.
@@ -192,7 +193,7 @@ export function SessionRow({
             </>
           ) : right ? <span className="flex shrink-0 items-center" data-session-row-right="true">{right}</span> : null}
         </>}
-        detail={line ? <span className={cn("min-w-0", line.wrap ? "whitespace-normal break-keep [overflow-wrap:anywhere]" : "truncate", line.className ?? "text-muted-foreground")} data-session-row-line="true">{line.text}</span> : null}
+        detail={line ? <span className={cn("min-w-0", line.wrap ? "whitespace-normal break-keep" : "truncate", line.className ?? "text-muted-foreground")} data-session-row-line="true">{line.text}</span> : null}
       >
         {below ? <span className="flex min-w-0 flex-wrap items-center gap-xs pt-xxs">{below}</span> : null}
         {children}

@@ -229,7 +229,7 @@ function ModelSelect({
       {trigger}
       <SelectContent>
         <SelectItem value={DEFAULT_ITEM} data-agent-model-option="">
-          {t("agentPicker.cliDefault")}
+          {t("desk.bar.default")}
         </SelectItem>
         {models.map((id) => (
           <SelectItem key={id} value={id} data-agent-model-option={id}>

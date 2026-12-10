@@ -218,7 +218,7 @@ export type PaneChipState = "planning" | "running" | "turn" | "merge_wait" | "do
  * still asks too, a put-away one not), what it asks first, in the same reasons as the map and both lists; a decision
  * the operator answered asks nothing more (`awaitsOperator`).
  */
-export function missionTurn(mission: Mission, listed: boolean): MissionTurn | null {
+export function missionTurn(mission: MissionBrief, listed: boolean): MissionTurn | null {
   if (!listed) return null;
   const [first] = turnItems(mission, () => null).filter(awaitsOperator);
   return first ? (first.kind === "decision" ? "decision" : "attention") : null;
@@ -228,7 +228,7 @@ export function missionTurn(mission: Mission, listed: boolean): MissionTurn | nu
 export const TURN_WORDS: Record<MissionTurn, MessageKey> = { decision: "mission.askDecision", attention: "mission.attention" };
 
 /** The delay an open mission is held by, which its chips and its list row mark with a grey pause; none while it runs or once it ended. */
-export function missionDelay(mission: Mission): string | null {
+export function missionDelay(mission: Pick<Mission, "status"> & Partial<Pick<Mission, "delay">>): string | null {
   return missionOpen(mission) ? (mission.delay ?? null) : null;
 }
 
@@ -373,7 +373,7 @@ export function missionHeadCells(mission: Mission): HeadCell[] {
 }
 
 /** The colour a mission's own chip wears on the sidebar row, the Overview and its Conductor's pane (B35): the operator's turn while it is `listed` in 내 차례, else its state. */
-export function missionTone(mission: Mission, listed: boolean): CellTone {
+export function missionTone(mission: MissionBrief, listed: boolean): CellTone {
   return missionToneOf(mission.status, missionTurn(mission, listed) !== null, missionStalled(mission));
 }
 
@@ -1252,7 +1252,9 @@ export function openAttention<A extends Omit<MissionAttention, "choices">>(missi
  * the next of them (`next`, named after `외 N건`), and since when the first was asked. Everything the mission asks is on this one row;
  * the Conductor's own row says none of it.
  */
-export type MissionAsk = { mission: Mission; since_unix_ms: number; more: number; lead: TurnItem<MissionNode>; next: TurnItem<MissionNode> | null };
+export type MissionAsk = MissionAskOf<Mission>;
+/** `MissionAsk` of any mission the shared rules read, such as another machine's as its phones receive it. */
+export type MissionAskOf<M extends MissionBrief> = { mission: M; since_unix_ms: number; more: number; lead: TurnItem<M["nodes"][number]>; next: TurnItem<M["nodes"][number]> | null };
 
 /** The last still-open held PR and the other open PRs, from the core's
  * merge reading. Older cores omit `prs` and keep their previous PR display. */
@@ -1265,17 +1267,22 @@ export function mergePull(node: Pick<MissionNode, "merge" | "pr" | "pr_state" | 
   return { number, state, reference, more: Math.max(0, (open?.length ?? 1) - 1) };
 }
 
+/** When a mission began to ask, which its own Needs You row stands by: its first ask's time, else its start. */
+export function missionAskSince(mission: Pick<Mission, "asks" | "created_at_unix_ms">): number {
+  return mission.asks?.[0]?.since_unix_ms ?? mission.created_at_unix_ms;
+}
+
 /** The missions `ids` names as their own Needs You rows, in its order, each as `MissionAsk` reads the core's asks of it. */
-export function missionAsks(missions: readonly Mission[], ids: readonly string[]): MissionAsk[] {
+export function missionAsks<M extends MissionBrief>(missions: readonly M[], ids: readonly string[]): MissionAskOf<M>[] {
   const byId = new Map(missions.map((mission) => [mission.id, mission]));
-  return ids.flatMap((id): MissionAsk[] => {
+  return ids.flatMap((id): MissionAskOf<M>[] => {
     const mission = byId.get(id);
     const asks = mission?.asks;
     if (!mission || !asks) return [];
     const items = askItems(mission, asks);
     const [lead, next] = items;
     if (!lead) return [];
-    return [{ mission, since_unix_ms: asks[0]?.since_unix_ms ?? mission.created_at_unix_ms, more: items.length - 1, lead, next: next ?? null }];
+    return [{ mission, since_unix_ms: missionAskSince(mission), more: items.length - 1, lead, next: next ?? null }];
   });
 }
 

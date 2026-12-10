@@ -213,6 +213,19 @@ pub enum StartRefusal {
     HolderUnconfirmed(String),
 }
 
+impl StartRefusal {
+    /// A start's record write that failed ([`Panes::write_record`]): one
+    /// refused before it replaced anything left the record as it was, so the
+    /// start failed; any other may have landed, and its outcome is unknown.
+    fn unwritten(error: record::WriteError) -> Self {
+        let why = format!("its record could not be written: {error}");
+        match error {
+            record::WriteError::BeforeReplace { .. } => Self::Failed(why),
+            _ => Self::Uncertain(why),
+        }
+    }
+}
+
 impl std::fmt::Display for StartRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -545,6 +558,28 @@ impl Panes {
             target.extend(fields.clone());
         }
         (self.sink)(value);
+    }
+
+    /// Writes `current` as its pane's record; the caller holds the records'
+    /// lock. A failure is logged here, where it happened, with the point it
+    /// failed at: before the replacement, the record is as it was.
+    fn write_record(&self, current: &PaneRecord) -> Result<(), record::WriteError> {
+        record::write(
+            &layout::pane_record(&self.state_dir, &current.pane),
+            current,
+        )
+        .inspect_err(|error| {
+            self.emit(
+                "pane_holder.record_unwritten",
+                json!({
+                    "pane": current.pane,
+                    "incarnation": current.incarnation,
+                    "file": "pane_record",
+                    "phase": error.phase(),
+                    "error": error.to_string(),
+                }),
+            );
+        })
     }
 
     fn lock(&self) -> Result<hide_platform::fs::lock::Lock, String> {
@@ -997,7 +1032,8 @@ impl Panes {
                     if current.reservation.is_some() {
                         current.phase = Phase::Ended;
                         current.end = Some(End::new(EndReason::StartFailed, reason.as_str()));
-                        record::write(&path, &current).map_err(|error| error.to_string())?;
+                        self.write_record(&current)
+                            .map_err(|error| error.to_string())?;
                         return Ok(FailedStart::Recorded);
                     }
                     std::fs::remove_file(&path).map_err(|error| error.to_string())?;
@@ -1007,7 +1043,8 @@ impl Panes {
                     current.holder = Some(holder);
                     current.phase = Phase::Ended;
                     current.end = Some(End::new(EndReason::StartUnconfirmed, reason.as_str()));
-                    record::write(&path, &current).map_err(|error| error.to_string())?;
+                    self.write_record(&current)
+                        .map_err(|error| error.to_string())?;
                     Ok(FailedStart::Unconfirmed(holder))
                 }
             }
@@ -1060,7 +1097,7 @@ impl Panes {
                 return Err(CloseError::OtherOwner);
             }
             self.prepare_close(&mut current);
-            record::write(&path, &current)
+            self.write_record(&current)
                 .map_err(|error| CloseError::Failed(error.to_string()))?;
             current
         };
@@ -1687,7 +1724,7 @@ impl Panes {
         let _lock = self.lock()?;
         match record::read(&path) {
             Ok(Some(now)) if now == *read => {
-                record::write(&path, new).map_err(|error| error.to_string())
+                self.write_record(new).map_err(|error| error.to_string())
             }
             Ok(_) => Err("the record changed while it was settled".to_owned()),
             Err(error) => Err(error.to_string()),

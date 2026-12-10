@@ -160,8 +160,30 @@ fn cut(text: &str, chars: usize) -> String {
     text.chars().take(chars).collect()
 }
 
-/// The list frame for the agent `key`: one row per View, with no path.
-pub fn list_frame(key: &AgentKey, looks: &LookViews) -> Value {
+/// Whose Views a phone reads: the agent of a pane it was shown, or a Hide
+/// Bot thread's, what its sessions and its bot made (mission-135,
+/// `Core::thread_looks`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Scope {
+    Agent(AgentKey),
+    Thread(u64),
+}
+
+impl Scope {
+    /// How a frame names it: the device and the pane, or the thread.
+    fn named(&self, frame: &mut Value) {
+        match self {
+            Self::Agent(key) => {
+                frame["device_id"] = json!(key.device_id);
+                frame["pane_id"] = json!(key.pane_id);
+            }
+            Self::Thread(thread) => frame["thread"] = json!(thread),
+        }
+    }
+}
+
+/// The list frame for `scope`: one row per View, with no path.
+pub fn list_frame(scope: &Scope, looks: &LookViews) -> Value {
     let views: Vec<Value> = looks
         .views
         .iter()
@@ -181,14 +203,21 @@ pub fn list_frame(key: &AgentKey, looks: &LookViews) -> Value {
             row
         })
         .collect();
-    json!({
-        "type": "looks", "device_id": key.device_id, "pane_id": key.pane_id,
-        "views": views, "omitted": looks.omitted,
-    })
+    let mut frame = json!({"type": "looks", "views": views, "omitted": looks.omitted});
+    scope.named(&mut frame);
+    frame
 }
 
-/// What a `look_open` may carry, and nothing else.
-const OPEN_FIELDS: [&str; 5] = ["type", "request_id", "device_id", "pane_id", "view_id"];
+/// What a `look_open` may carry, and nothing else: a pane's device and id,
+/// or a Hide Bot thread's number, beside the View's id.
+const OPEN_FIELDS: [&str; 6] = [
+    "type",
+    "request_id",
+    "device_id",
+    "pane_id",
+    "thread",
+    "view_id",
+];
 
 /// A request for one View's content, checked for shape.
 #[derive(Debug, Eq, PartialEq)]
@@ -266,6 +295,46 @@ pub fn still_request(message: &Value) -> Result<StillRequest<'_>, Malformed> {
         .filter(|id| valid_request_id(id))
         .ok_or(Malformed::Invalid)?;
     Ok(StillRequest { request_id, still })
+}
+
+/// What a `still_open` for a sent picture may carry, and nothing else.
+const SENT_FIELDS: [&str; 3] = ["type", "request_id", "sent"];
+
+/// A request for a file the operator sent (mission-135 phone-files, a
+/// picture; tray-phone, any other file), by the name Hide kept it under on
+/// this computer. A device's pane has no
+/// conversation on the phone and Hide Bot's files are the core's, so a
+/// phone never names another machine's.
+#[derive(Debug, Eq, PartialEq)]
+pub struct SentRequest<'a> {
+    pub request_id: &'a str,
+    pub name: &'a str,
+}
+
+/// Reads a `still_open` that names `sent`: a request id and a file's name
+/// in the shape Hide gives a sent file (`sent_name`), never a path.
+pub fn sent_request(message: &Value) -> Result<SentRequest<'_>, Malformed> {
+    use hide_node_link::attachments::sent_name;
+    let Some(fields) = message.as_object() else {
+        return Err(Malformed::Invalid);
+    };
+    if let Some(name) = fields
+        .keys()
+        .find(|name| !SENT_FIELDS.contains(&name.as_str()))
+    {
+        return Err(Malformed::Beyond(name.chars().take(32).collect()));
+    }
+    let name = message
+        .get("sent")
+        .and_then(Value::as_str)
+        .filter(|name| sent_name(name))
+        .ok_or(Malformed::Invalid)?;
+    let request_id = message
+        .get("request_id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_request_id(id))
+        .ok_or(Malformed::Invalid)?;
+    Ok(SentRequest { request_id, name })
 }
 
 /// The kept pictures a mission frame lists on its steps: a connection keeps
@@ -496,7 +565,7 @@ pub fn open_still(
     let (id, still) = (request_id.to_owned(), still.to_owned());
     let task = tokio::spawn(async move {
         let opened = mobile.page_stills().open(&still);
-        match read_still(&id, &still, opened, IMAGE_CAP).await {
+        match read_still(&id, &still, "still", opened, IMAGE_CAP, true).await {
             Ok(read) => send_read(&id, &still, "image", read, &frames, &pace).await,
             Err(state) => {
                 let _ = frames.send(result(&id, &still, state)).await;
@@ -506,25 +575,67 @@ pub fn open_still(
     Transfer { task }
 }
 
-/// Reads the kept picture `still` that `opened` opened, through the frames
-/// the desktop's `file_bytes` read of it sends (`send_opened_file_bytes`),
-/// refused past `cap`. The error is the `look_result` state to answer.
+/// Starts sending a file the operator sent, under the name it asked by, from
+/// Hide's own folders of sent files and nothing else: a picture as
+/// [`open_still`] sends a kept one (`Attachments::open_sent`, the desktop's
+/// reader of a sent picture), any other file as a View of a document is
+/// sent (`Attachments::open_sent_file`), its text or Markdown, its first
+/// `TEXT_CAP` bytes and said cut when it is longer, or a `look_result`
+/// `other` when it is not text, as a PDF View is named. A file not kept any more is a `look_result` `not_found`.
+pub fn open_sent(
+    mobile: &Arc<Mobile>,
+    pace: &Arc<Pace>,
+    request: &SentRequest<'_>,
+    frames: mpsc::Sender<Value>,
+) -> Transfer {
+    pace.begin(request.request_id);
+    let (mobile, pace) = (Arc::clone(mobile), Arc::clone(pace));
+    let (id, name) = (request.request_id.to_owned(), request.name.to_owned());
+    let task = tokio::spawn(async move {
+        let picture = hide_node_link::attachments::picture_name(&name);
+        let (opened, cap) = if picture {
+            (mobile.attachments().open_sent(&name), IMAGE_CAP)
+        } else {
+            (mobile.attachments().open_sent_file(&name), TEXT_CAP)
+        };
+        match read_still(&id, &name, "sent", opened, cap, picture).await {
+            Ok(read) if picture => send_read(&id, &name, "image", read, &frames, &pace).await,
+            Ok(read) if !is_text(&read.bytes) => {
+                let _ = frames.send(result(&id, &name, "other")).await;
+            }
+            Ok(read) => send_read(&id, &name, text_mode(&name), read, &frames, &pace).await,
+            Err(state) => {
+                let _ = frames.send(result(&id, &name, state)).await;
+            }
+        }
+    });
+    Transfer { task }
+}
+
+/// Reads the file named `still` that `opened` opened, a kept picture
+/// (`kind` `still`) or a sent file (`sent`), through the frames the desktop's
+/// `file_bytes` read of it sends (`send_opened_file_bytes`): a picture
+/// (`whole`) refused past `cap`, as a View's image is, any other file its
+/// first `cap` bytes, as a View's document is, its head then saying it was
+/// cut. The error is the `look_result` state to answer.
 async fn read_still(
     request_id: &str,
     still: &str,
+    kind: &str,
     opened: server::OpenedFile,
     cap: u64,
+    whole: bool,
 ) -> Result<Read, &'static str> {
     let event = json!({
         "schema_version": 2, "kind": "file_bytes",
-        "payload": {"request_id": request_id, "path": still, "still": true, "offset": 0, "length": cap},
+        "payload": {"request_id": request_id, "path": still, kind: true, "offset": 0, "length": cap},
     });
     let (sink, frames) = mpsc::channel::<Message>(2);
     let reading = tokio::spawn(async move {
         let mut sink = sink;
         let _ = server::send_opened_file_bytes(&mut sink, &event, opened).await;
     });
-    let outcome = collect(frames, still, cap, true).await;
+    let outcome = collect(frames, still, cap, whole).await;
     reading.abort();
     let (bytes, total) = outcome?;
     Ok(Read {
@@ -1033,16 +1144,20 @@ async fn chunks(
         Shown::Image => "image",
         Shown::Page => "page",
         Shown::Html => "html",
-        // The desktop's own rule for what a Markdown file is, so the two draw alike.
-        _ if hide_host::document::language_for(std::path::Path::new(file_name(view)))
-            .as_deref()
-            == Some("markdown") =>
-        {
-            "markdown"
-        }
-        _ => "text",
+        _ => text_mode(file_name(view)),
     };
     send_read(request_id, id, mode, read, frames, pace).await;
+}
+
+/// How a document named `name` is drawn: Markdown by the desktop's own rule
+/// for what a Markdown file is, so the two draw alike, else plain text.
+fn text_mode(name: &str) -> &'static str {
+    if hide_host::document::language_for(std::path::Path::new(name)).as_deref() == Some("markdown")
+    {
+        "markdown"
+    } else {
+        "text"
+    }
 }
 
 /// Sends the head of mode `mode`, the chunks and the end of one read of
@@ -1160,6 +1275,7 @@ mod tests {
                 grant: "a".repeat(32),
                 name: "report".into(),
                 kind,
+                agent_opened: true,
             });
             Shown::of(&view)
         };
@@ -1200,7 +1316,7 @@ mod tests {
         let mut web = view("site", DisplayKind::Browser);
         web.url = Some("https://example.com/".into());
         let frame = list_frame(
-            &key,
+            &Scope::Agent(key),
             &LookViews {
                 views: vec![local, web],
                 omitted: 0,
@@ -1220,7 +1336,7 @@ mod tests {
         };
         let shown = view("notes.md", DisplayKind::File);
         let frame = list_frame(
-            &key,
+            &Scope::Agent(key),
             &LookViews {
                 views: vec![shown],
                 omitted: 2,
@@ -1233,6 +1349,23 @@ mod tests {
         assert_eq!(frame["omitted"], 2);
     }
 
+    /// mission-135: a Hide Bot thread's list is named by the thread alone,
+    /// no pane, and names its Views as an agent's list does.
+    #[test]
+    fn a_threads_list_names_the_thread_and_never_a_path() {
+        let frame = list_frame(
+            &Scope::Thread(12),
+            &LookViews {
+                views: vec![view("notes.md", DisplayKind::File)],
+                omitted: 0,
+            },
+        );
+        assert_eq!(frame["thread"], 12);
+        assert!(frame.get("pane_id").is_none() && frame.get("device_id").is_none());
+        assert_eq!(frame["views"][0]["id"], "d-1");
+        assert!(!frame.to_string().contains("/repo"));
+    }
+
     #[test]
     fn sixty_four_long_views_still_fit_one_relay_message() {
         let key = AgentKey {
@@ -1242,7 +1375,7 @@ mod tests {
         let mut long = view(&"n".repeat(4000), DisplayKind::Browser);
         long.url = Some("u".repeat(4000));
         let frame = list_frame(
-            &key,
+            &Scope::Agent(key),
             &LookViews {
                 views: vec![long; 64],
                 omitted: 0,
@@ -1794,6 +1927,7 @@ mod tests {
             grant: grant.to_string().repeat(32),
             name: name.to_owned(),
             kind,
+            agent_opened: true,
         });
         looked
     }
@@ -1832,6 +1966,34 @@ mod tests {
             ("display_closed", None),
         ] {
             assert_eq!(page_reason(reason), told, "{reason}");
+        }
+    }
+
+    /// mission-135 phone-files: a sent picture is named in the shape Hide
+    /// gives a sent file on this computer, and nothing else rides along: no
+    /// device, no path, no other kind of name.
+    #[test]
+    fn a_sent_request_names_a_file_in_the_shape_hide_keeps_it_under() {
+        let stored = "01234567-0123-4123-8123-0123456789ab-0-shot.png";
+        let ask = |sent: &str| json!({"type": "still_open", "request_id": "s-1", "sent": sent});
+        let read = |message: &Value| sent_request(message).map(|request| request.name.to_owned());
+        assert_eq!(read(&ask(stored)), Ok(stored.to_owned()));
+        // tray-phone: a sent file that is not a picture is named the same way.
+        let notes = "01234567-0123-4123-8123-0123456789ab-notes.md";
+        assert_eq!(read(&ask(notes)), Ok(notes.to_owned()));
+        let mut on_device = ask(stored);
+        on_device["device_id"] = json!("studio");
+        assert_eq!(
+            read(&on_device),
+            Err(Malformed::Beyond("device_id".to_owned()))
+        );
+        for refused in [
+            "hide-01234567-0123-4123-8123-0123456789ab-0.png",
+            "/etc/01234567-0123-4123-8123-0123456789ab-0-shot.png",
+            "01234567-0123-4123-8123-0123456789ab-0-../shot.png",
+            "shot.png",
+        ] {
+            assert_eq!(read(&ask(refused)), Err(Malformed::Invalid), "{refused}");
         }
     }
 

@@ -106,7 +106,7 @@ it("draws no branch for a folder, and an older Mac's places as projects of their
 
 it("puts who under the text: the agent, then the model with the CLI's default first", async () => {
   await open(catalog(TARGETS));
-  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Claude" + "CLI default");
+  expect(find('[data-phone-start-who="true"]')!.textContent).toBe("Claude" + "Default");
   await press("[data-phone-start-model]");
-  expect(all('[data-phone-start-list="model"] [data-phone-start-option]').map((row) => row.textContent)).toEqual(["CLI default", "opus"]);
+  expect(all('[data-phone-start-list="model"] [data-phone-start-option]').map((row) => row.textContent)).toEqual(["Default", "opus"]);
 });

@@ -69,7 +69,7 @@ export function MapPanelHead({ mark, title, titleField, ways, close, onClose, fa
     <section className="sticky top-0 z-10 -mx-md flex min-w-0 flex-col gap-xxs bg-background px-md pb-xs pt-sm" data-panel-part="head">
       <div className="flex min-w-0 items-start gap-xs">
         <span className="mt-xxs flex shrink-0">{mark}</span>
-        {titleField ?? <h3 className="min-w-0 flex-1 break-words text-subhead font-semibold [word-break:keep-all]" data-panel-title="true">{title}</h3>}
+        {titleField ?? <h3 className="min-w-0 flex-1 break-keep text-subhead font-semibold" data-panel-title="true">{title}</h3>}
         {ways}
         <Hint label={close}>
           <Button variant="ghost" size="icon-sm" className="-mr-xs shrink-0 text-muted-foreground" aria-label={close} onClick={onClose} data-panel-close="true">

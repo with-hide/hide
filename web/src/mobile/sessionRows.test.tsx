@@ -97,8 +97,7 @@ it("draws the same session in the phone's list as the desktop's row draws it, th
   await act(async () => root.render(<App />));
   try {
     for (const session of SESSIONS) {
-      // 작업 중 stands on the 에이전트 tab, 내 차례 and 읽을 것 on 알림 (mission-131).
-      await act(async () => patch({ tab: session.group === "working" ? "agents" : "attention" }));
+      await act(async () => patch({ tab: "agents" }));
       const phoneItem = container.querySelector(`[data-phone-row="local|${session.pane}"]`)!;
       const phone = { ...read(phoneItem), mark: phoneItem.querySelector("[data-phone-mark]")!.getAttribute("data-phone-mark") };
       const desk = await desktop(session);
@@ -112,7 +111,7 @@ it("draws the same session in the phone's list as the desktop's row draws it, th
       expect(desk.project).toBe(PROJECT);
     }
     // Line two is the question or the result, and a working row has none, its sentence being its detail's.
-    await act(async () => patch({ tab: "attention" }));
+    await act(async () => patch({ tab: "agents" }));
     const detail = (pane: string) => container.querySelector(`[data-phone-row="local|${pane}"] [data-session-row-detail]`)?.textContent ?? null;
     expect(detail("ask")).toContain("배포 전에 테스트를 다시 돌릴까요?");
     expect(detail("read")).toContain("PR #41 올림");

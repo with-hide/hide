@@ -310,8 +310,8 @@ describe("Find over a pane that shows its conversation", () => {
 });
 
 // mission-132 `find`: ⌘F on Hide Bot's screen opens the bar a session's conversation opens, over the conversation the
-// keyboard is in (`deskFindPlace`, the room's right side by `focusedPlace`): the room's posts, a thread's replies, or a
-// session standing there, each searched over its whole record by the core.
+// keyboard is in (`deskFindPlace`, by `focusedPlace`): the room's posts, the thread's replies at the right, or the
+// session at the left, each searched over its whole record by the core.
 describe("Find on Hide Bot's screen", () => {
   it("opens the conversation's find bar where the keyboard is, searches that conversation on Enter, and ends it on close", async () => {
     const { act, createElement } = await import("react");
@@ -324,7 +324,8 @@ describe("Find on Hide Bot's screen", () => {
     useUiStore.setState({ overlay: "none", deskFind: null, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7 } });
     document.body.innerHTML = [
       '<div data-desk-find-scope="room"><div data-room-bar></div><textarea data-desk-composer-input data-room-box></textarea></div>',
-      '<aside data-escape-place="true" data-desk-find-scope="side"><div data-thread-bar></div><div data-session-bar></div><textarea data-desk-composer-input data-side-box></textarea></aside>',
+      '<aside data-escape-place="true" data-desk-find-scope="side"><div data-thread-bar></div><textarea data-desk-composer-input data-side-box></textarea></aside>',
+      '<section data-desk-tab-panel><div data-escape-place="true" data-desk-find-scope="left"><div data-session-bar></div><textarea data-desk-composer-input data-left-box></textarea></div></section>',
     ].join("");
     const sent: Parameters<DispatchFn>[0][] = [];
     const actions = createActions((event) => { sent.push(event); return true; });
@@ -378,8 +379,9 @@ describe("Find on Hide Bot's screen", () => {
       expect(bar()).toBeNull();
       expect(document.activeElement).toBe(document.querySelector("[data-side-box]"));
 
-      // A session beside the room: the session's own find, by its thread's generation.
-      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", session: "w1:p2" } });
+      // The keyboard in the session at the left, the thread staying at the right: the session's own find, by its thread's generation.
+      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } } });
+      document.querySelector<HTMLElement>("[data-left-box]")!.focus();
       act(() => actions.openFind());
       expect(bar()?.dataset.findBar).toBe("session:w1:p2");
       type("port");
@@ -1055,5 +1057,49 @@ describe("this computer's work that runs on a paired machine", () => {
     actions.openAgent(PANE, { view_id: "v1" } as never);
     expect(go).not.toHaveBeenCalled();
     expect(opens(sent)).not.toEqual([]);
+  });
+});
+
+// mission-135 bot-side-automation (operator 2026-12-07): a press on an automation inside a bot's room keeps the operator
+// in the bot, its detail at the room's right and its 편집 a dialog over the bot; the same press anywhere else, or on an
+// automation of another bot, opens the automation screen as before. `openAutomation` alone decides.
+describe("an automation pressed inside a bot's room", () => {
+  const automation = (id: string, bot: string | null) => ({ id, name: id, bot: bot ? { id: bot } : undefined }) as never;
+  const start = (screen: { kind: string }) => {
+    useShellStore.setState({ automations: { items: [automation("a1", "b1"), automation("a2", "b2"), automation("a3", null)], unseen: 0 } as never });
+    useUiStore.setState({ screen: screen as never, overviewOpen: false });
+    useUiStore.getState().setDeskRoom((room) => ({ ...room, bot: "b1", thread: 4, automation: null, editing: null }));
+    useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
+    return createActions(vi.fn() as unknown as DispatchFn);
+  };
+  afterEach(() => useUiStore.getState().setDeskRoom((room) => ({ ...room, automation: null, editing: null, thread: null })));
+
+  it("stands the detail at the room's right and 편집 over the bot, the room's bot's automation pressed in the room", () => {
+    const actions = start({ kind: "desk" });
+    actions.openAutomation("a1", null, "bot");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: null, automation: "a1" });
+    actions.editAutomation("a1", "bot");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ automation: "a1", editing: "a1" });
+    expect(useUiStore.getState().automations.form).toBeNull();
+    actions.closeAutomationEdit();
+    expect(useUiStore.getState().deskRoom.editing).toBeNull();
+  });
+
+  it.each([
+    ["from anywhere else in the app", { kind: "desk" }, "a1", "app"],
+    ["on another bot's automation", { kind: "desk" }, "a2", "bot"],
+    ["on an agent automation", { kind: "desk" }, "a3", "bot"],
+    ["with the room behind another screen", { kind: "workspace" }, "a1", "bot"],
+  ] as const)("opens the automation screen %s", (_, screen, id, from) => {
+    const actions = start(screen);
+    actions.openAutomation(id, null, from);
+    expect(useUiStore.getState().screen?.kind).toBe("automations");
+    expect(useUiStore.getState().automations.selected).toBe(id);
+    expect(useUiStore.getState().deskRoom.automation).toBeNull();
+    start(screen).editAutomation(id, from);
+    expect(useUiStore.getState().screen?.kind).toBe("automations");
+    expect(useUiStore.getState().automations.form).toBe("edit");
+    expect(useUiStore.getState().deskRoom.editing).toBeNull();
   });
 });

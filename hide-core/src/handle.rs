@@ -217,16 +217,30 @@ impl ExecAsk {
 pub struct DeskThreadAnswer {
     value: serde_json::Value,
     saving: Vec<crate::latest_file::Written>,
+    /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
+    /// on disk (with-hide/hide#3784).
+    ending: Option<crate::runtime::SessionsEnd>,
 }
 
 impl DeskThreadAnswer {
-    pub(crate) fn new(value: serde_json::Value, saving: Vec<crate::latest_file::Written>) -> Self {
-        Self { value, saving }
+    pub(crate) fn new(
+        value: serde_json::Value,
+        saving: Vec<crate::latest_file::Written>,
+        ending: Option<crate::runtime::SessionsEnd>,
+    ) -> Self {
+        Self {
+            value,
+            saving,
+            ending,
+        }
     }
 
-    /// Blocks until every write is on disk, never on the owner thread, and
-    /// answers the call's value; `desk_thread_unsaved` when one failed or
-    /// took past the disk wait, which the same call asked again writes anew.
+    /// Blocks until every write is on disk and every session the call ends
+    /// answered, never on the owner thread, and answers the call's value;
+    /// `desk_thread_unsaved` when a write failed or took past the disk wait,
+    /// which the same call asked again writes anew, and
+    /// `desk_thread_sessions_not_ended` when a session did not end, which the
+    /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
         for written in &self.saving {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
@@ -235,6 +249,9 @@ impl DeskThreadAnswer {
                 }));
                 return Err("desk_thread_unsaved".into());
             }
+        }
+        if let Some(ending) = self.ending {
+            ending.run()?;
         }
         Ok(self.value)
     }
@@ -1118,12 +1135,15 @@ impl Core {
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_call(call, surface);
             runtime.desk_thread_let_go(loaded);
-            answered?
+            let ending = runtime.desk_take_sessions_end();
+            let (value, changed, saving) = answered?;
+            (value, changed, (saving, ending))
         };
         if changed {
             notify_change(self);
         }
-        Ok(DeskThreadAnswer::new(value, saving))
+        let (saving, ending) = saving;
+        Ok(DeskThreadAnswer::new(value, saving, ending))
     }
 
     /// `hide thread list|read` (D-05) and an outside connection's `hide bot
@@ -1475,17 +1495,42 @@ impl Core {
     }
 
     /// `hide agent catalog`: the agents, models and efforts of `machine`, or
-    /// of the caller's own `device` (PRD software-factory-conductor D-35).
+    /// of the caller's own `device` (PRD software-factory-conductor D-35);
+    /// a paired machine's is its own core's, which the caller asks off this
+    /// thread ([`crate::core_calls::CatalogAsk::run`], with-hide/hide#3747).
     pub fn agent_catalog(
         &self,
         device: &str,
         machine: Option<&str>,
         timed_out: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<crate::core_calls::Catalog, String> {
         if !check_owner_thread(self, "agent.catalog") {
             return Err("catalog_unavailable".into());
         }
-        lock_recover(&self.runtime).agent_catalog(device, machine, timed_out)
+        lock_recover(&self.runtime).agent_catalog_plan(device, machine, timed_out)
+    }
+
+    /// This machine's own agent catalog, for the paired machine `key` that
+    /// opens it and asked for it (with-hide/hide#3747).
+    pub fn core_catalog(&self, key: &str, timed_out: bool) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.core_catalog") {
+            return Err("catalog_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_catalog(key, timed_out)
+    }
+
+    /// What a path is among this machine's own projects, for the paired
+    /// machine `key` that asked its core (with-hide/hide#3755). A refusal
+    /// is a delivery refusal string (`coordination::split_refusal`).
+    pub fn core_project(
+        &self,
+        key: &str,
+        command: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.core_project") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_project(key, command)
     }
 
     /// `hide agent profile` for a caller on `device`: the change planned
@@ -2227,6 +2272,16 @@ impl Core {
             return Err("not the owner thread".to_owned());
         }
         lock_recover(&self.runtime).phone_looks(pane_id)
+    }
+
+    /// The Views of what Hide Bot thread `thread`'s sessions made that are
+    /// open now, for the phone's 볼 것 list of the thread (mission-135,
+    /// `Runtime::thread_looks`); `None` for a thread Hide Bot does not hold.
+    pub fn thread_looks(&self, thread: u64) -> Result<Option<crate::model::LookViews>, String> {
+        if !check_owner_thread(self, "thread_looks") {
+            return Err("not the owner thread".to_owned());
+        }
+        Ok(lock_recover(&self.runtime).thread_looks(thread))
     }
 
     /// What hided's page stills worker has to do (mission-136,

@@ -94,8 +94,39 @@
 }
 
 /*
- * A reply's quote pressed (PRD Hide Bot 2 B14): the quoted post's row lights with the selected fill and fades back
- * over --motion-quote-found seconds, once, at the moment it is found; at rest it is drawn as any other row.
+ * A bot room's post its thread's dot says to read (with-hide/hide issue 3819), on a faint wash of the dot's own colour
+ * (operator 2026-12-10, thread-bg-colors mockup): a finished reply's green (`--wash-done`), a question's yellow
+ * (`--wash-turn`); the class is picked from the dot (`threadWash`).
+ * The washes are see-through fill tokens, written as plain colours that the phone's iOS 15 WebView draws as written, laid as a layer under the
+ * row's content so it sits over the row's hover fill and under its words; the row is its own stacking context.
+ */
+@layer utilities {
+  .wash-done,
+  .wash-turn {
+    isolation: isolate;
+  }
+  /* Flat, never nested under the class: iOS 15 reads no CSS nesting either. */
+  .wash-done::before,
+  .wash-turn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .wash-done::before {
+    background-color: var(--wash-done);
+  }
+  .wash-turn::before {
+    background-color: var(--wash-turn);
+  }
+}
+
+/*
+ * A reply's quote pressed (PRD Hide Bot 2 B14), or a tray's question: the message gone to lights with the accent at
+ * --opacity-subtle-fill, lighter than a selection since it covers a whole message (operator 2026-12-07), and fades
+ * back over --motion-quote-found seconds, once, at the moment it is found (`FoundWash`); at rest it is drawn as any
+ * other row.
  */
 @theme inline {
   --animate-quote-found: quote-found calc(var(--motion-quote-found) * 1s) ease-out 1;
@@ -103,7 +134,7 @@
 @keyframes quote-found {
   0%,
   40% {
-    background-color: var(--color-selected);
+    background-color: color-mix(in oklab, var(--primary) calc(var(--opacity-subtle-fill) * 100%), transparent);
   }
   100% {
     background-color: transparent;
@@ -394,6 +425,17 @@ html[data-view-drag="row-resize"] * {
  */
 [data-project-list] {
   scroll-padding-top: var(--size-sidebar-section-header);
+}
+
+/* Keeping Korean words whole is one rule (DESIGN_GUIDE.md, Screen rules):
+   Tailwind's `break-keep` (word-break: keep-all) alone turns a Japanese or
+   Chinese sentence, which has no spaces, into one word that widens its box,
+   so here it also breaks a run that would overflow anywhere. Tailwind emits
+   its own keep-all beside this; the two agree. No line pairs `break-keep`
+   with another wrap class (`check-web-tokens.mjs`). */
+@utility break-keep {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 /* A container tinted with a status colour: the secondary and outline buttons

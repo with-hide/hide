@@ -23,7 +23,7 @@
 
 import { deskOn } from "./desk";
 import { botOf } from "./deskBots";
-import { DEFAULT_BOT } from "./deskRoom";
+import { DEFAULT_BOT, type DeskRoomWindow } from "./deskRoom";
 import { frontDeviceId, localDeviceId } from "./devices";
 import { allProjectsCount } from "./navigation";
 import { cardTitle } from "./cardTitle";
@@ -358,13 +358,13 @@ export function recentPaletteVisits(): readonly PaletteVisit[] {
 }
 
 /** A change to the visible place, from the existing focus observations. It sends no event. */
-export function observePaletteVisit(rest: SnapshotRest | null, screen: Screen | null, room: { thread: number | null; session: string | null }, now = Date.now()) {
+export function observePaletteVisit(rest: SnapshotRest | null, screen: Screen | null, room: Pick<DeskRoomWindow, "thread" | "left">, now = Date.now()) {
   const checkout = screen?.kind === "workspace" ? frontCheckout(rest) : null;
   const remote = remoteContext(rest);
   const pane = !checkout ? null : remote ? remoteView(remote.session, rest?.workspace_view)?.focusedPaneId : rest?.focused?.pane_id;
   const branch = checkout ? `checkout:${checkout.id}` : null;
   const place = screen?.kind === "desk"
-    ? room.session ? `agent:${room.session}` : room.thread !== null ? `thread:${room.thread}` : null
+    ? room.left?.session ? `agent:${room.left.session.pane}` : room.thread !== null ? `thread:${room.thread}` : null
     : pane ? `agent:${pane}` : null;
   const moved = [branch !== paletteFront.branch ? branch : null, place !== paletteFront.place ? place : null];
   paletteFront = { branch, place };

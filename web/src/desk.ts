@@ -164,12 +164,13 @@ function rowSession(row: AgentRow): DeskSessionRef {
 }
 
 /**
- * The job states that end a job for Desk: no pane is coming for it, until a
- * failed or cancelled one is started again, or its tab left Desk. Desk's room
- * passes over such a job for the turn's next session, and its card is dimmed
- * while its agent is not at work or asking (`jobDimmed`).
+ * The job states that end a job for Desk: its session ended, or no pane is
+ * coming for it until a failed or cancelled one is started again, or its tab
+ * left Desk. Desk's room passes over such a job for the turn's next session,
+ * a thread's list dims it with `×`, and its card is dimmed while its agent is
+ * not at work or asking (`jobDimmed`).
  */
-export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["failed", "cancelled", "closed", "moved_out", "archived"]);
+export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["ended", "failed", "cancelled", "closed", "moved_out", "archived"]);
 
 /**
  * Whether a job's agent is at work as Desk counts it: its row says it works,
@@ -842,17 +843,6 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  */
 export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
-/**
- * Whether Desk's conversation keeps its foot in view after a scroll from `before` to `now` (scrollTop): reaching
- * the foot holds it, and only a move up away from it lets go. A scroll the browser makes itself while the
- * content grows (scroll anchoring moves it down) arrives before the resize that pins the foot, so a far foot
- * alone never lets go.
- */
-export function holdsFoot(held: boolean, before: number, now: number, distance: number, near: number): boolean {
-  if (distance < near) return true;
-  return now < before ? false : held;
-}
-
 /** A Hide Bot thread's working line: its word, the place in the seat line it says, and when its time counts from. */
 export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?: number };
 
@@ -1045,7 +1035,8 @@ export type AskSentence = { from: number; to: number };
  * turn's answer messages together; when none holds it as the core read it (a
  * reader that writes the message a little differently), the newest of them,
  * lit whole. A question kept before its sentence was goes to the newest of
- * them with nothing lit.
+ * them with no sentence lit. What is lit is measured in the words as drawn
+ * (`unquotedMentions`), so a quoted mention before it moves nothing.
  */
 export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
@@ -1055,10 +1046,10 @@ export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: numbe
   if (newest) {
     if (!ask.quote) return { state: "found", line: newest, sentence: null };
     for (const line of answers) {
-      const sentence = sentenceIn(line.text, ask.quote);
+      const sentence = sentenceIn(unquotedMentions(line.text), ask.quote);
       if (sentence) return { state: "found", line, sentence };
     }
-    return { state: "found", line: newest, sentence: wholeOf(newest.text) };
+    return { state: "found", line: newest, sentence: wholeOf(unquotedMentions(newest.text)) };
   }
   return { state: olderLeft || !settled ? "unknown" : "gone" };
 }

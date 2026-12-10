@@ -62,7 +62,7 @@ test("a connection request is one 내 차례 row and one notice on the desktop, 
     await screenshot(page, "connection-request-arrived");
 
     // The phone's 내 차례 holds no line of it.
-    await phone.locator('[data-phone-tab="attention"]').tap();
+    await phone.locator('[data-phone-tab="agents"]').tap();
     await expect(phone.locator('[data-phone-connected="true"]')).toBeVisible();
     await expect(phone.getByText("claude-code")).toHaveCount(0);
     await screenshot(phone, "connection-request-phone");

@@ -1241,6 +1241,9 @@ pub(crate) struct CheckoutStart {
     pub agent_already_attempted: bool,
     pub agent_phase: Option<String>,
     pub confirm_only: bool,
+    /// Every launch of this claim belonged to an earlier core run, which
+    /// ended with its answer; see [`crate::live::ControlFailure::NeverCreated`].
+    pub launched_earlier: bool,
     pub effect: Option<crate::start_claim::Effect>,
 }
 
@@ -1997,13 +2000,17 @@ fn open_tab_and_start_agent(target: &TabTarget, request: &CheckoutTabRequest) {
             );
         }
         if let Err(failure) = &result {
+            // A confirmation's own failure says nothing of the original
+            // start, which stays pending, unless it proved nothing was ever
+            // launched for it.
             guard.group_start_failed(
                 request.id,
                 failure.is_ambiguous()
-                    || request
-                        .start
-                        .as_ref()
-                        .is_some_and(|start| start.recovery_only),
+                    || (!failure.never_created()
+                        && request
+                            .start
+                            .as_ref()
+                            .is_some_and(|start| start.recovery_only)),
             );
         }
         guard.ingest_task_operation_result(

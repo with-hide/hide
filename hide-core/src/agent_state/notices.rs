@@ -9,15 +9,16 @@
 //! stores again: each device scope's rows by group and its own lines
 //! (`mission_asks`, `automation_asks`, ...), the Hide Bot threads section's
 //! resting lines and row states, the automations section's newest run, the
-//! paired machines' told counts. A screen reads where an item stands from
-//! here and its words from the section that holds them.
+//! paired machines' told lists (`navigator.peer_work`). A screen reads where
+//! an item stands from here and its words from the section that holds them,
+//! a paired machine's line its words from that machine's told list.
 
 use std::sync::Arc;
 
 use serde::Serialize;
 
-use super::AgentGroup;
 use super::notice_table::{self, NoticeKind};
+use super::{AgentGroup, RowMark};
 use crate::automations::{AutomationSnapshot, AutomationsSnapshot, RecordSnapshot, Schedule};
 use crate::model::{DeskThreadState, DeskThreadsSection, Snapshot};
 
@@ -43,7 +44,8 @@ pub struct Notice {
 }
 
 /// Where an item belongs: the pane, mission, automation, Hide Bot thread or
-/// connection request it is about, on the device whose list holds it.
+/// connection request it is about, on the device whose list holds it, or a
+/// line a paired machine told of its own, on that machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NoticePlace {
@@ -74,6 +76,20 @@ pub enum NoticePlace {
         device: String,
         id: String,
     },
+    /// A paired machine's own mission, automation or Hide Bot line, by its
+    /// kind (`line`) and id there, as it told them (`peer_work::WorkLine`):
+    /// none of this core's, so no mission, automation or thread here is it.
+    PeerLine {
+        device: String,
+        line: String,
+        id: String,
+    },
+    /// An update this computer asked of the paired machine `peer` that did
+    /// not happen, on the core's machine, whose Help asks again.
+    PeerUpdate {
+        device: String,
+        peer: String,
+    },
 }
 
 impl NoticePlace {
@@ -83,7 +99,9 @@ impl NoticePlace {
             | Self::Mission { device, .. }
             | Self::Automation { device, .. }
             | Self::Bot { device, .. }
-            | Self::Request { device, .. } => device,
+            | Self::Request { device, .. }
+            | Self::PeerLine { device, .. }
+            | Self::PeerUpdate { device, .. } => device,
         }
     }
 }
@@ -116,6 +134,23 @@ pub struct Tile {
     pub device: String,
     pub needs_you: usize,
     pub done: usize,
+}
+
+/// The missions Hide Bot's threads call the operator for, each with its
+/// device: every mission a calling thread's line says asks
+/// (`DeskThreadAsk::missions`, which no row cap drops and which the
+/// missions' own lines read too), in the section's order.
+fn called_missions(snapshot: &Snapshot) -> impl Iterator<Item = (&str, &str)> {
+    snapshot
+        .desk_threads
+        .as_deref()
+        .into_iter()
+        .flat_map(|section| &section.asks)
+        .flat_map(|ask| &ask.missions)
+        .filter_map(|id| {
+            let mission = snapshot.missions.items.iter().find(|one| one.id == *id)?;
+            Some((mission.device_id.as_str(), id.as_str()))
+        })
 }
 
 fn item(kind: NoticeKind, place: NoticePlace, group: AgentGroup) -> Notice {
@@ -234,6 +269,18 @@ impl Memo {
                 };
                 item(kind, place, groups.mission_asks)
             }));
+            // A mission a Hide Bot thread calls for (with-hide/hide#3802):
+            // its thread's line calls; this item keeps it in the Missions
+            // list's and the phone's 미션 tab's 내 차례, counted nowhere.
+            if Some(id) == here.as_ref() {
+                items.extend(called_missions(snapshot).map(|(device, mission)| {
+                    let place = NoticePlace::Mission {
+                        device: device.to_owned(),
+                        id: mission.to_owned(),
+                    };
+                    item(NoticeKind::ThreadMissionAsk, place, AgentGroup::NeedsYou)
+                }));
+            }
             let automation = |automation: &String| NoticePlace::Automation {
                 device: id.clone(),
                 id: automation.clone(),
@@ -273,6 +320,13 @@ impl Memo {
                     groups.desk_reads,
                 )
             }));
+            items.extend(scope.peer_updates.iter().map(|line| {
+                let place = NoticePlace::PeerUpdate {
+                    device: id.clone(),
+                    peer: line.device_id.clone(),
+                };
+                item(NoticeKind::PeerUpdateFailed, place, groups.peer_updates)
+            }));
             items.extend(scope.connection_requests.iter().map(|request| {
                 let place = NoticePlace::Request {
                     device: id.clone(),
@@ -284,6 +338,19 @@ impl Memo {
                     groups.connection_requests,
                 )
             }));
+            // A paired machine's own lines in its 내 차례, as it told them
+            // (mission-135 peer): its agent rows stand in its told rows,
+            // which the sidebar draws beside these.
+            if let Some(told) = told_of(snapshot, device) {
+                items.extend(told.lines.iter().map(|line| {
+                    let place = NoticePlace::PeerLine {
+                        device: id.clone(),
+                        line: line.kind.clone(),
+                        id: line.id.clone(),
+                    };
+                    item(NoticeKind::PeerOwnLine, place, AgentGroup::NeedsYou)
+                }));
+            }
             if Some(id) == here.as_ref() {
                 items.extend_from_slice(self.rests.of(snapshot.automations.as_ref(), |section| {
                     automation_rests(section, id)
@@ -378,7 +445,9 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
     });
     // A thread works while it thinks or a session it started works (the
     // second its reply bar draws as the still dot of a parent waiting on its
-    // child); a wait for a seat is not work.
+    // child); a wait for a seat is not work, and a finished reply not read
+    // over a session's work stands to read instead, as a session's turn
+    // over its children does (`thread_mark`, with-hide/hide#3821).
     let working = section
         .rows
         .iter()
@@ -387,7 +456,7 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
             matches!(
                 row.state,
                 DeskThreadState::Thinking | DeskThreadState::Working
-            )
+            ) && !matches!(row.mark, RowMark::Done | RowMark::Unread)
         })
         .map(|row| {
             item(
@@ -399,24 +468,38 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
     resting.chain(working).collect()
 }
 
+/// What the paired machine `device` told of its own work, while it is
+/// connected and tells.
+fn told_of<'a>(
+    snapshot: &'a Snapshot,
+    device: &crate::model::DeviceSnapshot,
+) -> Option<&'a crate::peer_work::Told> {
+    let key = device.peer_key.as_deref()?;
+    snapshot
+        .navigator
+        .peer_work
+        .iter()
+        .find(|work| work.key == key)
+        .map(|work| &work.told)
+}
+
 /// What `device`'s tile counts (PRD device-connect-iroh D-50, D-55): a
 /// paired machine's tile is that machine's own screen and counts what it
-/// told of its own work; this computer's tile counts its own items and those
-/// of its work on each connected paired machine; any other device's tile
-/// its own items.
+/// told of its own work, its agent rows and its own lines, by its counts,
+/// which go past the rows it lists; this computer's tile counts its own
+/// items and those of its work on each connected paired machine; any other
+/// device's tile its own items.
 fn tile(snapshot: &Snapshot, items: &[Notice], device: &str, here: Option<&str>) -> Tile {
     let navigator = &snapshot.navigator;
-    let peer_key = navigator
-        .devices
-        .iter()
-        .find(|one| one.id == device)
-        .and_then(|one| one.peer_key.as_deref());
-    if let Some(key) = peer_key {
-        let told = navigator.peer_work.iter().find(|work| work.key == key);
+    let paired = navigator.devices.iter().find(|one| one.id == device);
+    if let Some(paired) = paired.filter(|one| one.peer_key.is_some()) {
+        let told = told_of(snapshot, paired);
         return Tile {
             device: device.to_owned(),
-            needs_you: told.map_or(0, |work| work.told.needs_you as usize),
-            done: told.map_or(0, |work| work.told.done as usize),
+            needs_you: told.map_or(0, |told| {
+                told.needs_you as usize + told.lines_needs_you as usize
+            }),
+            done: told.map_or(0, |told| told.done as usize),
         };
     }
     let connected = |id: &str| {
@@ -440,7 +523,12 @@ fn tile(snapshot: &Snapshot, items: &[Notice], device: &str, here: Option<&str>)
         ..Tile::default()
     };
     for notice in items {
-        if !notice.alerts.count || !counted(notice.place.device()) {
+        // A paired machine's own line is that machine's tile's, never this
+        // computer's work there.
+        if !notice.alerts.count
+            || notice.kind == NoticeKind::PeerOwnLine
+            || !counted(notice.place.device())
+        {
             continue;
         }
         match notice.group {

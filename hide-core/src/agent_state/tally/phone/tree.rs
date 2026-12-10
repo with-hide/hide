@@ -731,6 +731,40 @@ mod tests {
         );
     }
 
+    /// mission-135 tray-phone: a row carries what the tray over its
+    /// conversation's box reads on the desktop, its session's open questions
+    /// and how many of its direct children still run, and nothing for a row
+    /// with neither, so an older phone reads nothing new.
+    #[test]
+    fn a_row_carries_its_open_questions_and_running_children_for_the_tray() {
+        let projection = projected(vec![
+            agent(
+                "asking",
+                "working",
+                10,
+                json!({
+                    "open_asks": {"session": {"device_id": "d", "agent": "claude", "session_id": "s"},
+                        "items": [{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?"},
+                                  {"id": "q2", "text": "키를 바꿀까요?", "at_unix_ms": 6}]},
+                    "direct_child_counts": {"error": 0, "approval": 0, "question": 0, "working": 2, "done": 1},
+                }),
+            ),
+            agent("quiet", "working", 9, json!({})),
+        ]);
+        let asking = serde_json::to_value(top(&projection, "working", "asking")).unwrap();
+        assert_eq!(
+            asking["open_asks"],
+            json!([{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?"},
+                   {"id": "q2", "text": "키를 바꿀까요?", "at_unix_ms": 6}])
+        );
+        assert_eq!(asking["children_working"], json!(2));
+        let quiet = serde_json::to_value(top(&projection, "working", "quiet")).unwrap();
+        assert!(
+            quiet.get("open_asks").is_none() && quiet.get("children_working").is_none(),
+            "{quiet}"
+        );
+    }
+
     #[test]
     fn a_parent_opens_only_while_a_descendant_asks() {
         let projection = projected(vec![
@@ -944,11 +978,26 @@ mod tests {
     /// state and its counts, which add up to the groups' counts.
     #[test]
     fn the_devices_of_the_mac_carry_state_and_counts() {
+        // 내 차례 as the core's one notice list stands it (mission-135 peer):
+        // each machine counts what the phone's 알림 tab counts there, a
+        // mission's line with its agents', and neither a connection request,
+        // which stays on the Mac, nor a paired machine's own line.
+        let item =
+            |kind: &str, place: Value| json!({"kind": kind, "place": place, "group": "needs_you"});
+        let pane =
+            |device: &str, pane: &str| json!({"kind": "pane", "device": device, "pane_id": pane});
         let rest = json!({
             "navigator": {"agents": [
                 agent("l1", "needs_you", 3, json!({})),
                 agent("l2", "working", 2, json!({})),
-            ], "devices": [{"id": "mini", "label": "Mac mini"}, {"id": "old", "label": "Old box"}]},
+            ], "devices": [{"id": "mini", "label": "Mac mini"}, {"id": "old", "label": "Old box"}],
+            "notices": {"items": [
+                item("agent_turn", pane("local", "l1")),
+                item("mission_ask", json!({"kind": "mission", "device": "local", "id": "m1"})),
+                item("connection_request", json!({"kind": "request", "device": "local", "id": "r1"})),
+                item("device_agent_turn", pane("mini", "remote:mini:pane:w1:p1")),
+                item("peer_own_line", json!({"kind": "peer_line", "device": "mini", "line": "mission", "id": "m2"})),
+            ], "tiles": []}},
             "status": {"remote": [
                 {"target_id": "mini", "state": "connected", "session": {"agents": [
                     agent("remote:mini:pane:w1:p1", "needs_you", 5, json!({})),
@@ -978,7 +1027,7 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("local", None, true, true, 1, 1),
+                ("local", None, true, true, 2, 1),
                 ("mini", Some("Mac mini"), false, true, 1, 2),
                 ("old", Some("Old box"), false, false, 0, 0),
             ]

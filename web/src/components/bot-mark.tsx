@@ -28,6 +28,7 @@ const SIZE = {
   app: "size-(--size-mobile-app-icon) rounded-xl",
   tile: "size-(--size-icon-button-standard) rounded-md",
   face: "size-(--size-bot-face-tile) rounded-lg",
+  phone: "size-(--size-bot-face-phone) rounded-xl",
   row: "size-(--size-icon-lg) rounded-sm",
   line: "size-(--size-icon) rounded-xs",
   badge: "size-(--size-hide-badge) rounded-xs",
@@ -243,6 +244,21 @@ export function BotFaceWithDot({ face, badge, agent, size = "tile", className }:
           <span className="sr-only">{agentProductName(replyAgent)}</span>
         </span>
       ) : null}
+    </span>
+  );
+}
+
+/**
+ * A small mark (an icon, a file's kind) wearing a dot on its upper-right corner, cut out of the mark the way a bot's face
+ * wears its dot (`badge-corner-reply-dot`, `badge-hole-top`), so the dot never covers the glyph: a Hide Bot thread's panel
+ * toggle and its list's 볼 것 lines (operator, mission-141 gate d1). `dot` is the mark drawn there (a `StatusMark`), sized
+ * by the corner; none draws the mark alone.
+ */
+export function MarkWithCornerDot({ dot, children, className }: { dot: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <span className={cn("relative flex shrink-0", dot ? CORNER.replyDot : null, className)} data-corner-dot={dot ? "true" : undefined}>
+      <span className={cn("flex", dot ? "badge-hole-top" : null)}>{children}</span>
+      {dot ? <span className="absolute -top-(--badge-top-out) -right-(--badge-top-out) flex size-(--badge-top-size) items-center justify-center [&>*]:size-full">{dot}</span> : null}
     </span>
   );
 }

@@ -258,6 +258,10 @@ pub enum RemoteControlOutcome {
 pub(crate) enum ControlFailure {
     Definite(String),
     Ambiguous(String),
+    /// A start's confirmation proved nothing was launched for it (no
+    /// write-ahead proof was saved before its run ended): the start failed
+    /// for certain, and a retry of it starts no second process.
+    NeverCreated(String),
     /// The engine refused under its stable `code`; `message` says which
     /// operation and why.
     Refused {
@@ -271,11 +275,16 @@ impl ControlFailure {
         matches!(self, Self::Ambiguous(_))
     }
 
+    pub(crate) fn never_created(&self) -> bool {
+        matches!(self, Self::NeverCreated(_))
+    }
+
     pub(crate) fn message(&self) -> &str {
         match self {
-            Self::Definite(message) | Self::Ambiguous(message) | Self::Refused { message, .. } => {
-                message
-            }
+            Self::Definite(message)
+            | Self::Ambiguous(message)
+            | Self::NeverCreated(message)
+            | Self::Refused { message, .. } => message,
         }
     }
 
@@ -283,7 +292,7 @@ impl ControlFailure {
     pub(crate) fn code(&self) -> Option<&str> {
         match self {
             Self::Refused { code, .. } => Some(code),
-            Self::Definite(_) | Self::Ambiguous(_) => None,
+            Self::Definite(_) | Self::Ambiguous(_) | Self::NeverCreated(_) => None,
         }
     }
 }

@@ -13,6 +13,8 @@ mod access_letters;
 mod account_reports;
 #[path = "tests/add_project.rs"]
 mod add_project;
+#[path = "tests/agent_adopt.rs"]
+mod agent_adopt;
 mod agent_areas;
 #[path = "tests/agent_asks.rs"]
 mod agent_asks;
@@ -57,6 +59,7 @@ mod core_letters;
 mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
+mod desk_thread_missions;
 mod desk_thread_projects;
 mod desk_views;
 #[path = "tests/detail.rs"]
@@ -161,6 +164,7 @@ mod own_screen;
 mod pane_geometry;
 pub(super) mod pane_move;
 mod pane_viewing;
+mod peer_catalog;
 #[path = "tests/phone_task_list.rs"]
 mod phone_task_list;
 #[path = "tests/phone_viewing.rs"]
@@ -176,7 +180,7 @@ mod project_open;
 mod project_settings;
 #[path = "tests/projects.rs"]
 mod projects;
-mod ps;
+pub(crate) mod ps;
 #[path = "tests/pull_requests.rs"]
 mod pull_requests;
 #[path = "tests/read_on_look.rs"]

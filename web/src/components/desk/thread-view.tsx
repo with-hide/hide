@@ -1,11 +1,12 @@
 import { ArrowDownIcon, CheckIcon, CircleAlertIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
-import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure } from "../../desk";
+import type { AcpPlanEntry, DeskJob, DeskMention, DeskOutput, DeskSessionRef, ThreadHidePart, ThreadLine, ThreadReadFailure, WorkingPhase } from "../../desk";
 import { askPlace, unquotedMentions } from "../../desk";
 import { letterPeerName } from "../letter-mark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { MarkdownText, type MarkdownMark } from "../../MarkdownText";
+import { FoundWash } from "../conversation/found-wash";
 import type { CopyText } from "../human-turn-copy";
 import type { AskLine } from "../open-asks";
 import { PlanChecklist } from "../plan-checklist";
@@ -15,7 +16,7 @@ import { useOutsidePressSurface } from "../ui/layer";
 import { Hint } from "../ui/tooltip";
 import { DeskComposer, SentAttachments } from "./desk-composer";
 import type { ComposerMenus } from "./composer-menus";
-import { sentWords, type ComposerTray } from "../../deskComposer";
+import { lineFiles, sentWords, type ComposerTray } from "../../deskComposer";
 import { sessionSent } from "./recall";
 import { DeskMissionChip } from "../mission-chip";
 import { WorkingLine } from "./working-line";
@@ -24,16 +25,17 @@ import { foundMark, MarkedText, MarkedWords, useMentionChips, type MentionPress 
 import { DeskOutputs } from "./desk-outputs";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
 import { useFilePathChips } from "./file-path-chip";
-import { ThreadAsks } from "./thread-asks";
+import { ROW_FACE, ThreadAsks, type SessionFace } from "./thread-asks";
+import type { TrayViews } from "./output-shelf";
 import type { AgentRow } from "../../snapshot";
-import { runningWork, workPlace, type RunningItem, type RunningRow } from "./running-work";
+import { runningWork, workPlace, type RunningChild, type RunningItem, type RunningRow } from "./running-work";
 import { keepScroll, keptScroll, placeAt, scrollPlace, stillAt, type ScrollPlace } from "../../conversationScroll";
 import { MessageAside, ThreadMessage, useMessageHover } from "../conversation/thread-message";
 import { conversationMessages, messageRoom, NO_BOTS, writerFace, writerName, type SessionBots, type SessionWriter } from "../conversation/writers";
 import { PostTools, type PostAction } from "./post-menu";
 import { agentProductName } from "../../agentAdapters";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink } from "../conversation/rail";
+import { RAIL_ALONE, RailEnd, RailItem, RailLetter, RailProgress, RailRun, type RailLink, type RailSize } from "../conversation/rail";
 import { QuestionLineView } from "../conversation/question-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
@@ -94,21 +96,21 @@ type Words = { copy: CopyText; place: AnswerPlace | null; file: (file: FoundAnsw
  * as its picture or row, a plan as its steps; a letter is its own node
  * (`RailLetter`). Pressing a chip goes to its place in Hide.
  */
-function HidePartLine({ part, command, actions, link = RAIL_ALONE }: { part: ThreadHidePart; command: string | null; actions: ThreadPartActions; link?: RailLink }) {
+function HidePartLine({ part, command, actions, link = RAIL_ALONE, size = "desktop" }: { part: ThreadHidePart; command: string | null; actions: ThreadPartActions; link?: RailLink; size?: RailSize }) {
   let body: ReactNode;
   switch (part.kind) {
     case "plan":
       body = <div data-desk-thread-line="hide" data-desk-hide-part="plan"><PlanChecklist plan={part.plan} /></div>;
       break;
     case "spawn":
-      body = <SpawnLine session={part.session} actions={actions} link={link} />;
+      body = <SpawnLine session={part.session} actions={actions} link={link} size={size} />;
       break;
     case "view":
       body = <div data-desk-thread-line="hide" data-desk-hide-part="view"><DeskOutputs outputs={[actions.outputOf(part.output, part.view_id)]} onOpen={actions.onOutput} /></div>;
       break;
     case "mission":
       body = (
-        <RailItem mark="step" link={link} data-desk-thread-line="hide" data-desk-hide-part="mission">
+        <RailItem mark="step" link={link} size={size} data-desk-thread-line="hide" data-desk-hide-part="mission">
           <DeskMissionChip mission={part.mission} onOpen={actions.onMission} />
         </RailItem>
       );
@@ -117,15 +119,16 @@ function HidePartLine({ part, command, actions, link = RAIL_ALONE }: { part: Thr
       // A letter is drawn as its own node, never as a part line (`conversationRows`).
       return null;
   }
-  return command ? <Hint label={command} reveals contentClassName="font-mono">{body}</Hint> : body;
+  return command && size === "desktop" ? <Hint label={command} reveals contentClassName="font-mono">{body}</Hint> : body;
 }
 
 /** A new session the turn started (option D): its chip, its project as its card names it, and a press that goes to it while it has somewhere to go. */
-function SpawnLine({ session, actions, link }: { session: DeskSessionRef; actions: ThreadPartActions; link: RailLink }) {
+function SpawnLine({ session, actions, link, size }: { session: DeskSessionRef; actions: ThreadPartActions; link: RailLink; size: RailSize }) {
   const facts = useSessionFacts(session);
   const target = sessionTarget(session, facts);
   const open = target ? () => actions.onSession({ ...session, pane_id: target }) : undefined;
-  return <NewSessionLine name={<SessionChip session={session} look="marked" onPress={open} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} />;
+  // On the phone the whole line is the press, a finger's height (`NewSessionLine`), so its name is no press of its own.
+  return <NewSessionLine name={<SessionChip session={session} look="marked" card={size === "desktop"} onPress={size === "desktop" ? open : undefined} />} label={facts?.name ?? session.name} project={facts?.card?.project.label || null} onPress={open} link={link} size={size} />;
 }
 
 /** A line of an opened run (B25): a thought, a call, the agent's todo list, or the session's own plan. */
@@ -148,21 +151,25 @@ function WorkLine({ line, actions }: { line: ThreadLine; actions: ThreadPartActi
 /**
  * The agent's words (mockup v3 section 2), always shown in the agent's message (`ThreadMessage`): Markdown at chat size, `복사` of
  * the original words on every code block, its file paths as chips once the turn has said them. `lit` is the sentence
- * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가).
+ * of it a question Hide found asks, lit for a moment after the question line brought it into view (Doop N3 가), and
+ * `wash` the press that brought it there: each press lights the whole message once with the found fill, as a quoted
+ * post lights, the sentence lit or not.
  */
-function AgentWords({ line, words, lit, live, rail }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; live: boolean; rail?: RailLink }) {
+function AgentWords({ line, words, lit, wash = null, live, rail, size }: { line: Extract<ThreadLine, { kind: "agent" }>; words: Words; lit: MarkdownMark | null; wash?: number | null; live: boolean; rail?: RailLink; size?: RailSize }) {
   // The file paths it names become chips once the turn has said them (feedback 2 frame M [2]), and the sessions and
   // projects it names in Desk's spelling their own chips (operator 2026-12-04).
   const files = useFilePathChips(line.text, words.place, live, words.file);
   const named = useMentionChips(line.text, NO_MENTIONS, words.mention);
   const chips = useMemo(() => (named.chips.length === 0 ? files : [...named.chips, ...files]), [named.chips, files]);
   const markers = { "data-desk-thread-line": "agent", "data-desk-thread-message": line.id, "data-desk-thread-lit": lit ? "true" : undefined };
+  const washed = wash === null ? null : <FoundWash press={wash} />;
   if (rail) {
-    return <RailProgress link={rail} {...markers}><MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></RailProgress>;
+    return <RailProgress link={rail} size={size} {...markers}><div className="relative isolate -mx-xs min-w-0 rounded-md px-xs">{washed}<MarkdownText text={named.text} chips={chips} copyCode={words.copy} mark={lit} /></div></RailProgress>;
   }
   return (
     <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" {...markers}>
-      <div className="-mx-xs min-w-0 rounded-md px-xs">
+      <div className="relative isolate -mx-xs min-w-0 rounded-md px-xs">
+        {washed}
         <MarkdownText text={named.text} size="chat" chips={chips} copyCode={words.copy} mark={lit} />
       </div>
     </div>
@@ -176,11 +183,12 @@ const NO_MENTIONS: readonly DeskMention[] = [];
  * words then the files and pictures they sent; whose message it is, the operator's or the bot's that handed the task,
  * is its writer's (`rowWriter`). `found` lights a find's term in them.
  */
-function UserLine({ line, found = null, device, pressOf }: { line: Extract<ThreadLine, { kind: "user" }>; found?: string | null; device: string | null; pressOf?: MentionPress }) {
+function UserLine({ line, found = null, device, pressOf, size }: { line: Extract<ThreadLine, { kind: "user" }>; found?: string | null; device: string | null; pressOf?: MentionPress; size: RailSize }) {
   const { t } = useInterfaceTranslation();
   // The files a composer sent stand over the words, read from the quoted paths it typed before them (B41); a picture
   // this window holds no thumbnail of is read back from the pane's machine.
-  const sent = useMemo(() => sentWords(line.text), [line.text]);
+  const photo = t("desk.thread.image");
+  const sent = useMemo(() => lineFiles(line, photo), [line, photo]);
   const shown = useMemo(() => unquotedMentions(sent.words), [sent.words]);
   const files = useSentPictures(sent.files, device);
   // Its pictures open large over the window, one after another, held by the conversation rather than this row.
@@ -190,9 +198,9 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
   return (
     <div className="flex min-w-0 flex-col items-start gap-xxs" data-desk-thread-line="user" data-desk-thread-message={line.id} data-origin={line.origin} data-desk-thread-found={found !== null || undefined}>
       {shown ? (
-        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
+        <p data-desk-thread-words="true" className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground"><MarkedWords words={shown} mark={found === null ? null : foundMark(shown, found)} pressOf={pressOf} /></p>
       ) : null}
-      <SentAttachments files={files} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
+      <SentAttachments files={files} size={size === "phone" ? "phone" : undefined} onOpen={openAt ? (index) => { const at = pictures.files[index]; if (at != null) openAt(at); } : undefined} />
       {pictures.blocks.map(({ src, at }) => <ThreadImage key={at} src={src} onOpen={openAt ? () => openAt(at) : undefined} />)}
     </div>
   );
@@ -205,10 +213,15 @@ function UserLine({ line, found = null, device, pressOf }: { line: Extract<Threa
  * run's thought and counts or one of its opened calls, a new session or a mission, a letter, a session's end, or where
  * background work ended.
  */
-function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle, foot }: { row: ConversationRow; writer: SessionWriter | null; link: RailLink; words: Words; lit: Lit | null; found: Found | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode }) {
+function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle, foot, size }: { row: ConversationRow; writer: SessionWriter | null; link: RailLink; words: Words; lit: Lit | null; found: Found | null; actions: ThreadPartActions; open: ReadonlySet<string>; onToggle: (key: string, aliases?: readonly string[]) => void; foot: (live: ToolLine | null) => ReactNode; size: RailSize }) {
+  // A run, a stopped turn's steps and a background end open on the desktop alone: the phone is sent no call's words.
+  const opens = size === "desktop";
+  const card = size === "desktop";
+  // On the phone a name's press reaches a finger's height above and below without moving the line.
+  const reach = size === "phone" ? PHONE_REACH : undefined;
   switch (row.kind) {
     case "user":
-      return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} />;
+      return <UserLine line={row.line} found={found?.id === row.line.id ? found.term : null} device={words.machine} pressOf={words.mention} size={size} />;
     case "letter": {
       const peer = row.letter.peer;
       const canOpen = peer?.pane_id || row.letter.direction === "received";
@@ -216,29 +229,29 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       // and first line alone. Every other letter is a node of the agent's message naming the other session, ← its
       // sender or → its addressee (option A, operator 2026-12-04).
       const name = writer?.sender.kind === "bot" ? false
-        : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
-      return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
+        : peer && letterPeerName(peer) ? <SessionChip session={peer} look="plain" card={card} className={reach} onPress={canOpen ? () => actions.onSession(peer) : undefined} /> : undefined;
+      return <RailLetter letter={row.letter} open={open.has(row.letter.key)} onToggle={() => onToggle(row.letter.key)} link={link} name={name} at={row.at} size={size} words={(text) => <MarkedText text={text} pressOf={words.mention} />} />;
     }
     case "notices":
       // Hide's own notices are its log line, no one's message: the line draws its own face column (`HideNotices`).
-      return <HideNotices notices={row.notices} open={row.open} onToggle={(key) => onToggle(key)} onToggleRun={() => onToggle(row.key, row.aliases)} />;
+      return <HideNotices notices={row.notices} open={row.open} onToggle={(key) => onToggle(key)} onToggleRun={() => onToggle(row.key, row.aliases)} size={size} />;
     case "end":
       // The end stands in the agent's message as a letter from that session does, naming the session that ended.
-      return <RailEnd end={row.end} link={link} name={<SessionChip session={row.end.session} look="plain" onPress={() => actions.onSession(row.end.session)} />} />;
+      return <RailEnd end={row.end} link={link} size={size} name={<SessionChip session={row.end.session} look="plain" card={card} className={reach} onPress={() => actions.onSession(row.end.session)} />} />;
     case "text":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={row.live} />;
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={row.live} />;
     case "progress":
-      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} live={false} rail={link} />;
+      return <AgentWords line={row.line} words={words} lit={lit?.id === row.line.id ? lit.sentence : found?.id === row.line.id ? foundMark(unquotedMentions(row.line.text), found.term) : null} wash={lit?.id === row.line.id ? lit.press : null} live={false} rail={link} size={size} />;
     case "run":
-      return <RailRun run={row.run} open={row.open} onToggle={() => onToggle(row.run.key, row.aliases)} link={link} />;
+      return <RailRun run={row.run} open={opens && row.open} onToggle={opens ? () => onToggle(row.run.key, row.aliases) : undefined} link={link} size={size} />;
     case "work":
       return (
-        <RailItem mark="none" link={link} data-desk-thread-work="true">
+        <RailItem mark="none" link={link} size={size} data-desk-thread-work="true">
           <WorkLine line={row.line} actions={actions} />
         </RailItem>
       );
     case "part":
-      return <HidePartLine part={row.line.part} command={row.line.command} actions={actions} link={link} />;
+      return <HidePartLine part={row.line.part} command={row.line.command} actions={actions} link={link} size={size} />;
     case "views":
       return (
         <div data-desk-thread-line="hide" data-desk-hide-part="view">
@@ -249,15 +262,15 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
       return <QuestionLineView line={row.line} />;
     case "background":
       return (
-        <RailItem mark="step" link={link}>
-          <BackgroundEndLine line={row.line} open={row.open} onToggle={() => onToggle(row.key)} lead={false} />
+        <RailItem mark="step" link={link} size={size}>
+          <BackgroundEndLine line={row.line} open={opens && row.open} onToggle={opens ? () => onToggle(row.key) : undefined} lead={false} />
         </RailItem>
       );
     case "compaction":
       return <CompactionLine />;
     case "turn_end":
       return (
-        <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} open={row.open} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
+        <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} open={opens && row.open} onToggle={opens && row.steps.length ? () => onToggle(row.key) : undefined}>
           {row.steps.map((line) => <WorkLine key={line.kind === "tool" ? line.at : line.id} line={line} actions={actions} />)}
         </TurnEndLine>
       );
@@ -266,6 +279,9 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
   }
 }
 
+/** A session's name pressed on the phone: a touch target tall (`--size-touch-target`), its line where it stood. */
+const PHONE_REACH = "-my-[calc((var(--size-touch-target)_-_1lh)_/_2)] py-[calc((var(--size-touch-target)_-_1lh)_/_2)]";
+
 /**
  * The operator's line that draws nothing: no words, no file it sent and no picture this window can show, as a picture
  * left out for its size is. It takes no message and no room, so a page of them draws nothing and the read goes on past
@@ -273,9 +289,19 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
  */
 function drawsNothing(row: ConversationRow): boolean {
   if (row.kind !== "user") return false;
-  const sent = sentWords(row.line.text);
+  const sent = lineFiles(row.line, "");
   return !sent.words && sent.files.length === 0 && !row.line.images.some((block) => threadImageSource(block) !== null);
 }
+
+/**
+ * What the phone draws nothing for (mission-131 phone-rail, kept as the phone drew it before it drew this conversation): the
+ * Views a turn opened, which its 볼 것 and the tray list; a plan or a mission part, which the computer does not send it; and an
+ * opened run's call, since a run does not open there.
+ */
+function phoneSkips(row: ConversationRow): boolean {
+  return row.kind === "views" || row.kind === "work" || (row.kind === "part" && row.line.part.kind !== "spawn");
+}
+
 
 
 /** A session's message offers its words copied; its box takes no quote (operator 2026-12-03). */
@@ -578,8 +604,8 @@ const LIT_MS = 2_000;
 const NO_OPEN: ReadonlySet<string> = new Set();
 const NO_ROWS: readonly ConversationRow[] = [];
 
-/** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), and the row: a question or a piece of running work. */
-type Lit = { id: string; sentence: MarkdownMark | null; ask: string };
+/** The message a pressed tray row went to, the sentence of it lit (none for a question kept without its sentence, or running work), the row (a question or a piece of running work), and which press it was. */
+type Lit = { id: string; sentence: MarkdownMark | null; ask: string; press: number };
 
 /** The message a find's hit is in, by its line id, and the term found; `at` names the hit, so each step brings its message into view again. */
 export type Found = { id: string; term: string; at: string };
@@ -593,8 +619,6 @@ function litMessage(box: RefObject<HTMLDivElement | null>, id: string): HTMLElem
 
 /** The default a caller without questions gets, one array, so nothing reads it as changed. */
 const NO_ASKS: readonly AskLine[] = [];
-/** 무시하기 for a view that draws no question line, which never lists one to press it on. */
-const noAsk = () => undefined;
 
 /** The thread's clipboard and file chips, kept stable, so a message's Markdown is drawn again only when its words change. */
 function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPartActions["onFile"], machine: string | null, onSession: ThreadPartActions["onSession"], onThread: ThreadPartActions["onThread"]): Words {
@@ -621,7 +645,7 @@ function useWords(onCopy: CopyText, place: AnswerPlace | null, onFile: ThreadPar
  * line. A session asleep has no box (`composer` null): its caller dims the
  * record and wakes it from the sleep card over it.
  */
-export function ThreadView({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, ask = null, asks = NO_ASKS, onAsk, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, ...actions }: {
+export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job?.agent_kind ?? null, running = false, row = null, childRows, lines, reading = false, failure = null, bots = NO_BOTS, composer, inputBox, ask = null, asks = NO_ASKS, onAsk, views, foot = null, workingSince = null, onTerminal, onReachTop, olderLeft = false, pages = null, scrollKey = null, found = null, onReachBottom, onLatest, machine = null, size = "desktop", workingPhase = null, face = ROW_FACE as unknown as SessionFace<C>, ...actions }: {
   job: DeskJob | null;
   /** The session's agent, whose logo is the face of its messages and whose name heads them; its card's when not given. */
   agent?: string | null;
@@ -629,10 +653,14 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   running?: boolean;
   /** When the session's running turn started (its row's last prompt), for the working line's time. */
   workingSince?: number | null;
+  /** What the working line says the turn does, where the caller knows what the record does not show (a Mac before the turn names a running command); the record's last line decides otherwise. */
+  workingPhase?: WorkingPhase | null;
   /** The session's row, whose counts the `도는 중` tray over the input box reads (`runningWork`); none draws no tray. */
   row?: RunningRow | null;
   /** The rows the tray names the session's children from, by pane. */
-  childRows?: ReadonlyMap<string, AgentRow>;
+  childRows?: ReadonlyMap<string, C>;
+  /** How the tray draws a running child: from the snapshot's row when not given (`ROW_FACE`), the phone's from its own row. */
+  face?: SessionFace<C>;
   lines: readonly ThreadLine[];
   /** The record is still being read: `lines` is not the thread yet. */
   reading?: boolean;
@@ -646,12 +674,19 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
    * typed into it until it is awake.
    */
   composer: null | { value: string; tray: ComposerTray; focused?: boolean; held?: boolean; notice?: string | null; textRef?: Ref<HTMLTextAreaElement>; menus?: ComposerMenus; bar?: ReactNode; queue?: ReactNode; onStop?: () => void; onChange: (value: string, caret: number) => void; onCaret?: (caret: number) => void; onSend: () => void };
+  /**
+   * The input box of a screen that draws its own (the phone's reply bar), in `composer`'s place: handed the tray over the box,
+   * which it stands directly over its field, so the tray reads as one with the box as Desk's does.
+   */
+  inputBox?: (tray: ReactNode) => ReactNode;
   /** What the agent's own screen asks, at the conversation's end, answered in place (the choice card, PRD desk-2-ui B14). */
   ask?: ReactNode;
-  /** The questions Hide found that still wait on the operator, oldest first (`open_asks`, the list 내 차례 reads). */
+  /** The questions Hide found that still wait on the operator, oldest first (`open_asks`, the list 내 차례 reads); a view with none (an ended session's record) draws no question line. */
   asks?: readonly AskLine[];
-  /** 무시하기 and 되돌리기 on one of `asks`, as 내 차례 does it for the session; a view without it (an ended session's record) draws no question line. */
+  /** 무시하기 and 되돌리기 on one of `asks`, as 내 차례 does it for the session; without it (the phone) a question has no `×`. */
   onAsk?: (id: string, status: "open" | "dismissed") => void;
+  /** The Views not looked at yet that the tray over the box lists as 볼 것 (`ThreadAsks`' `views`). */
+  views: TrayViews | null;
   /** Drawn in the input box's place, as an ended session's `이어서 하기` is. */
   foot?: ReactNode;
   /** The session's terminal, which a record it cannot read points to; none for a session whose pane is gone. */
@@ -672,6 +707,11 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   onLatest?: () => void;
   /** The machine the session runs on, from which a picture the operator sent it is read back; this one when absent. */
   machine?: string | null;
+  /**
+   * The phone's (`phone`): its rail at the phone's reading size, no card on a name, no run or stopped turn that opens (the
+   * phone is sent no call's words), and no row for a turn's Views, a plan or a mission part, which the phone is not sent.
+   */
+  size?: RailSize;
 } & ThreadPartActions) {
   const { t } = useInterfaceTranslation();
   const box = useRef<HTMLDivElement>(null);
@@ -704,7 +744,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   const gone = useMemo(() => new Set(asks.filter((ask) => places.get(ask.id)?.state === "gone").map((ask) => ask.id)), [asks, places]);
   // A pressed question not found yet reads the pages before, one at a time, until it is found or gone; a gone one does nothing.
   const [seek, setSeek] = useState<{ id: string; press: number } | null>(null);
-  const [lit, setLit] = useState<(Lit & { press: number }) | null>(null);
+  const [lit, setLit] = useState<Lit | null>(null);
   // The working line Desk's conversation draws too (feedback 1 c3), until the turn ends or waits on the operator, and the agent's own question.
   const working = running && !reading && !failure;
   const listed = settled && lines.length > 0;
@@ -715,9 +755,10 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
   // row drawn; the grouping is one constant step a row (0.06 ms for 5,000 rows, review round 2 L1), run only when the
   // rows are built again.
   const { rows, placed } = useMemo(() => {
-    const built = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
+    const all = listed ? carryKeys(conversationRows(turns, { working, open, handed: bots.handed !== null, foot: working || ask !== null }), drawnKeys.current) : NO_ROWS;
+    const built = size === "phone" ? all.filter((one) => !phoneSkips(one)) : all;
     return { rows: built, placed: conversationMessages(built, bots, drawsNothing) };
-  }, [listed, turns, working, open, bots, ask !== null]);
+  }, [listed, turns, working, open, bots, ask !== null, size]);
   useLayoutEffect(() => {
     drawnKeys.current = new Set(rows.map((row) => row.key));
   }, [rows]);
@@ -733,18 +774,17 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     const held = new Set(turns.flatMap((turn) => [...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
-  const goTo = ({ id }: AskLine | RunningItem) => {
+  const goTo = ({ id }: AskLine | RunningItem<C>) => {
     const place = places.get(id);
     if (!place || place.state === "gone") return;
     setSeek((now) => ({ id, press: Math.max(now?.press ?? 0, lit?.press ?? 0) + 1 }));
   };
   // A child session's row opens that session, as its chip does.
-  const openChild = (item: RunningItem) => {
+  const openChild = (item: RunningItem<C>) => {
     if (item.kind !== "session") return;
-    const { child } = item;
-    actions.onSession({ name: child.identity_label, mark: child.mark, agent_kind: child.agent_kind, pane_id: child.pane_id });
+    actions.onSession(face.ref(item.child));
   };
-  const canGo = (item: RunningItem) => {
+  const canGo = (item: RunningItem<C>) => {
     const place = places.get(item.id);
     return place !== undefined && place.state !== "gone";
   };
@@ -787,22 +827,28 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
     scroller.release();
     return bringToMiddle(() => litMessage(box, foundId));
   }, [foundAt, foundId]);
-  // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now; the
-  // owl's time is the turn's, from the one start the core gave it, whatever call runs now.
+  // The one working mark (mockup v3 section 1): the owl's line, and right under it the call that runs now (not on the
+  // phone, which is sent no command or path, so the line would only repeat the owl's words); the owl's time is the
+  // turn's, from the one start the core gave it, whatever call runs now.
+  const phase = workingPhase ?? conversationPhase(turns.at(-1));
   const footNode = (live: ToolLine | null) => (
     <div className="flex min-w-0 flex-col gap-md">
       {working ? (
         <div className="flex min-w-0 flex-col" data-conversation-working="true">
-          <WorkingLine phase={conversationPhase(turns.at(-1))} since={workingSince} />
-          {live ? <LiveToolLine line={live} /> : null}
+          <WorkingLine phase={phase} since={workingSince} />
+          {live && size === "desktop" ? <LiveToolLine line={live} /> : null}
         </div>
       ) : null}
       {ask}
     </div>
   );
+  // The phone's message form (`ThreadMessage` and `MessageAside`, option B, operator 2026-12-07): its face on the head row.
+  const phoneForm = size === "phone" ? ("phone" as const) : undefined;
+  // The one tray over the box (Doop B4, N 2): the questions, the Views to look at and what the session still runs.
+  const tray = <ThreadAsks tucked={size === "desktop"} asks={asks} onGo={goTo} onSet={onAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} views={views} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null, face } : null} />;
   return (
     <PicturePreview>
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread={job?.id ?? ""} data-thread-size={size}>
       <div ref={box} onScroll={scroller.onScroll} onWheel={scroller.onWheel} onKeyDown={scroller.onKeyDown} onPointerDown={scroller.onPointerDown} data-desk-thread-conversation="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [overflow-anchor:none]">
         {listed ? (
           // Only the rows near the viewport are drawn, each where its measured height puts it (issue 3101).
@@ -815,11 +861,11 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
               // message's first row takes the message's own room, and a row that joins it from a turn of its own the
               // joined room, each inside the message, so the message lights unbroken.
               const empty = drawsNothing(row);
-              const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} />;
+              const body = <RowBody row={row} writer={writer} link={link} words={words} lit={lit} found={found} actions={actions} open={open} onToggle={toggle} foot={footNode} size={size} />;
               const copy = copiedWords(row);
               return (
                 <li key={item.key} ref={scroller.virtualizer.measureElement} data-index={item.index} data-thread-row={row.key} data-scroll-anchor={row.key} data-desk-thread-turn={row.turn || undefined} className="absolute inset-x-0 flex min-w-0 flex-col" style={{ top: item.start }}>
-                  {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside>{body}</MessageAside> : (
+                  {empty ? null : row.kind === "notices" ? body : writer === null ? <MessageAside size={phoneForm}>{body}</MessageAside> : (
                     <ThreadMessage
                       face={writerFace(writer.sender, agent)}
                       name={writerName(writer.sender, { me: t("desk.list.me"), agent: agentName })}
@@ -830,7 +876,9 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
                       timed={timed}
                       lit={hover.lit(head)}
                       onHover={(on) => hover.hover(head, on)}
-                      tools={copy ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
+                      // A message's `글 복사` lights on a pointer's rest, which a phone has not: there its words are selected and copied.
+                      tools={copy && size === "desktop" ? <PostTools actions={COPY_ONLY} onAction={() => void actions.onCopy(copy, "message")} /> : null}
+                      size={phoneForm}
                       data-desk-message={writer.sender.kind}
                     >
                       {body}
@@ -853,7 +901,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
             ) : (
               <p className="text-caption text-muted-foreground" data-desk-thread-empty="true">{t("desk.thread.empty")}</p>
             )}
-            {working ? <WorkingLine phase={conversationPhase(turns.at(-1))} since={workingSince} /> : null}
+            {working ? <WorkingLine phase={phase} since={workingSince} /> : null}
             {ask}
           </div>
         )}
@@ -870,7 +918,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
         <div className="mx-auto flex w-full max-w-(--size-editor-measure) shrink-0 flex-col gap-xs px-sm pb-sm">
           {composer.queue}
           <div className="flex min-w-0 flex-col">
-            <ThreadAsks asks={onAsk ? asks : NO_ASKS} onGo={goTo} onSet={onAsk ?? noAsk} lit={seek?.id ?? lit?.ask ?? null} gone={gone} running={work ? { work, onGo: goTo, onOpen: openChild, canGo, lit: seek?.id ?? lit?.ask ?? null } : null} />
+            {tray}
             <div className="relative min-w-0">
               <DeskComposer
                 value={composer.value}
@@ -900,7 +948,7 @@ export function ThreadView({ job, agent = job?.agent_kind ?? null, running = fal
             </div>
           </div>
         </div>
-      ) : null)}
+      ) : inputBox ? inputBox(tray) : null)}
     </div>
     </PicturePreview>
   );

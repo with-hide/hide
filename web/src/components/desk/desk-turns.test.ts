@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DeskItem, DeskTurnLine } from "../../desk";
-import { deskRows, type DeskRow, type DeskTurnSource } from "./desk-turns";
+import { deskItemRow, deskRows, type DeskRow, type DeskTurnSource } from "./desk-turns";
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
@@ -157,5 +157,21 @@ describe("deskRows", () => {
     // A turn that failed says so once, in its notice.
     const failed: DeskItem = { kind: "notice", id: 3, notice: "turn_failed", agent: "claude", detail: null };
     expect(shape(deskRows([post, reply(2, "", [], { state: "stopped" }), failed], null, closed).rows)).toEqual(["item:user", "end", "item:notice"]);
+  });
+});
+
+describe("deskItemRow", () => {
+  it("finds the row drawing an item: its own, a reply's first, or the one it stands in inside the reply it came in", () => {
+    // Cards the bot asked with while it answered (`hide thread ask`): one between the reply's calls, one as its first line.
+    const items = [user(1), approval(2), reply(3, "골라 주세요.", [call(0, "a"), { kind: "item", at: 0, id: 2 }]), approval(4), reply(5, "다음.", [{ kind: "item", at: 0, id: 4 }, call(0, "b")])];
+    const { rows } = deskRows(items, null, closed);
+    const drawn = (key: string | null) => rows.find((row) => row.key === key);
+    expect(deskItemRow(rows, 1)).toBe("1");
+    expect(deskItemRow(rows, 3)).toBe("3");
+    expect(drawn(deskItemRow(rows, 2))).toMatchObject({ kind: "item", item: { id: 2 }, turn: "r3" });
+    // A card that opens its reply stands in the row the reply's id names.
+    expect(deskItemRow(rows, 4)).toBe("5");
+    expect(drawn("5")).toMatchObject({ kind: "item", item: { id: 4 } });
+    expect(deskItemRow(rows, 9)).toBeNull();
   });
 });

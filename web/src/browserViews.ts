@@ -47,13 +47,15 @@ export function outsidePageAddress(name: string): string {
   return fileUrl(`/${name}`);
 }
 
-/** Every browser display of a layout, and every outside HTML file, which is a page too, in tree order; `screen` for another machine's view of this one. */
+/** Every browser display of a layout, and every outside HTML file, which is a page too, in tree order; `screen` for another machine's view of this one, which loads only an outside page an agent of that machine opened. */
 export function browserDisplays(layout: ViewLayoutSnapshot | null | undefined, screen = false): BrowserDisplayRow[] {
   if (!layout) return [];
   return areasOf(layout.root).flatMap((area) =>
     area.displays.flatMap((display) => {
       if (display.kind === "browser" && display.url) return [{ id: display.id, area_id: area.id, url: display.url, load: display.load ?? 0 }];
       if (display.kind === "external" && display.external?.kind === "html") {
+        // A screen loads only a page an agent of its machine opened.
+        if (screen && display.external.agent_opened !== true) return [];
         const row = { id: display.id, area_id: area.id, load: display.load ?? 0 };
         return [screen ? { ...row, url: outsidePageAddress(display.external.name) } : { ...row, url: "", grant: display.external.grant }];
       }
@@ -213,6 +215,43 @@ const OVERLAY_SELECTOR = [
   '[data-slot$="-overlay"]',
 ].join(",");
 
+function isOverlayNode(node: Node): boolean {
+  if (node.nodeType !== 1) return false;
+  const element = node as Element;
+  if (element.matches(OVERLAY_SELECTOR)) return true;
+  return element.firstElementChild !== null && element.querySelector(OVERLAY_SELECTOR) !== null;
+}
+
+function touchesShellLayer(records: readonly MutationRecord[]): boolean {
+  for (const record of records) {
+    // Radix portals and the Recent cycle mount as direct children of the body.
+    if (record.target === document.body) return true;
+    for (const node of record.addedNodes) if (isOverlayNode(node)) return true;
+    for (const node of record.removedNodes) if (isOverlayNode(node)) return true;
+  }
+  return false;
+}
+
+/**
+ * Watches for shell layers mounting or unmounting anywhere under `document.body`:
+ * Radix portals and the Recent cycle mount directly on the body, while inline
+ * layers such as the Start panel (`role="dialog"`) and a page note overlay
+ * (`data-slot="view-note-overlay"`) mount deeper inside `#root`. Only mutations
+ * touching the body's direct children or an element matching `OVERLAY_SELECTOR`
+ * schedule `onChange`.
+ */
+export function watchShellLayers(onChange: () => void, skip?: () => boolean): () => void {
+  if (typeof MutationObserver === "undefined" || typeof document === "undefined" || !document.body) {
+    return () => undefined;
+  }
+  const observer = new MutationObserver((records) => {
+    if (skip?.()) return;
+    if (touchesShellLayer(records)) onChange();
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => observer.disconnect?.();
+}
+
 export function overlayRects(): { rects: BrowserRect[]; moving: boolean } {
   const rects: BrowserRect[] = [];
   let moving = false;
@@ -261,7 +300,7 @@ class BrowserSyncLoop {
   private readonly resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => this.schedule());
   private frame = 0;
   private lastSent = "";
-  private watching = false;
+  private stopWatch: (() => void) | null = null;
   private focus: { workspace: string; id: string } | null = null;
   private attachmentEpoch: string | undefined;
   private attachmentConnectionWatch: (() => void) | null = null;
@@ -399,6 +438,7 @@ class BrowserSyncLoop {
     return () => {
       if (this.slots.get(id) === slot) this.slots.delete(id);
       this.resize?.unobserve(element);
+      if (this.slots.size === 0) this.unwatch();
       this.schedule();
     };
   }
@@ -412,13 +452,27 @@ class BrowserSyncLoop {
   }
 
   private watch(): void {
-    if (this.watching) return;
-    this.watching = true;
-    // Radix layers and the Recent cycle mount as children of the body; a
-    // shell drag marks the root; the lane says so itself (`noteShellLayer`).
-    new MutationObserver(() => this.schedule()).observe(document.body, { childList: true });
-    new MutationObserver(() => this.schedule()).observe(document.documentElement, { attributes: true, attributeFilter: [...SHELL_DRAG_ATTRIBUTES] });
-    window.addEventListener("resize", () => this.schedule());
+    if (this.stopWatch) return;
+    // Shell layers (portals on the body and inline dialogs/overlays deeper in
+    // `#root`) go through `watchShellLayers`; a shell drag marks the root; the
+    // lane and desk room report layout shifts themselves (`noteShellLayer`).
+    const stopLayers = watchShellLayers(() => this.schedule(), () => this.frame !== 0);
+    const drag = typeof MutationObserver === "undefined"
+      ? null
+      : new MutationObserver(() => this.schedule());
+    drag?.observe(document.documentElement, { attributes: true, attributeFilter: [...SHELL_DRAG_ATTRIBUTES] });
+    const onResize = () => this.schedule();
+    window.addEventListener("resize", onResize);
+    this.stopWatch = () => {
+      stopLayers();
+      drag?.disconnect?.();
+      window.removeEventListener("resize", onResize);
+    };
+  }
+
+  private unwatch(): void {
+    this.stopWatch?.();
+    this.stopWatch = null;
   }
 
   private flush(): void {
@@ -632,7 +686,7 @@ export function visiblePageRects(): readonly BrowserRect[] {
   return loop?.visibleRects() ?? [];
 }
 
-/** Places the pages again: a shell layer that mounts outside the body's children says it opened or closed. */
+/** Places the pages again when a layout shift moves or hides a slot without resizing it (the right lane or Desk's room). */
 export function noteShellLayer(): void {
   loop?.schedule();
 }

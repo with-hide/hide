@@ -8,7 +8,7 @@ import { useRemaining } from "./elapsed";
 export type MissionDelay = { line: string; until: number | null };
 
 /** The delay an open mission is held by (`missionDelay`) with its end. */
-export function heldBy(mission: Mission): MissionDelay | null {
+export function heldBy(mission: Pick<Mission, "status"> & Partial<Pick<Mission, "delay" | "delay_until_unix_ms">>): MissionDelay | null {
   const line = missionDelay(mission);
   return line ? { line, until: mission.delay_until_unix_ms ?? null } : null;
 }

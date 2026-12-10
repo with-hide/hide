@@ -2414,6 +2414,15 @@
                                 "null"
                             ]
                         },
+                        "return_acknowledged_at_unix_ms": {
+                            "description": "When the sender acknowledged a letter that came back undelivered (`no_recipient` or `expired`), taking it off `returned` in `hide inbox` while keeping its returned state (`docs/delivery/letters-while-working.md`). Absent until acknowledged; an older build drops the field at its next save.",
+                            "format": "uint64",
+                            "minimum": 0.0,
+                            "type": [
+                                "integer",
+                                "null"
+                            ]
+                        },
                         "sender": {
                             "$ref": "#/definitions/Actor"
                         },
@@ -2627,7 +2636,7 @@
                     "type": "array"
                 },
                 "returned": {
-                    "description": "The caller's own letters that went undelivered, returned to it: each names the recipient that did not get it, and `bell_failure` why its last bell failed when one did.",
+                    "description": "The caller's own letters that went undelivered, returned to it until acknowledged with `hide letter ack <id>`: each names the recipient that did not get it, and `bell_failure` why its last bell failed when one did.",
                     "items": {
                         "$ref": "#/definitions/Letter"
                     },
@@ -3015,6 +3024,15 @@
                 "reply_to": {
                     "type": [
                         "string",
+                        "null"
+                    ]
+                },
+                "return_acknowledged_at_unix_ms": {
+                    "description": "When the sender acknowledged a letter that came back undelivered (`no_recipient` or `expired`), taking it off `returned` in `hide inbox` while keeping its returned state (`docs/delivery/letters-while-working.md`). Absent until acknowledged; an older build drops the field at its next save.",
+                    "format": "uint64",
+                    "minimum": 0.0,
+                    "type": [
+                        "integer",
                         "null"
                     ]
                 },
@@ -6641,6 +6659,42 @@
         },
         {
             "answers": [
+                "agent"
+            ],
+            "arguments": [
+                {
+                    "name": "id",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "agent adopt",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "agent_pane_required",
+                "agent_unavailable",
+                "agent_ended",
+                "adopt_self_or_ancestor",
+                "adopt_no_parent",
+                "adopt_parent_alive",
+                "adopt_mission_role",
+                "adopt_other_project",
+                "adopt_intent_taken",
+                "mission_unavailable"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [
                 "agent_end",
                 "spawn_end"
             ],
@@ -6959,6 +7013,7 @@
                 "spawn_repo_required",
                 "spawn_project_loading",
                 "spawn_folder_unreadable",
+                "update_needed",
                 "agent_not_installed",
                 "agent_hook_off",
                 "agent_not_set_up",
@@ -13435,7 +13490,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:396ebcba611888d32bacfd15941ab2bd5925318ff1bc8fb5cf859175e0c02674",
+    "digest": "sha256:63727dfd8a4a61d7d560d60fb0f905a5bbda8c523b43f63aa044c57eb214e894",
     "envelopes": {
         "access": {
             "answer": "value",

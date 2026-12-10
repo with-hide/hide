@@ -228,7 +228,7 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
       {opens && open ? (
         <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">
           {end.kind === "subagent" ? (
-            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground [overflow-wrap:anywhere]">{line.output}</p>
+            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground">{line.output}</p>
           ) : (
             <>
               {line.command ? (

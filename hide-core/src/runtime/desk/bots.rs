@@ -1197,7 +1197,7 @@ impl Runtime {
                 model: own.model,
                 effort: own.effort,
                 profile: own.profile,
-                selection: self.desk_selection(&bot.id).clone(),
+                selection: self.desk_box_selection(&bot.id),
                 project: bot.project.as_ref().map(|project| DeskBotProject {
                     id: project.id.clone(),
                     name: project.name.clone(),

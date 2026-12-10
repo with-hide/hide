@@ -895,7 +895,10 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     );
     assert_eq!(
         place(&mut runtime, 1, None),
-        Err("spawn_repo_required".into()),
+        Err(crate::coordination::refusal(
+            "spawn_repo_required",
+            "/work/app is a Git project"
+        )),
         "a Git project takes a branch, as every spawn in one does"
     );
 
@@ -1028,7 +1031,10 @@ fn a_thread_s_session_in_its_bot_s_git_project_is_admitted_on_its_branch() {
     );
     assert_eq!(
         prepare("deploy-bare", None).err().as_deref(),
-        Some("spawn_repo_required")
+        Some(
+            crate::coordination::refusal("spawn_repo_required", "/work/app is a Git project")
+                .as_str()
+        )
     );
 }
 

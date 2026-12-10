@@ -142,14 +142,13 @@ impl Runtime {
                 .body(thread)
                 .and_then(|body| body.placed_after(after))
                 .is_some_and(|placed| {
-                    placed
-                        .iter()
-                        .any(|item| matches!(item, DeskItem::Reply { .. }))
+                    placed.iter().any(|item| {
+                        matches!(item, DeskItem::Reply { .. }) && !item.holds_only_its_end()
+                    })
                 }),
         };
         let moving = Facts {
             asks: false,
-            spawned_asking: false,
             ..facts
         };
         match desk_thread_state(line, &moving) {
@@ -685,9 +684,9 @@ mod tests {
     }
 
     /// B8, review round 1 S1: while the thread's turn runs, or a message
-    /// waits in its line, a session the thread started that asks does not
-    /// end the wait on a reply newer than what it read; the reply to the
-    /// last message does.
+    /// waits in its line, a session the thread started that asks the
+    /// operator does not end the wait on a reply newer than what it read;
+    /// the reply to the last message does.
     #[test]
     fn a_wait_goes_on_while_its_thread_works_though_a_session_it_started_asks() {
         let root = tempfile::tempdir().unwrap();
@@ -707,14 +706,21 @@ mod tests {
         )
         .unwrap();
         let after = waiting["item"].as_u64().expect("its item");
-        // A session the thread started asks the operator meanwhile.
-        bot.runtime.desk.threads.test_spawned(
-            1,
-            super::super::threads::SpawnedFacts {
-                asking: true,
-                ..Default::default()
-            },
-        );
+        // A session the thread started waits on a sign-in meanwhile, the
+        // operator's at once (B17).
+        bot.row(|row| {
+            row.set_activity("working");
+            row.human_turn = Some(crate::model::HumanTurnLead {
+                id: "h1".into(),
+                kind: crate::coordination::human_turn::HumanKind::Auth,
+                place: "github.com/login".into(),
+                pane_id: row.pane_id.clone(),
+                title: "child-fix".into(),
+                device_id: None,
+                since_unix_ms: Some(3),
+                own: true,
+            });
+        });
         assert_eq!(bot.state(), crate::model::DeskThreadState::Asking);
         // An earlier message's reply took an id past what the wait read.
         bot.runtime.desk.threads.line_mut(1).unwrap().last_reply = Some(after + 1);

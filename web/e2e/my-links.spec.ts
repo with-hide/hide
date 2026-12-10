@@ -103,7 +103,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await post.getByText(SHORT).click();
     await expect(display).toHaveText(bare(SHORT));
     // The desk floats over the room; Escape puts it away, as it does after an answer's link.
-    const desk = page.locator('[data-desk-tab-panel="beside_session"]');
+    const desk = page.locator("[data-desk-tab-panel]");
     await page.keyboard.press("Escape");
     await expect(desk).toBeHidden();
 
@@ -120,25 +120,24 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await side.locator(".cm-md-link").filter({ hasText: ANSWERED }).click();
     await expect(display.filter({ hasText: bare(ANSWERED) })).toHaveCount(1);
 
-    // The phone: the bot thread's bubble and the conversation's own message hold the links; a tap leaves for the
+    // The phone: the bot thread's first post and the conversation's own message hold the links; a tap leaves for the
     // phone's browser, as an answer's link does there.
     const paired = await pairPhone(browser, daemon, relay, { viewport: { width: 402, height: 874 } });
     context = paired.context;
     const phone = paired.phone;
     // The pages are answered here, never from the network.
     await context.route(/^https:\/\/(www\.)?(youtube\.com|youtu\.be|reddit\.com)\//, (route) => route.fulfill({ contentType: "text/plain", body: "opened" }));
-    await (await phoneRow(phone, pane, "agents")).tap();
-    const said = phone.locator('[data-phone-message="you"]').filter({ hasText: SHORT });
+    await (await phoneRow(phone, pane)).tap();
+    const said = phone.locator('[data-desk-thread-line="user"]').filter({ hasText: SHORT });
     await expect(said.locator('a[target="_blank"]')).toHaveText(ADDRESSES);
     await themed(phone, "my-links-phone-conversation");
     const [tab] = await Promise.all([context.waitForEvent("page"), said.getByText(READ).tap()]);
     await expect.poll(() => tab.url()).toBe(READ);
     await tab.close();
     await phone.locator("button[data-phone-back]").tap();
-    await phone.locator('[data-phone-tab="agents"]').tap();
-    await phone.locator('[data-phone-bot="hide"] [data-slot="row-overlay-button"]').tap();
-    await phone.locator("[data-phone-thread-row='1'] [data-slot='row-overlay-button']").tap();
-    const bubble = phone.locator('[data-phone-bot-item="user"]').filter({ hasText: SHORT });
+    await phone.locator('[data-phone-bot="hide"] button').tap();
+    await phone.locator("[data-phone-bot-room='hide'] [data-desk-thread-bar='1']").tap();
+    const bubble = phone.locator("[data-phone-bot-thread] [data-desk-thread-first]");
     await expect(bubble.locator('a[target="_blank"]')).toHaveText(ADDRESSES);
     await themed(phone, "my-links-phone-thread");
     const [video] = await Promise.all([context.waitForEvent("page"), bubble.getByText(SHORT).tap()]);

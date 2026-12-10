@@ -4,7 +4,7 @@
 # Version 2.0; see NOTICE at the repository root.
 # Changed by Hide: the manifest's id and aliases became this file's identity
 # and its version, engine and rules moved under [screen], unchanged but for
-# the rules marked as added by Hide.
+# the rules marked as added or changed by Hide.
 # Added by Hide: `asks = "folder_trust"` on the rule of its question whether
 # to trust a folder, and `asks = "sign_in"` on the rule of its sign-in screen,
 # which no evaluator reads (docs/agent-hooks.md, Folder trust for the folders
@@ -50,9 +50,9 @@ mcp_format = "codex"
 [account.forbid]
 vars = ["CODEX_SQLITE_HOME"]
 [screen]
-version = "2026.11.30.1"
+version = "2026.12.08.1"
 min_engine_version = 3
-updated_at = "2026-11-30T00:00:00Z"
+updated_at = "2026-12-08T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_blocked"
@@ -62,10 +62,16 @@ region = "osc_title"
 visible_blocker = true
 contains = ["Action Required"]
 
+# Changed by Hide: below every dialog the screen draws, from 1050. Codex also
+# turns its title's spinner while it asks its model for the thread's title
+# after the first turn (0.163.0, a few seconds with a real model), when it
+# may have opened a menu of its own, such as the offer of a cheaper model
+# near the usage limit; the dialog, not the title, is what takes the keys
+# (with-hide/hide#3771).
 [[screen.rules]]
 id = "osc_title_working"
 state = "working"
-priority = 1050
+priority = 850
 region = "osc_title"
 visible_working = true
 regex = ['(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)']

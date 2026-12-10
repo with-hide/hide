@@ -16,7 +16,7 @@ import type { DeskAttachment, DeskBot, DeskCommands, DeskLive, DeskLiveTurn, Des
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { installKeyboard } from "./keyboard";
-import { DESK_ROOM_CLOSED, openBot, openThread } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leftSession, openBot, openSession, openThread } from "./deskRoom";
 import type { DeskThreadCall } from "./deskThreadCall";
 import { keepSent, letGoTrays } from "./deskComposer";
 import { emptyScope } from "../test/legacyAgentScope";
@@ -71,9 +71,9 @@ const rest = {
   navigator: {
     focused_device_id: "local", focused_checkout_id: null, focused_workspace_id: null,
     devices: [{ id: "local", label: "This Mac", kind: "local", state: "local" }],
-    workspaces: [{ id: "w-repo", label: "repo", device_id: "local", agent_scope: emptyScope(), checkouts: [
+    workspaces: [{ id: "w-repo", label: "repo", path: "/work/repo-home", device_id: "local", agent_scope: emptyScope(), checkouts: [
       { id: "c-fix", workspace_id: "w-repo", path: "/work/repo-fix", label: "fix", tabs: [], active_tab_id: null, strip: [] },
-      { id: "c-home", workspace_id: "w-repo", path: "/work/repo-home", label: "main", tabs: [], active_tab_id: null, strip: [] },
+      { id: "c-home", workspace_id: "w-repo", path: "/work/repo-home", label: "main", is_primary: true, tabs: [], active_tab_id: null, strip: [] },
     ] }],
   },
 } as unknown as SnapshotRest;
@@ -104,8 +104,10 @@ type Thread = {
   records?: DeskRecord[];
   /** What the row says beyond what the body gives it: its preview, Hide AI's summary, unread. */
   row?: Partial<DeskThreadRow>;
-  /** The question its page names over the reply box, read or not, until answered or folded. */
+  /** What its page says it asks over the reply box, read or not, until answered or folded, whether `×` folds it, and the question it holds under another ask. */
   question?: DeskThreadAsk;
+  folds?: boolean;
+  heldQuestion?: DeskThreadAsk;
 };
 const thread = (items: DeskItem[] = [], line: Partial<Thread> = {}): Thread => ({
   head: { text: "first post", mentions: [], attachments: [] }, items, queued: [], held: false, paused: false, cleared: null, state: "done", blocked: null, ...line,
@@ -131,6 +133,8 @@ const pageOf = (body: Thread, rev: number): DeskThreadPage => {
     }),
     cards: [], records: body.records ?? [], gone_threads: body.gone ?? [],
     ...(body.question ? { question: body.question } : {}),
+    ...(body.folds ? { question_folds: true } : {}),
+    ...(body.heldQuestion ? { held_question: body.heldQuestion } : {}),
   };
 };
 /** The reply thread `1` is writing now (`desk_live.threads`), or none. */
@@ -337,11 +341,15 @@ describe("Hide Bot's room", () => {
     expect(bar().querySelector("[data-bot-reply-agent]")).toBeNull();
     expect(bar().querySelector("time")).not.toBeNull();
     await show(desk(), thread([answered], { state: "waiting", row: { mark: "waiting", wait: 2, last_reply_at_unix_ms: answered.at_ms } }));
-    expect(bar().querySelector("time, [data-agent-mark]")).toBeNull();
+    expect(bar().querySelector("time")).toBeNull();
     expect(bar().querySelector("[data-working-line]")?.getAttribute("data-working-line")).toBe("waiting");
+    // While its turn runs the face keeps the thread's agent's logo, the mark it wears at rest (operator 2026-12-07, mission-135).
+    expect(bar().querySelector('[data-bot-face-with-dot="reply"] [data-bot-reply-agent="claude"] [data-agent-mark="claude"]')).not.toBeNull();
     await show(desk(), thread([], { state: "thinking", row: { mark: "going" } }));
     expect(row().querySelector("[data-desk-thread-replies]")).toBeNull();
     expect(row().querySelector("[data-desk-thread-state]")?.getAttribute("data-desk-thread-state")).toBe("thinking");
+    expect(bar().querySelector("[data-working-line]")).not.toBeNull();
+    expect(bar().querySelector('[data-bot-face-with-dot="reply"] [data-bot-reply-agent="claude"]')).not.toBeNull();
   });
 
   // PRD D-30, B7, B8 (Doop ReplyBar): the bar's line is Hide AI's summary, else the reply's first line without Markdown
@@ -534,7 +542,7 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-head-filter-clear]");
     expect(sent("desk_lane").at(-1)).toEqual({ bot_filter: { bot: "hide", filter: null } });
     await press("[data-desk-glance-project-files='w-repo']");
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, desk: true, explorer: true, folder: "w-repo" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: null, left: { session: null, tree: { project: "w-repo" } } });
     // `⚙` stands in 개요's head (mission-134 decision 7), none in the room's.
     expect(document.body.querySelector("[data-desk-head-settings]")).toBeNull();
     await press("[data-desk-glance-settings]");
@@ -543,6 +551,43 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-glance-back]");
     expect(useUiStore.getState().deskRoom.settings).toBeNull();
     expect(document.body.querySelector("[data-desk-glance-project='w-repo']")).not.toBeNull();
+  });
+
+  // mission-135 bot-side-automation (operator 2026-12-07): an automation pressed in 개요 stands its detail, the automation
+  // screen's own, at the room's right under `‹ 개요 › 자동화`, the room staying in front; its `편집` opens the form in a
+  // dialog over the bot; deleted, 개요 stands again.
+  it("keeps the operator in the bot when an automation in 개요 is pressed, its 편집 a dialog over the bot", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const task = Array.from({ length: 12 }, (_, line) => `${line + 1}. 열린 PR을 모아 정리해 주세요.`).join("\n");
+    const mine = { id: "a1", name: "매일 아침 PR 정리", task, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [], bot: { id: "hide" } };
+    const section = { items: [mine], unseen: 0 } as never;
+    await act(async () => useShellStore.setState({ automations: section }));
+    await render(withBots());
+    await press("[data-desk-glance-automation='a1'] button");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    const side = () => document.body.querySelector("[data-desk-automation-side='a1']");
+    expect(side()?.querySelector("[data-desk-glance-crumb]")?.textContent).toContain("Automations");
+    expect(side()?.querySelector("[data-automation-detail='a1'] [data-automation-detail-head] h1")?.textContent).toBe("매일 아침 PR 정리");
+    // The right side leads back itself, so the detail draws no way back of its own; the long task starts folded.
+    expect(side()?.querySelector("[data-automation-back]")).toBeNull();
+    expect(side()?.querySelector("[data-automation-task]")?.className).toContain("line-clamp-4");
+    expect(document.body.querySelector("[data-desk-glance]"), "개요 gave its place").toBeNull();
+    await press("[data-automation-edit='a1']");
+    const dialog = () => document.body.querySelector("[data-desk-glance-automation-dialog] [data-automation-form='edit'][data-automation-dialog='hide']");
+    expect(dialog()).not.toBeNull();
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    await press("[data-desk-glance-automation-dialog] [data-automation-cancel]");
+    expect(dialog()).toBeNull();
+    await press("[data-desk-glance-back]");
+    expect(side()).toBeNull();
+    expect(document.body.querySelector("[data-desk-glance-automation='a1']")).not.toBeNull();
+    // Deleted while its detail stands, 개요 stands again.
+    await press("[data-desk-glance-automation='a1'] button");
+    expect(side()).not.toBeNull();
+    await act(async () => useShellStore.setState({ automations: { items: [], unseen: 0 } as never }));
+    await settle();
+    expect(side()).toBeNull();
+    expect(useUiStore.getState().deskRoom.automation).toBeNull();
   });
 
   // PR 3553 review round 3, 3: a quiet bot whose threads all fell out of the section's newest rows still stands every
@@ -675,11 +720,11 @@ describe("Hide Bot's room", () => {
     expect(band()).toBeNull();
   });
 
-  // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once, saying the sessions that still run keep
-  // running; a refusal is said in the question; once the core deleted it, its pane at the right closes.
+  // `스레드 지우기…` (operator 2026-12-03): the menu's last item asks once; with nothing it started running there is no
+  // choice to make; a refusal is said in the question; once the core deleted it, its pane at the right closes.
   it("deletes a thread from its row's menu after one question, and closes its open pane", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
-    await render(desk(), undefined, thread([], { row: { running: 2 } }));
+    await render(desk(), undefined, thread([]));
     expect(useUiStore.getState().deskRoom.thread).toBe(1);
     const ask = async () => {
       await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
@@ -691,10 +736,10 @@ describe("Hide Bot's room", () => {
     await ask();
     const question = () => document.body.querySelector("[data-desk-thread-delete='1']");
     expect(question()?.textContent).toContain("This thread's conversation is deleted. This can't be undone.");
-    expect(question()?.textContent).toContain("2 sessions keep running.");
+    expect(question()?.querySelectorAll("[data-desk-thread-delete-confirm]"), "one answer, as before").toHaveLength(1);
     await press("[data-desk-thread-delete-confirm]");
     await settle();
-    expect(threadCalls.made.at(-1)).toEqual({ delete: { thread: 1 } });
+    expect(threadCalls.made.at(-1)).toEqual({ delete: { thread: 1, end_sessions: false } });
     expect(document.body.querySelector("[data-desk-thread-delete-failed]"), "the default answer refuses it").not.toBeNull();
     expect(useUiStore.getState().deskRoom.thread, "a refused delete leaves the pane").toBe(1);
 
@@ -704,6 +749,114 @@ describe("Hide Bot's room", () => {
     await settle();
     expect(question()).toBeNull();
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
+  });
+
+  // issue 3784 (Doop `스레드 지우기 선택 (12-08)`, design A, approved 12-08): while sessions the thread started
+  // run, the question lists them with their marks and how many work now, says the mission it handed off runs on, and
+  // offers `스레드만 지우기`, which has the keyboard, and `세션도 끝내기`, each one delete call.
+  it.each([
+    ["Delete thread only", false],
+    ["End sessions too", true],
+  ])("offers to end a thread's own sessions with it, and %s sends one delete", async (label, endSessions) => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = {
+      sessions: [
+        { pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api", working: true },
+        { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "quiet" as const, project: "shop-api", working: false },
+        { pane_id: "w1:p4", title: "빌드 기다리기", mark: "waiting" as const, project: "shop-api", working: true },
+      ],
+      missions: [{ id: "mission-7", title: "결제 모듈 정리" }],
+      mission_sessions: 3,
+    };
+    await render(desk(), undefined, thread([], { row: { running: 5, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.textContent).toContain("This thread started 3 sessions");
+    expect(question.querySelector("[data-desk-thread-ending-working]")?.textContent, "one at work, one waiting on its background job").toBe("Working 2");
+    const listed = [...question.querySelectorAll<HTMLElement>("[data-desk-thread-ending-session]")];
+    expect(listed.map((row) => row.dataset.deskThreadEndingSession)).toEqual(["w1:p2", "w1:p3", "w1:p4"]);
+    expect(listed[2]!.textContent).toContain("working");
+    expect(listed[0]!.textContent).toContain("working");
+    expect(listed[1]!.className, "a session at rest is dimmed").toContain("opacity-");
+    expect(question.querySelector("[data-desk-thread-ending-missions]")?.textContent).toBe("결제 모듈 정리 mission and its 3 sessions keep going.");
+    const answers = [...question.querySelectorAll<HTMLButtonElement>("[data-desk-thread-delete-confirm]")];
+    expect(answers.map((button) => button.textContent)).toEqual(["Delete thread only", "End sessions too"]);
+    expect(document.activeElement, "Enter deletes the thread only").toBe(answers[0]);
+    threadCalls.answer = () => ({ ok: true, value: { thread: 1 } });
+    await act(async () => answers.find((button) => button.textContent === label)!.click());
+    await settle();
+    expect(threadCalls.made.filter((call) => "delete" in (call as DeskThreadCall))).toEqual([{ delete: { thread: 1, end_sessions: endSessions } }]);
+    expect(document.body.querySelector("[data-desk-thread-delete='1']")).toBeNull();
+  });
+
+  it("says the sessions all rest when none of them works", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    // One finished and not read yet works no more than one at rest (review round 1, R6).
+    const ending = {
+      sessions: [
+        { pane_id: "w1:p2", title: "결제 로그 정리", mark: "quiet" as const, project: "shop-api", working: false },
+        { pane_id: "w1:p3", title: "재현 테스트 추가", mark: "done" as const, project: "shop-api", working: false },
+      ],
+      missions: [],
+      mission_sessions: 0,
+    };
+    await render(desk(), undefined, thread([], { row: { running: 2, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.querySelector("[data-desk-thread-ending-resting]")?.textContent).toBe("All resting");
+    expect(question.querySelector("[data-desk-thread-ending-working]")).toBeNull();
+    expect(question.querySelector("[data-desk-thread-ending-missions]")).toBeNull();
+  });
+
+  // Operator 2026-12-09 (Hide Bot thread 62, '추천대로'): the line that counts the sessions that keep running names them,
+  // the first two and the rest as a count, a long name cut, and says only how many where no name is known.
+  it.each([
+    ["one named", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check" }] }, "1 session (Journey check) keeps running."],
+    ["two named", { mission_sessions: 2, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }] }, "2 sessions (Journey check, Release notes) keep running."],
+    ["more than two", { mission_sessions: 5, kept: [{ pane_id: "w1:p7", title: "Journey check" }, { pane_id: "w1:p8", title: "Release notes" }, { pane_id: "w1:p9", title: "Build" }] }, "5 sessions (Journey check, Release notes and 3 more) keep running."],
+    ["a long name", { mission_sessions: 1, kept: [{ pane_id: "w1:p7", title: "Journey check for every signed-in agent on every system" }] }, "1 session (Journey check for ev…) keeps running."],
+    ["none named, a session with no row yet", { mission_sessions: 2, kept: [] }, "2 sessions keep running."],
+    ["an older core, which sends no names", { mission_sessions: 1 }, "1 session keeps running."],
+  ])("names the sessions that keep running when they are %s", async (_case, kept, line) => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = { sessions: [], missions: [], ...kept };
+    await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    const question = document.body.querySelector<HTMLElement>("[data-desk-thread-delete='1']")!;
+    expect(question.querySelector("[data-desk-thread-ending-kept]")?.textContent).toBe(line);
+    expect(question.querySelector("[data-desk-thread-ending-session]"), "no session of its own to end, so no list").toBeNull();
+  });
+
+  // Review round 1 (R2): the thread is gone but a session did not end; the question stays and says so, and
+  // `세션도 끝내기` again sends the same one call, which ends what is left.
+  it("says when a session did not end, and ends it again from the same question", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    const ending = { sessions: [{ pane_id: "w1:p2", title: "결제 로그 정리", mark: "going" as const, project: "shop-api", working: true }], missions: [], mission_sessions: 0 };
+    await render(desk(), undefined, thread([], { row: { running: 1, ending } }));
+    await act(async () => { document.body.querySelector("[data-desk-thread-menu='1']")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    await press("[data-menu-item='delete']");
+    threadCalls.answer = () => ({ ok: false, code: "desk_thread_sessions_not_ended" });
+    await press("[data-desk-thread-delete-confirm='sessions']");
+    await settle();
+    const failed = document.body.querySelector<HTMLElement>("[data-desk-thread-delete-failed]");
+    expect(failed?.dataset.deskThreadDeleteFailed).toBe("sessions");
+    expect(failed?.textContent).toBe("The thread is deleted, but some sessions did not end. Press End sessions too again.");
+    expect(useUiStore.getState().deskRoom.thread, "the deleted thread's pane closes").toBeNull();
+    threadCalls.answer = () => ({ ok: true, value: { thread: 1 } });
+    await press("[data-desk-thread-delete-confirm='sessions']");
+    await settle();
+    expect(threadCalls.made.filter((call) => "delete" in (call as DeskThreadCall)).slice(-2)).toEqual([
+      { delete: { thread: 1, end_sessions: true } },
+      { delete: { thread: 1, end_sessions: true } },
+    ]);
+    expect(document.body.querySelector("[data-desk-thread-delete='1']")).toBeNull();
   });
 
   // Review round 1 (C8): an answer that comes after its question closed says nothing to the question asked now.
@@ -826,25 +979,40 @@ describe("Hide Bot's room", () => {
     expect(waiting.compareDocumentPosition(input()) & Node.DOCUMENT_POSITION_FOLLOWING, "the card stands above the box").toBeTruthy();
   });
 
-  // final.html ④, operator 2026-12-06: a thread's question stands under the head `확인할 것 N` with its orange dot, and
-  // while a session's stands there the box says the bot passes the answer on; the bot's own keeps the plain words.
-  it("heads its question with 확인할 것 N and its dot, and says the bot passes a session's answer on", async () => {
+  // one-regular.html ①, operator 2026-12-07: a thread's one question is its own row, `확인할 것 · <question>`, as a
+  // session's is (the 12-06 head over it is gone), and a press goes to it; while a session's question stands there the
+  // box says the bot passes the answer on; the bot's own keeps the plain words.
+  it("draws its one question as its own row with no head over it, and says the bot passes a session's answer on", async () => {
     const session: DeskThreadAsk = { id: "desk:1:2", thread: 1, title: "first post", since_unix_ms: 1, ask: { kind: "session", name: "fixer", pane_id: "w1:p2", line: "Move the flaky issue?" } };
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk(), undefined, thread([], { state: "asking", row: { mark: "turn", mark_read: true }, question: session }));
     await act(async () => actions.openDeskThread(1));
     await settle();
     const tray = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks]")!;
-    expect(tray.querySelector("[data-desk-thread-ask-lead]")?.textContent).toBe("To check 1");
-    expect(tray.querySelector("[data-desk-thread-asks-fold]"), "one question has nothing to fold").toBeNull();
+    expect(tray.querySelector("[data-tray-head]"), "one question has no head over it").toBeNull();
     const row = tray.querySelector<HTMLElement>("[data-desk-thread-ask-row='desk:1:2']")!;
-    expect(row.querySelector("[data-desk-thread-ask-dot]")?.className).toContain("bg-open-ask");
+    expect(row.querySelector("[data-desk-thread-ask-lead]")?.textContent).toBe("To check");
     expect(row.querySelector("[data-desk-thread-ask-words]")?.textContent).toContain("Move the flaky issue?");
+    expect(row.querySelector("[data-desk-thread-ask]"), "the row itself is the press").not.toBeNull();
     const said = () => document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [aria-placeholder]")!.getAttribute("aria-placeholder");
     expect(said()).toBe("Write an answer and the bot passes it to that session");
+    // with-hide/hide issue 3838: a session's call stands until its answer, so `×` does not put it away.
+    expect(row.querySelector("[data-desk-thread-ask-dismiss]")).toBeNull();
+    // The question the bot holds stands under the call, where `×` folds it.
+    const own: DeskThreadAsk = { ...session, id: "desk:1:5", ask: { kind: "bot", line: "Which one?" } };
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: session, heldQuestion: own }));
+    const head = document.body.querySelector<HTMLElement>("[data-hide-bot-thread='1'] [data-desk-thread-asks-head]")!;
+    expect(head.getAttribute("data-desk-thread-asks-head")).toBe("2");
+    await act(async () => head.click());
+    const dismissable = [...document.body.querySelectorAll("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss]")].map((one) => one.getAttribute("data-desk-thread-ask-dismiss"));
+    expect(dismissable).toEqual(["desk:1:5"]);
 
-    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } } }));
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "bot", line: "Which one?" } }, folds: true }));
     expect(said()).toBe("Reply in the thread");
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-thread-ask-dismiss='desk:1:2']"), "the bot's own question folds").not.toBeNull();
+    // A mission's question is its own card's over the box, never a second line in the tray.
+    await show(desk(), thread([], { state: "asking", row: { mark: "turn" }, question: { ...session, ask: { kind: "mission", mission: "m1", title: "Ship it" } } }));
+    expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-desk-thread-ask-row]")).toBeNull();
   });
 
   // mission-135 running-tray-bot: the thread's agent's background work, the core's list on its row, stands in the one
@@ -877,6 +1045,77 @@ describe("Hide Bot's room", () => {
     // The record said it ended: the core's list is empty and the line goes.
     await show(desk(), thread(items, { row: {} }));
     expect(document.body.querySelector("[data-hide-bot-thread='1'] [data-running-tray]")).toBeNull();
+  });
+
+  // Operator decision 2026-12-09, thread #66 (Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4; mission-141 decision D-C):
+  // the head's panel toggle opens the left with the thread's list beside the desk; a 볼 것 line opens its View, its ×
+  // takes it off the list alone, 볼 것's head shows them all as picture cards, and the PR chip opens the list at its PRs.
+  it("opens the thread's list at the left from the head's panel toggle, and its lines, chips and × act on it", async () => {
+    const view = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/repo", path: `/work/repo/${id}.md`, url: null });
+    const pull = { url: "https://github.com/o/r/pull/7", number: 7, title: "Fix", state: "pending" as const, own: true, holders: [], stale: false, last_read_at_unix_ms: null, pane: "w1:p5" };
+    const made = { outputs: [view("draft", false), view("notes", true)].map((output) => ({ ...output, project: "w-repo" })), pulls: [pull] };
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk(), undefined, thread([], { row: { made } }));
+    const toggle = () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-toggle]`)!;
+    expect(toggle().dataset.deskThreadToggle).toBe("closed");
+    // Two Views and one pull request.
+    expect(toggle().textContent).toBe("3");
+    expect(document.body.querySelector("[data-thread-list]")).toBeNull();
+
+    await press(`${OPEN} [data-desk-thread-toggle]`);
+    expect(toggle().dataset.deskThreadToggle).toBe("open");
+    expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-tool-column='list'] [data-thread-list]")).not.toBeNull();
+    expect(document.body.querySelector(OPEN), "the thread stays at the right").not.toBeNull();
+    expect([...document.body.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["views", "pulls"]);
+
+    await press("[data-thread-list-view='draft'] [data-slot='row-overlay-button']");
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "output", id: "draft" });
+    await press("[data-thread-list-view-close='notes']");
+    expect(document.body.querySelector("[data-thread-list-view='notes']"), "taken off the list").toBeNull();
+    expect(sent("view_layout"), "the View itself stays open").toEqual([]);
+
+    await press("[data-thread-list-views-all]");
+    expect(useUiStore.getState().deskRoom.left?.views).toBe(true);
+    expect([...document.body.querySelectorAll("[data-desk-tab-panel] [data-thread-views-card]")].map((card) => card.getAttribute("data-thread-views-card"))).toEqual(["draft"]);
+
+    // Folded, the PR chip opens the left again with the list at its PRs, unfolded.
+    await press(`${OPEN} [data-desk-thread-toggle]`);
+    expect(useUiStore.getState().deskRoom.left).toBeNull();
+    await press(`${OPEN} [data-desk-thread-pulls]`);
+    expect(document.body.querySelector("[data-thread-list-group='pulls']")?.getAttribute("data-thread-list-open")).toBe("true");
+    expect(useUiStore.getState().deskRoom.reveal, "the list took the chip's ask").toBeNull();
+  });
+
+  // mission-135 tray-views (Doop 볼 것 더 잘 보이게 ⑥): the Views the thread's sessions opened that the operator has not
+  // looked at stand as 볼 것 in the tray over its box, read from the list its head's `뷰 N` chip gathers, and a row
+  // opens its View as that chip's row does.
+  // Verify round 2 of mission-135, V2-1: the View is a page the core lists in the thread's made while the session's card, past
+  // its newest, no longer does; it opens by its id all the same.
+  it("lists its sessions' Views not looked at as 볼 것 over its box, the head chip's rows, and opens one from its row", async () => {
+    const view = (id: string, seen: boolean): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/repo", path: `/work/repo/${id}.md`, url: null });
+    const page = (id: string, seen: boolean): DeskOutput => ({ ...view(id, seen), kind: "page", label: `${id}.md`, path: null, url: `https://example.org/${id}` });
+    const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "writer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
+      state: "open", activity: "done", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [view("notes", true)], joined: false, reason: null, failure: null, ask: null,
+      mark: "quiet", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
+    const jobs = { jobs: [card], workers: [], named: [], records: [], moved: [], glance: NO_GLANCE };
+    // What its sessions made is the core's, on the thread's row (`made.rs`): the head's chip and the tray read it alike.
+    const made = (outputs: DeskOutput[]) => ({ outputs: outputs.map((output) => ({ ...output, project: "w-repo" })) });
+    const items: DeskItem[] = [{ kind: "job", id: 2, job_id: "intent-1" }];
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await act(async () => useShellStore.setState({ deskJobs: jobs }));
+    await render(desk(), undefined, thread(items, { row: { made: made([page("draft", false), view("notes", true)]) } }));
+    await act(async () => useShellStore.setState({ deskJobs: jobs }));
+    const head = () => document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-asks] [data-tray-views-head]`);
+    // One View is its own row (one-regular.html ①): its name, and a press opens it at once.
+    expect(head()?.textContent).toBe("To look at·draft.md");
+    // The head's panel toggle wears the green dot for it, the views chip being gone (operator decision 2026-12-09, thread #66).
+    expect(document.body.querySelector(`${OPEN} [data-desk-views]`)).toBeNull();
+    expect(document.body.querySelector<HTMLElement>(`${OPEN} [data-desk-thread-toggle]`)?.dataset.deskThreadToggleDot).toBe("look");
+    await act(async () => head()!.click());
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ kind: "output", id: "draft" });
+    // Looked at: the line goes.
+    await act(async () => useShellStore.setState({ deskThreads: threadsOf(thread(items, { row: { made: made([page("draft", true), view("notes", true)]) } }), 9) }));
+    expect(head()).toBeNull();
   });
 
   it("lists only the room's bot's threads in its @ menu (B15)", async () => {
@@ -950,8 +1189,8 @@ describe("Hide Bot's room", () => {
 
   // final.html ⑥⑦ (operator 2026-12-05): no session tabs; the head's second row starts with `작업공간 ↗`, led by one
   // status mark per session the thread started that still stands, the list under the marks naming each with its state,
-  // and a session pressed there, by its chip or its line goes to its own pane in the Workspace, never beside Hide Bot.
-  it("leads to the Workspace from its head: marks per session, a list naming each, and a press on its pane", async () => {
+  // and a session pressed there, by its chip or its line, opens at the room's left (operator decision 2026-12-09).
+  it("leads to the Workspace from its head: marks per session, a list naming each, whose line opens that session at the left", async () => {
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
       state: "open", activity: "working", queue_position: null, now: null, plan: null, question: null, summary: null, pull_requests: [], outputs: [], joined: false, reason: null, failure: null, ask: null,
       mark: "going", mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 5, read: true, mission: null, workers: [], agent_id: null };
@@ -964,10 +1203,11 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ deskJobs: { jobs, workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
     await render(desk(), undefined, thread([{ kind: "job", id: 2, job_id: "intent-1" }, { kind: "job", id: 4, job_id: "intent-2" }, { kind: "job", id: 5, job_id: "intent-3" }, { kind: "reply", id: 3, agent: "claude", text: "@session(w1:p5 asker)이 물어요.", at_ms: 0, state: "done", thought_ms: null, mentions: [asker], missions: [] }]));
     await act(async () => useShellStore.setState({ deskJobs: { jobs, workers: [], named: [], records: [], moved: [], glance: NO_GLANCE } }));
-    // Two rows, the session tabs gone: the thread's face, number and title with ✕, then the way to the Workspace.
+    // One row, the session tabs gone: the panel toggle, the number and title, the way to the Workspace and ✕ (operator decision 2026-12-09, thread #66).
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-tab], ${OPEN} [role=tablist]`)).toBeNull();
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-title]`)?.textContent).toBe("#1 first post");
-    expect(document.body.querySelector(`${OPEN} [data-desk-thread-head-row='2'] [data-desk-thread-replies-at]`)?.textContent).toContain("Replies 1");
+    expect(document.body.querySelectorAll(`${OPEN} [data-desk-thread-head-row]`)).toHaveLength(1);
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-head-row='1'] [data-desk-thread-toggle]`)).not.toBeNull();
     // The two sessions standing, in the order the thread started them, each with its sidebar row's mark, named as one.
     const marks = () => document.body.querySelector<HTMLElement>("[data-desk-thread-workspace] [data-desk-thread-workspace-marks]")!;
     expect([...marks().querySelectorAll("[data-desk-thread-workspace-mark]")].map((mark) => [mark.getAttribute("data-desk-thread-workspace-mark"), mark.getAttribute("data-mark")])).toEqual([["intent-1", "going"], ["intent-2", "turn"]]);
@@ -1000,17 +1240,29 @@ describe("Hide Bot's room", () => {
       ["intent-1", "going", "askerWorking"],
       ["intent-2", "turn", "testerNeeds You"],
     ]);
+    // A session's line opens it at the room's left, the thread staying at the right, no pane focused in the Workspace
+    // (operator decision 2026-12-09, thread #66).
+    const before = focused().length;
     await act(async () => lines[1]!.click());
-    expect(focused().at(-1)).toBe("w1:p6");
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p6", terminal: false } } });
 
-    // A session chip in the replies goes the same way, to its pane in the Workspace.
-    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    // A session chip in the replies goes the same way.
     const chips = [...document.body.querySelectorAll<HTMLElement>(`${OPEN} button[data-desk-session-chip]`)];
     await act(async () => chips.find((chip) => chip.dataset.deskSessionChip === "asker")!.click());
-    expect(focused().at(-1)).toBe("w1:p5");
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
-    expect(sent("session_thread_open")).toEqual([]);
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p5", terminal: false } } });
+    expect(focused()).toHaveLength(before);
+
+    // A session's row in the thread's list opens it on its terminal, its conversation a press of `터미널 ⌘J` away
+    // (operator decision 2026-12-10, thread #80).
+    await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p6'] [data-slot='row-overlay-button']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p6", terminal: true } } });
+    expect(document.body.querySelector("[data-desk-session-terminal-panel='w1:p6']")).not.toBeNull();
+    expect(focused()).toHaveLength(before);
+    // An ended one has no pane to show the terminal of: its conversation stands, never an empty terminal.
+    await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p7'] [data-slot='row-overlay-button']");
+    expect(document.body.querySelector("[data-desk-session-terminal-panel]")).toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p7", terminal: false } } });
   });
 
   // The activity lines, option B (operator 2026-12-04): a session the bot started, its letter and its end stand as one
@@ -1450,11 +1702,12 @@ describe("Hide Bot's room", () => {
     expect(notice).not.toContain("Internal error");
   });
 
-  it("posts an example line at once, and only writes it in the box while the agent cannot take it", async () => {
+  it("posts an example line at once, led by its project's chip, and only writes it in the box while the agent cannot take it", async () => {
     await render(desk());
     const example = document.body.querySelector<HTMLElement>("[data-desk-example] [data-desk-example-words]")!.textContent!;
+    const post = { text: `@project(/work/repo-home repo) ${example}`, mentions: [repo] };
     await press("[data-desk-example]");
-    expect(posts()).toEqual([{ text: example, mentions: [] }]);
+    expect(posts()).toEqual([post]);
 
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
     // An agent whose adapter is still to come takes it and waits for it (PRD external-connections B44); one whose own CLI is missing cannot.
@@ -1462,33 +1715,33 @@ describe("Hide Bot's room", () => {
     await show(desk("cli_missing"));
     await press("[data-desk-example]");
     expect(posts()).toEqual([]);
-    expect(useUiStore.getState().deskDrafts.hide).toEqual({ text: example, mentions: [] });
+    expect(useUiStore.getState().deskDrafts.hide).toEqual(post);
   });
 
-  it("stands the room's own bot's face over four examples of work, the mission's under the app's mission mark, and posts the one pressed word for word (mission-137 drawing ②)", async () => {
+  it("stands the room's own bot's face over four first tasks about a project once Hide lists one, and the ones that need none before (operator 2026-12-09)", async () => {
     await render(withBots());
     const kinds = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-empty] [data-desk-example]")].map((one) => one.dataset.deskExample);
     const face = () => document.body.querySelector<HTMLElement>("[data-desk-empty] [data-bot-face]")!.dataset.botFace;
-    expect(kinds()).toEqual(["look", "fix", "automation", "mission"]);
+    expect(kinds()).toEqual(["summary", "find_three", "fix", "automation"]);
     expect(face()).toBe("hide");
-    // The mission's mark is the mission kind's own (`KindIcon`), never a flag; the others carry no mission mark.
-    expect([...document.body.querySelectorAll("[data-desk-empty] [data-kind-icon]")].map((one) => [one.closest<HTMLElement>("[data-desk-example]")!.dataset.deskExample, one.getAttribute("data-kind-icon")])).toEqual([["mission", "mission"]]);
-    // Each example says its kind under its words; the automation's and the mission's say what they become.
+    // Each says its kind under its words, and a task that changes nothing says so.
     const lines = [...document.body.querySelectorAll<HTMLElement>("[data-desk-example]")].map((one) => one.textContent);
     expect(lines).toEqual([
-      "How far along are the running tasks?Check in",
-      "Fix the failing test and open a PRFix",
-      "Every morning at 9, sum up the open PRs for meBecomes an automation",
-      "Add Google sign-in. Split it into server, screen and tests, through review and verificationRuns as a mission",
+      "Show me what this project does, on one pageLearn · changes nothing",
+      "Find just 3 things worth fixing. Don't fix them yetLook into · changes nothing",
+      "Pick one small problem and fix it on a new branchFix",
+      "Every morning at 9, sum up what changed yesterdayBecomes an automation",
     ]);
-    // The press posts the words alone, never the kind's line under them.
-    await press("[data-desk-example='mission']");
-    expect(posts()).toMatchObject([{ bot: "hide", text: "Add Google sign-in. Split it into server, screen and tests, through review and verification", mentions: [] }]);
+    // The press posts the words alone after the project's chip, never the kind's line under them.
+    await press("[data-desk-example='fix']");
+    expect(posts()).toMatchObject([{ bot: "hide", text: "@project(/work/repo-home repo) Pick one small problem and fix it on a new branch", mentions: [repo] }]);
 
-    // Another bot's empty room wears that bot's face.
-    await act(async () => useUiStore.getState().setDeskRoom((now) => openBot(now, "b-rev")));
+    // Another bot's empty room wears that bot's face; with no project in Hide it offers the tasks that need none.
+    const now = useShellStore.getState().rest!;
+    await act(async () => useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, workspaces: [] } } as SnapshotRest }));
+    await act(async () => useUiStore.getState().setDeskRoom((room) => openBot(room, "b-rev")));
     expect(face()).toBe("cat:teal");
-    expect(kinds()).toHaveLength(4);
+    expect(kinds()).toEqual(["help", "agents", "add_project", "automation"]);
   });
 
   const session = (id: string, name: string, parent: string | null = null): DeskMentions["sessions"][number] => ({
@@ -1499,37 +1752,30 @@ describe("Hide Bot's room", () => {
   const key = async (name: string) => act(async () => { box().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })); });
   const listed = () => Array.from(document.body.querySelectorAll<HTMLElement>("[data-desk-mention-session]")).map((row) => row.dataset.deskMentionSession);
 
-  // Mission-109's walk on main efd23d6fff: Desk turned on with no default agent dropped ↵ with nothing said. The line
-  // stands only from a ↵ that found no agent (operator's call on pull request 3099), until one is picked or the box empties.
-  it("keeps the words on ↵ with no agent chosen and says under the box to pick one, then sends once one is", async () => {
+  // Mission-109's walk on main efd23d6fff: Desk turned on with no default agent dropped ↵ with nothing said. Since the
+  // operator's calls of 2026-12-07 (mission-135) the core shows a bot with no pick on the first agent switched on, so a box
+  // has none only when no agent is on: it says so in a quiet line before anything is sent, as the phone's box does, its
+  // agent menu standing out; ↵ keeps the words, and an agent then takes the line away and sends.
+  it("says in a quiet line under a box with no agent to pick one before a send, keeps the words on ↵, then sends once one is", async () => {
     const unpicked = (section: DeskSection): DeskSection => ({ ...section, selection: { agent: null, model: null, effort: null } });
-    const notice = () => document.body.querySelector("[data-desk-composer-notice]")?.textContent ?? null;
+    const notice = () => document.body.querySelector("[data-desk-composer-hint]")?.textContent ?? null;
+    const picks = () => document.body.querySelector("[data-desk-bar='agent']")?.getAttribute("data-desk-bar-pick") ?? null;
     const write = async (text: string) => act(async () => useUiStore.setState({ deskDrafts: { hide: { text, mentions: [] } } }));
     await render(unpicked(desk()));
-    expect(notice()).toBeNull();
-    // Typing alone says nothing; the ↵ that finds no agent does, and the words stay.
+    expect(notice()).toBe("Pick an agent first");
+    expect(document.body.querySelector("[data-desk-composer-hint]")?.className).toContain("text-muted-foreground");
+    expect(picks()).toBe("true");
     await write("빌드 고쳐 줘");
-    expect(notice()).toBeNull();
     await key("Enter");
     expect(posts()).toEqual([]);
     expect(useUiStore.getState().deskDrafts.hide?.text).toBe("빌드 고쳐 줘");
     expect(notice()).toBe("Pick an agent first");
-    // Emptied, the line goes, and words written again say nothing until the next ↵.
-    await write("");
-    expect(notice()).toBeNull();
-    await write("빌드 고쳐 줘");
-    expect(notice()).toBeNull();
-    await key("Enter");
-    expect(notice()).toBe("Pick an agent first");
     // Picked, the line goes and the same press sends.
     await show(desk());
     expect(notice()).toBeNull();
+    expect(picks()).toBeNull();
     await key("Enter");
     expect(posts()).toEqual([{ text: "빌드 고쳐 줘", mentions: [] }]);
-    // No agent again: the line waits for a ↵ again.
-    await write("다음 것");
-    await show(unpicked(desk()));
-    expect(notice()).toBeNull();
   });
 
   const claudeList: NonNullable<DeskCommands["lists"]["claude"]> = [
@@ -1827,7 +2073,7 @@ describe("Hide Bot's room", () => {
         state: "open", activity: "working", queue_position: null, now: "쓰는 중", plan: null, question: null, summary: null, pull_requests: [], outputs, joined: false, reason: null, failure: null, ask: null,
         mark: "going", mark_read: false, machine: "deepbox", disconnected: false, changed_at_unix_ms: 0, read: false, mission: null, workers: [], agent_id: null };
       useShellStore.setState({ rest: remoteRest, agents: [row], deskJobs: { jobs: [], workers: [], named: [card], records: [], moved: [], glance: NO_GLANCE } });
-      useUiStore.getState().setDeskRoom((now) => ({ ...now, session: "d:p1" }));
+      useUiStore.getState().setDeskRoom((now) => openSession(now, "d:p1"));
     });
     // The core answers the open with the session's thread.
     await act(async () => useShellStore.setState({ sessionThread: thread as never, sessionThreadHistory: { generation: 1, pages: [] } }));
@@ -1854,6 +2100,18 @@ describe("Hide Bot's room", () => {
     await press("[data-desk-hide-part='view'] [data-desk-output='view-9'] [data-desk-tile-open]");
     // The card lists it: the core opens the same file on Desk's desk and marks the session's View seen.
     expect(lastOpen()).toEqual({ kind: "output", thread: null, device_id: "deepbox", checkout: "/home/me/wt", id: "view-9" });
+  });
+
+  // mission-135 tray-views: beside Desk the tray's 볼 것 reads the session's card, the list its head's `뷰 N` chip reads.
+  it("lists the card's Views not looked at as 볼 것 over the box of the session beside Desk, and opens one from its row", async () => {
+    const unseen: DeskOutput = { id: "view-3", kind: "doc", label: "plan.md", thumb: null, seen: false, pr_state: null, device_id: "deepbox", checkout: "/home/me/repo", path: "/home/me/repo/docs/plan.md", url: null };
+    const seen: DeskOutput = { ...unseen, id: "view-4", label: "old.md", path: "/home/me/repo/old.md", seen: true };
+    await remoteSessionShowed([], [unseen, seen]);
+    const head = document.body.querySelector<HTMLElement>("[data-desk-thread-asks] [data-tray-views-head]")!;
+    // One View is its own row (one-regular.html ①): a press opens it at once.
+    expect(head.textContent).toBe("To look at·plan.md");
+    await act(async () => head.click());
+    expect(lastOpen()).toEqual({ kind: "output", thread: null, device_id: "deepbox", checkout: "/home/me/repo", id: "view-3" });
   });
 
   // Operator 2026-12-05, mission-132: while a thread works, its reply bar in the room says what its conversation says at
@@ -2031,6 +2289,94 @@ describe("Hide Bot's room", () => {
     for (let page = 0; page < 3; page += 1) await settle();
     expect(threadCalls.made.filter((call) => "read" in (call as DeskThreadCall) && (call as { read: { before?: number } }).read.before !== undefined)).toEqual([{ read: { thread: 1, before: 10 } }, { read: { thread: 1, before: 6 } }]);
     expect(shown.at(-1)?.getAttribute("data-scroll-anchor"), "its card is brought into view").toBe("3");
+  });
+
+  // Operator 2026-12-10: the tray opens the body after the last operator message before its question,
+  // even if a reminder or a bot question card now carries the ask id. Approval cards still open themselves.
+  it.each(["question", "bot", "approval"] as const)("opens the turn's body for %s, keeping approval on its card", async (kind) => {
+    const first = { ...newest, id: 2, text: "이전 본문" };
+    const user: DeskItem = { kind: "user", id: 3, text: "새 본문을 확인할게요", at_ms: 0, mentions: [] };
+    const bodyReply = { ...newest, id: 4, text: "확인할 본문입니다" };
+    const card: DeskItem = { kind: "ask", id: 6, question: "이 내용을 진행할까요?", choices: ["네", "아니요"], session: null, at_ms: 0, answer: null };
+    const reminder = { ...newest, id: 7, text: "위에꺼를 확인하고 알려주세요" };
+    const laterUser: DeskItem = { ...user, id: 8, text: "추가 질문" };
+    const after = { ...newest, id: 9, text: "나중 답글" };
+    const item = kind === "question" ? 7 : 6;
+    const ask: DeskThreadAsk["ask"] = kind === "approval" ? { kind, card: "edit" } : { kind, line: "이 내용을 진행할까요?" };
+    const question = { id: `desk:1:${item}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([first, user, bodyReply, card, reminder, laterUser, after], { question }));
+    await press(`${OPEN} [data-desk-thread-ask='${question.id}']`);
+    await settle();
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe(kind === "approval" ? "6" : "4");
+    expect(document.body.querySelector(`${OPEN} [data-desk-thread-ask-row='${question.id}']`)?.getAttribute("data-lit")).toBe("true");
+    expect(sent("desk_ask_fold")).toEqual([]);
+  });
+
+  it.each(["question", "bot"] as const)("opens the first reply to the initial post for %s and starts over on another press", async (kind) => {
+    const bodyReply = { ...newest, id: 2, text: "처음 확인할 본문" };
+    const card: DeskItem = { kind: "ask", id: 3, question: "진행할까요?", choices: [], session: null, at_ms: 0, answer: null };
+    const question = { id: `desk:1:${kind === "bot" ? 3 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind, line: "진행할까요?" } };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([bodyReply, card, newest], { question }));
+    for (let pressAgain = 0; pressAgain < 2; pressAgain += 1) {
+      shown.length = 0;
+      await press(`${OPEN} [data-desk-thread-ask='${question.id}']`);
+      await settle();
+      expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe("2");
+    }
+  });
+
+  it.each(["question", "bot"] as const)("reads back past a held %s to find the first reply after the operator", async (kind) => {
+    const bodyReply = { ...newest, id: 4, text: "확인할 본문입니다" };
+    const user: DeskItem = { kind: "user", id: 3, text: "확인할 내용을 보여줘", at_ms: 0, mentions: [] };
+    const card: DeskItem = { kind: "ask", id: 9, question: "진행할까요?", choices: [], session: null, at_ms: 0, answer: null };
+    const question = { id: `desk:1:${kind === "bot" ? 9 : 10}`, thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind, line: "진행할까요?" } };
+    const pages: Record<number, { items: DeskItem[]; more: boolean }> = {
+      9: { items: [{ ...newest, id: 7, text: "중간 답글" }], more: true },
+      7: { items: [user, bodyReply], more: true },
+    };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if (!("read" in one)) return answer(call);
+      const page = { ...pageOf(thread([card, newest]), rev), question, gone_threads: [] };
+      return { ok: true, value: one.read.before === undefined ? { ...page, more: true } : { ...page, ...pages[one.read.before] } };
+    };
+    const shown: Element[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) { shown.push(this); });
+    await render(desk(), undefined, thread([card, newest]));
+    await press(`${OPEN} [data-desk-thread-ask='${question.id}']`);
+    for (let page = 0; page < 3; page += 1) await settle();
+    expect(shown.at(-1)?.getAttribute("data-scroll-anchor")).toBe("4");
+    expect(threadCalls.made.filter((call) => "read" in (call as DeskThreadCall) && (call as { read: { before?: number } }).read.before !== undefined)).toEqual([{ read: { thread: 1, before: 9 } }, { read: { thread: 1, before: 7 } }]);
+  });
+
+  // PR 3739 review: the tray's row stays lit while the card it went to is lit, and goes out however that light ends,
+  // here taken over by a quote pressed before the card's fill faded (a test window plays no animation to its end).
+  it("lights the tray's question until the card it went to is no longer lit, a quote pressed meanwhile ending it", async () => {
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const card: DeskItem = { kind: "ask", id: 3, question: "Dark mode too?", choices: ["Yes", "No"], session: null, at_ms: 0, answer: null };
+    const asking: DeskItem = { kind: "reply", id: 4, agent: "claude", text: "Light is done.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 3 }] };
+    const later: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "Dark is next.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const quoting: DeskItem = { kind: "user", id: 6, text: "> [Hide · 09:00](#item-5)\n> Dark is next.\n\nok", at_ms: 0, mentions: [] };
+    const question = { id: "desk:1:3", thread: 1, bot: "hide", title: "first post", since_unix_ms: 0, ask: { kind: "bot" as const, line: "Dark mode too?" } };
+    const answer = threadCalls.answer;
+    threadCalls.answer = (call) => ("read" in (call as DeskThreadCall) ? { ok: true, value: { ...pageOf(thread([card, asking, later, quoting]), rev), question, gone_threads: [] } } : answer(call));
+    await render(desk(), undefined, thread([card, asking, later, quoting]));
+    const tray = () => document.body.querySelector(`${OPEN} [data-desk-thread-ask-row='desk:1:3']`)?.getAttribute("data-lit") ?? null;
+    const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
+    await press(`${OPEN} [data-desk-thread-ask='desk:1:3']`);
+    await settle();
+    // The card stands inside the reply it was asked in, in the reply's own first row.
+    expect(lit()).toEqual(["4"]);
+    expect(tray()).toBe("true");
+    await press(`${OPEN} [data-desk-quote='5']`);
+    await settle();
+    expect(lit()).toEqual(["5"]);
+    expect(tray(), "the tray's row goes out with the go the quote took over").toBeNull();
   });
 
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
@@ -2627,7 +2973,9 @@ describe("Hide Bot's room", () => {
     });
   });
 
-  it("opens a session a thread's chip names beside Hide Bot, stays in Hide Bot, keeps it through Escape, which only hides its desk, and goes back on ‹ (D-09, B2, B21)", async () => {
+  // Operator decision 2026-12-09 (thread #66): a session a thread names opens at the room's left and the thread stays at
+  // the right; Escape stays the session's, and the left's ✕ folds it, the thread staying.
+  it("opens a session a thread's chip names at the left, keeps the thread at the right and Escape the session's, and folds the left alone on ✕ (D-09, B2, B21)", async () => {
     // `fixer` runs in the sidebar but Desk did not start it: it has no card until its conversation opens.
     const row = { pane_id: "w1:p2", identity_label: "fixer", agent_kind: "claude", mark: "going", state: { working: false, asking: false } } as never;
     const card: DeskJob = { id: "pane:w1:p2", pane_id: "w1:p2", title: "fixer", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
@@ -2638,47 +2986,40 @@ describe("Hide Bot's room", () => {
     await act(async () => useShellStore.setState({ agents: [row] }));
     // The thread that names it stands at Hide Bot's right.
     expect(document.body.querySelector(OPEN)).not.toBeNull();
+    const thread0 = useUiStore.getState().deskRoom.thread;
+    expect(thread0).not.toBeNull();
 
-    // `fixer` is no session the thread started, so it opens on its own in the thread's place.
     await press("[data-desk-session-chip]");
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
-    expect(useUiStore.getState().deskRoom.thread).toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: thread0, left: { session: { pane: "w1:p2", terminal: false } } });
     expect(sent("session_thread_open")).toEqual([{ pane_id: "w1:p2" }]);
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(document.body.querySelector("[data-desk-room]")?.getAttribute("data-desk-room")).toBe("session");
+    expect(document.body.querySelector(OPEN), "the thread still stands at the right").not.toBeNull();
+    expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-left]")?.getAttribute("data-desk-left")).toBe("session");
+    expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-left-session='w1:p2']")).not.toBeNull();
 
     // The core sends the session's card with the open conversation; the head reads it.
     await act(async () => useShellStore.setState({ deskJobs: { jobs: [], workers: [], named: [card], records: [], moved: [], glance: NO_GLANCE } }));
-    expect(document.body.querySelector("[data-desk-session-head]")?.textContent).toContain("fixer");
+    expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-session-head]")?.textContent).toContain("fixer");
+    expect(document.body.querySelector("[data-desk-left-strip]")?.textContent).toContain("fixer");
     expect(sent("session_thread_open")).toHaveLength(1);
 
-    stubTabStripTokens();
-    // The quick view keeps the desk of the thread it came out of (operator decision 2026-12-04).
-    const from = useUiStore.getState().deskRoom.from;
-    expect(from).not.toBeNull();
-    const layout = { root: { area: { id: "a1", active: "d1", displays: [{ id: "d1", tab_id: null, path: "", label: "1.3.0", kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: { kind: "mission" as const, mission: "mission-39" } }] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
-    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: `hide:desk/thread/${from}`, thread: from, layout, opened: 0, in_front_since: 0 } } }));
-    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: true })));
-    expect(document.body.querySelector("[data-desk-tab-panel]")?.getAttribute("data-desk-tab-panel")).toBe("beside_session");
     const remove = installKeyboard(createActions(() => true));
     const escape = () => act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     try {
-      expect(useUiStore.getState().escapeLayers).toHaveLength(1);
+      expect(useUiStore.getState().escapeLayers).toHaveLength(0);
       await escape();
-      expect([useUiStore.getState().deskRoom.desk, useUiStore.getState().deskRoom.session]).toEqual([false, "w1:p2"]);
-      await escape();
-      expect(useUiStore.getState().deskRoom.session).toBe("w1:p2");
-      expect(sent("session_thread_close")).toHaveLength(0);
+      expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p2");
     } finally {
       remove();
     }
-    await press("[data-desk-quick-back]");
-    expect([useUiStore.getState().deskRoom.thread, useUiStore.getState().deskRoom.session]).toEqual([from, null]);
-    expect(sent("session_thread_close")).toHaveLength(1);
+    await press("[data-desk-left-strip] [data-desk-panel-close]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: thread0, left: null });
+    expect(document.body.querySelector(OPEN)).not.toBeNull();
+    expect(document.body.querySelector("[data-desk-tab-panel]")).toBeNull();
   });
 
   // Expected answers are feedback 2's frame K (가, 다) and the mission brief.
-  it("draws a chip whose pane is gone from its record, opens the record read-only beside Hide Bot, and leaves a chip with no record dimmed (frame K)", async () => {
+  it("draws a chip whose pane is gone from its record, opens the record read-only at the left, and leaves a chip with no record dimmed (frame K)", async () => {
     const built = { kind: "session" as const, id: "w1:p9", name: "agent-9" };
     const lost = { kind: "session" as const, id: "w1:p8", name: "agent-8" };
     const record: DeskRecord = {
@@ -2696,32 +3037,30 @@ describe("Hide Bot's room", () => {
     expect(chip("agent-8")?.getAttribute("data-desk-session-gone")).toBe("true");
     expect(chip("agent-8")?.tagName).toBe("SPAN");
 
+    const thread0 = useUiStore.getState().deskRoom.thread;
     await act(async () => chip(record.title)!.click());
-    // The thread did not start it, so it opens as a quick view out of the thread (PRD Hide Bot 2 B23).
-    const from = useUiStore.getState().deskRoom.from;
-    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "w1:p9", thread: null });
-    expect(from).not.toBeNull();
+    // It opens at the left, the thread staying at the right (operator decision 2026-12-09, thread #66).
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: thread0, left: { session: { pane: "w1:p9" } } });
     expect(sent("session_thread_open")).toEqual([{ pane_id: "w1:p9" }]);
-    const head = document.body.querySelector("[data-desk-session-head]");
+    const head = document.body.querySelector("[data-desk-tab-panel] [data-desk-session-head]");
     expect(head?.getAttribute("data-desk-session-head")).toBe("ended");
     expect(head?.textContent).toContain(record.title);
     expect(head?.querySelector('[data-desk-session-pr="2930"]')).not.toBeNull();
-    // It has no pane: no terminal, files, own tab or menu; `‹ #n` above it, naming the thread, is the way back (B24).
+    // It has no pane: no terminal, files, own tab or menu; the left's strip names it, with its ✕.
     expect(head?.querySelector("[data-desk-session-terminal], [data-desk-session-files], [data-desk-session-own-tab], [data-desk-session-menu]")).toBeNull();
-    expect(document.body.querySelector("[data-desk-quick-back]")?.textContent).toContain(`#${from}`);
-    expect(document.body.querySelector("[data-desk-quick-word]")?.textContent).toBe("Quick look");
+    expect(document.body.querySelector("[data-desk-left-strip]")?.textContent).toContain(record.title);
     // Its worktree is gone: the app's one line takes `이어서 하기`'s place, and no input box stands.
     expect(document.body.querySelector("[data-desk-session-record-foot]")?.getAttribute("data-desk-session-record-foot")).toBe("blocked");
     expect(document.body.querySelector("[data-desk-session-resume-blocked]")?.textContent).toBe("The worktree was cleaned up, so this session can't resume");
-    expect(document.body.querySelector("[data-desk-session-panel] [data-desk-composer-input]")).toBeNull();
-    // `‹` goes back to the thread whose chip opened it.
-    await act(async () => document.body.querySelector<HTMLElement>("[data-desk-quick-back]")!.click());
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: from, session: null, from: null });
+    expect(document.body.querySelector("[data-desk-left-session] [data-desk-composer-input]")).toBeNull();
+    // `✕` folds the left; the thread stays.
+    await act(async () => document.body.querySelector<HTMLElement>("[data-desk-left-strip] [data-desk-panel-close]")!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: thread0, left: null });
   });
 
-  // Review round 1 (second reviewer), D-28; final.html ⑥: an ended session the snapshot no longer keeps a record of
-  // still opens, from the record its thread's page carries, as its record in the Workspace, where sessions live.
-  it("opens a thread's ended session as its record from the page's record when the snapshot keeps none (D-28)", async () => {
+  // Review round 1 (second reviewer), D-28; operator decision 2026-12-09 (thread #66): an ended session the snapshot no
+  // longer keeps a record of still opens, from the record its thread's page carries, as its record at the room's left.
+  it("opens a thread's ended session as its record at the left from the page's record when the snapshot keeps none (D-28)", async () => {
     const record: DeskRecord = {
       pane_id: "w1:p9", session: { device_id: "local", agent: "codex", session_id: "s-9" }, agent_kind: "codex", title: "1.3.0 후보 빌드 만들기",
       started_at_unix_ms: 1, ended_at_unix_ms: 2, line: null, pull_requests: [], cwd: "/gone/worktree", path: "/sessions/s-9.jsonl", project: "/repo", thread: true,
@@ -2736,8 +3075,10 @@ describe("Hide Bot's room", () => {
     // Ended, it stands nowhere, so no mark leads `작업공간 ↗`, and the thread has no tab, so there is none.
     expect(document.body.querySelector(`${OPEN} [data-desk-thread-workspace]`)).toBeNull();
     await press(`${OPEN} [data-desk-item='job'] button[data-slot='row-overlay-button']`);
-    expect(useUiStore.getState().overview.panel).toEqual({ kind: "record", session: record.session });
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
+    expect(useUiStore.getState().overview.panel).not.toEqual({ kind: "record", session: record.session });
+    expect(useUiStore.getState().deskRoom.left?.session?.pane).toBe("w1:p9");
+    expect(document.body.querySelector("[data-desk-tab-panel] [data-desk-session-head]")?.getAttribute("data-desk-session-head")).toBe("ended");
+    expect(document.body.querySelector(OPEN), "the thread still stands at the right").not.toBeNull();
   });
 
   // Expected answers are frame K 다 (`이어서 하기`, the record row's resume) and the room's rule that a session Desk opens stands beside it.
@@ -2764,7 +3105,7 @@ describe("Hide Bot's room", () => {
     const operation = { id: 7, kind: "agent_start" as const, phase: "ready" as const, repository_root: "/work/repo-fix", branch: null, base_branch: null, path: "/work/repo-fix", pane_id: "w1:p20", agent_kind: "codex", failure: null, agent_phase: "started", agent_reason: null, agent_line: null, request_id: starts[0]!.request_id };
     await act(async () => useShellStore.setState({ rest: { ...kept, task_operation: operation } as unknown as SnapshotRest }));
     expect(useUiStore.getState().screen?.kind).toBe("desk");
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p20");
+    expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p20");
     expect(useUiStore.getState().focusWhenListed).toBeNull();
   });
 
@@ -2788,13 +3129,15 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-session-head]")?.getAttribute("data-desk-session-head")).not.toBe("ended");
     expect(sent("session_thread_open").at(-1)).toEqual({ pane_id: "w1:p20" });
     // The room itself moved, so the panel's terminal reaches the live pane, not the gone one.
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p20");
+    expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p20");
     stubTabStripTokens();
     // `터미널 ⌘J` (operator decision 2026-12-01): the live pane's terminal stands in the panel, Hide Bot staying in front, and
-    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go.
+    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go. The head's
+    // switch is the pane head's conversation toggle, drawn pressed while the conversation shows.
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
     await press("[data-desk-session-terminal]");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("false");
     expect(shownTerminals).toEqual(["w1:p20"]);
     expect(sent("pane_viewing").at(-1)).toEqual({ pane_id: "w1:p20", on: true });
     await press("[data-desk-session-terminal]");
@@ -2808,7 +3151,7 @@ describe("Hide Bot's room", () => {
     expect(chip?.getAttribute("data-desk-session-ended")).toBeNull();
     expect(chip?.getAttribute("data-desk-session-gone")).toBeNull();
     await act(async () => chip!.click());
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p20");
+    expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p20");
   });
 
   // Expected answers are the audit's finding 보통 6: the record view reads where the session ran, as its pane did.
@@ -2877,32 +3220,32 @@ describe("Hide Bot's room", () => {
     await front(1, 3, 3, ["part2"]);
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 2)));
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
-    expect([room().thread, room().desk]).toEqual([1, false]);
+    expect([room().thread, (room().left !== null)]).toEqual([1, false]);
     expect(document.body.querySelector("[data-desk-tab-panel]")).toBeNull();
 
     // Its bot opens a file: the core counts the open on thread 1's desk, which is in front.
     await front(1, 4, 3, ["part2", "part3-lessons"]);
-    expect(room().desk).toBe(true);
+    expect((room().left !== null)).toBe(true);
     expect(shown()).toBe("2");
 
     // Folded, then thread 2, whose desk took a bot's open while it was behind: it waits, folded, until asked for.
-    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: false })));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, left: null })));
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 2)));
     await front(2, 5, 5, ["release-notes"]);
-    expect([room().thread, room().desk]).toEqual([2, false]);
+    expect([room().thread, (room().left !== null)]).toEqual([2, false]);
     expect(shown()).toBeNull();
     // Its next open, made while it is shown, unfolds it.
     await front(2, 6, 5, ["release-notes", "draft"]);
-    expect(room().desk).toBe(true);
+    expect((room().left !== null)).toBe(true);
     expect(shown()).toBe("2");
 
     // Folded, then back to thread 1 while its bot opens at once: the core takes the switch, then the open, and sends
     // both in one snapshot, the window's last desk being thread 2's. The open came after thread 1 came in front.
-    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, desk: false })));
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, left: null })));
     await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
-    expect([room().thread, room().desk]).toEqual([1, false]);
+    expect([room().thread, (room().left !== null)]).toEqual([1, false]);
     await front(1, 7, 6, ["part2", "part3-lessons", "part4"]);
-    expect(room().desk).toBe(true);
+    expect((room().left !== null)).toBe(true);
     expect(shown()).toBe("3");
     // The switch and the core's first desk of the thread can land in one render, with no desk-less render between.
     const deskOf = (on: number, opened: number, since: number, tabs: string[]) => {
@@ -2911,22 +3254,22 @@ describe("Hide Bot's room", () => {
       return { device_id: "local", path: `hide:desk/thread/${on}`, thread: on, layout, opened, in_front_since: since };
     };
     const together = (on: number, view: ReturnType<typeof deskOf>) => act(async () => {
-      useUiStore.getState().setDeskRoom((now) => ({ ...openThread(now, on), desk: false }));
+      useUiStore.getState().setDeskRoom((now) => ({ ...openThread(now, on), left: null }));
       useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: view } });
     });
     // Thread 2's desk took an open while it was behind: it stays folded.
     await together(2, deskOf(2, 8, 8, ["release-notes", "draft", "late"]));
-    expect([room().thread, room().desk]).toEqual([2, false]);
+    expect([room().thread, (room().left !== null)]).toEqual([2, false]);
     // Thread 1's bot opened after thread 1 came in front: it unfolds.
     await together(1, deskOf(1, 10, 9, ["part2", "part3-lessons", "part4", "part5"]));
-    expect([room().thread, room().desk]).toEqual([1, true]);
+    expect([room().thread, (room().left !== null)]).toEqual([1, true]);
     expect(shown()).toBe("4");
   });
 
   // Mission-109's walk on main efd23d6fff: 답하기 on the card of a session not open opened it beside Desk with the keyboard
   // left on the button, so typed letters landed nowhere (a regression of pull request 3076). The card left the
   // conversation (mockup v3 section 8): the asking session's name on its `＋ 새 세션` line is that press now; a thread's
-  // session whose pane no tab lists opens beside the room, a quick view back to the thread (final.html ⑥).
+  // session opens at the room's left, the thread staying at the right (operator decision 2026-12-09, thread #66).
   it("gives the keyboard to the box of the asking session whose name was pressed, and none to a session opened later", async () => {
     const row = { pane_id: "w1:p5", device_id: "local", identity_label: "asker", agent_kind: "claude", mark: "turn", state: { working: false, asking: true } } as never;
     const card: DeskJob = { id: "intent-1", pane_id: "w1:p5", title: "asker", agent_kind: "claude", project: { workspace_id: "w-repo", label: "repo" }, location: { kind: "checkout", label: "main" },
@@ -2942,11 +3285,11 @@ describe("Hide Bot's room", () => {
     expect(sessionBox()).toBeNull();
 
     await press("[data-desk-job-id='intent-1'] [data-desk-session-chip]");
-    expect([useUiStore.getState().deskRoom.thread, useUiStore.getState().deskRoom.session, useUiStore.getState().deskRoom.from]).toEqual([null, "w1:p5", 1]);
+    expect([useUiStore.getState().deskRoom.thread, leftSession(useUiStore.getState().deskRoom)]).toEqual([1, "w1:p5"]);
     expect(document.activeElement).toBe(sessionBox());
 
-    // Closed, opened again by a chip or 한눈에 rather than 답하기: the earlier press is spent, so the keyboard stays.
-    await act(async () => actions.deskCloseSession());
+    // Folded, opened again by a chip or 한눈에 rather than 답하기: the earlier press is spent, so the keyboard stays.
+    await act(async () => actions.deskHideDesk());
     await act(async () => document.body.querySelector<HTMLElement>("[data-desk-composer-input]")!.focus());
     const deskBox = document.activeElement;
     await act(async () => actions.openDeskSession("w1:p5"));
@@ -2975,7 +3318,7 @@ describe("Hide Bot's room", () => {
     await act(async () => deskBox.focus());
     // The session runs again in another pane.
     await act(async () => useShellStore.setState({ agents: [{ ...(row as object), pane_id: "w1:p9" }] as never, deskJobs: { jobs: [{ ...card, pane_id: "w1:p9" }], workers: [], named: [], records: [], moved: [{ pane_id: "w1:p5", live_pane_id: "w1:p9" }], glance: NO_GLANCE } }));
-    expect(useUiStore.getState().deskRoom.session).toBe("w1:p9");
+    expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p9");
     expect(document.body.querySelector("[data-desk-thread-panel='w1:p9'] [data-desk-composer-input]")).not.toBeNull();
     expect(document.activeElement).toBe(deskBox);
   });
@@ -2988,7 +3331,7 @@ describe("Hide Bot's room", () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(desk());
     await act(async () => useShellStore.setState({ agents: [row], deskJobs: { jobs: [], workers: [], named: [card], records: [], moved: [], glance: NO_GLANCE } }));
-    await act(async () => useUiStore.getState().setDeskRoom(() => ({ ...DESK_ROOM_CLOSED, session: "w1:p2" })));
+    await act(async () => useUiStore.getState().setDeskRoom(() => openSession(DESK_ROOM_CLOSED, "w1:p2")));
     expect(sent("pane_ask")).toEqual([{ device_id: "local", pane_id: "w1:p2" }]);
     // Until the screen is read, no card stands at the conversation's end: what the agent asked stays in its
     // words, and the card's question is not said again in a card of its own.
@@ -3029,7 +3372,7 @@ describe("Hide Bot's room", () => {
     const row = { pane_id: "w1:p2", device_id: "local", identity_label: "fixer", agent_kind: kind, session_id: "session-2", mark: "going", state: { working: false, asking: false } } as never;
     await act(async () => {
       useShellStore.setState({ rest: liveRest, agents: [row] });
-      useUiStore.getState().setDeskRoom((now) => ({ ...now, session: "w1:p2" }));
+      useUiStore.getState().setDeskRoom((now) => openSession(now, "w1:p2"));
     });
     const asleepRest = structuredClone(rest);
     asleepRest.navigator!.sleeping_sessions = [{ sleep_id: "sleep-2", node_id: "local", session_id: "session-2", checkout_path: "/work/repo-fix", kind, identity_label: "fixer", group: "seen", phase: "sleeping", since_unix_ms: 1, wake_available: true, reason: null, checking: false }];
@@ -3059,7 +3402,7 @@ describe("Hide Bot's room", () => {
     asleepRest.navigator!.sleeping_sessions = [{ sleep_id: "unrelated-sleep-B", node_id: "local", session_id: "sleeping-session-B", checkout_path: "/work/repo-fix", kind: "pi", identity_label: "fixer", group: "seen", phase: "sleeping", since_unix_ms: 3, wake_available: true, reason: null, checking: false }];
     await act(async () => {
       useShellStore.setState({ agents: [], rest: asleepRest, deskJobs: { jobs: [], workers: [], named: [], records: [ended], moved: [], glance: NO_GLANCE } });
-      useUiStore.getState().setDeskRoom((now) => ({ ...now, session: "old-pane" }));
+      useUiStore.getState().setDeskRoom((now) => openSession(now, "old-pane"));
     });
     expect({
       card: document.body.querySelector("[data-thread-sleep-card]") !== null,

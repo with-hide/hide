@@ -19,13 +19,15 @@ import { SubagentLine, SubagentMoreLine, subagentsOf } from "../components/subag
 import { Button } from "../components/ui/button";
 import { RowButton, RowOverlayButton } from "../components/ui/row-button";
 import { agentProductName } from "../agentAdapters";
-import { QUIET_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
+import { TOLD_LINE_TONE, detailLine, lineText, markWords, rowDimmed } from "../agentRow";
 import { AgentMark } from "../AgentMark";
 import { SessionRowBody } from "../components/session-row";
+import type { SessionFace } from "../components/desk/thread-asks";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { sleepingCaption } from "../sleeping-session";
 import { actOnSleepingSession, openAddress, openDetail } from "./connection";
-import type { GatheredRow } from "./gather";
+import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } from "./gather";
+import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
 import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
@@ -34,26 +36,30 @@ import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
 import { foldKey, openFold, setChildrenOpen, usePhone } from "./store";
 
-/** A group's rows: the first few, then the folded ones once "더 보기" opened them (B7). */
-export function GroupRows({ group }: { group: AgentGroup }) {
+/**
+ * A group's rows: the first few, then the folded ones once "더 보기" opened them (B7), with this computer's own lines (`own`) stood
+ * among them as the desktop's 태스크 list stands them, an own line among the folded rows folded with them (`groupLines`).
+ */
+export function GroupRows({ group, own = [] }: { group: AgentGroup; own?: readonly KindRows[] }) {
   const { t } = useInterfaceTranslation();
   const key = foldKey.group(group.group);
   const opened = usePhone((s) => s.foldsOpen[key] === true);
   const more = group.more ?? [];
+  const { runs, folded } = groupLines(group.group, [...group.rows, ...more], own.map((rows) => ({ own: rows })), (row) => row, !opened && groupFolds(group.group, more) ? group.rows.length : undefined);
   return (
-    <ul>
-      {[...group.rows, ...(opened ? more : [])].map((row) => <TopRow key={rowKey(row)} row={row} />)}
-      {more.length > 0 && !opened ? (
-        <li>
-          <FoldButton
-            label={t("mobile.more", { count: more.length })}
-            note={group.more_asleep ? t("mobile.moreAsleep", { count: group.more_asleep }) : null}
-            data-phone-fold={key}
-            onOpen={() => openFold(key)}
-          />
-        </li>
+    <>
+      {runs.map((run) => ("rows" in run ? (
+        <ul key={rowKey(run.rows[0]!)}>{run.rows.map((row) => <TopRow key={rowKey(row)} row={row} />)}</ul>
+      ) : <OwnRows key={ownRunKey(run.own.own)} own={run.own.own} />))}
+      {folded > 0 ? (
+        <FoldButton
+          label={t("mobile.more", { count: folded })}
+          note={group.more_asleep ? t("mobile.moreAsleep", { count: group.more_asleep }) : null}
+          data-phone-fold={key}
+          onOpen={() => openFold(key)}
+        />
       ) : null}
-    </ul>
+    </>
   );
 }
 
@@ -195,11 +201,9 @@ function TreeChip({ agent, open, onPress }: { agent: PhoneAgent; open: boolean; 
   );
 }
 
-const LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
-
 /** The open missions this agent conducts (a step's worker gets none, as on the desktop) and the pull requests that name it. */
-function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2]): AgentLinks {
-  const links = agentLinks({ device_id: agent.device_id, pane_id: agent.pane_id }, missions, prs);
+function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | null, prs: Parameters<typeof agentLinks>[2], notices: Parameters<typeof agentLinks>[3]): AgentLinks {
+  const links = agentLinks({ device_id: agent.device_id, pane_id: agent.pane_id }, missions, prs, notices);
   return { ...links, missions: links.missions.filter((link) => link.node === null) };
 }
 
@@ -207,14 +211,16 @@ function conductorLinks(agent: PhoneAgent, missions: readonly PhoneMission[] | n
 function useRowLinks(agent: PhoneAgent): AgentLinks {
   const missions = usePhone((s) => s.missions);
   const prs = usePhone((s) => s.prs?.items ?? null);
-  return useMemo(() => conductorLinks(agent, missions, prs), [agent, missions, prs]);
+  const notices = usePhone((s) => s.notices);
+  return useMemo(() => conductorLinks(agent, missions, prs, notices), [agent, missions, prs, notices]);
 }
 
 /**
- * Each other computer's missions by its room, from its own missions frame (`Presence.rowMissions`), which the gathered view gives
- * its rows: a row's pane ids are its computer's, so it takes its mission chips from that computer's missions only.
+ * Each other computer's missions and notice list by its room, from its own frames (`Presence.frames`, `Presence.notices`), which the
+ * gathered view gives its rows: a row's pane ids are its computer's, so it takes its mission chips, and whether one waits on the
+ * operator, from that computer's only.
  */
-export const OtherRowMissions = createContext<Readonly<Record<string, readonly PhoneMission[]>>>({});
+export const OtherRowMissions = createContext<Readonly<Record<string, { missions: readonly PhoneMission[]; notices: Parameters<typeof agentLinks>[3] }>>>({});
 
 /**
  * The desktop row's marks after the title (`sidebar-agent-row.tsx`): the pull requests, one as its state's mark and `#number`,
@@ -319,6 +325,26 @@ function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent
 }
 
 /**
+ * How the tray over a conversation's box draws a running child on the phone (mission-135 tray-phone): the phone's own agent row
+ * (`AgentRowBody`), its name, logo and line two, a press opening that agent's detail.
+ */
+export const PHONE_FACE: SessionFace<PhoneAgent> = {
+  name: (agent) => agent.title,
+  logo: (agent) => <AgentMark kind={agent.agent_kind} />,
+  detail: agentDetail,
+  row: (agent) => <RunningAgentRow agent={agent} />,
+  ref: (agent) => ({ name: agent.title, mark: agent.mark, agent_kind: agent.agent_kind, pane_id: agent.pane_id }),
+};
+
+/** A running child as the tray's unfolded list draws it: the phone's agent row, with its marks, title, time and line two. */
+function RunningAgentRow({ agent }: { agent: PhoneAgent }) {
+  const { t } = useInterfaceTranslation();
+  const elapsed = useElapsed(agentSince(agent));
+  const links = useRowLinks(agent);
+  return <AgentRowBody agent={agent} links={links} elapsed={elapsed} detail={agentDetail(t, agent)} foot={null} />;
+}
+
+/**
  * An agent row's line two, by the desktop row's rule (`detailLine`): the question while it asks, the result while it waits to be
  * read and works no more, its state's line while it wakes or failed to; nothing otherwise, what it works on being its detail's.
  */
@@ -326,7 +352,7 @@ function agentDetail(t: ReturnType<typeof useInterfaceTranslation>["t"], agent: 
   const line = detailLine({ status_code: agent.status_code, mark: agent.mark, state: { working: agentWorking(agent) } }, agent.line);
   if (!line) return null;
   return (
-    <span className={cn("min-w-0 flex-1 truncate", LINE_TONE[line.tone])} data-phone-line={line.mode}>
+    <span className={cn("min-w-0 flex-1 truncate", TOLD_LINE_TONE[line.tone])} data-phone-line={line.mode}>
       {/* A Mac that predates wait counts sends no `wait_count`; its working descendants are the children count. */}
       {lineText(t, agent.wait === "children" && agent.wait_count === undefined ? { ...agent, wait_count: agent.descendants_working } : agent, line)}
     </span>
@@ -398,7 +424,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
   // page, another's from its own missions frame. Pull requests are watched on the open computer only, so another's rows show none.
   const own = useRowLinks(agent);
   const others = useContext(OtherRowMissions)[item.host.room];
-  const otherLinks = useMemo(() => (item.here ? null : conductorLinks(agent, others ?? null, null)), [item.here, agent, others]);
+  const otherLinks = useMemo(() => (item.here ? null : conductorLinks(agent, others?.missions ?? null, null, others?.notices ?? null)), [item.here, agent, others]);
   const links = otherLinks ?? own;
   const marks = [...links.prs.map((pr) => pullLabel(pr)), ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`)];
   const label = [words, agent.title, ...marks, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");

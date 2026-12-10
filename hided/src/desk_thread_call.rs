@@ -274,6 +274,61 @@ pub fn talk(
     answer.map_err(|refused| refused.code)
 }
 
+/// A phone's post or reply with the files it uploaded for its box
+/// (`mobile::uploads`, the same store a window's uploads go to): `send` is a
+/// window's send naming those stages, checked, committed and sent as a
+/// window's are, with the phone as its surface, one at a time per its key.
+/// A stage the send did not commit stays for the phone's next press, and the
+/// connection's end releases it.
+pub fn phone_send(
+    core: &CoreHandle,
+    attachments: &Attachments,
+    keyed: &KeyedCalls,
+    send: Value,
+) -> Result<Value, String> {
+    let phone = Phone(Committer {
+        core,
+        attachments,
+        keyed,
+    });
+    let committed = Cell::new(false);
+    let call = json!({ "send": send });
+    let answer = match key(&call) {
+        Some(key) => keyed.run(&key, || {
+            let answer = run(call, &phone, &committed);
+            (answer, committed.get())
+        }),
+        None => run(call, &phone, &committed),
+    };
+    answer.map_err(|refused| refused.code)
+}
+
+/// A phone's calls: a window's, on the phone's surface.
+struct Phone<'a>(Committer<'a>);
+
+impl Calls for Phone<'_> {
+    fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
+        self.0
+            .core
+            .desk_thread_call(call, hide_core::product_analytics::ActiveSurface::Phone)
+    }
+
+    fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String> {
+        self.0.commit(stages)
+    }
+
+    /// A phone sends its files again from its own bytes, uploaded anew
+    /// (`attachment_lost`): Desk's folder cap lets the refused ones go with
+    /// the oldest.
+    fn hold(&self, _files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn keyed(&self) -> &KeyedCalls {
+        self.0.keyed
+    }
+}
+
 /// A connection's calls: its send only, as itself.
 struct Talker<'a> {
     core: &'a CoreHandle,

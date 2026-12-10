@@ -64,12 +64,14 @@ test("the wizard walks agents, notifications and the first project, never return
   await page.locator('[data-first-run-next="notifications"]').click();
 
   await expect(wizard).toHaveAttribute("data-first-run", "project");
-  // The last step asks how to start: each way is its own button, with no choice to confirm.
-  await expect(page.locator("[data-first-run-way]")).toHaveCount(2);
+  // The last step asks which way of working: each card is its own button, with no choice to confirm, then how to start in it.
+  await expect(page.locator("[data-first-run-way-card]")).toHaveCount(2);
   await screenshot(page, "first-run-start");
+  await page.locator('[data-first-run-way-card="terminal"]').click();
+  await expect(page.locator("[data-first-run-way]")).toHaveCount(2);
   await page.locator('[data-first-run-way="project"]').click();
   await expect(page.locator("[data-add-project-browse]")).toBeVisible();
-  // A cancelled pick keeps Add project's views; their Back returns to the two ways, and the choice survives a reload.
+  // A cancelled pick keeps Add project's views; their Back returns to how to start, and the choice survives a reload.
   await app.evaluate(({ dialog }) => {
     dialog.showOpenDialog = (async () => ({ canceled: true, filePaths: [] })) as typeof dialog.showOpenDialog;
   });
@@ -81,7 +83,9 @@ test("the wizard walks agents, notifications and the first project, never return
   await page.locator("[data-first-run-back]").click();
   await expect(page.locator('[data-first-run-way="practice"]')).toBeVisible();
   await expect(wizard).toHaveAttribute("data-first-run", "project");
-  // B25: Skip for now ends it, and it does not return (B6).
+  // Back again shows the two ways; Choose later ends it, and it does not return (B25, B6).
+  await page.locator("[data-first-run-back]").click();
+  await expect(page.locator("[data-first-run-way-card]")).toHaveCount(2);
   await page.locator("[data-first-run-skip]").click();
   await expect(wizard).toHaveCount(0);
   await page.reload();
@@ -139,6 +143,7 @@ test("the first project closes the wizard into the start panel on it, Start runs
   await expect(wizard).toHaveAttribute("data-first-run", "notifications", { timeout: 60_000 });
   await page.locator('[data-first-run-next="notifications"]').click();
   await expect(wizard).toHaveAttribute("data-first-run", "project");
+  await page.locator('[data-first-run-way-card="terminal"]').click();
   await page.locator('[data-first-run-way="project"]').click();
   // The wizard keeps its own steps: its Host list has no Add device.
   await page.locator("[data-add-project-host]").click();
@@ -192,6 +197,7 @@ test("with every agent off, the first project closes the wizard and opens no sta
   await expect(wizard).toHaveAttribute("data-first-run", "notifications", { timeout: 60_000 });
   await page.locator('[data-first-run-next="notifications"]').click();
   await expect(wizard).toHaveAttribute("data-first-run", "project");
+  await page.locator('[data-first-run-way-card="terminal"]').click();
   await page.locator('[data-first-run-way="project"]').click();
 
   // B50: no agent on, so no panel opens on the project.
@@ -202,7 +208,7 @@ test("with every agent off, the first project closes the wizard and opens no sta
   await expect(page.locator("[data-start-panel]")).toHaveCount(0);
 });
 
-test("practice first ends the wizard over the empty Home and opens the practice window on chapter 0", async () => {
+test("practice first ends the wizard over the empty Home and opens the practice window on the way's chapter", async () => {
   let page;
   ({ app, page } = await launch(run.env));
   const wizard = page.locator("[data-first-run]");
@@ -211,11 +217,12 @@ test("practice first ends the wizard over the empty Home and opens the practice 
   await expect(wizard).toHaveAttribute("data-first-run", "notifications", { timeout: 60_000 });
   await page.locator('[data-first-run-next="notifications"]').click();
   await expect(wizard).toHaveAttribute("data-first-run", "project");
+  await page.locator('[data-first-run-way-card="terminal"]').click();
   const opened = app.waitForEvent("window");
   await page.locator('[data-first-run-way="practice"]').click();
   const practice = await opened;
-  await expect(practice.locator('[data-practice-chapter="mission"]')).toBeVisible({ timeout: 30_000 });
-  expect(new URL(practice.url()).searchParams.get("chapter")).toBe("mission");
+  await expect(practice.locator('[data-practice-chapter="agents"]')).toBeVisible({ timeout: 30_000 });
+  expect(new URL(practice.url()).searchParams.get("chapter")).toBe("agents");
   await expect(wizard).toHaveCount(0);
   // Opening the chapter is practicing: the sidebar's invitation is gone with it.
   await expect(page.locator("[data-practice-invite]")).toHaveCount(0);

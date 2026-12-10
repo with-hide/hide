@@ -301,6 +301,7 @@ pub mod phone {
     mod bot_thread;
     mod bots;
     mod missions;
+    mod notices;
     mod prs;
     mod tree;
 
@@ -309,7 +310,7 @@ pub mod phone {
     };
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
-        rows_of_wire,
+        PhoneThreadQuestion, rows_of_wire,
     };
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
@@ -318,6 +319,7 @@ pub mod phone {
         MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAsk, PhoneAttention, PhoneConductor,
         PhoneEscalation, PhoneMission, PhoneMissions, PhoneNode,
     };
+    pub use notices::PhoneNotices;
     pub use prs::{
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,
@@ -332,7 +334,25 @@ pub mod phone {
     use serde_json::Value;
 
     pub use crate::agent_sleep::{DormantPhase, SleepId};
+    use crate::agent_state::notice_table::{self, NoticeKind};
     use crate::model::AskSubject;
+
+    /// The 내 차례 items of the core's notice list as the phone's inputs carry
+    /// it (`navigator.notices`), each by its device and kind.
+    fn phone_turns(rest: &Value) -> Vec<(&str, NoticeKind)> {
+        rest.pointer("/navigator/notices/items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.get("group").and_then(Value::as_str) == Some("needs_you"))
+            .filter_map(|item| {
+                let wire = item.get("kind").and_then(Value::as_str)?;
+                let kind = NoticeKind::ALL.iter().find(|kind| kind.wire() == wire)?;
+                let device = item.pointer("/place/device").and_then(Value::as_str)?;
+                Some((device, *kind))
+            })
+            .collect()
+    }
 
     /// Whether a project of a snapshot's `workspaces` is one the phone lists:
     /// the core keeps an automation's own folder off every list (PRD
@@ -370,6 +390,10 @@ pub mod phone {
         count.0
     }
 
+    /// A phone row's second line.
+    /// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.line`, so a change to its
+    /// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+    /// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
     #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
     pub struct Line {
         pub text: String,
@@ -473,6 +497,19 @@ pub mod phone {
         /// that predates it reads nothing new.
         #[serde(skip_serializing_if = "is_zero")]
         pub asks_behind: u64,
+        /// The questions its session put to the operator that still wait
+        /// (`SidebarAgentSnapshot::open_asks`), oldest first: the 확인할 것 of
+        /// the tray over its conversation's box, the desktop's own list
+        /// (docs/ui-behavior/session-thread/thread.md). Empty while none
+        /// waits, so a phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub open_asks: Vec<PhoneOpenAsk>,
+        /// How many of its direct children have a turn that has not
+        /// finished (`direct_child_counts.working`), which the tray's 도는 중
+        /// counts as sessions and names from `children`; 0 otherwise, so a
+        /// phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "is_zero")]
+        pub children_working: u64,
         /// How many subagents its agent runs inside its own session
         /// (`SidebarAgentSnapshot::subagents`), which its children toggle
         /// counts beside its children; 0 for none and for a count Hide cannot
@@ -535,6 +572,11 @@ pub mod phone {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turn: Option<crate::model::AgentTurnSnapshot>,
         pub line: Option<Line>,
+        /// The row's ask as the desktop's raised rows draw it on their second
+        /// line (`state.ask`, `AskLine`), which a machine tells the machines
+        /// that may open it (`peer_work::told`). Not sent to the phone.
+        #[serde(skip)]
+        pub ask: Option<Value>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
         #[serde(skip)]
@@ -613,6 +655,19 @@ pub mod phone {
         /// Where the row stands among its siblings (`RowState::tree_rank`).
         #[serde(skip)]
         tree_rank: u8,
+    }
+
+    /// One question a session put to the operator that still waits, as the
+    /// row carries it (`OpenAskSnapshot`): the record's id, Hide AI's one
+    /// sentence for it, when it was asked and the agent's own sentence that
+    /// asks it, which the conversation lights when the tray's row is pressed.
+    #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+    pub struct PhoneOpenAsk {
+        pub id: String,
+        pub text: String,
+        pub at_unix_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub quote: Option<String>,
     }
 
     /// What a parent's descendants are doing, counted as its pills draw them.
@@ -1231,6 +1286,14 @@ pub mod phone {
                     .get("asks_behind")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
+                open_asks: agent
+                    .pointer("/open_asks/items")
+                    .and_then(|items| Vec::<PhoneOpenAsk>::deserialize(items).ok())
+                    .unwrap_or_default(),
+                children_working: agent
+                    .pointer("/direct_child_counts/working")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
                 subagents: agent.get("subagents").and_then(Value::as_u64).unwrap_or(0),
                 subagent_rows: agent
                     .get("subagent_rows")
@@ -1271,6 +1334,10 @@ pub mod phone {
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
                 line: line(agent),
+                ask: agent
+                    .pointer("/state/ask")
+                    .filter(|ask| ask.is_object())
+                    .cloned(),
                 detail: agent
                     .get("detail")
                     .and_then(Value::as_str)
@@ -1464,11 +1531,22 @@ pub mod phone {
                 else {
                     continue;
                 };
-                match group.group.as_str() {
-                    "needs_you" => machine.needs_you += 1,
-                    "working" => machine.working += 1,
-                    _ => {}
+                if group.group == "working" {
+                    machine.working += 1;
                 }
+            }
+        }
+        // Each machine's 내 차례 is what the core's one notice list stands
+        // there and the phone's 알림 tab counts, its missions', automations'
+        // and Hide Bot's lines with its agents' (mission-135 peer), so the
+        // machines' numbers add up to the tab's.
+        for (device, kind) in phone_turns(rest) {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.device_id == device)
+                && notice_table::row(kind).phone_tab.is_some()
+            {
+                machine.needs_you += 1;
             }
         }
         let interface_language = rest

@@ -10,12 +10,12 @@ import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/client";
 import { MissionTakeOver } from "../MissionTakeOver";
 import { cn } from "../lib/utils";
-import { missionAsks, projectAsks, type MissionAsk } from "../missions";
+import { missionAsks, projectAsks, type MissionAsk, type MissionAskOf } from "../missions";
 import { missionAskMore, missionAskText } from "../missionList";
 import { pressOwnAsk } from "../ownAsks";
 import type { Digit } from "../shortcuts";
 import { Keycap } from "./ui/keycap";
-import { catalogWorkspaces, type SnapshotRest } from "../snapshot";
+import { catalogWorkspaces, type MissionBrief, type SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { DeviceChip } from "./device-chip";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "./entry-menu";
@@ -73,7 +73,7 @@ export function useMissionPlace(ask: MissionAsk): string | null {
  * The row's one line (mission-126 A1): what the mission asks first, in the words the Missions list's row says it, then
  * `외 N건 (<the next ask>)` for the rest, so one row says everything the mission asks without a second row for it.
  */
-export function MissionAskLine({ ask, className }: { ask: MissionAsk; className?: string }) {
+export function MissionAskLine({ ask, className }: { ask: Pick<MissionAskOf<MissionBrief>, "mission" | "lead" | "more" | "next">; className?: string }) {
   const { t } = useInterfaceTranslation();
   const what = missionAskText(ask, t);
   const more = missionAskMore(ask, t);

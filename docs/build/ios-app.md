@@ -187,6 +187,7 @@ The release gate reads only the app. A node that adds a notification service ext
 An older phone protocol's bundle stays in the app so a desktop that still speaks it keeps working.
 `mobile/retained-bundles.json` is the one place that says which: for each retained protocol, every file's path, size and SHA-256.
 A human reads its diff in the pull request that changes it; nothing else decides what the app carries.
+It pins 1, 3 and 4; protocol 6 (mission-135, the phone reading the core's notice list) makes 5 the next to pin, in a pull request of its own once the desktop release that uploads `p/6/` is out and before the app is built from that main, so a desktop still at 5 keeps its bundle in the app.
 
 To change it, run `pnpm --dir mobile pin` from a checkout with network access.
 It reads `https://app.withhide.dev` (`phone-site.json` and then each file of each protocol older than this source's), requires the downloaded bytes to agree with the site's own inventory, and rewrites the file with one line per file.

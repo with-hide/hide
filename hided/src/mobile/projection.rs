@@ -5,7 +5,8 @@
 //! nothing else of the snapshot.
 
 pub use hide_core::agent_state::phone::{
-    AgentKey, PhoneAgent, PhoneAutomations, PhoneBots, PhoneMissions, PhonePrs, Projection, project,
+    AgentKey, PhoneAgent, PhoneAutomations, PhoneBots, PhoneMissions, PhoneNotices, PhonePrs,
+    Projection, project,
 };
 use serde_json::Value;
 
@@ -61,10 +62,10 @@ pub fn update_inputs(
             .collect();
         changed |= replace(&mut kept["navigator"]["peer_work"], Value::Array(work));
     }
-    // Every list of the scope a phone frame reads, kept here in one place:
-    // the automations the core counts as the operator's turn
-    // (`super::automation_asks`) and the missions (`PhoneMissions::project`).
-    // Only these, so a count elsewhere in the scope moves no phone input.
+    // Every list of the scope the phone's notices read, kept here in one
+    // place (`push::OwnAsks::read`): what the core counts as the operator's
+    // turn. Only these, so a count elsewhere in the scope moves no phone
+    // input.
     if rest.navigator.agent_scope.revision > have {
         let scope = &rest.navigator.agent_scope.value;
         let lists = serde_json::json!({
@@ -77,6 +78,9 @@ pub fn update_inputs(
         });
         changed |= replace(&mut kept["navigator"]["agent_scope"], lists);
     }
+    // The one notice list, whose 내 차례 each machine's number counts
+    // (`Projection::devices`).
+    field!("navigator", "notices", rest.navigator.notices);
     field!("status", "remote", rest.status.remote);
     field!("status", "background_ai", rest.status.background_ai);
     field!("status", "last_error", rest.status.last_error);

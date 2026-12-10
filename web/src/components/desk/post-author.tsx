@@ -44,10 +44,3 @@ export function AuthorName({ author, chip = true }: { author: PostAuthor; chip?:
 export function authorWords(author: PostAuthor, me: string): string {
   return !author || author.kind === "operator" ? me : author.name;
 }
-
-/** A phone row's writer, which the Mac sends by name alone (`automation`, `connection`); neither is the operator's. */
-export function namedAuthor(row: { automation?: string; connection?: string }): PostAuthor {
-  if (row.automation !== undefined) return { kind: "automation", id: row.automation, name: row.automation, day: "" };
-  if (row.connection !== undefined) return { kind: "connection", id: row.connection, name: row.connection };
-  return null;
-}

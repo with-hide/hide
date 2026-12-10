@@ -61,15 +61,14 @@ export async function recordPhoneFrames(context: BrowserContext): Promise<void> 
 }
 
 /**
- * The phone list's row of the agent in `pane`, as a person finds it: 내 차례 and 읽을 것 stand on the 알림 tab and the rest on the
- * 에이전트 tab (mission-131), so the caller names the tab its row's group is on and that tab is opened first; a task at rest stands
- * in 쉬는 중, which comes folded as the desktop 태스크 list folds it (mission-131 list-rules), so its fold is opened when the row is
- * behind it.
+ * The phone list's row of the agent in `pane`, as a person finds it: every row stands in the 에이전트 tab's one list (mission-135),
+ * so that tab is opened first; a task at rest stands in 쉬는 중, which comes folded as the desktop 태스크 list folds it (mission-131
+ * list-rules), so its fold is opened when the row is behind it.
  */
-export async function phoneRow(phone: Page, pane: string, tab: "attention" | "agents"): Promise<Locator> {
+export async function phoneRow(phone: Page, pane: string): Promise<Locator> {
   const row = phone.locator(`[data-phone-agent$="|${pane}"]`);
   const fold = phone.locator('[data-phone-fold="group:seen"]');
-  const place = phone.locator(`[data-phone-tab="${tab}"]`);
+  const place = phone.locator('[data-phone-tab="agents"]');
   if ((await place.getAttribute("aria-current")) !== "page") await place.tap();
   // The list is drawn: the row, or the fold it rests behind, as a tap on the row waited for before.
   await row.or(fold).first().waitFor();

@@ -1,5 +1,6 @@
-import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { ArrowRightIcon, CheckIcon, ChevronRightIcon, EllipsisIcon, EyeIcon, GitBranchIcon, HistoryIcon, HourglassIcon, MessageSquareIcon, ScrollTextIcon, SquareTerminalIcon } from "lucide-react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
+import { CardOnDesk } from "./deskFront";
 import type { Actions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { agentMarkOf } from "./agentLogos";
@@ -172,8 +173,14 @@ function NodeMore({ title, onRename }: { title: string; onRename: () => void }) 
  * narrower than `--size-mission-panel-words` so a long title keeps its room;
  * an outside node has none.
  */
+/**
+ * The node's ways to its work: its pull request's card, its worker, and the worker's record. On Hide Bot's desk the
+ * worker opens at the room's left, on its conversation (`대화`) or its terminal (`터미널`), the thread staying at the
+ * right (operator decision 2026-12-09, thread #66); anywhere else `터미널` goes to the worker's own pane.
+ */
 function WorkerWays({ mission, node, actions }: { mission: Mission; node: MissionNode; actions: Actions }) {
   const { t } = useInterfaceTranslation();
+  const onDesk = useContext(CardOnDesk);
   const row = useWorkerRow(node);
   // Derived outside the selector: it builds a new session each call, which a selector must not return.
   const rest = useShellStore((s) => s.rest);
@@ -189,8 +196,16 @@ function WorkerWays({ mission, node, actions }: { mission: Mission; node: Missio
           </Button>
         </Hint>
       ) : null}
+      {onDesk ? (
+        <Hint label={t("mission.toConversation")}>
+          <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toConversation")} disabled={!node.pane_id} onClick={() => node.pane_id && actions.openDeskSession(node.pane_id)} data-node-conversation="true">
+            <MessageSquareIcon aria-hidden="true" className="mission-panel-words:hidden" />
+            <span className="hidden mission-panel-words:inline">{t("mission.panel.conversation")}</span>
+          </Button>
+        </Hint>
+      ) : null}
       <Hint label={t("mission.toTerminal")}>
-        <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toTerminal")} disabled={!node.pane_id} onClick={() => node.pane_id && actions.openAgent(node.pane_id)} data-node-terminal="true">
+        <Button size="sm" variant="secondary" className="shrink-0 px-xs mission-panel-words:px-sm" aria-label={t("mission.toTerminal")} disabled={!node.pane_id} onClick={() => node.pane_id && (onDesk ? actions.openDeskSession(node.pane_id, { terminal: true }) : actions.openAgent(node.pane_id))} data-node-terminal="true">
           <SquareTerminalIcon aria-hidden="true" className="mission-panel-words:hidden" />
           <span className="hidden mission-panel-words:inline">{t("mission.panel.terminal")}</span>
         </Button>
@@ -406,7 +421,7 @@ function Made({ mission, node, events, actions }: { mission: Mission; node: Miss
     const behind = conclusion === node.line && lineOutrun(node, events);
     rows.push([
       t("mission.panel.conclusion"),
-      <span key="conclusion" className={cn("min-w-0 break-keep text-body text-foreground [overflow-wrap:anywhere]", behind && "text-muted-foreground opacity-(--opacity-dimmed)")} title={behind ? t("mission.line.behind") : undefined} data-panel-line-behind={behind || undefined} data-panel-conclusion={node.line ? "line" : "report"}>{conclusion}</span>,
+      <span key="conclusion" className={cn("min-w-0 break-keep text-body text-foreground", behind && "text-muted-foreground opacity-(--opacity-dimmed)")} title={behind ? t("mission.line.behind") : undefined} data-panel-line-behind={behind || undefined} data-panel-conclusion={node.line ? "line" : "report"}>{conclusion}</span>,
     ]);
   }
   const views = done ? (node.views ?? []) : [];
@@ -545,14 +560,14 @@ function CriterionLine({ mission, line, actions }: { mission: Mission; line: Mis
       </div>
       {line.state === "skipped" && line.skip ? (
         <Verdict tone="skipped" word={t("mission.verdict.skipped")}>
-          {summary ? <p className="min-w-0 break-keep text-foreground [overflow-wrap:anywhere]" data-line-summary="true">{summary}</p> : null}
+          {summary ? <p className="min-w-0 break-keep text-foreground" data-line-summary="true">{summary}</p> : null}
           <p className="min-w-0 break-words text-foreground" data-verdict-summary="true">{criterionNote(line, mission, t)}</p>
         </Verdict>
       ) : null}
       {summary && !verdict ? (
         <p className="col-start-2 flex min-w-0 gap-xs text-caption text-muted-foreground" data-line-summary="true">
           <span aria-hidden="true" className="shrink-0 text-subtle-foreground">└</span>
-          <span className="min-w-0 break-keep [overflow-wrap:anywhere]">{summary}</span>
+          <span className="min-w-0 break-keep">{summary}</span>
         </p>
       ) : null}
       {line.state === "fail" && !checks ? (

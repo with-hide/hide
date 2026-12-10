@@ -1,6 +1,5 @@
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { StoredMissionChip } from "./components/mission-chip";
 import type { Actions } from "./actions";
 import { formatElapsed } from "./components/elapsed";
 import { ProgressCells, TONE_TEXT } from "./components/mission-tone";
@@ -150,15 +149,6 @@ export function MissionHover({ paneId, mission, actions, children }: { paneId: s
   );
 }
 
-/** The mission chip of the session that conducts it in Desk's head: the two-line chip with the pane's hover card. */
-export function PaneMissionCard({ paneId, mission, actions }: { paneId: string; mission: Mission; actions: Actions }) {
-  return (
-    <MissionHover paneId={paneId} mission={mission} actions={actions}>
-      {({ ref, ...anchor }) => <StoredMissionChip ref={ref} mission={mission} onOpen={actions.openMission} anchor={anchor} />}
-    </MissionHover>
-  );
-}
-
 /**
  * The popover's body (PRD mission-pane-chip B10, B11), headed as the chip is:
  * the mission's number and title, then one line of its state (the cells and
@@ -173,7 +163,7 @@ export function MissionPopover({ paneId, mission, onOpen, onConversation }: { pa
   const device = useShellStore((s) => (mission.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
   const ended = mission.status === "done" || mission.status === "cancelled";
   return (
-    <div className="flex min-w-0 flex-col [word-break:keep-all]" data-mission-popover={paneId} data-mission-popover-state={ended ? mission.status : "open"}>
+    <div className="flex min-w-0 flex-col break-keep" data-mission-popover={paneId} data-mission-popover-state={ended ? mission.status : "open"}>
       <div className="flex min-w-0 flex-col gap-xs px-sm pb-xs pt-sm">
         <div className="flex min-w-0 items-baseline gap-xs">
           <MissionNumber mission={mission} />

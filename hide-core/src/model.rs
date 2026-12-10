@@ -1089,6 +1089,11 @@ pub struct NavigatorSnapshot {
     /// machine runs its own core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<crate::peer_machines::PeerMachine>,
+    /// How this machine's own Hide takes an update and whether it keeps
+    /// itself matched, as hided last told the core (with-hide/hide#3786);
+    /// none before it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_updates: Option<crate::peer_machines::OwnUpdates>,
     /// The panes other machines' work runs in on this machine, by guest, as
     /// hided last told the core (PRD device-connect-iroh D-77 (5), B10).
     /// They are not this core's panes: its engine runs none of them.
@@ -3527,6 +3532,9 @@ fn sidebar_tab_naming<S: serde::Serializer>(
 /// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
 /// screen draws whether the agent works, asks, waits or rests, the time a
 /// turn counts from and what it left, from this alone.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.turn`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
@@ -3566,6 +3574,17 @@ pub struct AgentTurnSnapshot {
 
 fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
+}
+
+impl SidebarAgentSnapshot {
+    /// The digest (`engine::tokens::session_digest`) of the conversation the
+    /// engine reports this pane is running — the same form `Actor::session`
+    /// keeps for every agent kind, whether the engine names its session by an
+    /// id or by a file path. `None` when the engine has reported no session
+    /// for this pane yet.
+    pub(crate) fn session_digest(&self) -> Option<&str> {
+        self.lineage_session.as_deref()
+    }
 }
 
 #[cfg(test)]
@@ -4584,6 +4603,20 @@ pub struct FirstRunChoices {
     pub project_device: Option<String>,
     pub project_form: FirstRunProjectForm,
     pub notifications_answered: bool,
+    /// The way of working the last step's picker chose, which only decides
+    /// where the wizard takes the operator first; none until a card is
+    /// pressed, and again after Back to the picker.
+    pub way: Option<FirstRunWay>,
+}
+
+/// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
+/// thread 60): working in agents' terminals, or handing work to a bot in a
+/// thread. Neither turns the other off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstRunWay {
+    Terminal,
+    Bot,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -9144,6 +9177,12 @@ pub struct BackgroundAiProviderSnapshot {
     /// B8): a start passes the model and a menu shows this name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    /// The model a session started with a listed model records where it is
+    /// not the model itself (Claude Code's `resolvedModel`: `opus` runs as
+    /// `claude-opus-5-5`), so a session's bar finds the entry its records
+    /// name (with-hide/hide#3823).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -9180,6 +9219,8 @@ pub struct BackgroundAiProfileModels {
     pub models: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -9515,6 +9556,7 @@ impl Snapshot {
                     None,
                 )],
                 peers: Vec::new(),
+                own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
                 workspaces: Vec::new(),
@@ -12798,6 +12840,7 @@ mod wire_enum_tests {
                 DeskJobState::Queued,
                 DeskJobState::Starting,
                 DeskJobState::Open,
+                DeskJobState::Ended,
                 DeskJobState::Failed,
                 DeskJobState::Cancelled,
                 DeskJobState::Closed,
@@ -12834,7 +12877,6 @@ mod wire_enum_tests {
             "desk_job_reason",
             &[
                 DeskJobReason::SpawnFailed,
-                DeskJobReason::Exited,
                 DeskJobReason::DeviceDisconnected,
             ],
         );
@@ -13107,7 +13149,8 @@ mod wire_enum_tests {
 
         {
             use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
+                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerTakes,
+                PeerUpdate,
             };
             let opens = [
                 PeerOpens::Confirming,
@@ -13198,6 +13241,12 @@ mod wire_enum_tests {
                 PeerUpdate::UpdateRolledBack,
                 PeerUpdate::UpdateBusy,
                 PeerUpdate::UpdateFailed,
+                PeerUpdate::UpdateNoneNewer,
+                PeerUpdate::UpdateCheckFailed,
+                PeerUpdate::UpdateDownloadFailed,
+                PeerUpdate::UpdateNotInstalled,
+                PeerUpdate::UpdateInstallFailed,
+                PeerUpdate::UpdateUnconfirmed,
             ];
             for variant in updates {
                 match variant {
@@ -13209,11 +13258,26 @@ mod wire_enum_tests {
                     | PeerUpdate::UpdateNotReached
                     | PeerUpdate::UpdateRolledBack
                     | PeerUpdate::UpdateBusy
-                    | PeerUpdate::UpdateFailed => {}
+                    | PeerUpdate::UpdateFailed
+                    | PeerUpdate::UpdateNoneNewer
+                    | PeerUpdate::UpdateCheckFailed
+                    | PeerUpdate::UpdateDownloadFailed
+                    | PeerUpdate::UpdateNotInstalled
+                    | PeerUpdate::UpdateInstallFailed
+                    | PeerUpdate::UpdateUnconfirmed => {}
                 }
             }
             assert_wire(&contract, "peer_update", &updates);
             checked.insert("peer_update");
+
+            let takes = [PeerTakes::Auto, PeerTakes::Manual, PeerTakes::Source];
+            for variant in takes {
+                match variant {
+                    PeerTakes::Auto | PeerTakes::Manual | PeerTakes::Source => {}
+                }
+            }
+            assert_wire(&contract, "peer_takes", &takes);
+            checked.insert("peer_takes");
         }
 
         {

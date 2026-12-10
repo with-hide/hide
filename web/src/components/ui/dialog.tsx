@@ -3,13 +3,13 @@ import { XIcon } from "lucide-react";
 import { useRef, type ComponentProps } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import { useLayerOpen, useReturnFocus } from "./layer";
+import { LayerRoot, useLayerOpen, useLayerRootOpen, useReturnFocus } from "./layer";
 import { modalCardClass, ModalSurface } from "./floating-surface";
 
 /** Radix's dialog root, with its open state joined to the shell's Escape layers. */
 function Dialog({ open, defaultOpen, onOpenChange, baseEscape = false, ...props }: ComponentProps<typeof DialogPrimitive.Root> & { baseEscape?: boolean }) {
   const [current, change] = useLayerOpen(open, defaultOpen, onOpenChange, baseEscape);
-  return <DialogPrimitive.Root data-slot="dialog" open={current} onOpenChange={change} {...props} />;
+  return <LayerRoot value={current}><DialogPrimitive.Root data-slot="dialog" open={current} onOpenChange={change} {...props} /></LayerRoot>;
 }
 
 function DialogTrigger(props: ComponentProps<typeof DialogPrimitive.Trigger>) {
@@ -53,7 +53,7 @@ function DialogContent({
 }: ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean; initialFocus?: "first" | "container"; returnFocusTo?: () => HTMLElement | null; variant?: keyof typeof CONTENT }) {
   const { t } = useInterfaceTranslation();
   const surface = useRef<HTMLDivElement>(null);
-  const returnFocus = useReturnFocus(true, returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
+  const returnFocus = useReturnFocus(useLayerRootOpen(), returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
   return (
     <ModalSurface>
       <DialogPrimitive.Portal>

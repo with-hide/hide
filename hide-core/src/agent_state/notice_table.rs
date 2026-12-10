@@ -71,6 +71,7 @@ listed! {
         MissionAsk = "mission_ask", "An open mission asks the operator";
         FinishedMissionAsk = "finished_mission_ask", "A finished mission still asks the operator";
         PutAwayMissionAsk = "put_away_mission_ask", "A mission that asks, put away by the operator";
+        ThreadMissionAsk = "thread_mission_ask", "A mission a Hide Bot thread's session conducts asks the operator";
         AutomationPaused = "automation_paused", "An automation stopped for a person to fix";
         AutomationPausedByOperator = "automation_paused_by_operator", "An automation the operator paused";
         AutomationLook = "automation_look", "A once automation's ended run, not opened yet";
@@ -89,6 +90,7 @@ listed! {
         ConnectionRequest = "connection_request", "A connection request waits for the operator's approval";
         PeerAgentTurn = "peer_agent_turn", "A paired machine's agent session waits on the operator";
         PeerOwnLine = "peer_own_line", "A paired machine's mission, automation or Hide Bot line in its 내 차례";
+        PeerUpdateFailed = "peer_update_failed", "An update this computer asked of a paired machine that did not happen";
     }
 }
 
@@ -105,9 +107,9 @@ listed! {
         // reads the notice list ahead of it (mission-135 desktop).
         PhoneMissions = "phone_missions", "The 내 차례 of the phone's Missions list";
         Phone = "phone", "The phone's lists";
-        PhoneTab = "phone_tab", "The number on the phone's 알림 tab";
+        PhoneTab = "phone_tab", "The number on the phone's 알림 tab and its app icon";
         Push = "push", "A notice: the desktop's, another computer's or the phone's";
-        AppBadge = "app_badge", "The number on the app icon and the phone's icon";
+        AppBadge = "app_badge", "The number on the desktop app's icon";
         DeviceTile = "device_tile", "The machine's tile on the device rail: its number or done dot";
     }
 }
@@ -300,6 +302,25 @@ pub fn row(kind: NoticeKind) -> Row {
             automation_count: None,
             missions: None,
             phone_missions: None,
+            phone: None,
+            phone_tab: None,
+            push: None,
+            app_badge: None,
+            device_tile: None,
+        },
+        // Its question calls once, as its thread's line (BotThreadAsks),
+        // never as the mission's own line as well (with-hide/hide#3802,
+        // operator decision 2026-12-09); the Missions list, the mission's
+        // mark and the phone's 미션 tab still stand it in 내 차례, where it
+        // is answered.
+        ThreadMissionAsk => Row {
+            sidebar: None,
+            tasks: None,
+            row_mark: NEEDS_YOU,
+            bot_tile: None,
+            automation_count: None,
+            missions: NEEDS_YOU,
+            phone_missions: NEEDS_YOU,
             phone: None,
             phone_tab: None,
             push: None,
@@ -549,6 +570,22 @@ pub fn row(kind: NoticeKind) -> Row {
             app_badge: COUNTED,
             device_tile: NEEDS_YOU,
         },
+        // Only this computer's Help on that machine's screen asks again,
+        // so it rings nothing and no phone shows it (with-hide/hide#3786).
+        PeerUpdateFailed => Row {
+            sidebar: NEEDS_YOU,
+            tasks: NEEDS_YOU,
+            row_mark: None,
+            bot_tile: None,
+            automation_count: None,
+            missions: None,
+            phone_missions: None,
+            phone: None,
+            phone_tab: None,
+            push: None,
+            app_badge: COUNTED,
+            device_tile: NEEDS_YOU,
+        },
         // Beside this machine's own work, never in its numbers or its phone
         // (PRD device-connect-iroh D-50); its own machine rings this one.
         PeerAgentTurn => Row {
@@ -614,112 +651,12 @@ pub struct Gap {
     pub reason: &'static str,
 }
 
-const fn gap(
-    number: u8,
-    kind: NoticeKind,
-    surface: Surface,
-    today: Option<Place>,
-    decider: Decider,
-    reason: &'static str,
-) -> Gap {
-    Gap {
-        number,
-        kind,
-        surface,
-        today,
-        decider,
-        reason,
-    }
-}
-
-const FINISHED_MISSION: &str = "The phone's Missions list keeps open missions only (web/src/missionList.ts missionEntry without the notice list).";
-const PUT_AWAY: &str = "The phone's Missions list regroups by a mission's asks, not the notice list, which skips a put-away mission (web/src/missionList.ts missionEntry without the notice list).";
-const PEER_LINES: &str = "A machine tells the machines that open it of its agent rows only (hide-core/src/peer_work.rs told).";
-const PHONE_PAUSE: &str = "The pause rule is restated on each screen: given a frame that names an automation the operator paused, the phone lists and counts it (web/src/mobile/gather.ts asksOf, store.ts useOwnLines) where the desktop drops it (web/src/ownAsks.ts automationAsks).";
-
-/// The cells no surface keeps yet. Strike one when its surface is moved
-/// onto the core's list; never add one, but where the operator moves a row
-/// ahead of a surface that does not read its list yet (gap 9, mission-132
-/// bot-reads, whose phone mission-135 carries), or where a surface splits
-/// and the part that does not read the list yet keeps the gap (gaps 2 and
-/// 3, mission-135: seven cells struck, two moved to `PhoneMissions`).
-pub const KNOWN_GAPS: &[Gap] = {
-    use Decider::{Core, Screen};
-    use NoticeKind::*;
-    use Surface::*;
-    &[
-        // Gaps 2 and 3 once stood on `Missions` and `RowMark` together;
-        // the desktop's screen and chip read the notice list now, and the
-        // phone's list, which does not yet, keeps them on its own surface.
-        gap(
-            2,
-            FinishedMissionAsk,
-            PhoneMissions,
-            None,
-            Screen,
-            FINISHED_MISSION,
-        ),
-        gap(
-            3,
-            PutAwayMissionAsk,
-            PhoneMissions,
-            NEEDS_YOU,
-            Screen,
-            PUT_AWAY,
-        ),
-        gap(4, PeerOwnLine, Sidebar, None, Core, PEER_LINES),
-        gap(4, PeerOwnLine, Tasks, None, Core, PEER_LINES),
-        gap(4, PeerOwnLine, DeviceTile, None, Core, PEER_LINES),
-        gap(
-            6,
-            BotThreadReadQuestion,
-            Phone,
-            None,
-            Core,
-            "The phone's bots frame carries the asks and no resting list (hide-core/src/agent_state/tally/phone/bots.rs).",
-        ),
-        gap(
-            9,
-            BotThreadUnreadReply,
-            Phone,
-            None,
-            Core,
-            "The phone's bots frame carries the asks and no list to read; mission-135 brings the phone onto the desktop's list (hide-core/src/agent_state/tally/phone/bots.rs).",
-        ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            Phone,
-            NEEDS_YOU,
-            Screen,
-            PHONE_PAUSE,
-        ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            PhoneTab,
-            COUNTED,
-            Screen,
-            PHONE_PAUSE,
-        ),
-        gap(
-            7,
-            AutomationPausedByOperator,
-            AppBadge,
-            COUNTED,
-            Screen,
-            PHONE_PAUSE,
-        ),
-        gap(
-            8,
-            AutomationPastPhoneFrame,
-            PhoneTab,
-            None,
-            Screen,
-            "The phone's tab counts the lines its frame sent and not the ones it left out (web/src/mobile/store.ts useOwnLines).",
-        ),
-    ]
-};
+/// The cells no surface keeps yet: none since mission-135 (the desktop
+/// struck seven, the phone the rest but the paired machines' gap 4, and the
+/// peer node gap 4). Never add one, but where the operator moves a row ahead
+/// of a surface that does not read its list yet, or where a surface splits
+/// and the part that does not read the list yet keeps the gap.
+pub const KNOWN_GAPS: &[Gap] = &[];
 
 /// The gap on `kind` and `surface`, if one is known.
 pub fn known_gap(kind: NoticeKind, surface: Surface) -> Option<&'static Gap> {
@@ -782,23 +719,7 @@ mod tests {
     /// today. A gap that closes is struck from `KNOWN_GAPS` and from here in
     /// the same change; a gap here and not there, one there and not here, or
     /// one whose value moved fails.
-    const PINNED: &[(u8, NoticeKind, Surface, Option<Place>)] = {
-        use NoticeKind::*;
-        use Surface::*;
-        &[
-            (2, FinishedMissionAsk, PhoneMissions, None),
-            (3, PutAwayMissionAsk, PhoneMissions, NEEDS_YOU),
-            (4, PeerOwnLine, Sidebar, None),
-            (4, PeerOwnLine, Tasks, None),
-            (4, PeerOwnLine, DeviceTile, None),
-            (6, BotThreadReadQuestion, Phone, None),
-            (9, BotThreadUnreadReply, Phone, None),
-            (7, AutomationPausedByOperator, Phone, NEEDS_YOU),
-            (7, AutomationPausedByOperator, PhoneTab, COUNTED),
-            (7, AutomationPausedByOperator, AppBadge, COUNTED),
-            (8, AutomationPastPhoneFrame, PhoneTab, None),
-        ]
-    };
+    const PINNED: &[(u8, NoticeKind, Surface, Option<Place>)] = &[];
 
     #[test]
     fn the_known_gaps_only_shrink() {

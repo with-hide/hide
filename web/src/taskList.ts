@@ -9,7 +9,7 @@ import { taskRowSince } from "./rowSince";
 import type { ProjectTasksScope, TaskCardScope } from "./agentScope";
 import { archivedProject } from "./archive";
 import { runAutomationId } from "./hideAiOrigin";
-import { ownAskGroup, ownAskProject, ownAskSince, standOwnAsks, type OwnAsk } from "./ownAsks";
+import { ownAskGroup, ownAskProject, ownAskSince, standByDevice, standByTime, type OwnAsk } from "./ownAsks";
 import type { AgentRow, ArchivedSession, Device, TaskView, Workspace } from "./snapshot";
 
 /**
@@ -85,12 +85,12 @@ function inGroup(open: readonly TaskEntry[], state: TaskGroupState): TaskEntry[]
 /** A band of `state`, holding the `asks` the core counts in it: 내 차례's, and 읽을 것's once automation results (`ownAskGroup`). */
 function band(state: TaskGroupState, entries: TaskEntry[], asks: readonly OwnAsk[], deviceId: string): TaskBand {
   const held = asks.filter((own) => ownAskGroup(own) === state);
-  return { state, entries, asks: held, rows: bandRows(entries, held, deviceId) };
+  return { state, entries, asks: held, rows: bandRows(state, entries, held, deviceId) };
 }
 
-/** A band's rows in the order drawn: the own asks stand among the tasks by `standOwnAsks`'s rule, and an unread task waits since its request. The tasks keep the core's order (each ask newest first). */
-function bandRows(entries: readonly TaskEntry[], asks: readonly OwnAsk[], deviceId: string): BandRow[] {
-  return standOwnAsks(entries, asks, deviceId, (entry) => entry.deviceId ?? deviceId, (entry) => (entry.card.state === "needs_you" ? entry.agent.state.request_since : null))
+/** A band's rows in the order drawn: device by device (`standByDevice`), the own asks stand among the tasks by the one rule the phone reads too (`standItems`), a 내 차례 task waiting since its request. The tasks keep the core's order (each ask newest first). */
+function bandRows(state: TaskGroupState, entries: readonly TaskEntry[], asks: readonly OwnAsk[], deviceId: string): BandRow[] {
+  return standByDevice(entries, asks, deviceId, (entry) => entry.deviceId ?? deviceId, (rows, held) => standItems(state, rows, held, (entry) => entry.agent.state.request_since, ownAskSince))
     .map((line): BandRow => ("own" in line ? { kind: "item", own: line.own } : { kind: "task", entry: line.row }));
 }
 
@@ -154,27 +154,27 @@ export function taskList(tasks: ProjectTasksScope | null | undefined, deviceId: 
   return { total: open.filter((entry) => entry.device === null).length, groups, resting: [], rests: [], cleanup: [], archived: [] };
 }
 
-/** The automation an item is about; null for a mission's, a Hide Bot thread's or a connection request's. */
+/** The automation an item is about; null for a mission's, a Hide Bot thread's, a connection request's or a paired machine's update. */
 function automationOf(own: OwnAsk): string | null {
-  return own.kind === "mission" || own.kind === "desk" || own.kind === "desk_read" || own.kind === "connection" ? null : own.ask.automation.id;
+  return own.kind === "mission" || own.kind === "desk" || own.kind === "desk_read" || own.kind === "connection" || own.kind === "peer_update" ? null : own.ask.automation.id;
 }
 
 /**
  * The rows of 쉬는 중 in the order drawn: its tasks in the core's order, by the time each shows (`restingSince`), and
- * each item among them by when its run ended, newest first, as the tasks stand
- * by the time they show, so the ages read in order down the fold; an item
- * stands before a row with no known time.
+ * each item among them by when its run ended, newest first (`standItems`).
  */
 export function restingRows(entries: readonly TaskEntry[], items: readonly OwnAsk[]): BandRow[] {
-  const waiting = [...items].sort((a, b) => ownAskSince(b) - ownAskSince(a));
-  const rows: BandRow[] = [];
-  let next = 0;
-  for (const entry of entries) {
-    while (next < waiting.length && ownAskSince(waiting[next]!) >= (restingSince(entry) ?? -Infinity)) rows.push({ kind: "item", own: waiting[next++]! });
-    rows.push({ kind: "task", entry });
-  }
-  for (const own of waiting.slice(next)) rows.push({ kind: "item", own });
-  return rows;
+  return standItems("resting", entries, items, restingSince, ownAskSince).map((line): BandRow => ("item" in line ? { kind: "item", own: line.item } : { kind: "task", entry: line.row }));
+}
+
+/**
+ * Where a group's items with no agent row of their own stand among its rows, the rule this list draws by and the phone's list
+ * reads (operator decision 2026-12-07): newest first, by `standByTime`. In 쉬는 중 a row stands by the time it shows and an item
+ * of that same time stands before it, so the ages read in order down the fold (`restingRows`); in 내 차례 a row stands by when it
+ * began to wait, since its request; a row of any other group stands by no time, so its items lead it (`bandRows`, both).
+ */
+export function standItems<R, I>(group: TaskGroupState | "resting", rows: readonly R[], items: readonly I[], rowSince: (row: R) => number | null | undefined, itemSince: (item: I) => number): Array<{ item: I } | { row: R }> {
+  return standByTime(rows, items, group === "resting" || group === "needs_you" ? rowSince : () => null, itemSince, group === "resting");
 }
 
 /**

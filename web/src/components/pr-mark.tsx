@@ -115,9 +115,11 @@ export const PR_MARK_PRESS = "flex shrink-0 items-center rounded-xs px-xxs outli
  * shows: the PR card for one PR, the list for several. With no `agent` it is
  * the same mark over pull requests no one row holds: a Hide Bot thread's,
  * gathered across its sessions, and those only a View showed; its words and
- * its list then name no session.
+ * its list then name no session. At the phone's size (`phone`, mission-135)
+ * it is the same mark at the phone's text size in a press a finger's height,
+ * with no card under a pointer the phone has not.
  */
-export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onExternal }: { agent: AgentRow | null; pulls: readonly SessionPull[]; disabled?: boolean; side?: "right" | "bottom"; onOpen: (pull: SessionPull) => void; onExternal?: (pull: SessionPull) => void }) {
+export function AgentPrMark({ agent, pulls, disabled = false, side, size, onOpen, onExternal }: { agent: AgentRow | null; pulls: readonly SessionPull[]; disabled?: boolean; side?: "right" | "bottom"; size?: "phone"; onOpen: (pull: SessionPull) => void; onExternal?: (pull: SessionPull) => void }) {
   const { t } = useInterfaceTranslation();
   const parts = prMarkParts(pulls);
   const staleness = pullsStaleness(pulls);
@@ -133,28 +135,30 @@ export function AgentPrMark({ agent, pulls, disabled = false, side, onOpen, onEx
     open(pull, external);
   };
   const only = pulls.length === 1 ? pulls[0]! : null;
+  const phone = size === "phone";
+  const press = cn(PR_MARK_PRESS, phone && "-my-sm min-h-(--size-touch-target)", pending && "opacity-(--opacity-dimmed)");
+  const face = <PartsMark parts={parts} stale={staleness?.stale} className={phone ? "text-body" : undefined} />;
+  const hover = (trigger: ReactNode) => (phone ? trigger : <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} side={side} onOpenPullRequest={openUrl}>{trigger}</PrHoverCard>);
   if (only) {
-    return (
-      <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} side={side} onOpenPullRequest={openUrl}>
-        <button type="button" disabled={disabled} aria-label={label} data-agent-pr={mark} className={cn(PR_MARK_PRESS, pending && "opacity-(--opacity-dimmed)")} data-record-provisional={pending || undefined}
-          onClick={(event) => {
-            event.stopPropagation();
-            open(only, event.metaKey || event.ctrlKey);
-          }}>
-          <PartsMark parts={parts} stale={staleness?.stale} />
-        </button>
-      </PrHoverCard>
+    return hover(
+      <button type="button" disabled={disabled} aria-label={label} data-agent-pr={mark} className={press} data-record-provisional={pending || undefined}
+        onClick={(event) => {
+          event.stopPropagation();
+          open(only, event.metaKey || event.ctrlKey);
+        }}>
+        {face}
+      </button>,
     );
   }
   return (
     <DropdownMenu>
-      <PrHoverCard agent={agent} pulls={pulls} staleness={staleness} side={side} onOpenPullRequest={openUrl}>
+      {hover(
         <DropdownMenuTrigger asChild>
-          <button type="button" disabled={disabled} aria-label={label} data-agent-pr={mark} onClick={(event) => event.stopPropagation()} className={cn(PR_MARK_PRESS, pending && "opacity-(--opacity-dimmed)")} data-record-provisional={pending || undefined}>
-            <PartsMark parts={parts} stale={staleness?.stale} />
+          <button type="button" disabled={disabled} aria-label={label} data-agent-pr={mark} onClick={(event) => event.stopPropagation()} className={press} data-record-provisional={pending || undefined}>
+            {face}
           </button>
-        </DropdownMenuTrigger>
-      </PrHoverCard>
+        </DropdownMenuTrigger>,
+      )}
       <DropdownMenuContent align="start" className="w-(--size-pr-popover)" onClick={(event) => event.stopPropagation()} data-pr-list={mark}>
         <PrListHead agent={agent} count={pulls.length} />
         {pulls.map((pull) => (

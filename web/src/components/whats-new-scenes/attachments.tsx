@@ -2,7 +2,7 @@
 // reply field and picks a screenshot and a log; the photo stands as its thumbnail, the log as its chip with the band of its upload,
 // and a 14 MB trace is left out with one line. Once both are in, the reply goes, and the files stand under the operator's words.
 // On the Mac the agent's own screen takes the files' paths and the words as one message, reads the log, and answers on both. It is
-// drawn from the phone's own parts and words (`ComposerFiles`, `SentFiles`, `PhoneMessages`, `mobile.*`), and the work is an
+// drawn from the phone's own parts and words (`ComposerFiles`, the desktop's conversation at the phone's size (`SceneConversation`), `mobile.*`), and the work is an
 // example, never the operator's.
 
 import { useMemo } from "react";
@@ -10,8 +10,9 @@ import { agentProductName } from "../../agentAdapters";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "../../mobile/Attachments";
 import { Composer } from "../../mobile/layout";
-import { PhoneMessages } from "../../mobile/messages";
-import type { ComposerFile, SentFile } from "../../mobile/uploads";
+import { SceneConversation } from "../../mobile/SceneConversation";
+import type { SentAttachment } from "../../deskComposer";
+import type { ComposerFile } from "../../mobile/uploads";
 import { AgentLogo } from "../agent-logo";
 import { sampleShot } from "../sample-shot";
 import { ScenePointer } from "./pointer";
@@ -53,9 +54,9 @@ export function AttachmentsScene({ at }: SceneProps) {
         { id: "log", name: LOG, size: LOG_BYTES, kind: "file", thumb: null, state: at >= READY ? "ready" : "uploading", sent: Math.round(LOG_BYTES * share), reason: null },
       ]
     : [];
-  const attached: SentFile[] = [
-    { stage: "photo", name: PHOTO, size: PHOTO_BYTES, kind: "photo", thumb },
-    { stage: "log", name: LOG, size: LOG_BYTES, kind: "file", thumb: null },
+  const attached: SentAttachment[] = [
+    { name: PHOTO, size: PHOTO_BYTES, preview: thumb, stored: null },
+    { name: LOG, size: LOG_BYTES, preview: null, stored: null },
   ];
   // The conversation's end at this beat: the agent's ask, then the reply with its files, then the answer.
   const said = useMemo(() => [
@@ -79,7 +80,7 @@ export function AttachmentsScene({ at }: SceneProps) {
             <span className="rounded-full bg-secondary px-sm text-micro">{t("mobile.tab.conversation")}</span>
           </div>
           <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden pb-sm">
-            <PhoneMessages messages={said} agent="claude" files={[undefined, attached]} rowClassName="wns-rise" />
+            <SceneConversation messages={said} agent="claude" files={[undefined, attached]} />
           </div>
           <div className="px-md pb-md">
             <ComposerFiles files={files} onRemove={() => {}} onRetry={() => {}} />

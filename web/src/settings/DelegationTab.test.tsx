@@ -135,9 +135,9 @@ it("lists this machine's agent items in a candidate's agent cell, offers the pic
     expect(items.filter((item) => item.startsWith("Claude Code"))).toEqual(["Claude Code", "Claude Code · opengateway", "Claude Code · work"]);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     // The opengateway row's model cell is that item's list, by the names its agent shows; the built-in row's is the agent's own.
-    expect(await openMenu(rows[0]!.querySelector<HTMLElement>("[data-candidate-model]")!)).toEqual(["Default model", "DeepSeek V4", "glm-5"]);
+    expect(await openMenu(rows[0]!.querySelector<HTMLElement>("[data-candidate-model]")!)).toEqual(["Default", "DeepSeek V4", "glm-5"]);
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
-    expect(await openMenu(rows[1]!.querySelector<HTMLElement>("[data-candidate-model]")!)).toEqual(["Default model", "opus", "sonnet"]);
+    expect(await openMenu(rows[1]!.querySelector<HTMLElement>("[data-candidate-model]")!)).toEqual(["Default", "opus", "sonnet"]);
   } finally { await tab.unmount(); }
 });
 

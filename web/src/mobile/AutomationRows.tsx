@@ -20,6 +20,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { pressAutomation, seeAutomationLook } from "./connection";
 import { BotFace } from "./BotFace";
+import { asksOf, looksOf } from "./gather";
 import { DeviceTag } from "./parts";
 import { noticeText, ownMark, type GroupId, type PhoneAutomation } from "./protocol";
 import { automationOf, openAutomation, usePhone } from "./store";
@@ -47,7 +48,7 @@ export function ScheduleLine({ automation, page = false, className }: { automati
         : page && next.kind === "at" ? t("mobile.automations.nextAt", { when }) : when;
   const tone = next.kind === "running" ? "working" : paused && paused.reason !== "operator" ? "warning" : "quiet";
   return (
-    <span className={cn("break-keep text-body wrap-anywhere", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
+    <span className={cn("break-keep text-body", (once || automation.bot !== undefined) && "inline-flex flex-wrap items-center gap-xxs", LINE_TONE[tone], className)} data-phone-automation-next={next.kind} data-phone-automation-paused={paused?.reason} data-phone-automation-tone={tone} data-phone-automation-once={once ? "true" : undefined}>
       {automation.bot !== undefined ? <AutomationBot bot={automation.bot} /> : null}
       {once ? <ClockIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-automation-once" /> : null}
       <span>
@@ -82,15 +83,17 @@ function RowNotice({ id }: { id: string }) {
   return <p role="alert" className="relative pb-md text-body text-warning" data-phone-automation-notice="true">{noticeText(t, notice)}</p>;
 }
 
-/** The automations the core counts as the operator's turn, oldest pause first, each one line of 내 차례: its name, `<why> · 고치고` and [다시 켜기], the press the tab's row sends (D-12, B23); the line opens its page. */
-/** `computer` is the gathered view's: the name of the computer these automations run on, drawn under each one's line. */
-export function AutomationAskRows({ computer }: { computer?: string } = {}) {
+/**
+ * The automations the notice list stands in 내 차례 (`ids`, oldest pause first), each one line: its name, `<why> · 고치고` and
+ * [다시 켜기], the press the tab's row sends (D-12, B23); the line opens its page. `computer` is the gathered view's: the name of the
+ * computer these automations run on, drawn under each one's line.
+ */
+export function AutomationAskRows({ ids, computer }: { ids: readonly string[]; computer?: string }) {
   const { t } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations);
-  const asks = usePhone((s) => s.automationAsks);
   const connected = usePhone((s) => s.connected);
-  const asking = asks.flatMap((id) => {
-    const automation = automationOf(automations, id);
+  const asking = asksOf(automations ?? [], ids).flatMap((ask) => {
+    const automation = automationOf(automations, ask.id);
     return automation?.paused ? [{ automation, paused: automation.paused }] : [];
   });
   if (asking.length === 0) return null;
@@ -112,14 +115,16 @@ export function AutomationAskRows({ computer }: { computer?: string } = {}) {
   );
 }
 
-/** The once automations whose run ended, the one that ended first first, each one line of 읽을 것 (mission-104 S-4, operator decision 2026-12-03): the finished mark, its name and how the run ended; the line looks at the run and opens its page. */
-/** `computer` is the gathered view's: the name of the computer these automations run on, drawn under each one's line. */
-export function AutomationLookRows({ computer, group = "done" }: { computer?: string; /** The group the core puts the results in, whose mark they wear. */ group?: GroupId } = {}) {
+/**
+ * The once automations whose run ended that the notice list stands in `group` (`ids`, the one that ended first first), each one line
+ * (mission-104 S-4, operator decision 2026-12-03): the finished mark, its name and how the run ended; the line looks at the run and
+ * opens its page. `computer` is the gathered view's: the name of the computer these automations run on, drawn under each one's line.
+ */
+export function AutomationLookRows({ ids, computer, group }: { ids: readonly string[]; computer?: string; /** The group the core puts the results in, whose mark they wear. */ group: GroupId }) {
   const { t } = useInterfaceTranslation();
   const automations = usePhone((s) => s.automations);
-  const looks = usePhone((s) => s.automationLooks);
-  const looking = looks.flatMap((id) => {
-    const automation = automationOf(automations, id);
+  const looking = looksOf(automations ?? [], ids).flatMap((look) => {
+    const automation = automationOf(automations, look.id);
     return automation ? [automation] : [];
   });
   if (looking.length === 0) return null;
@@ -156,7 +161,7 @@ export function AutomationAskBody({ name, once, reason, computer }: { name: stri
       mark={<><StatusMark mark="turn" /><AutomationMark kind={once ? "once" : "repeat"} /></>}
       head={<span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{name}</span>}
       detail={
-        <span className="min-w-0 break-keep wrap-anywhere">
+        <span className="min-w-0 break-keep">
           <span className="text-muted-foreground">{t("mobile.automations.title")} </span>
           {/* `<why> · 고치고` wraps as one piece, so 고치고 never stands alone on a line. */}
           <span className="inline-block text-warning" data-phone-automation-ask-line={reason}>{t("mobile.automations.ask", { reason: pauseReasonText(reason, t) })}</span>

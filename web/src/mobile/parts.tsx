@@ -9,7 +9,7 @@ import { RevisitStarShape } from "../components/revisit-mark";
 import { DeviceChip } from "../components/device-chip";
 import { Badge } from "../components/ui/badge";
 import { tileMonogram } from "../tileMonogram";
-import { HumanTurnCopy } from "../components/human-turn-copy";
+import { HumanTurnCopy, type CopyText } from "../components/human-turn-copy";
 import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
 import { humanTurnText } from "../humanTurn";
@@ -21,6 +21,9 @@ import { cn } from "../lib/utils";
 
 /** The phone's own clipboard, which Copy of a person's turn's place writes; a refusal is the log's. */
 const clipboard = browserClipboard((message) => console.warn("phone.copy_failed", { message }));
+
+/** Puts words on this phone's clipboard: a bot thread's message, a code block, as the desktop's copy does on its own. */
+export const copyOnPhone: CopyText = (text, what) => clipboard.write(text, what);
 
 
 /** The desktop row's mark for an agent; a read turn is dimmed as it is there, and a starred row waiting in 다시 볼 것 wears its ★ in the mark's place (PRD revisit-group D-03). */

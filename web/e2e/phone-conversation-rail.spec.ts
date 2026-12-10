@@ -51,7 +51,10 @@ function turn(child: string): object[] {
 }
 
 /** Whether two boxes share any area. */
-const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+// The conversation stands each row at a whole pixel of its measured height (the desktop's `ThreadView`), so a step may reach
+// under a pixel into the next row's; anything past a pixel is a step standing on another.
+const SUBPIXEL = 1;
+const overlap = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height - SUBPIXEL && b.y < a.y + a.height - SUBPIXEL;
 type Box = { x: number; y: number; width: number; height: number };
 const boxOf = async (locator: Locator): Promise<Box> => (await locator.boundingBox())!;
 
@@ -72,7 +75,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     const paired = await pairPhone(browser, daemon, relay, { locale: "ko-KR", viewport: PHONE });
     context = paired.context;
     const phone = paired.phone;
-    await (await phoneRow(phone, pane, "agents")).tap();
+    await (await phoneRow(phone, pane)).tap();
     const conversation = phone.locator("[data-phone-conversation]");
     const steps = conversation.locator("[data-rail-mark]");
     // My words, then the agent's one message: a thought, its run, its words between calls, the new session, the letter
@@ -83,15 +86,18 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     expect(await steps.evaluateAll((all) => all.map((step) => `${step.getAttribute("data-rail-mark")} ${step.getAttribute("data-rail-link")}`))).toEqual(expected);
     // The ask is a message of mine (the fixture's session had words before it), and the agent's answer is one message under
     // one head.
-    await expect(conversation.locator('[data-phone-writer="me"]', { hasText: "로그인 만료 버그" })).toHaveCount(1);
-    const after = await conversation.locator("[data-phone-row]").evaluateAll((rows) => {
+    await expect(conversation.locator('[data-desk-message="me"]', { hasText: "로그인 만료 버그" })).toHaveCount(1);
+    const after = await conversation.locator("[data-thread-row]").evaluateAll((rows) => {
       const ask = rows.findIndex((row) => row.textContent?.includes("로그인 만료 버그"));
-      return rows.slice(ask + 1).map((row) => `${row.querySelector("[data-phone-writer]")?.getAttribute("data-phone-writer")}${row.querySelector("[data-desk-message-head]") ? " head" : ""}`);
+      return rows.slice(ask + 1).map((row) => `${row.querySelector("[data-desk-message]")?.getAttribute("data-desk-message")}${row.querySelector("[data-desk-message-head]") ? " head" : ""}`);
     });
     expect(after.filter((row) => row.endsWith("head"))).toEqual(["agent head"]);
     expect(after[0]).toBe("agent head");
     // Nothing reaches past the screen's sides, and the page never scrolls sideways.
     expect(await phone.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // The conversation draws each row where its measured height puts it, so the steps are read once every row has been
+    // measured and none stands on the one before.
+    await expect.poll(() => steps.evaluateAll((all) => all.map((step) => step.getBoundingClientRect()).some((box, at, boxes) => at > 0 && box.top < boxes[at - 1]!.bottom - 1))).toBe(false);
     // Every step and its mark are read in one frame, so a list still settling cannot set one against the other.
     const placed = await steps.evaluateAll((all) => all.map((step) => {
       const rect = (element: Element) => { const { x, y, width, height } = element.getBoundingClientRect(); return { x, y, width, height }; };
@@ -126,7 +132,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     // at the phone's own height.
     await phone.setViewportSize({ width: PHONE.width, height: PHONE.height * 2 });
     // The turn's top and bottom are read in one frame, once the last row is scrolled into the taller page.
-    const [top, bottom] = await conversation.locator("[data-phone-row]").evaluateAll(async (rows) => {
+    const [top, bottom] = await conversation.locator("[data-thread-row]").evaluateAll(async (rows) => {
       rows.at(-1)!.scrollIntoView({ block: "end" });
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const ask = rows.find((row) => row.textContent?.includes("로그인 만료 버그"))!.getBoundingClientRect();
@@ -145,7 +151,7 @@ test("the phone draws a conversation on the desktop's rail at 402 points, unclip
     const letter = conversation.locator('[data-conversation-letter="sent"]');
     await letter.locator("button[aria-expanded]").tap();
     await expect(letter.locator("[data-letter-text]")).toContainText("테스트는 통과했어요");
-    await conversation.locator("[data-phone-spawn] button").tap();
+    await conversation.locator('[data-desk-hide-part="spawn"] button').tap();
     await expect(phone.locator(`[data-phone-detail$="|${second}"]`)).toBeVisible();
   } finally {
     await context?.close();

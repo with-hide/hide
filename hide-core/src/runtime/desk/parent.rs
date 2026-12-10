@@ -80,6 +80,24 @@ struct Owed {
     from: String,
     /// Its sender waits for an answer (a `request` or a `block`).
     waiting: bool,
+    /// Its body's first line, cut to [`LINE_CHARS`]: what the thread's line
+    /// says the session asks while the letter calls the operator
+    /// (with-hide/hide#3838).
+    line: String,
+}
+
+/// The characters of an ask's or a letter's words a thread's line keeps.
+const LINE_CHARS: usize = 200;
+
+/// `text`'s first line with words, cut to [`LINE_CHARS`].
+fn first_line(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .take(LINE_CHARS)
+        .collect()
 }
 
 impl Owed {
@@ -163,14 +181,7 @@ impl Runtime {
         let conducts = |work: &BotWork| {
             conductors
                 .iter()
-                .any(|conductor| match conductor.agent_id.as_deref() {
-                    Some(id) => work.agent_id.as_deref() == Some(id),
-                    None => {
-                        conductor.actor.pane_id == work.pane_id
-                            && work.session.is_some()
-                            && work.session == conductor.actor.session
-                    }
-                })
+                .any(|conductor| work_conducts(work, conductor))
         };
         let by_id: HashMap<&str, &BotWork> = work
             .iter()
@@ -431,6 +442,7 @@ impl Runtime {
                 at_ms: letter.created_at_unix_ms,
                 from: letter.sender.pane_id.clone(),
                 waiting: letter.waiting_answer,
+                line: first_line(&letter.body),
             };
             if letter.awaiting_intake() {
                 letters.entry(thread).or_default().push(owed());
@@ -469,6 +481,32 @@ impl Runtime {
     /// registration per thread that ever ran. Only while every thread's
     /// line is known, so a thread is never taken for gone before its index
     /// is read.
+    /// Holds the end of thread `thread`'s registration while `세션도 끝내기`
+    /// ends its sessions as their parent (`thread_end.rs`), which a parent
+    /// ended first would refuse.
+    pub(super) fn desk_hold_left_thread_end(&self, thread: u64) {
+        self.desk
+            .parent
+            .ending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(thread);
+    }
+
+    /// Lets the held end of thread `thread`'s registration go once none of
+    /// its sessions waits to be ended again, and ends it now if the thread
+    /// left, without waiting for the next ledger.
+    pub(super) fn desk_release_left_thread_end(&mut self, thread: u64) -> bool {
+        if self.desk_thread_unended(thread).next().is_some() {
+            return false;
+        }
+        let_go(&self.desk.parent.ending, thread);
+        if let Ok(ledger) = self.delivery_ledger.clone() {
+            self.desk_end_left_threads(&ledger);
+        }
+        false
+    }
+
     fn desk_end_left_threads(&self, ledger: &crate::delivery::ledger::Ledger) {
         for (number, prepared) in self.desk_left_thread_ends(ledger) {
             let held = std::sync::Arc::clone(&self.desk.parent.ending);
@@ -632,12 +670,17 @@ impl Runtime {
                 .and_then(|turn| turn.since_unix_ms)
                 .or(row.changed_at_unix_ms)
                 .unwrap_or_default();
+            // What it asks in the words its own row's second line says
+            // (`detail`), so the thread's line and the session's row read
+            // alike (with-hide/hide#3838); a native question names no hook
+            // message.
             let line = match human {
                 Some(turn) => turn.place.clone(),
                 None => row
                     .asked
                     .as_ref()
                     .map(|asked| asked.command.clone())
+                    .or_else(|| row.detail.clone())
                     .or_else(|| row.message.clone())
                     .unwrap_or_default(),
             };
@@ -647,7 +690,7 @@ impl Runtime {
                 pane_id: row.pane_id.clone(),
                 name: row.identity_label.clone(),
                 human: human.is_some(),
-                line: line.chars().take(200).collect(),
+                line: line.chars().take(LINE_CHARS).collect(),
                 since_ms,
                 read_by_ai: human.is_none() && read_by_ai(row),
             });
@@ -672,7 +715,7 @@ impl Runtime {
                     .as_deref()
                     .unwrap_or_default()
                     .chars()
-                    .take(200)
+                    .take(LINE_CHARS)
                     .collect(),
                 since_ms,
                 // A raise does not say whether its question was the agent's
@@ -1068,14 +1111,14 @@ impl Runtime {
                 pane_id: ask.pane_id,
                 line: ask.line,
             },
-            SessionCallOf::Letter(pane) => {
+            SessionCallOf::Letter { pane, line } => {
                 let row = self.agent_rows().find(|row| row.pane_id == pane);
                 crate::model::DeskThreadAskKind::Session {
                     name: row
                         .map(|row| row.identity_label.clone())
                         .unwrap_or_else(|| pane.clone()),
                     pane_id: pane,
-                    line: String::new(),
+                    line,
                 }
             }
         }
@@ -1445,7 +1488,10 @@ impl SessionCall {
 
     fn letter(owed: &Owed, now: bool) -> Self {
         Self {
-            of: SessionCallOf::Letter(owed.from.clone()),
+            of: SessionCallOf::Letter {
+                pane: owed.from.clone(),
+                line: owed.line.clone(),
+            },
             since_ms: owed.at_ms,
             now,
         }
@@ -1456,12 +1502,28 @@ impl SessionCall {
 #[derive(Clone, Debug)]
 pub(super) enum SessionCallOf {
     Ask(SessionAsk),
-    /// A letter from the pane that sent it.
-    Letter(String),
+    /// A letter from the pane that sent it, and its first line.
+    Letter {
+        pane: String,
+        line: String,
+    },
 }
 
 /// Thread `number`'s end is no longer under way, so the next install may
 /// try it again.
+/// Whether `work` is `conductor`'s session: by its registration, or before
+/// the mission holds one, by its pane and session.
+pub(super) fn work_conducts(work: &BotWork, conductor: &crate::missions::Conductor) -> bool {
+    match conductor.agent_id.as_deref() {
+        Some(id) => work.agent_id.as_deref() == Some(id),
+        None => {
+            conductor.actor.pane_id == work.pane_id
+                && work.session.is_some()
+                && work.session == conductor.actor.session
+        }
+    }
+}
+
 fn let_go(ending: &std::sync::Mutex<BTreeSet<u64>>, number: u64) {
     ending
         .lock()
@@ -1563,8 +1625,8 @@ pub(super) mod tests {
         pub(in crate::runtime::desk) runtime: Runtime,
         received: Receiver<Order>,
         pub(in crate::runtime::desk) ledger: Ledger,
-        thread: Actor,
-        child: Actor,
+        pub(in crate::runtime::desk) thread: Actor,
+        pub(in crate::runtime::desk) child: Actor,
         /// The grant thread 1's process in seat 0 acts under.
         pub(in crate::runtime::desk) grant: u64,
     }
@@ -1576,7 +1638,7 @@ pub(super) mod tests {
 
         /// [`Bot::new`] over threads its store keeps on disk under `root`,
         /// which [`Bot::restart`] reads back.
-        fn stored(root: &std::path::Path) -> Self {
+        pub(in crate::runtime::desk) fn stored(root: &std::path::Path) -> Self {
             Self::of(super::super::thread_call::tests::started(root))
         }
 
@@ -1663,7 +1725,7 @@ pub(super) mod tests {
         }
 
         /// The ledger as the core installs it.
-        fn install(&mut self) {
+        pub(in crate::runtime::desk) fn install(&mut self) {
             let ledger = Arc::new(self.ledger.clone());
             self.runtime.hide_started = crate::coordination::started::hide_started(&ledger);
             self.runtime.delivery_ledger = Ok(Arc::clone(&ledger));
@@ -1717,7 +1779,7 @@ pub(super) mod tests {
         }
 
         /// A second session of thread 1 in `pane`, as the ledger starts it.
-        fn second(&mut self, pane: &'static str) -> Actor {
+        pub(in crate::runtime::desk) fn second(&mut self, pane: &'static str) -> Actor {
             let origin = self
                 .ledger
                 .agents
@@ -1753,7 +1815,10 @@ pub(super) mod tests {
         }
 
         /// The rows as [`Bot::ends`] lays them, with no pass after.
-        fn lay(&mut self, rows: &[(&str, &Actor, Option<crate::model::TurnEnd>, u64)]) {
+        pub(in crate::runtime::desk) fn lay(
+            &mut self,
+            rows: &[(&str, &Actor, Option<crate::model::TurnEnd>, u64)],
+        ) {
             self.runtime.snapshot.navigator.agents = rows
                 .iter()
                 .map(|(pane, actor, end, turn)| {
@@ -2244,6 +2309,42 @@ pub(super) mod tests {
         assert_ne!(bot.state(), DeskThreadState::Asking);
     }
 
+    /// with-hide/hide#3838: a thread that asks shows, over its box, what it
+    /// asks. Resting with its session's prompt open, its 내 차례 line and
+    /// its `확인할 것` are the same ask, which `×` does not fold, since only
+    /// its answer ends it; answered, the dot and the tray go together.
+    #[test]
+    fn a_thread_asking_for_its_sessions_prompt_shows_that_prompt_over_its_box() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| {
+            asking(row);
+            row.detail = Some("Pick the signing key".into());
+        });
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let line = bot
+            .runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .and_then(|section| section.asks.first().cloned())
+            .expect("its 내 차례 line");
+
+        assert!(
+            matches!(&line.ask, DeskThreadAskKind::Session { line, .. } if line == "Pick the signing key"),
+            "in its row's own words: {line:?}"
+        );
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question, Some(line), "the tray shows the line");
+        assert!(!page.question_folds, "a session's call is never folded");
+
+        bot.row(|row| row.set_activity("working"));
+        assert_ne!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+    }
+
     /// Its session's question Hide AI read off a turn end, which the thread
     /// read and left open with a reply, leaves Needs You once the operator
     /// read that reply, its turn mark dimmed, and comes back when the reply
@@ -2388,7 +2489,8 @@ pub(super) mod tests {
             let asks = bot.asks();
             assert!(
                 matches!(asks.as_slice(), [DeskThreadAskKind::Session {pane_id, line, ..}]
-                    if pane_id == expected_pane && (remaining != "request" || line.is_empty())),
+                    if pane_id == expected_pane
+                        && (remaining != "request" || line == "Which branch should I deploy?")),
                 "{remaining}: {asks:?}"
             );
             assert!(bot.resting().is_empty(), "{remaining}");
@@ -2603,8 +2705,12 @@ pub(super) mod tests {
         bot.install();
         assert!(matches!(
             bot.asks().as_slice(),
-            [DeskThreadAskKind::Session { .. }]
+            [DeskThreadAskKind::Session { line, .. }] if line == "which branch?"
         ));
+        // with-hide/hide#3838: the thread asks, and its tray says what.
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let shown = super::super::tests::page(&bot.runtime).question;
+        assert_eq!(shown.map(|ask| ask.ask), bot.asks().first().cloned());
 
         crate::delivery::mailbox::apply(
             &mut bot.ledger,
@@ -2621,6 +2727,8 @@ pub(super) mod tests {
         .unwrap();
         bot.install();
         assert!(bot.asks().is_empty(), "answered");
+        assert_ne!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
     }
 
     /// B19: a thread that cannot move (its process stopped) and a session

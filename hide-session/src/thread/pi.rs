@@ -43,12 +43,16 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     // made, before any reply runs with it.
     match record["type"].as_str() {
         Some("custom") => thread.skip("program_notice"),
-        Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
-        Some("thinking_level_change") => {
-            if let Some(level) = record["thinkingLevel"].as_str() {
-                thread.named_effort(level);
-            }
-        }
+        // Pi names the provider and the model apart; omp names them as one
+        // `provider/model` (omp 18.7.0, `google/gemini-3.1-pro-preview`).
+        Some("model_change") => match record["model"].as_str() {
+            Some(model) => thread.named_model(model),
+            None => name_model(&record["provider"], &record["modelId"], thread),
+        },
+        Some("thinking_level_change") => match record["thinkingLevel"].as_str() {
+            Some(level) => thread.named_effort(level),
+            None => thread.effort_unnamed(),
+        },
         _ => {}
     }
     if record["type"] != "message" {
@@ -139,7 +143,10 @@ const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
 /// The model Pi names as `provider/model`, the name its `/model` takes and
 /// its model list gives; a model with no provider is named alone.
 fn name_model(provider: &Value, model: &Value, thread: &mut Thread) {
-    let Some(model) = model.as_str() else { return };
+    let Some(model) = model.as_str() else {
+        thread.model_unnamed();
+        return;
+    };
     match provider.as_str().filter(|provider| !provider.is_empty()) {
         Some(provider) => thread.named_model(&format!("{provider}/{model}")),
         None => thread.named_model(model),

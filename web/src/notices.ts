@@ -17,7 +17,11 @@ export type NoticePlace =
   | { kind: "automation"; device: string; id: string; run?: number }
   /** `bot` is absent for a thread the section names by number alone. */
   | { kind: "bot"; device: string; bot?: string; thread: number }
-  | { kind: "request"; device: string; id: string };
+  | { kind: "request"; device: string; id: string }
+  /** A paired machine's own line, by its kind (`line`) and id there: none of this core's missions, automations or threads. */
+  | { kind: "peer_line"; device: string; line: string; id: string }
+  /** An update this computer asked of the paired machine `peer` that did not happen, on the core's machine (issue 3786). */
+  | { kind: "peer_update"; device: string; peer: string };
 
 /** How an item alerts, as its kind's row of the notice table says (`contracts/notice-surfaces.json`). */
 export type NoticeAlerts = { dot: boolean; count: boolean; push: boolean };
@@ -38,7 +42,7 @@ export function noticesOf(rest: SnapshotRest | null | undefined): Notices {
 }
 
 /** Whether mission `id` stands in 내 차례: what it asks is the operator's turn, a finished mission's too, a put-away one's not (`docs/status-model/questions.md`). */
-export function missionListed(notices: Notices, id: string): boolean {
+export function missionListed(notices: Pick<Notices, "items">, id: string): boolean {
   return notices.items.some((item) => item.place.kind === "mission" && item.place.id === id && item.group === "needs_you");
 }
 

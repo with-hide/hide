@@ -70,14 +70,10 @@ export type MissionEntry<M extends MissionBrief = Mission> = { mission: M; group
  * that still asks too, so the group's count is the sidebar row's number (B1); one the operator put away does not, and
  * its row leads with no ask; else a plan or a running mission is 진행 중, a merge wait with nothing for the operator is
  * 머지 기다림, and a finished or cancelled one is 끝남. A decision the operator answered is no longer theirs, so it puts
- * no mission there and its row says it is on its way.
- *
- * The phone's Missions list, which does not read the notice list yet (notice table gap 2 and 3 on `phone_missions`,
- * mission-135 phone), passes none and keeps its own older rule: an open mission with anything that awaits the operator.
+ * no mission there and its row says it is on its way. The phone's Missions list passes its computer's list as its `notices` frame
+ * carries it (mission-135 phone).
  */
-export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null, notices?: Notices): MissionEntry<M> {
-  // Transition path: the phone's node (mission-135 phone) moves the phone onto the notice list and deletes this branch.
-  if (!notices) return phoneMissionEntry(mission, escalationOf);
+export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null, notices: Pick<Notices, "items">): MissionEntry<M> {
   const items = turnItems(mission, escalationOf);
   if (missionListed(notices, mission.id)) {
     const turn = items.filter(awaitsOperator);
@@ -86,15 +82,6 @@ export function missionEntry<M extends MissionBrief>(mission: M, escalationOf: (
   const lead = items.find((item) => !awaitsOperator(item)) ?? null;
   if (!missionOpen(mission)) return { mission, group: "closed", turn: [], lead };
   return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn: [], lead };
-}
-
-function phoneMissionEntry<M extends MissionBrief>(mission: M, escalationOf: (node: M["nodes"][number]) => WorkerEscalation | null): MissionEntry<M> {
-  const items = missionOpen(mission) ? turnItems(mission, escalationOf) : [];
-  const turn = items.filter(awaitsOperator);
-  const lead = turn[0] ?? items[0] ?? null;
-  if (!missionOpen(mission)) return { mission, group: "closed", turn, lead };
-  if (turn.length > 0) return { mission, group: "turn", turn, lead };
-  return { mission, group: mission.status === "merge_wait" ? "merge_wait" : "running", turn, lead };
 }
 
 /**

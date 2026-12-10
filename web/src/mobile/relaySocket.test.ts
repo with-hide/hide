@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PHONE_PROTOCOL } from "./phoneVersion";
 
 // The phone's session socket with the browser's WebSocket, the clock and the Noise session substituted: what is under test
 // is which road an attempt takes (mission-127), not the cipher, which hide-relay-protocol's own tests hold.
@@ -54,7 +55,7 @@ class FakeSocket {
   accept(): void {
     this.readyState = FakeSocket.OPEN;
     this.onopen?.();
-    this.onmessage?.({ data: JSON.stringify({ type: "joined", connection: 7, phone_protocol: 5 }) });
+    this.onmessage?.({ data: JSON.stringify({ type: "joined", connection: 7, phone_protocol: PHONE_PROTOCOL }) });
     this.onmessage?.({ data: new Uint8Array([2]).buffer });
   }
 }

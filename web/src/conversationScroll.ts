@@ -10,6 +10,14 @@ export const KEPT_SCROLLS = 32;
 
 const kept = new Map<string, ScrollPlace>();
 
+/** An explicit jump (find, quote or question), distinct from a browser's layout-driven scrolling. */
+export const CONVERSATION_NAVIGATE = "conversation-navigate";
+
+export function scrollToItem(item: HTMLElement, options: ScrollIntoViewOptions): void {
+  item.dispatchEvent(new Event(CONVERSATION_NAVIGATE, { bubbles: true }));
+  item.scrollIntoView(options);
+}
+
 /** Remembers where `key`'s conversation was left: `null` at its foot, which is where one never left starts too. */
 export function keepScroll(key: string, place: ScrollPlace | null): void {
   kept.delete(key);
@@ -42,8 +50,13 @@ export function scrollPlace(box: HTMLElement): ScrollPlace | null {
   return null;
 }
 
+/** The item of `box` whose `data-scroll-anchor` is `anchor`, compared as words, so a key needs no escaping. */
+export function scrollAnchor(box: HTMLElement, anchor: string): HTMLElement | null {
+  return anchors(box).find((item) => item.dataset.scrollAnchor === anchor) ?? null;
+}
+
 function anchorOf(box: HTMLElement, place: ScrollPlace): HTMLElement | null {
-  return anchors(box).find((item) => item.dataset.scrollAnchor === place.anchor) ?? null;
+  return scrollAnchor(box, place.anchor);
 }
 
 /** How far `place`'s item stands from where it was left, `null` while the conversation does not hold it. */

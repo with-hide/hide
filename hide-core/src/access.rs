@@ -1194,6 +1194,7 @@ pub fn delivery_need(command: &crate::delivery::Command) -> Need {
             | Agents::End { .. } => Need::Full,
             Agents::RegisterSelf { .. }
             | Agents::Register { .. }
+            | Agents::Adopt { .. }
             | Agents::AskHuman { .. }
             | Agents::AskHumanClear => Need::Agent,
         },
@@ -1322,6 +1323,21 @@ pub fn settings_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(),
         Some(crate::peer_machines::PeerOpens::Active) => Ok(()),
         _ => Err(MACHINE_NOT_PERMITTED),
     }
+}
+
+/// Whether this machine answers `machine`'s ask for its own agent catalog
+/// (with-hide/hide#3747): only while `machine` holds an active grant to open
+/// this one, which already shows it this machine's Settings › Agents, so the
+/// catalog tells it nothing new.
+pub fn catalog_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
+}
+
+/// Whether this machine tells `machine` what a path is among its own
+/// projects (with-hide/hide#3755): only while `machine` holds an active
+/// grant to open this one, which already shows it every project here.
+pub fn project_admit(machine: &crate::peer_machines::PeerMachine) -> Result<(), &'static str> {
+    usage_admit(machine)
 }
 
 /// Whether this machine hands its usage days to `machine`: only while
@@ -2085,9 +2101,12 @@ mod tests {
             connected: true,
             settings_copy: false,
             usage_days: false,
+            agent_catalog: false,
+            project_kind: false,
             path: None,
             reason: None,
             update: None,
+            hide: None,
             wsl: None,
             helper_device: None,
             ssh: None,

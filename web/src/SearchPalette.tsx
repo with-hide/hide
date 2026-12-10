@@ -44,6 +44,7 @@ import { recentPaletteVisits } from "./recent";
 import { emptySearchSections, paletteNeedsYou } from "./searchStart";
 import { useSidebarAsks } from "./useSidebarAsks";
 import { noticesOf } from "./notices";
+import { leftSession } from "./deskRoom";
 
 /** The window is too narrow for a list and a detail below this width; the detail is not drawn then (B26). */
 const DETAIL_MIN_WIDTH = 800;
@@ -101,7 +102,8 @@ export function SearchPalette({ actions }: { actions: Actions }) {
     const ui = useUiStore.getState();
     const { rest } = useShellStore.getState();
     const checkout = ui.screen?.kind === "workspace" && ui.searchOver !== "settings" ? frontCheckout(rest) : null;
-    const session = ui.screen?.kind === "desk" && ui.deskRoom.session ? checkoutOfPane(rest, ui.deskRoom.session) : null;
+    const pane = ui.screen?.kind === "desk" ? leftSession(ui.deskRoom) : null;
+    const session = pane ? checkoutOfPane(rest, pane) : null;
     const projectId = ui.searchOver === "settings" ? null : ui.screen?.kind === "main" ? ui.overview.projectId : session?.workspace ?? checkout?.workspace_id;
     return {
       checkout,

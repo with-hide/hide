@@ -707,6 +707,9 @@ impl CoreLink for OtherCore {
     fn settings(&self, _: &str, _: Duration) -> Result<serde_json::Value, String> {
         unreachable!("the ledger asks for usage only")
     }
+    fn project(&self, _: &str, _: &str, _: Duration) -> Result<serde_json::Value, String> {
+        unreachable!("the ledger asks for usage only")
+    }
     fn store(&self, _: &str, _: Duration) -> Result<Vec<u8>, String> {
         unreachable!("the ledger asks for usage only")
     }
@@ -722,6 +725,10 @@ impl CoreLink for OtherCore {
         let answer = peer_days::answer(&self.rows, &[], "mini", ask.since.as_deref()).unwrap();
         Ok(serde_json::to_value(answer).unwrap())
     }
+    fn catalog(&self, _: &str, _: Duration) -> Result<serde_json::Value, String> {
+        Err("unused".into())
+    }
+
     fn outbox_moved(&self) {}
 }
 

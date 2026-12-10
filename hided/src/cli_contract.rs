@@ -1195,6 +1195,29 @@ pub const COMMANDS: &[Spec] = &[
             "caller_context_changed",
         ],
     },
+    // Takes over a live agent whose parent existed and has ended with no
+    // agent after it; answers the updated registration.
+    Spec {
+        words: &["agent", "adopt"],
+        arguments: AGENT_ID,
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &["agent"],
+        refusals: &[
+            "agent_pane_required",
+            "agent_unavailable",
+            "agent_ended",
+            "adopt_self_or_ancestor",
+            "adopt_no_parent",
+            "adopt_parent_alive",
+            "adopt_mission_role",
+            "adopt_other_project",
+            "adopt_intent_taken",
+            "mission_unavailable",
+        ],
+    },
     // The answer is the registration as it ended with what became of its
     // pane (`closed`, `kept`, `gone`, `other_agent`, `left`) and of its
     // conversation (`archived`, `archive_full`, `none`); `--keep-pane` ends
@@ -1328,6 +1351,7 @@ pub const COMMANDS: &[Spec] = &[
             "spawn_repo_required",
             "spawn_project_loading",
             "spawn_folder_unreadable",
+            "update_needed",
             "agent_not_installed",
             "agent_hook_off",
             "agent_not_set_up",
@@ -1789,8 +1813,10 @@ pub const COMMANDS: &[Spec] = &[
             "request_waiting",
         ],
     },
-    // Asks a machine this one opens, whose Hide is too old to connect, to
-    // update itself to the official release.
+    // Asks a machine this one opens to update itself to the official
+    // release: one whose Hide is too old to connect, or, while the two are
+    // connected, one whose Hide is older and whose app updates itself
+    // (with-hide/hide#3786).
     Spec {
         words: &["device", "update"],
         arguments: &[Arg {
@@ -3634,6 +3660,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ),
     ("add", "add a thing to the topic's list"),
     ("address", "set the address a device is reached at"),
+    ("adopt", "take over an agent whose parent has ended"),
     ("allow", "let a waiting device pair with this one"),
     ("approve", "approve a plan that waits for review"),
     ("archive", "close an ended agent's pane and keep its record"),

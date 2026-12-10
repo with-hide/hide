@@ -278,6 +278,8 @@ export type UpdateStatus = {
   dismissed: string | null;
   /** Whether a release names a minimum version above this app (`<!-- hide-min-version: X.Y.Z -->`): the card stays open with no close until the restart. */
   required: boolean;
+  /** The ready version whose install failed after a restart began, until another attempt begins or another version is ready; absent from an app before issue 3786. */
+  installFailed?: string | null;
 };
 
 export type UpdatesBridge = {
@@ -339,6 +341,13 @@ export const SETUP_COMMAND = "setup_hide";
 export const CHECK_UPDATES_COMMAND = "check_updates";
 
 /**
+ * Copy diagnostics, handed to another machine's screen by the window that
+ * shows it, from its `?` Help (issue 3786): that screen's page puts
+ * its own machine's diagnostics on the clipboard and says so.
+ */
+export const COPY_DIAGNOSTICS_COMMAND = "copy_diagnostics";
+
+/**
  * The system's notification permission for Hide (`desktop/src/main/notificationPermission.ts`):
  * `unsupported` where the system has none to read (Windows, Linux), `no_service`
  * where it cannot show a notification at all (a Linux desktop with no
@@ -395,6 +404,13 @@ export type RemoteScreensBridge = {
    * on an older desktop app.
    */
   settings?(): void;
+  /**
+   * Copy diagnostics of `device`'s screen, from this window's `?` Help while
+   * it shows that screen (issue 3786): its page copies its own
+   * machine's (`COPY_DIAGNOSTICS_COMMAND`) once the screen shows again,
+   * since the menu stood over it. Absent on an older desktop app.
+   */
+  copyDiagnostics?(device: string): void;
   /** How the shown screen's page loaded; returns the unsubscribe. */
   onState(listener: (state: RemoteScreenState) => void): () => void;
   /** How each start handed by `go` ended, by its request id; returns the unsubscribe. Absent with `go`. */

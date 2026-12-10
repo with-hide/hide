@@ -7,8 +7,9 @@ import { TabBar } from "./TabBar";
 import type { ConnectableHost, Watch } from "./Gathered";
 import { HOSTS_KEY } from "./hosts";
 import type { Presence } from "./presence";
-import type { AgentGroup, ListTab, PhoneAgent, PhoneBot, PhoneMission } from "./protocol";
+import type { AgentGroup, PhoneAgent, PhoneAutomation, PhoneBot, PhoneMission } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
+import { notice } from "../../test/notices";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 // What a row of another computer opens is its start-page address; how this page opens it (in place, or through the start page)
@@ -30,6 +31,25 @@ function pair(...hosts: { room: string; name: string }[]): void {
   localStorage.setItem(HOSTS_KEY, JSON.stringify(hosts.map((host) => ({ ...host, noiseKey: "k".repeat(43), credential: `credential-${host.name}`, protocol: 5, lastSeen: null }))));
 }
 
+/**
+ * Another computer's automations that stopped for a person, as its automations frame carries their words and its core's notice list
+ * stands them in 내 차례; none, once every one is turned on again.
+ */
+function stopped(...asks: { id: string; name: string; once: boolean }[]): Pick<Presence, "frames" | "notices"> {
+  const automations: PhoneAutomation[] = asks.map(({ id, name, once }) => ({
+    id, name, schedule: once ? { kind: "once", date: "2026-11-19", time: "07:56" } : { kind: "daily", time: "07:56" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [],
+    paused: { reason: "login_expired", at_unix_ms: 1 },
+  }) as PhoneAutomation);
+  return {
+    frames: { missions: null, automations, bots: null },
+    notices: {
+      items: asks.map(({ id }) => notice("automation_paused", { kind: "automation", device: "local", id }, "needs_you")),
+      omitted: 0,
+      needs_you: asks.length,
+    },
+  };
+}
+
 function agent(device: string, pane: string, changed: number, over: Partial<PhoneAgent> = {}): { kind: "agent" } & PhoneAgent {
   return { kind: "agent", device_id: device, pane_id: pane, root_pane_id: pane, group: "needs_you", mark: "turn", wait: null, descendants_working: 0, agent_kind: "claude", title: pane, place: "shop-api", device_label: null, changed_at_unix_ms: changed, line: null, status_code: "waiting", demand: "none", emphasized: true, holds_notification: true, ...over };
 }
@@ -47,9 +67,9 @@ function watcher() {
   return { watch, watched, opened, tell };
 }
 
-/** The list's 알림 tab (내 차례 · 읽을 것) or its 에이전트 tab (다시 볼 것 · 작업 중 · 쉬는 중), mission-131. */
-async function render(watch: Watch, tab: ListTab = "attention"): Promise<void> {
-  await act(async () => root.render(<ListScreen tab={tab} hosted gathered={{ room: MAC.room, watch }} />));
+/** The 에이전트 tab's one list, 내 차례 · 읽을 것 · 다시 볼 것 · 작업 중 · 쉬는 중 (mission-135). */
+async function render(watch: Watch): Promise<void> {
+  await act(async () => root.render(<ListScreen hosted gathered={{ room: MAC.room, watch }} />));
   // The saved computers are read from storage after the first paint.
   await act(async () => { await Promise.resolve(); });
 }
@@ -72,7 +92,8 @@ beforeEach(() => {
     { group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 100)] },
     { group: "working", count: 1, rows: [agent("mac", "mac-work", 300, { group: "working", mark: "quiet" })] },
   ];
-  patch({ screen: "app", connected: true, groups, devices: [], listScope: "all", deviceConnect: true });
+  // The core's notice list counts the one agent that asks.
+  patch({ screen: "app", connected: true, groups, devices: [], listScope: "all", deviceConnect: true, notices: { items: [], omitted: 0, needs_you: 1 } });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -96,8 +117,8 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect([...container.querySelectorAll("[data-phone-computer-choice]")].map(choiceName)).toEqual(["모두", "MacBook", "맥미니", "Windows PC", "build-box"].map((name) => (name === "모두" ? expect.any(String) : name)));
   expect(container.querySelector("[data-phone-computers]")!.getAttribute("data-phone-computers")).toBe("all");
   // Before any other computer answers, this computer's rows are there and each other one is connecting: nobody waits for all.
-  // One computer's rows name no computer (operator decision 2026-12-04).
-  expect(rows().map(chip)).toEqual([undefined]);
+  // One computer's rows name no computer (operator decision 2026-12-04): its 내 차례 and its 작업 중, one list.
+  expect(rows().map(chip)).toEqual([undefined, undefined]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
 
   await tell(MINI.room, {
@@ -117,14 +138,11 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
   expect([...needs.querySelectorAll<HTMLElement>("[data-phone-gathered]")].map((row) => [row.querySelector("[data-phone-agent]")!.getAttribute("data-phone-agent"), chip(row)]))
     .toEqual([["mini|mini-ask", "맥미니"], ["mac|mac-ask", "MacBook"]]);
   expect(container.querySelector('[data-phone-group="done"] [data-phone-agent="mini|mini-done"]')).not.toBeNull();
-  // 작업 중 is gathered too, on the 에이전트 tab.
-  expect(container.querySelector('[data-phone-group="working"]')).toBeNull();
-  await render(watch, "agents");
+  // 작업 중 is gathered too, in the same list under 내 차례 and 읽을 것.
   const working = container.querySelector('[data-phone-group="working"]')!;
   expect(working.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   expect([...working.querySelectorAll<HTMLElement>("[data-phone-gathered]")].map((row) => [row.querySelector("[data-phone-agent]")!.getAttribute("data-phone-agent"), chip(row)]))
     .toEqual([["mini|mini-work", "맥미니"], ["mac|mac-work", "MacBook"]]);
-  await render(watch);
   expect(line(MINI.room)).toBeNull();
   expect(line(BOX.room)!.getAttribute("data-phone-host-line")).toBe("offline");
   expect(line(PC.room)!.getAttribute("data-phone-host-line")).toBe("update");
@@ -136,15 +154,33 @@ it("gathers every computer's 내 차례 with its mark, and gives each other comp
 
   // A computer that goes away takes its rows with it (D-50) and says so, and the one computer left is named no more.
   await tell(MINI.room, { online: false, lastSeen: 2 });
-  expect(rows().map(chip)).toEqual([undefined]);
+  expect(rows().map(chip)).toEqual([undefined, undefined]);
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("offline");
+});
+
+// Operator decision 2026-12-07: every computer's own lines stand among the gathered rows by the desktop's rule (`groupLines`).
+it("stands each computer's own line among 모든 기기's rows by when it began to wait, as the desktop's 태스크 list does", async () => {
+  pair(MAC, MINI);
+  const ask = (device: string, pane: string, since: number) => agent(device, pane, since, { request_since_unix_ms: since });
+  const mine = stopped({ id: "mac-auto", name: "아침 리포트", once: false });
+  const macAuto = { ...mine.frames!.automations![0]!, paused: { reason: "login_expired", at_unix_ms: 200 } } as PhoneAutomation;
+  patch({ groups: [{ group: "needs_you", count: 1, rows: [ask("mac", "mac-ask", 100)] }], automations: [macAuto], notices: { ...mine.notices!, needs_you: 2 } });
+  const { watch, tell } = watcher();
+  await render(watch);
+  // The other computer's automation stopped at 1, before every row.
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [ask("mini", "mini-ask", 300)] }], ...stopped({ id: "mini-auto", name: "빌드 확인", once: false }) });
+  const needs = container.querySelector('[data-phone-group="needs_you"]')!;
+  const order = [...needs.querySelectorAll<HTMLElement>("[data-phone-agent], [data-phone-automation-ask], [data-phone-gathered-ask]")]
+    .map((row) => row.getAttribute("data-phone-agent") ?? row.getAttribute("data-phone-automation-ask") ?? row.getAttribute("data-phone-gathered-ask"));
+  expect(order).toEqual(["mini|mini-ask", "mac-auto", "mac|mac-ask", `${MINI.room}|mini-auto`]);
+  expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("4");
 });
 
 it("shows working and seen agents in 모두 even when no computer has 내 차례 or 읽을 것", async () => {
   pair(MAC, MINI);
   patch({ groups: [{ group: "working", count: 1, rows: [agent("mac", "mac-work", 300, { group: "working", mark: "quiet" })] }] });
   const { watch, tell } = watcher();
-  await render(watch, "agents");
+  await render(watch);
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "seen", count: 1, rows: [agent("mini", "mini-seen", 100, { group: "seen", mark: "quiet" })] }] });
   expect(container.querySelector("[data-phone-gathered-empty]")).toBeNull();
   expect(container.querySelector('[data-phone-group="working"] [data-phone-agent="mac|mac-work"]')).not.toBeNull();
@@ -192,7 +228,7 @@ it("starts the other computers over when another one is opened, and watches each
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
   expect(rows().map(chip)).toContain("맥미니");
   opened.length = 0;
-  await act(async () => { patch({ room: PC.room }); root.render(<ListScreen tab="attention" hosted gathered={{ room: PC.room, watch }} />); });
+  await act(async () => { patch({ room: PC.room }); root.render(<ListScreen hosted gathered={{ room: PC.room, watch }} />); });
   await act(async () => { await Promise.resolve(); });
   expect(rows().map(chip)).not.toContain("맥미니");
   expect(line(MINI.room)!.getAttribute("data-phone-host-line")).toBe("connecting");
@@ -229,8 +265,8 @@ it("names each row's computer by its letters before the project, only while the 
   await render(watch);
   expect(container.querySelectorAll("[data-phone-computer]")).toHaveLength(0);
   // The other computer lists no agent, only an automation that stopped for a person: the list mixes two computers now.
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], asks: [{ id: "nightly", name: "야간 빌드", once: false, reason: "login_expired" }] });
-  expect(rows().map(chip)).toEqual(["MacBook"]);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], ...stopped({ id: "nightly", name: "야간 빌드", once: false }) });
+  expect(rows().map(chip)).toEqual(["MacBook", "MacBook"]);
   expect(chip(container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!)).toBe("맥미니");
   const row = container.querySelector<HTMLElement>('[data-phone-agent="mac|mac-ask"]')!;
   const tag = row.querySelector("[data-phone-computer]")!;
@@ -241,7 +277,7 @@ it("names each row's computer by its letters before the project, only while the 
   expect(tag.parentElement!.firstElementChild).toBe(tag);
   expect(row.getAttribute("aria-label")).toContain("MacBook");
   // Its asks done, the other computer has no line left here, and the rows name no computer again.
-  await tell(MINI.room, { online: true, lastSeen: 2, gathered: [], asks: [] });
+  await tell(MINI.room, { online: true, lastSeen: 2, gathered: [], ...stopped() });
   expect(container.querySelectorAll("[data-phone-computer]")).toHaveLength(0);
 });
 
@@ -257,7 +293,7 @@ it("keeps each computer's mission chip on its rows in 모든 기기, from that c
   patch({ missions: [conducted("mission-one", "Checkout cleanup")] });
   const { watch, tell } = watcher();
   await render(watch);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 200)] }], rowMissions: [conducted("mission-mini", "Driver upgrade")] });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mac", "mac-ask", 200)] }], frames: { missions: [conducted("mission-mini", "Driver upgrade")], automations: null, bots: null } });
   const own = container.querySelector<HTMLElement>(`[data-phone-gathered="${MAC.room}|mac|mac-ask"]`)!;
   const other = container.querySelector<HTMLElement>(`[data-phone-gathered="${MINI.room}|mac|mac-ask"]`)!;
   expect([...own.querySelectorAll("[data-session-row-head] [data-phone-row-mission]")].map((chip) => chip.getAttribute("data-phone-row-mission"))).toEqual(["mission-one"]);
@@ -271,7 +307,7 @@ it("names the open computer's sleeping conversation at its foot only while the l
   pair(MAC, MINI);
   patch({ groups: [{ group: "seen", count: 1, rows: [{ kind: "sleeping", sleep_id: "mac|nap", device_id: "mac", agent_kind: "claude", title: "잠든 대화", group: "seen", phase: "sleeping", since_unix_ms: 100, wake_available: true, checking: false, attention: false }] }] });
   const { watch, tell } = watcher();
-  await render(watch, "agents");
+  await render(watch);
   const sleeping = () => container.querySelector<HTMLElement>('[data-phone-sleeping="mac|nap"]')!;
   expect(chip(sleeping())).toBeUndefined();
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
@@ -331,7 +367,7 @@ it("gathers another computer's automations that stopped for a person", async () 
   pair(MAC, MINI);
   const { watch, tell } = watcher();
   await render(watch);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], asks: [{ id: "nightly", name: "Nightly build", once: true, reason: "login_expired" }] });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], ...stopped({ id: "nightly", name: "Nightly build", once: true }) });
   const needs = container.querySelector('[data-phone-group="needs_you"]')!;
   expect(needs.querySelector("[data-phone-group-count]")!.textContent).toBe("2");
   const ask = container.querySelector<HTMLElement>(`[data-phone-gathered-ask="${MINI.room}|nightly"]`)!;
@@ -349,13 +385,13 @@ it("gathers every computer's bots in the 에이전트 tab's one bot section, wit
   const hide = (over: Partial<PhoneBot> = {}): PhoneBot => ({ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, ...over });
   patch({ bots: { bots: [hide(), hide({ id: "review", name: "Review", default: false, unread: true })], rows: [], omitted: 0, asks: [], unreadable: false } });
   const { watch, tell } = watcher();
-  await render(watch, "agents");
+  await render(watch);
   const tiles = () => [...container.querySelectorAll<HTMLElement>("[data-phone-bot-section] [data-phone-bot]")].map((tile) => [tile.getAttribute("data-phone-bot"), tile.querySelector("[data-phone-computer]")?.textContent ?? null]);
   // Only this computer's bots so far: no letters.
   expect(tiles()).toEqual([["hide", null], ["review", null]]);
   await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], bots: [{ id: "hide", name: "Hide", default: true, look: null, unread: false, turn: true }] });
   expect(tiles()).toEqual([["hide", "MB"], ["review", "MB"], ["hide", "맥"]]);
-  expect(container.querySelector("[data-phone-bot-section] h2")!.textContent).toBe("Bots3");
+  expect(container.querySelector("[data-phone-bot-section]")!.getAttribute("data-phone-bot-section")).toBe("3");
   // Another computer's Hide opens its room on that computer.
   await act(async () => container.querySelector<HTMLElement>(`[data-phone-bot-host="${MINI.room}"] button`)!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&bot=hide`);
@@ -370,8 +406,16 @@ it("gathers another computer's once automation results into 읽을 것", async (
   pair(MAC, MINI);
   const { watch, tell } = watcher();
   await render(watch);
-  const run = { kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 0, ended_at_unix_ms: 60_000, state: "succeeded", attempt: 1, seen: false };
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }], ownGroups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "done", desk_asks: "needs_you" } } as never);
+  // Its automations frame carries the run's words, and its core's notice list stands the result in the group it names.
+  const looked = (group: "done" | "needs_you"): Presence => ({
+    online: true, lastSeen: 1, gathered: [],
+    frames: { missions: null, bots: null, automations: [{
+      id: "once", name: "Check migration", schedule: { kind: "once", date: "2026-11-19", time: "07:56" }, next_run_at_unix_ms: null, done: true, look_run: 1, unseen: 1, running: false,
+      records: [{ kind: "run", number: 1, trigger: "scheduled", started_at_unix_ms: 0, ended_at_unix_ms: 60_000, state: "succeeded", attempt: 1, unseen: true }],
+    } as PhoneAutomation] },
+    notices: { items: [notice("automation_look", { kind: "automation", device: "local", id: "once" }, group)], omitted: 0, needs_you: group === "needs_you" ? 1 : 0 },
+  });
+  await tell(MINI.room, looked("done"));
   expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-gathered-look]')).toBeNull();
   const done = container.querySelector('[data-phone-group="done"]')!;
   expect(done.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
@@ -380,12 +424,10 @@ it("gathers another computer's once automation results into 읽을 것", async (
   expect(chip(look)).toBe("맥미니");
   await act(async () => look.querySelector<HTMLElement>("button")!.click());
   expect(openAddress).toHaveBeenCalledWith(`/?host=${MINI.room}&automation=once`);
-  // Each computer's lines stand where its own core puts them: a table that names 내 차례, or none from an older build, puts it there.
+  // Each computer's lines stand where its own core's list puts them: one that stands it in 내 차례 puts it there.
   const lookIn = (group: string) => container.querySelector(`[data-phone-group="${group}"] [data-phone-gathered-look="${MINI.room}|once"]`);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }], ownGroups: { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "needs_you", desk_asks: "needs_you" } } as never);
+  await tell(MINI.room, looked("needs_you"));
   expect([lookIn("done"), lookIn("needs_you")?.querySelector("[data-mark]")?.getAttribute("data-mark")]).toEqual([null, "turn"]);
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], looks: [{ id: "once", name: "Check migration", look_run: 1, records: [run] }] } as never);
-  expect([lookIn("done"), lookIn("needs_you") !== null]).toEqual([null, true]);
 });
 
 // A list a computer cut to fit one relay message says so in 모두, per computer, as that computer's own list does.
@@ -435,15 +477,15 @@ it("hints at no machine this phone already keeps", async () => {
   expect(container.querySelector("[data-phone-add-hint]")?.getAttribute("data-phone-add-hint")).toBe("pc-node");
 });
 
-// mission-131: the 알림 tab's number is the 내 차례 the list shows: in 모든 기기 every computer's, on one computer's list its own.
-it("counts on the 알림 tab every computer's 내 차례 the 모든 기기 list shows, and one computer's once it is chosen", async () => {
+// mission-131, mission-135: the 에이전트 tab's number is the 내 차례 the list shows: in 모든 기기 every computer's, on one computer's list its own.
+it("counts on the 에이전트 tab every computer's 내 차례 the 모든 기기 list shows, and one computer's once it is chosen", async () => {
   pair(MAC, MINI);
   const { watch, tell } = watcher();
-  await act(async () => root.render(<><ListScreen tab="attention" hosted gathered={{ room: MAC.room, watch }} /><TabBar active="attention" /></>));
+  await act(async () => root.render(<><ListScreen hosted gathered={{ room: MAC.room, watch }} /><TabBar active="agents" /></>));
   await act(async () => { await Promise.resolve(); });
-  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }] });
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }], notices: { items: [], omitted: 0, needs_you: 1 } });
   const shown = () => container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')?.textContent;
-  const number = () => container.querySelector('[data-phone-tab="attention"]')?.getAttribute("data-phone-tab-count");
+  const number = () => container.querySelector('[data-phone-tab="agents"]')?.getAttribute("data-phone-tab-count");
   expect(shown()).toBe("2");
   expect(number()).toBe("2");
 
@@ -451,4 +493,23 @@ it("counts on the 알림 tab every computer's 내 차례 the 모든 기기 list 
   await act(async () => container.querySelector<HTMLElement>(`[data-phone-computer-choice="${MAC.room}"]`)!.click());
   expect(shown()).toBe("1");
   expect(number()).toBe("1");
+});
+
+it("counts in 내 차례's head every item each computer's core counts there, and says at its end how many each one's frames left out", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [{ group: "needs_you", count: 1, rows: [agent("mini", "mini-ask", 200)] }], notices: { items: [], omitted: 3, needs_you: 4 } });
+  expect(container.querySelector('[data-phone-group="needs_you"] [data-phone-group-count]')?.textContent).toBe("5");
+  const beyond = [...container.querySelectorAll('[data-phone-group="needs_you"] [data-phone-turn-beyond]')].map((line) => line.textContent);
+  expect(beyond).toEqual(["3 more on 맥미니"]);
+});
+
+it("counts each computer in the 모든 기기 fold by its core's 내 차례, a mission that asks with no agent row included", async () => {
+  pair(MAC, MINI);
+  const { watch, tell } = watcher();
+  await render(watch);
+  await tell(MINI.room, { online: true, lastSeen: 1, gathered: [], notices: { items: [notice("mission_ask", { kind: "mission", device: "local", id: "m1" }, "needs_you")], omitted: 0, needs_you: 1 } });
+  await unfold();
+  expect(container.querySelector(`[data-phone-computer-choice="${MINI.room}"] [data-phone-computer-needs]`)?.textContent).toBe("1");
 });

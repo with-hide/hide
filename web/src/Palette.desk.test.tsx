@@ -105,7 +105,7 @@ describe("⌘P on Desk", () => {
     await open(two());
     await press({});
     expect(opened()).toEqual([{ path: "/ide/web/src/token.ts", preview: true, beside: false }]);
-    expect(useUiStore.getState().deskRoom).toMatchObject({ desk: true, explorer: false });
+    expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
     expect(useUiStore.getState().overlay).toBe("none");
 
     useUiStore.setState({ overlay: "file_palette" });
@@ -162,8 +162,8 @@ describe("⌘P on Desk", () => {
     expect(rows()).toEqual(["a.ts"]);
   });
 
-  it("searches only the checkout of the session open beside Desk", async () => {
-    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, session: "p-atorni" } });
+  it("searches only the checkout of the session at the left", async () => {
+    useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, left: { session: { pane: "p-atorni", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } } });
     await open();
     expect(sent.map((event) => event.kind)).toEqual(["file_index"]);
     expect(sent[0]!.payload).toMatchObject({ root: "/atorni" });

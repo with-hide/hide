@@ -189,10 +189,16 @@ impl Runtime {
                 && display.load == load
         })?;
         if let Some(file) = &display.external {
-            // An outside HTML file an agent of this machine opened: its page
-            // is read through the window here that granted it, which needs
-            // no engine. Desk's tab panel shows no outside file.
-            if desk || file.kind != ExternalKind::Html || device_id != self.node.as_str() {
+            // An outside file an agent of this machine opened itself (not a
+            // link pressed in a terminal): an HTML file's page, or an image,
+            // a PDF or a text file, read through the window here that
+            // granted it, which needs no engine. Desk's tab panel shows no
+            // outside file, and a video is not read here.
+            if desk
+                || !file.agent_opened
+                || file.kind == ExternalKind::Video
+                || device_id != self.node.as_str()
+            {
                 return None;
             }
             return Some(BrowserRouteSource {
@@ -201,6 +207,7 @@ impl Runtime {
                 url: file.page_address(),
                 load,
                 grant: Some(file.grant.clone()),
+                outside_kind: Some(file.kind),
             });
         }
         if display.kind != DisplayKind::Browser {
@@ -237,6 +244,7 @@ impl Runtime {
             url,
             load,
             grant: None,
+            outside_kind: None,
         })
     }
     fn check_action_request(
