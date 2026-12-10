@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseCoreLanguage } from "./daemon-actions";
-import { agentRunner } from "./agent-pane";
+import { installAgentRunner } from "./agent-pane";
 import { setAgentState } from "./fixture-agents";
 import { connectStateDir, useControl } from "./hided-control.mjs";
 import { startRooms, type AgentRunner } from "./hide-bot-stack";
@@ -68,7 +68,8 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     // The other waits on a step only a person takes (`hide agent ask-human`), which its thread calls the operator about
     // at once: the bar's dot is their turn, and the session comes first, still, its wait in the warning colour; the two
     // lines say one thing (operator 2026-12-10).
-    const otherAgent = agentRunner(engine, daemon.stateDir, other);
+    // The stack started it, so its terminal reads already: the runner binds to it without restarting it.
+    const otherAgent = installAgentRunner(engine, daemon.stateDir)(other);
     const asked = await otherAgent(["agent", "ask-human", "permission", "GitHub 로그인"]);
     expect(asked.out.trim().split("\n").at(-1) ?? "", "ask-human").toContain('"ok":true');
     await expect(bar(page).locator("[data-desk-thread-state]")).toHaveAttribute("data-desk-thread-state", "asking");
