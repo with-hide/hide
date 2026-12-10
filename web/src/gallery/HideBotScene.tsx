@@ -94,7 +94,7 @@ const ROOM_QUOTE = (now: number): DeskQuote => ({ item: 9, who: "Hide", at_ms: n
 const QUOTED_POST = 49;
 const quotedRow = (now: number) => row(QUOTED_POST, now, quotedText(ROOM_QUOTE(now), "Hide · 20:41", "둘 다 찍어서 나란히 보여 줘"), { title: "둘 다 찍어서 나란히 보여 줘", replies: 1, preview: { kind: "text", text: "라이트와 다크를 나란히 찍었어요." }, summary: "라이트·다크 캡처를 나란히 정리함" });
 
-/** The room's posts: one of each state the list draws, a question and a reply no window has read on the unread wash and a reply unread while its session works without it (issue 3819), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
+/** The room's posts: one of each state the list draws, a question and a reply no window has read, each on its dot's wash (a question's warning, a finished reply's green), and a reply unread while its session works without it (issue 3819), a post with files (F1), and answers by three agents, each its badge on the bot's face (Doop `가독성 (Slack처럼) 12-03` C). */
 function rows(now: number): DeskThreadRow[] {
   const file = (name: string, bytes: number) => ({ name, bytes, path: `/state/desk-attachments/${name}` });
   return [
