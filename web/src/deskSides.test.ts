@@ -123,6 +123,17 @@ describe("each bot room's right side", () => {
     expect(folds).toEqual([{ bot: "hide", folded: true }, { bot: "b1", folded: false }]);
   });
 
+  // A thread opened from the Overview standing over the room (a record line's source chip, a 내 차례 line of its graph)
+  // closes the Overview, so the thread is what the operator sees (live check, mission-143).
+  it("closes the Overview standing over the room when a thread opens from it", () => {
+    actions.openDeskThread(4, "hide");
+    useUiStore.getState().setOverviewOpen(true);
+    actions.openDeskThread(9, "b1", { item: 3 });
+    expect(useUiStore.getState().overviewOpen).toBe(false);
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: 9, seek: { thread: 9, item: 3 } });
+  });
+
   it("names nothing for a move that leaves the room as it was", () => {
     actions.openDeskThread(4, "hide");
     named = [];

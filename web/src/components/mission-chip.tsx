@@ -1,5 +1,5 @@
 import { useInterfaceTranslation } from "../i18n/client";
-import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missionCounts, missionNumber, missionTone, missionToneOf, missionTurn, orderedNodes, turnItems, TURN_WORDS, type CellTone, type ConductorOwner } from "../missions";
+import { cellsFromCounts, chipLine, chipWords, conductedBy, missionCells, missionCounts, missionNow, missionNumber, missionTone, missionToneOf, missionTurn, TURN_WORDS, type CellTone, type ConductorOwner } from "../missions";
 import { heldBy, useDelayWords, type MissionDelay } from "./mission-hold";
 import { useMissionListed } from "../notices";
 import type { DeskMission } from "../desk";
@@ -144,18 +144,6 @@ export function DeskMissionChip({ mission, lines, onOpen }: { mission: DeskMissi
   const delay = mission.delay ? { line: mission.delay, until: mission.delay_until_unix_ms ?? null } : null;
   const counts = { done: mission.done, total: mission.total };
   return <MissionChipCard id={mission.id} title={mission.title} status={mission.status} {...counts} cells={cellsFromCounts(counts)} tone={missionToneOf(mission.status, mission.turn !== null, DESK_NOT_STALLED)} turn={mission.turn} delay={delay} lines={lines} onOpen={onOpen} />;
-}
-
-/**
- * What a mission does now, in a few words, for a row that lists it (Doop ⑬): what it asks the operator (the
- * Conductor's decision, or the node raised to them), else the node at work; nothing for a mission the store does not
- * hold, whose card carries only its counts.
- */
-function missionNow(mission: Mission): string | null {
-  const [first] = turnItems(mission, () => null);
-  if (first?.kind === "decision") return mission.decision;
-  if (first && "node" in first) return first.node.title;
-  return orderedNodes(mission).find((node) => node.status === "working")?.title ?? null;
 }
 
 /**

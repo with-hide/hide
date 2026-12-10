@@ -459,6 +459,17 @@ export function missionTally(mission: Mission): { done: number; next: number } {
 }
 
 /**
+ * What a mission does now, in a few words, for a row or a line that lists it (Doop ⑬, a bot thread's reply bar): what
+ * it asks the operator (the Conductor's decision, or the node raised to them), else the node at work.
+ */
+export function missionNow(mission: Mission): string | null {
+  const [first] = turnItems(mission, () => null);
+  if (first?.kind === "decision") return mission.decision;
+  if (first && "node" in first) return first.node.title;
+  return orderedNodes(mission).find((node) => node.status === "working")?.title ?? null;
+}
+
+/**
  * The Conductor pane's second line (B9, D-21): the decision waiting on the
  * operator first, else `<first> 외 k`; nothing with no worker at it. The count
  * is left to the children button's marks beside it.

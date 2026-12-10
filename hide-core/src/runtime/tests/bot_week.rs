@@ -32,6 +32,7 @@ fn work(child: &str, parent: &str) -> SessionWorkSummary {
         ended_at_unix_ms: None,
         open_missed: 0,
         subtree_open_missed: 0,
+        thread: None,
         missed: Vec::new(),
         asks: Vec::new(),
         last_line: None,

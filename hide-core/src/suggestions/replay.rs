@@ -90,6 +90,7 @@ fn session_facts(
             head: None,
             improvement: None,
             said: None,
+            item: None,
         };
         let mut failed = Vec::new();
         let mut waited = None;
@@ -213,6 +214,7 @@ fn replay(mut facts: Vec<Observation>, since: u64, now: u64) -> ProjectReplay {
             said: None,
             line: None,
             fresh: false,
+            item: None,
         })
         .collect::<Vec<_>>();
     let days = now.saturating_sub(since).div_ceil(policy::DAY_MS);

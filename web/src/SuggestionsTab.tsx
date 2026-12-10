@@ -1,3 +1,4 @@
+import { ThreadSourceChip } from "./PaneThreadChip";
 import { ChevronRightIcon, FileTextIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -483,6 +484,24 @@ function Evidence({ evidence, project, actions }: { evidence: SuggestionEvidence
   ) : evidence.unreadable ? (
     <span className="text-caption text-warning" data-suggestion-excerpt-unreadable="true">{t("suggestions.evidence.unreadable")}</span>
   ) : null;
+  if (evidence.thread) {
+    // A Hide Bot thread's words name it by the thread chip, where a session's name their session, and a press opens the
+    // thread at them (PRD bot-thread-analysis D-10, B15); a thread deleted since dims it (B17).
+    const source = evidence.gone ? { ...evidence.thread, gone: true as const } : evidence.thread;
+    return (
+      <div className="flex min-w-0 flex-col gap-xxs">
+        <div className="grid min-w-0 grid-cols-[auto_1fr_auto] items-center gap-x-sm text-caption" data-suggestion-evidence="thread" data-suggestion-evidence-gone={source.gone ? "true" : undefined}>
+          <span className="pointer-events-auto flex min-w-0"><ThreadSourceChip source={source} actions={actions} /></span>
+          <span className="flex min-w-0 items-center gap-xs">
+            {evidence.improvement ? <Badge data-suggestion-evidence-improvement={evidence.improvement}>{t(`suggestions.improvement.${evidence.improvement}`)}</Badge> : null}
+            <span className="min-w-0 truncate text-subtle-foreground">{[evidence.improvement ? null : signal, source.gone ? t("suggestions.evidence.gone") : null].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="shrink-0 font-mono text-muted-foreground">{sourceTime(evidence.at_unix_ms, language)}</span>
+        </div>
+        {said ? <div className="ml-sm">{said}</div> : null}
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-xxs">
       <button

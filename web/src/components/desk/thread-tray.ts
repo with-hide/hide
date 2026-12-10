@@ -31,10 +31,13 @@ function itemOf(question: TrayQuestion): number | null {
  * A question's id stays on its latest reply or question card. Navigation goes to the first reply after the operator
  * last spoke before that item, where the body starts. Without that boundary, read back before choosing a reply;
  * the head is the boundary only once no earlier page remains. A card with no reply yet still goes to its own row.
+ * The first post (`head`) stands outside `items`: its body is the first reply the thread holds once no earlier page
+ * remains (a record line's source chip naming the turn the first post started, PRD bot-thread-analysis B10).
  */
-function questionBody(item: number, items: readonly Held[], more: boolean): number | null {
-  const asked = items.findIndex((one) => one.id === item);
-  if (asked < 0) return null;
+function questionBody(item: number, items: readonly Held[], more: boolean, head: number | null): number | null {
+  const first = head !== null && item === head;
+  const asked = first ? -1 : items.findIndex((one) => one.id === item);
+  if (asked < 0 && !first) return null;
   let start = asked;
   while (start >= 0 && items[start]!.kind !== "user") start -= 1;
   if (start < 0 && more) return null;
@@ -72,7 +75,7 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
   onOpen: (item: RunningItem<C>) => void;
   face: SessionFace<C>;
   onMissing?: (question: string) => void;
-}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void } {
+}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void; goItem: (item: number) => void } {
   const { t } = useInterfaceTranslation();
   // A mission's question the screen's own card draws is not listed again.
   const first = question && !(question.ask.kind === "mission" && onMission === null) ? question : null;
@@ -131,12 +134,15 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
     lit,
     face,
   } : null), [work, onOpen, lit, face]);
-  const destination = seek === null ? null : seek.body ? questionBody(seek.item, items, more) : seek.item;
+  const destination = seek === null ? null : seek.body ? questionBody(seek.item, items, more, head?.item ?? null) : seek.item;
   const seekHeld = destination !== null && holds(destination);
   useEffect(() => {
     if (seek === null || seekHeld) return;
     if (more) earlier();
     else setSeek(null);
   }, [seek, seekHeld, head, items, more, earlier]);
-  return { asks, gone, onGo, lit, running, goTo: seekHeld ? { item: destination!, press: seek!.press } : null, onGoEnd: () => setSeek(null) };
+  // A record line's source chip goes to the item its turn answered, the reply that follows it in view (PRD
+  // bot-thread-analysis B10), paging back as a question's press does.
+  const goItem = (item: number) => go(item, `item:${item}`, true);
+  return { asks, gone, onGo, lit, running, goTo: seekHeld ? { item: destination!, press: seek!.press } : null, onGoEnd: () => setSeek(null), goItem };
 }

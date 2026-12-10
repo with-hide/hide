@@ -1352,6 +1352,7 @@ fn shown_origin(task_key: &str) -> crate::model::BacklogOriginSnapshot {
         flow_name: None,
         request: Some("the operator's request".into()),
         answer: Some("the agent's answer".into()),
+        thread: None,
     }
 }
 

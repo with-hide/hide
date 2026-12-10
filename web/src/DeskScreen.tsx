@@ -18,10 +18,10 @@ import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useConversationFoot } from "./useConversationFoot";
-import { threadTabPlace } from "./threadTabs";
+import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
-import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, type DeskLeftSession } from "./deskRoom";
+import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, takeSeek, type DeskLeftSession } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
 import { roomSent, threadSent } from "./components/desk/recall";
@@ -29,6 +29,7 @@ import { freshRows, leftLive, listRows, madeView, nextThread, outputKey, threadR
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
+import type { ChildWorkActions, RowPulls } from "./components/desk/thread-child-work";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
 import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
@@ -442,6 +443,12 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   };
 
   const room = useRoomActions(actions);
+  // The lines under a post's reply bar press as the same things do inside its thread: a session opens at the left, with
+  // the keyboard in its box while it asks, and a mission chip opens the map on Desk's desk (operator 2026-12-10).
+  const roomParts = useDeskPartActions(actions, room, null);
+  const childWork = useMemo<ChildWorkActions>(() => ({ onSession: (pane, answer) => room.pane(pane, { answer }), parts: roomParts }), [room, roomParts]);
+  // A post's bar ends in the PR mark of its sessions' pull requests, which opens one as the thread's list does.
+  const rowPulls = useMemo<RowPulls>(() => ({ of: (row) => row.made?.pulls ?? NO_MADE_PULLS, onOpen: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`) }), [actions]);
   const openSessionPane = useUiStore((s) => leftSession(s.deskRoom));
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
@@ -511,6 +518,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 found={roomHit && rows.some((row) => row.number === roomHit.thread) ? roomHit : null}
                 bot={bot}
                 working={workingProject?.id ?? null}
+                child={childWork}
+                pulls={rowPulls}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
                 onAction={threadMenu.select}
@@ -990,6 +999,7 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
           <ThreadHead
             thread={thread}
             title={row.title}
+            post={threadPost(row)}
             panel={<ThreadPanelToggle open={leftOpen} count={list.count} asks={row.mark === "turn" && !row.mark_read} unseen={madeOutputs.some((output) => !output.seen)} onToggle={() => actions.deskToggleList()} />}
             workspace={workspace}
             chips={chips}
@@ -1305,6 +1315,17 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
     onOpen: openRunning, face: ROW_FACE,
     onMissing: (id) => useShellStore.getState().noteDiagnostic(`desk thread question: ${id} names no item`),
   });
+  // A record line's source chip pressed (PRD bot-thread-analysis B10, B15): once the page stands, the replies go to its item
+  // as a question's press does, lit once, and the press is spent; the conversation stops following its foot.
+  const seek = useUiStore((s) => (s.deskRoom.seek?.thread === thread ? s.deskRoom.seek : null));
+  const goItem = trayLines.goItem;
+  const pageHeld = page !== null;
+  useEffect(() => {
+    if (seek === null || !pageHeld) return;
+    stick.current = false;
+    goItem(seek.item);
+    useUiStore.getState().setDeskRoom((room) => takeSeek(room, seek));
+  }, [seek, pageHeld]);
   return (
     // A file dropped anywhere on the replies attaches to the thread's box, as on the center column.
     <FileDropZone tray={tray} className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-drop={String(thread)}>

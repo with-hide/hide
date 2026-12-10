@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::threads::{GoneProjects, thread_title};
+use super::threads::{GoneProjects, shown_title};
 use crate::desk::thread_store::ThreadLine;
 use crate::model::{
     DESK_BOT_PARTS, DESK_PART_THREADS, DeskBotPart, DeskPartThread, DeskThreadProject,
@@ -45,7 +45,7 @@ impl<'a> Part<'a> {
         }
     }
 
-    fn into_part(self, project: Option<DeskThreadProject>, start: bool) -> DeskBotPart {
+    fn into_part(self, project: Option<DeskThreadProject>, start: bool, ai: bool) -> DeskBotPart {
         DeskBotPart {
             project,
             start,
@@ -55,7 +55,7 @@ impl<'a> Part<'a> {
                 .into_iter()
                 .map(|line| DeskPartThread {
                     number: line.number,
-                    title: thread_title(line),
+                    title: shown_title(line, ai),
                     replies: line.replies,
                     last_at_unix_ms: line.last_at_ms,
                 })
@@ -98,6 +98,7 @@ impl<'a> Parts<'a> {
         start: Option<(&str, &str)>,
         picked: Option<&str>,
         gone: &GoneProjects,
+        ai: bool,
     ) -> (Vec<DeskBotPart>, u32) {
         let mut placed: Vec<Placed> = Vec::new();
         let mut place = |id: &str, recorded: &str, start: bool, part: Part<'a>| {
@@ -142,13 +143,13 @@ impl<'a> Parts<'a> {
         let mut more = 0u32;
         for one in placed {
             if parts.len() < DESK_BOT_PARTS || one.start || one.picked {
-                parts.push(one.part.into_part(Some(one.project), one.start));
+                parts.push(one.part.into_part(Some(one.project), one.start, ai));
             } else {
                 more = more.saturating_add(1);
             }
         }
         if self.none.threads > 0 {
-            parts.push(self.none.into_part(None, false));
+            parts.push(self.none.into_part(None, false, ai));
         }
         (parts, more)
     }

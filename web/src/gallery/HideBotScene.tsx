@@ -22,12 +22,12 @@ import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { BotsTab } from "../settings/BotsTab";
 import { ExternalToolsTab } from "../settings/ExternalToolsTab";
 import type { BotWeek } from "../generated/hided-ws";
-import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskOutput, DeskSection, DeskThreadMade, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
+import type { AgentRow, Automation, DeskBot, DeskBotPart, DeskContextUsage, DeskGlanceFile, DeskOutput, DeskSection, DeskThreadChildSession, DeskThreadMade, DeskThreadAsk, DeskThreadPage, DeskThreadProject, DeskThreadRow, DeskThreadsSection, Mission, SessionPull } from "../snapshot";
 import { NOTHING_UNDER_WAY } from "../pairing";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
 import { AGENTS, CLAUDE_OPTIONS, MISSION, OUTPUTS, storyJobs } from "./deskSceneData";
-import { missionFixture } from "./MissionScene";
+import { fixtureAsks, missionFixture } from "./MissionScene";
 import { agent } from "./sceneData";
 import { galleryAgentState } from "./agentStates";
 
@@ -42,6 +42,7 @@ export const HIDE_BOT_SCENES = [
   { state: "mission-asks", label: "미션이 묻는 것 (with-hide/hide issue 3802 ①): the mission its session conducts asks over the thread's box, a long question and two long choices wrapped whole, the first marked 추천, 직접 답하기 under them, and the file and page the question shows as the mission screen's 볼 자료 rows, one not looked at, one closed (operator decision 2026-12-09)" },
   { state: "mission-net", label: "미션 안전망 (mission-144 E1, E2): the thread's mission card holds the safety net after thread #86 got it first, `Conductor에게 다시 맡기기` and each held step's `⋯`, as the map's 내 차례 draws it" },
   { state: "mission-done", label: "미션 완료 (with-hide/hide issue 3802 ②): the answer as the operator's line at the conversation's foot, then the completion card with what waits to merge, 보고서 보기 and PR 목록" },
+  { state: "child-work", label: "답글줄 둘째 줄 (operator 2026-12-10, child-working-9 B): sessions at work, a mission running, a mission and sessions, a session asking for approval, a mission's turn, a merge wait, the bot thinking over a session, and a thread whose work all ended" },
   { state: "running", label: "도는 중 (mission-135 running-tray-bot): a thread whose session still works and whose agent still runs a subagent and a background command, one line in the tray over its box, unfolded a row each" },
   { state: "connection", label: "외부 연결 ③: a thread Hermes opened from outside, its posts under Hermes and 외부 연결, its question answered by Hermes and the approval saying only Hide answers it (PRD external-connections B11-B13; final3.html ③)" },
   { state: "room-quote", label: "인용해 말하기 (mission-135): thread 43's last reply quoted over the room's box with the thread's band and ✕, the box taking the keyboard" },
@@ -469,6 +470,36 @@ function deleteScene(state: string, now: number): DeskThreadRow {
   return base;
 }
 
+/**
+ * The room of `child-work` (operator decision 2026-12-10): one post per case of the lines under a reply bar, each with
+ * what the core sends of its missions and sessions (`child_work`), the missions in the store as the core holds them,
+ * the one that asks named in its row's `asking_missions`.
+ */
+function childWorkCase(now: number): { rows: DeskThreadRow[]; missions: Mission[] } {
+  const child = (pane: string, title: string, agent: string, extra: Partial<DeskThreadChildSession> = {}): DeskThreadChildSession => ({ job: `job-${pane}`, pane_id: `w1:${pane}`, title, agent_kind: agent, mark: extra.ask ? "turn" : "going", started_at_unix_ms: now - 5 * MINUTE, ...extra });
+  const base = missionFixture("running", now).mission;
+  const running: Mission = { ...base, id: "mission-150", title: "봇 답글줄 진행 표시" };
+  const asking: Mission = { ...base, id: "mission-151", title: "봇 아이콘 시안", decision: "시안 고르기", question: null };
+  asking.asks = fixtureAsks(asking);
+  const merging: Mission = { ...base, id: "mission-152", title: "스레드 목록 정리", status: "merge_wait", nodes: base.nodes.map((node) => ({ ...node, status: "done" as const })) };
+  const post = (number: number, text: string, extra: Partial<DeskThreadRow>) => row(number, now, text, { replies: 3, last_reply_at_unix_ms: now - 4 * MINUTE, ...extra });
+  // What the thread's sessions made, as the core gathers their pull requests and their descendants' on its row.
+  const made = (...pulls: SessionPull[]) => ({ made: { pulls: pulls.map((one) => ({ ...one, pane: "w1:p1" })) } });
+  return {
+    missions: [running, asking, merging],
+    rows: [
+      post(61, "세션 셋에 나눠서 화면 고쳐 줘", { state: "working", mark: "waiting", ...made(pull(3878, "pending", "답글줄 둘째 줄")), child_work: { sessions: [child("p1", "화면 구현", "claude"), child("p2", "지표 확인", "codex"), child("p3", "문서 정리", "grok")] } }),
+      post(62, "답글줄 진행 표시 미션으로 해 줘", { state: "working", mark: "waiting", child_work: { missions: [running.id] } }),
+      post(63, "미션 돌리고 지표도 따로 봐 줘", { state: "working", mark: "waiting", ...made(pull(3880, "pending", "지표 화면"), pull(3881, "pending", "지표 API")), child_work: { missions: [running.id], sessions: [child("p4", "지표 확인", "codex"), child("p5", "로그 읽기", "claude")] } }),
+      post(64, "설정 화면 고치고 테스트까지", { state: "asking", mark: "turn", child_work: { sessions: [child("p6", "설정 화면 구현", "claude", { ask: "approval" }), child("p7", "테스트 보강", "codex")] } }),
+      post(65, "봇 아이콘 시안 세 개 뽑아 줘", { state: "asking", mark: "turn", asking_missions: [asking.id], missions: [asking.id], child_work: { missions: [asking.id] } }),
+      post(66, "스레드 목록 정리 미션", { replies: 4, ...made(pull(3871, "mergeable", "스레드 목록 정리")), child_work: { missions: [merging.id] } }),
+      post(67, "세션 결과 읽고 다음 할 일 정해 줘", { state: "thinking", mark: "going", ...made(pull(3884, "pending", "다음 할 일")), child_work: { sessions: [child("p8", "화면 구현", "claude"), child("p9", "리뷰", "codex")] } }),
+      post(69, "릴리스 노트 마무리", { replies: 4, unread: true, mark: "done", ...made(pull(3866, "merged", "릴리스 노트")), preview: { kind: "text", text: "릴리스 노트 PR 머지 완료" }, summary: "릴리스 노트 PR 머지 완료" }),
+    ],
+  };
+}
+
 export function HideBotScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
   const theme = params.get("theme") === "light" ? "light" : "dark";
@@ -491,6 +522,19 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     if (deleting) {
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      document.documentElement.classList.toggle("light", theme === "light");
+      return undefined;
+    }
+    if (state === "child-work") {
+      const shown = childWorkCase(now);
+      useShellStore.setState({
+        connection: "live", agents: [], desk: DESK, deskThreads: section(shown.rows), deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
+        rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [] }, missions: { items: shown.missions } },
+        access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
+        pairing: NOTHING_UNDER_WAY,
+      } as never);
+      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: DESK_ROOM_CLOSED } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
       return undefined;

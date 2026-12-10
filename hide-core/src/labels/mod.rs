@@ -19,6 +19,7 @@ pub(crate) mod overlay;
 pub(crate) mod record;
 mod session_watch;
 pub(crate) mod store;
+pub(crate) mod thread;
 pub(crate) mod worker;
 
 #[cfg(test)]
@@ -61,6 +62,9 @@ pub(crate) struct LabelServices {
     /// than its coordinator (new pull request creation times).
     local_wake: Mutex<Option<Wake>>,
     home: Option<PathBuf>,
+    /// The runtime whose desk keeps the Hide Bot threads this Mac's worker
+    /// reads (`thread`).
+    runtime: Weak<Mutex<Runtime>>,
 }
 
 impl LabelServices {
@@ -81,8 +85,9 @@ impl LabelServices {
         let store = Arc::new(LabelStore::open(state_dir, home.as_deref(), node.as_str()));
         let settings_home = home.clone();
         let standing = Arc::new(crate::ai::AiStanding::default());
+        let settings_runtime = runtime.clone();
         let analyzer = LabelAnalyzer::spawn(
-            Box::new(move || analysis_settings(&runtime, settings_home.as_deref())),
+            Box::new(move || analysis_settings(&settings_runtime, settings_home.as_deref())),
             Arc::clone(&standing),
             machines,
             gate,
@@ -97,6 +102,7 @@ impl LabelServices {
             input: Arc::new(input::OperatorInput::new(node.as_str())),
             local_wake: Mutex::new(None),
             home,
+            runtime,
         })
     }
 
@@ -133,7 +139,11 @@ impl LabelServices {
             },
             Arc::clone(&self.store),
             Arc::clone(&self.analyzer),
-            Arc::new(NodeTranscripts::new(own_channel(&node)).with_engine(engine)),
+            Arc::new(
+                NodeTranscripts::new(own_channel(&node))
+                    .with_engine(engine)
+                    .with_threads(self.runtime.clone()),
+            ),
             wake,
         )
         .map(Some)
@@ -225,6 +235,9 @@ pub(crate) type ChannelSource =
 pub(crate) struct NodeTranscripts {
     channel: ChannelSource,
     engine: Option<crate::engine::SharedEngine>,
+    /// The runtime whose desk keeps the Hide Bot threads, for the core's
+    /// own node only.
+    threads: Option<Weak<Mutex<Runtime>>>,
 }
 
 impl NodeTranscripts {
@@ -232,11 +245,17 @@ impl NodeTranscripts {
         Self {
             channel,
             engine: None,
+            threads: None,
         }
     }
 
     fn with_engine(mut self, engine: crate::engine::SharedEngine) -> Self {
         self.engine = Some(engine);
+        self
+    }
+
+    fn with_threads(mut self, runtime: Weak<Mutex<Runtime>>) -> Self {
+        self.threads = Some(runtime);
         self
     }
 }
@@ -261,6 +280,45 @@ fn device_channel(device_id: &str, runtime: Weak<Mutex<Runtime>>) -> ChannelSour
 }
 
 impl TranscriptSource for NodeTranscripts {
+    /// The thread's items in memory are copied under a brief lock; a body
+    /// the desk let go is read from its file after the lock is let go.
+    fn read_thread(
+        &self,
+        number: u64,
+        after: Option<u64>,
+    ) -> Result<thread::ThreadTranscript, ReadFailure> {
+        let runtime = self
+            .threads
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .ok_or_else(|| ReadFailure::Unavailable("thread_read_unavailable".to_owned()))?;
+        let read = runtime
+            .lock()
+            .map_err(|_| ReadFailure::Unavailable("runtime_poisoned".to_owned()))?
+            .desk_thread_transcript(number, after);
+        drop(runtime);
+        match read {
+            crate::runtime::ThreadRead::Ready(transcript) => Ok(*transcript),
+            crate::runtime::ThreadRead::Gone => {
+                Err(ReadFailure::Refused(worker::THREAD_GONE.to_owned()))
+            }
+            crate::runtime::ThreadRead::File {
+                dir,
+                mut transcript,
+            } => {
+                let body = crate::desk::thread_store::read_body(&dir, number)
+                    .map_err(ReadFailure::Unavailable)?
+                    .ok_or_else(|| ReadFailure::Refused(worker::THREAD_GONE.to_owned()))?;
+                let (events, checkpoint, unanswered) =
+                    thread::events_after(&body.conversation.items, after);
+                transcript.events = events;
+                transcript.checkpoint = checkpoint;
+                transcript.unanswered = unanswered;
+                Ok(*transcript)
+            }
+        }
+    }
+
     fn resolve(
         &self,
         pane: &str,
@@ -315,150 +373,5 @@ impl TranscriptSource for NodeTranscripts {
             }
             LinkError::Refused(error) => ReadFailure::Refused(error.message),
         })
-    }
-}
-
-/// Hide AI's read of one Hide Bot reply: the turn end's one line, which
-/// the thread's row shows as the reply's summary (D-30), and whether the
-/// reply ends on a question for the operator (D-11, D-29).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DeskReplyRead {
-    /// Only the first batch also judges the reply's row.
-    pub(crate) verdict: Option<(String, bool)>,
-    pub(crate) relayed: Vec<(String, u64)>,
-}
-
-pub(crate) struct DeskReplyQuestion {
-    pub(crate) key: (String, u64),
-    pub(crate) name: String,
-    pub(crate) text: String,
-}
-
-/// Each reply gets one judgment, and every handed question fits across its batches.
-const DESK_RELAY_BATCH: usize =
-    crate::links::ledger::TURN_MISSED_LIMIT - crate::links::ledger::NEW_MISSED_LIMIT;
-
-pub(crate) fn desk_reply_jobs(
-    language: hide_ai::OutputLanguage,
-    thread: u64,
-    reply_item: u64,
-    operator: &str,
-    reply: &str,
-    questions: &[DeskReplyQuestion],
-    done: impl Fn(Option<DeskReplyRead>) + Send + Clone + 'static,
-) -> Vec<analyzer::AnalysisJob> {
-    // A reply with no child questions still needs its own verdict.
-    questions
-        .is_empty()
-        .then_some(&questions[..0])
-        .into_iter()
-        .chain(questions.chunks(DESK_RELAY_BATCH))
-        .enumerate()
-        .map(move |(batch, questions)| {
-            desk_reply_job(
-                language,
-                thread,
-                reply_item,
-                operator,
-                reply,
-                questions,
-                batch,
-                done.clone(),
-            )
-        })
-        .collect()
-}
-
-/// The Hide AI ask about Hide Bot's reply (PRD hide-bot-threads D-11, D-29,
-/// D-30): the turn-end judgment of a root session, over the operator's
-/// message and the reply. Each batch reports the questions it identified,
-/// and the first also supplies the thread row's verdict.
-#[allow(clippy::too_many_arguments)]
-fn desk_reply_job(
-    language: hide_ai::OutputLanguage,
-    thread: u64,
-    reply_item: u64,
-    operator: &str,
-    reply: &str,
-    questions: &[DeskReplyQuestion],
-    batch: usize,
-    done: impl FnOnce(Option<DeskReplyRead>) + Send + 'static,
-) -> analyzer::AnalysisJob {
-    use hide_session::label_transcript::{LabelEvent, LabelEventKind};
-    let event = |kind, text: &str| LabelEvent {
-        kind,
-        at_unix_ms: 0,
-        text: text.to_owned(),
-        offset: 0,
-        images: 0,
-        sender: None,
-    };
-    let events = [
-        event(LabelEventKind::Human, operator),
-        event(LabelEventKind::Assistant, reply),
-    ];
-    let mut context = format!(
-        "{}{}",
-        context_label::session_role(false),
-        analysis::analysis_context(
-            &events,
-            &|event| event.kind == LabelEventKind::Human,
-            &[],
-            0
-        )
-    );
-    let answer = analysis::turn_answer(&events);
-    let mut question_keys = Vec::with_capacity(questions.len());
-    if !questions.is_empty() {
-        let open: Vec<_> = questions
-            .iter()
-            .enumerate()
-            .map(|(id, question)| {
-                question_keys.push(question.key.clone());
-                serde_json::json!({"id": format!("child-{id}"), "kind": "ask", "text": format!("{}: {}", question.name, question.text)})
-            })
-            .collect();
-        context.push_str(&analysis::redact(&format!(
-            "\n<open-missed>{}</open-missed>",
-            serde_json::Value::Array(open)
-        )));
-        // The summary needs the end of the reply. A relayed question can be
-        // anywhere in it. Use the same masked reply we check the quotes against,
-        // bounded by the Desk reply limit before it reaches the analyzer.
-        context.push_str("\n<complete-reply>");
-        context.push_str(&answer);
-        context.push_str("</complete-reply>");
-    }
-    let mut request = context_label::request(
-        analysis::AnalysisPhase::TurnEnd,
-        language,
-        &format!("desk/{thread}"),
-        format!("desk-{thread}-{reply_item}-{batch}"),
-        &context,
-    );
-    if !question_keys.is_empty() {
-        request.system.push_str(" The open questions are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.");
-    }
-    analyzer::AnalysisJob {
-        phase: analysis::AnalysisPhase::TurnEnd,
-        request,
-        done: Box::new(move |result| {
-            done(result.ok().map(|(_, analysis)| {
-                let mut relayed: Vec<_> = analysis
-                    .work
-                    .iter()
-                    .flat_map(|work| work.relayed_questions(&answer))
-                    .filter_map(|id| id.strip_prefix("child-")?.parse::<usize>().ok())
-                    .filter_map(|at| question_keys.get(at).cloned())
-                    .collect();
-                relayed.sort_unstable();
-                relayed.dedup();
-                DeskReplyRead {
-                    verdict: (batch == 0)
-                        .then_some((analysis.line, analysis.end == analysis::LabelEnd::Question)),
-                    relayed,
-                }
-            }))
-        }),
     }
 }

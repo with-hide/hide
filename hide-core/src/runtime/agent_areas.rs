@@ -1262,7 +1262,7 @@ impl Runtime {
                             .map(|t| t.id.clone())
                             .filter(listed)
                             .collect(),
-                        &|thread| self.desk.thread_title(thread),
+                        &|thread| self.desk.thread_title(thread, self.agent_summary()),
                     )
                 }))
                 .collect()

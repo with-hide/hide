@@ -236,7 +236,8 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   relay.state.look = { id: "v-notes", kind: "doc", name: "mention-버튼-정리.md", mode: "markdown", bytes: Buffer.from("# mention 버튼 정리\n\n- 버튼 크기를 하나로\n- 테스트는 mention 세션에서\n") };
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="42"]').tap();
+  // The bar's own press at its start: the thread's PR mark stands in the bar after `답글 n` and takes its own taps.
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="42"] [data-desk-thread-open]').tap({ position: { x: 4, y: 4 } });
   const thread = page.locator('[data-phone-bot-thread="42"]');
   const made = thread.locator('[data-desk-thread-head-row="2"]');
   await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views", "2");

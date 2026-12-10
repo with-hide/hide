@@ -97,6 +97,20 @@ describe("the @ menu's session tree (D-84, B48)", () => {
     expect(ids(opened.rows)).toEqual(["lead", "worker", "review"]);
     expect(mentionTree(section, "HOLDER", {}).rows).toHaveLength(1);
   });
+
+  it("finds a thread Hide AI titled by its title's words and by words only its first post has (bot-thread-analysis B4)", () => {
+    const threads = [
+      { number: 81, bot: "jekyll", title: "봇 스레드 대화분석", text: "세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고", state: "working" as const },
+      { number: 80, bot: "jekyll", title: "입력창 모서리 둥글게", text: "이거 왼쪽 round? 좀 줘서", state: "done" as const },
+    ];
+    const found = (query: string) => mentionTree({ ...section, threads }, query, {}).threads.map((one) => one.number);
+    expect(found("대화분석")).toEqual([81]);
+    expect(found("목차는")).toEqual([81]);
+    expect(found("ROUND")).toEqual([80]);
+    expect(found("#8")).toEqual([81, 80]);
+    // A core before the first post rode the menu sends none; the title alone finds it.
+    expect(mentionTree({ ...section, threads: [{ number: 7, title: "옛 제목", state: "done" as const }] }, "옛", {}).threads).toHaveLength(1);
+  });
 });
 
 describe("chips in the box (D-85, B49)", () => {
