@@ -284,10 +284,12 @@ test("the recent chord in a thread walks its conversation, the session opened at
     await expect(page.locator("[data-cycle]")).toHaveCount(0);
     await expect(file).toBeVisible();
 
-    // Outside the thread (the dim over the chat folds the left and takes the keyboard out of it) the chord walks the
-    // places, Hide Bot's room among them, and its first press leaves the room for the pane used before it.
-    await page.locator("[data-desk-dim]").click();
+    // The dim over the chat folds the left (pressed at its edge, the left covering its middle), the keyboard going back
+    // to the thread's toggle that opened it, still in the thread; in the room's own box, outside every thread, the
+    // chord walks the places, Hide Bot's room among them, and its first press leaves the room for the pane before it.
+    await page.locator("[data-desk-dim]").click({ position: { x: 20, y: 450 } });
     await expect(panel).toHaveCount(0);
+    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").click();
     await recentChord(page, 1, async () => {
       await expect(page.locator('[data-cycle="places"] [data-cycle-kind="desk"]')).toHaveCount(1);
       await screenshot(page, "hide-bot-rooms-ctrl-tab-places");
