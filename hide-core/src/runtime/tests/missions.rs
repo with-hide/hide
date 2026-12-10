@@ -24124,7 +24124,11 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
             });
         let sender = guard.delivery_observations["sender"].actor.clone();
         let recipient = guard.delivery_observations["recipient"].actor.clone();
-        let mut state = crate::delivery::ledger::Ledger::default();
+        let mut state = crate::delivery::ledger::Ledger {
+            version: 1,
+            next_id: 1,
+            ..Default::default()
+        };
         let mut register = |actor: &Actor, parent: Option<&str>| {
             crate::coordination::apply(
                 &mut state,
@@ -24178,18 +24182,10 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
         assert_eq!(net_parent(&guard).unwrap().agent_id, parent_id);
         now
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    let letter = loop {
-        let told = net_parent(&runtime.lock().unwrap()).unwrap().letter;
-        if told != crate::missions::NetLetter::Owed {
-            break told;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the letter is settled"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    super::wait_for("the letter to the parent is settled", || {
+        net_parent(&runtime.lock().unwrap()).unwrap().letter != crate::missions::NetLetter::Owed
+    });
+    let letter = net_parent(&runtime.lock().unwrap()).unwrap().letter;
     let crate::missions::NetLetter::Sent { letter } = letter else {
         panic!("sent, not {letter:?}");
     };
