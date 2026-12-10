@@ -23682,6 +23682,8 @@ enum Starter {
     Ended,
 }
 
+use crate::missions::OperatorAction;
+
 const NET_MINUTE: u64 = 60_000;
 
 /// A registration of `actor` under `id`.
@@ -24100,4 +24102,116 @@ fn the_cards_row_choices_clear_a_raise_and_a_held_cell_in_one_press() {
         "a fresh round budget"
     );
     assert!(rows(&runtime).iter().all(|row| row.0 != "fix"));
+}
+
+/// mission-144 D3: the parent's notice is one `report` letter in the ledger
+/// itself, from Hide's `hide:safety-net` identity to the agent that spawned
+/// the Conductor, naming the mission, the Conductor and how to wake it; the
+/// notice is kept as sent, and a second drive sends nothing.
+#[test]
+fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
+    use crate::delivery::store;
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _, _, path) = fixture(root.path());
+    let (conductor_id, parent_id) = {
+        let mut guard = runtime.lock().unwrap();
+        guard
+            .worktree_catalog
+            .projects
+            .push(crate::model::ProjectWorktreesSnapshot {
+                root_path: PROJECT.into(),
+                ..Default::default()
+            });
+        let sender = guard.delivery_observations["sender"].actor.clone();
+        let recipient = guard.delivery_observations["recipient"].actor.clone();
+        let mut state = crate::delivery::ledger::Ledger::default();
+        let mut register = |actor: &Actor, parent: Option<&str>| {
+            crate::coordination::apply(
+                &mut state,
+                &recipient,
+                &crate::coordination::Mutation::Register {
+                    record: crate::coordination::AgentRecord {
+                        id: String::new(),
+                        session: format!("{}-native", actor.pane_id),
+                        parent: parent.map(str::to_owned),
+                        ..net_registration("", actor)
+                    },
+                    check: false,
+                },
+                1,
+            )
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let parent_id = register(&recipient, None);
+        let conductor_id = register(&sender, Some(&parent_id));
+        store::save(&path, &state).unwrap();
+        guard.publish_delivery(Arc::new(store::load(&path).unwrap()), false);
+        (conductor_id, parent_id)
+    };
+    let (_worker, client) = Worker::spawn(
+        Arc::downgrade(&runtime),
+        ChangeNotifier::noop(),
+        path.clone(),
+    )
+    .unwrap();
+    let now = {
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        guard.install_worker_context(Arc::downgrade(&runtime), ChangeNotifier::noop());
+        let ledger = guard.delivery_state().unwrap();
+        net_standing(&mut guard, Starter::Operator);
+        guard.delivery_ledger = Ok(ledger);
+        guard.hide_started =
+            crate::coordination::started::hide_started(&guard.delivery_state().unwrap());
+        guard
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .conductor
+            .agent_id = Some(conductor_id.clone());
+        let now = crate::runtime::unix_milliseconds();
+        assert!(guard.drive_safety_net_parents(now));
+        assert_eq!(net_parent(&guard).unwrap().agent_id, parent_id);
+        now
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let letter = loop {
+        let told = net_parent(&runtime.lock().unwrap()).unwrap().letter;
+        if told != crate::missions::NetLetter::Owed {
+            break told;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the letter is settled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let crate::missions::NetLetter::Sent { letter } = letter else {
+        panic!("sent, not {letter:?}");
+    };
+    let ledger = store::load(&path).unwrap();
+    let from_hide: Vec<_> = ledger
+        .letters
+        .iter()
+        .filter(|kept| kept.sender.pane_id == "hide:safety-net")
+        .collect();
+    assert_eq!(from_hide.len(), 1);
+    let kept = from_hide[0];
+    assert_eq!(kept.id, letter);
+    assert_eq!(kept.kind, "report");
+    assert_eq!(kept.intent, format!("safety-net:mission-1:{now}"));
+    assert_eq!(kept.recipient.pane_id, "recipient");
+    assert!(
+        kept.body
+            .contains(&format!("hide letter send {conductor_id} --kind request")),
+        "{}",
+        kept.body
+    );
+    assert!(kept.body.contains("mission-1") && kept.body.contains("node cause"));
+    let mut guard = runtime.lock().unwrap();
+    assert!(!guard.drive_safety_net_parents(now + 60_000));
 }

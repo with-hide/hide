@@ -58,12 +58,9 @@ pub(crate) struct Seat {
 /// Who a standing safety net reaches now.
 #[derive(Debug)]
 pub(crate) enum NetReach<'a> {
-    /// The parent hears first: Hide tells `seat` now, or told it (`told`)
-    /// less than `SAFETY_NET_AFTER_MS` ago and the operator waits.
-    Parent {
-        seat: Option<Seat>,
-        told: Option<&'a NetParent>,
-    },
+    /// The parent hears first: Hide tells `seat` now, or, with none, told
+    /// it less than `SAFETY_NET_AFTER_MS` ago and the operator waits.
+    Parent { seat: Option<Seat> },
     /// The operator's card, with the parent told first in this episode.
     Operator {
         net: SafetyNet,
@@ -164,15 +161,9 @@ impl Runtime {
                     told: Some(told),
                 }
             }
-            Some(told) => NetReach::Parent {
-                seat: None,
-                told: Some(told),
-            },
+            Some(_) => NetReach::Parent { seat: None },
             None => match ledger.and_then(|ledger| self.net_seat(mission, ledger)) {
-                Some(seat) => NetReach::Parent {
-                    seat: Some(seat),
-                    told: None,
-                },
+                Some(seat) => NetReach::Parent { seat: Some(seat) },
                 None => NetReach::Operator { net, told: None },
             },
         })
@@ -228,9 +219,8 @@ impl Runtime {
                 }
                 continue;
             }
-            if let Some(NetReach::Parent {
-                seat: Some(seat), ..
-            }) = self.net_reach(mission, ledger.as_deref(), now)
+            if let Some(NetReach::Parent { seat: Some(seat) }) =
+                self.net_reach(mission, ledger.as_deref(), now)
             {
                 due.push((mission.id.clone(), seat));
             }
