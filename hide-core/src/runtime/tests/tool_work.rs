@@ -383,7 +383,10 @@ fn a_bot_threads_session_stands_in_working_or_resting_and_calls_no_one() {
         .agent_scope
         .tasks
         .cards[0];
-    assert_eq!(card.group, crate::agent_state::tally::tasks::TaskGroup::Resting);
+    assert_eq!(
+        card.group,
+        crate::agent_state::tally::tasks::TaskGroup::Resting
+    );
 }
 
 /// A thread's session in a tab of its bot's group, its thread's tab or one
