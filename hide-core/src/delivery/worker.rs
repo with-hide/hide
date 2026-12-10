@@ -1201,11 +1201,15 @@ fn apply(
                 .projected_turn()
                 .filter(|projected| projected.working())
                 .map(|projected| projected.working_since(observed));
+            let asking = observed
+                .projected_turn()
+                .is_some_and(|projected| projected.turn.operator_wait);
             let intake = mailbox::gap_pull(
                 ledger,
                 actor,
                 *point,
                 working_since,
+                asking,
                 now,
                 language,
                 mailbox::Bundling::of(command),

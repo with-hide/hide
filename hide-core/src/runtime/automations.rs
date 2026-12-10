@@ -2232,7 +2232,9 @@ impl Runtime {
         }
         let letters = self
             .delivery_state()
-            .map(|ledger| crate::agent_sleep::PaneSessions::letters(&ledger))
+            .map(|ledger| {
+                crate::agent_sleep::PaneSessions::letters(&ledger, |actor| self.turn_asks(actor))
+            })
             .unwrap_or_default();
         letters.holds(row).then_some("letter")
     }

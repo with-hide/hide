@@ -6780,7 +6780,9 @@ fn a_delegated_turn_end_keeps_only_questions_its_own_answer_asks() {
 }
 
 /// B12: a parent's reply or request letter answers what its delegated
-/// session asked; its progress letter and a sibling's reply do not. The
+/// session asked, and so does any letter the doorbell rang as the answer the
+/// session waited on from it (`Ledger::awaited`); another progress letter of
+/// the parent and a sibling's reply do not. The
 /// doorbell shows a writer on its line by the name a person knows it by,
 /// its pane's title for an agent registered without a name, while the
 /// lineage names the parent by its wire name (`coordination::wire_name`):
@@ -6821,7 +6823,7 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
     );
     // Each bell as the doorbell types and records it: the line shows the
     // writer's title, the record keeps its wire name and the letter's kind.
-    let bell = |shown: &str, from: &str, kind: &str, body: &str, index: u64| {
+    let bell = |shown: &str, (from, kind, answer): (&str, &str, bool), body: &str, index: u64| {
         let operator = from == "operator";
         let typed = line(&Ring {
             sender: shown,
@@ -6840,6 +6842,7 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
                 from: from.to_owned(),
                 kind: kind.to_owned(),
                 operator,
+                answer,
             },
         );
         typed
@@ -6864,25 +6867,43 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
     let parent = Some(AsksAnswered::Parent);
     let letters = [
         // The parent's request, under a title that is not its name.
-        ("hide 앱 모바일 출시 계획", "agent-7", "request", parent),
+        (
+            "hide 앱 모바일 출시 계획",
+            ("agent-7", "request", false),
+            parent,
+        ),
         // A reviewer's reply answers the child's request to it, not what
         // the child asked the operator through its parent.
-        ("review-push-quiet", "review-push-quiet", "reply", None),
+        (
+            "review-push-quiet",
+            ("review-push-quiet", "reply", false),
+            None,
+        ),
         // The parent's progress letter, under the title its next task gave it.
-        ("모바일 앱 데스크톱 유사 UI", "agent-7", "progress", None),
+        (
+            "모바일 앱 데스크톱 유사 UI",
+            ("agent-7", "progress", false),
+            None,
+        ),
+        // The parent's progress the doorbell rang as the answer the child
+        // waited on (`Ledger::awaited`): an answer, whatever its kind.
+        (
+            "모바일 앱 데스크톱 유사 UI",
+            ("agent-7", "progress", true),
+            parent,
+        ),
         // A sender showing the parent's name on the line is not the parent.
-        ("agent-7", "agent-9", "reply", None),
+        ("agent-7", ("agent-9", "reply", false), None),
         // The operator marked a person's turn done: a report, theirs.
         (
             "operator",
-            "operator",
-            "report",
+            ("operator", "report", false),
             Some(AsksAnswered::Operator),
         ),
     ];
-    for (round, (shown, from, kind, _)) in letters.iter().enumerate() {
+    for (round, (shown, letter, _)) in letters.iter().enumerate() {
         let index = lines.len() as u64;
-        let typed = bell(shown, from, kind, "별도 PR로 하세요", index);
+        let typed = bell(shown, *letter, "별도 PR로 하세요", index);
         lines.extend([("user", typed), ("assistant", "알겠습니다".to_owned())]);
         let path = write(&lines);
         harness.backend.answer("모바일 출시 설정 PR", "waiting", "");
