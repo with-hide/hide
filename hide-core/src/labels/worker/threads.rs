@@ -5,7 +5,6 @@
 //! its turns as a pane's. What a judgment says of the thread goes back to
 //! the desk as a [`ThreadLabel`] (`Runtime::take_thread_labels`).
 
-use std::collections::VecDeque;
 use std::time::Instant;
 
 use hide_session::label_transcript::{LabelEvent, LabelEventKind};
@@ -13,10 +12,11 @@ use serde_json::json;
 
 use super::super::analysis::{LabelEnd, retain_bounded, turn_key};
 use super::super::store::PaneRecord;
-use super::super::thread::{
-    RelayQuestion, ThreadFacts, ThreadNews, ThreadTranscript, ThreadTurn, key, number_of,
+use super::super::thread::{RelayQuestion, ThreadFacts, ThreadNews, ThreadTranscript, ThreadTurn};
+use super::{
+    LabelWorker, READ_RETRY_BACKOFF, ReadFailure, ReaderJob, Schedule, UNAVAILABLE_RETRY, Unit,
+    unit_name,
 };
-use super::{LabelWorker, READ_RETRY_BACKOFF, ReadFailure, ReaderJob, UNAVAILABLE_RETRY};
 use crate::links::ledger::{LedgerUpdate, RecordedRequest, SessionIdentity, WorkAuthor};
 
 /// Why a read refused a thread the desk no longer keeps.
@@ -32,10 +32,8 @@ const LABELS_WAITING: usize = 64;
 pub(super) struct ThreadState {
     pub(super) turn: ThreadTurn,
     pub(super) generation: u64,
-    /// The conversation since the anchor, bounded, as a pane's.
-    pub(super) events: VecDeque<LabelEvent>,
-    pub(super) events_loaded: bool,
-    pub(super) needs_read: bool,
+    /// When its conversation is read and judged, as a pane's is.
+    pub(super) schedule: Schedule,
     /// The newest reply after the newest message ended unjudged.
     pub(super) unanswered: bool,
     /// The last event is the running turn's words so far, which the next
@@ -44,13 +42,6 @@ pub(super) struct ThreadState {
     pub(super) facts: Option<ThreadFacts>,
     /// The reply the relay questions were handed with, and those questions.
     pub(super) relay: Option<(u64, Vec<RelayQuestion>)>,
-    pub(super) next_analysis_at: Option<Instant>,
-    pub(super) start_held: Option<(u64, Instant)>,
-    pub(super) context_wait: Option<(u64, Instant)>,
-    pub(super) end_retried: Option<u64>,
-    pub(super) follow_up_at: Option<Instant>,
-    pub(super) read_retries: u8,
-    pub(super) last_failure: Option<String>,
 }
 
 /// What Hide AI's judgment of a thread's turn says of the thread, for the
@@ -101,15 +92,10 @@ pub(super) fn thread_label(
 impl ThreadState {
     pub(super) fn turns(&mut self, number: u64) -> super::Turns<'_> {
         super::Turns {
-            events: &mut self.events,
-            events_loaded: self.events_loaded,
+            schedule: &mut self.schedule,
             working: self.turn.working,
             generation: self.generation,
-            reference: Some(key(number)),
-            next_analysis_at: &mut self.next_analysis_at,
-            start_held: &mut self.start_held,
-            context_wait: &mut self.context_wait,
-            end_retried: &mut self.end_retried,
+            reference: Some(unit_name(&Unit::Thread(number)).into_owned()),
             tools: None,
             agent: None,
             relay: self.relay.as_ref(),
@@ -120,28 +106,22 @@ impl ThreadState {
         Self {
             turn,
             generation,
-            events: VecDeque::new(),
-            events_loaded: false,
-            needs_read: true,
+            schedule: Schedule {
+                needs_read: true,
+                ..Schedule::default()
+            },
             unanswered: false,
             provisional: false,
             facts: None,
             relay: None,
-            next_analysis_at: None,
-            start_held: None,
-            context_wait: None,
-            end_retried: None,
-            follow_up_at: None,
-            read_retries: 0,
-            last_failure: None,
         }
     }
 }
 
-/// A thread's record in the worker's map: its key proves itself, since a
-/// thread is one conversation whatever session its bot ran it in (B19).
-fn record_of(number: u64, now_unix_ms: u64) -> PaneRecord {
-    let owner = key(number);
+/// A thread's first record: its name proves itself, since a thread is one
+/// conversation whatever session its bot ran it in (B19).
+fn new_record(number: u64, now_unix_ms: u64) -> PaneRecord {
+    let owner = unit_name(&Unit::Thread(number)).into_owned();
     PaneRecord {
         owner: Some(owner.clone()),
         proven_reference: Some(owner),
@@ -162,11 +142,10 @@ impl LabelWorker {
     ) -> bool {
         let mut changed = false;
         for number in news.gone {
-            let key = key(number);
-            if self.threads.remove(&key).is_some() {
-                self.waiting.retain(|id| id != &key);
+            if self.threads.remove(&number).is_some() {
+                self.waiting.retain(|unit| *unit != Unit::Thread(number));
             }
-            if self.records.remove(&key).is_some() {
+            if self.thread_records.remove(&number).is_some() {
                 self.dirty = true;
             }
             self.thread_labels.retain(|label| label.number != number);
@@ -181,10 +160,9 @@ impl LabelWorker {
             }
         }
         for (number, turn) in news.turns {
-            let key = key(number);
-            let record = self.records.entry(key.clone()).or_insert_with(|| {
+            let record = self.thread_records.entry(number).or_insert_with(|| {
                 changed = true;
-                record_of(number, now_unix_ms)
+                new_record(number, now_unix_ms)
             });
             if record.state_change_seq != turn.seq {
                 record.state_change_seq = turn.seq;
@@ -199,21 +177,21 @@ impl LabelWorker {
                 self.dirty = true;
                 changed = true;
             }
-            match self.threads.get_mut(&key) {
+            match self.threads.get_mut(&number) {
                 Some(thread) => {
                     if thread.turn != turn {
                         thread.turn = turn;
-                        thread.needs_read = true;
-                        thread.read_retries = 0;
+                        thread.schedule.needs_read = true;
+                        thread.schedule.read_retries = 0;
                     }
                     if turn.working {
-                        thread.context_wait = None;
+                        thread.schedule.context_wait = None;
                     }
                 }
                 None => {
                     self.next_generation += 1;
                     self.threads
-                        .insert(key, ThreadState::new(turn, self.next_generation));
+                        .insert(number, ThreadState::new(turn, self.next_generation));
                 }
             }
         }
@@ -273,25 +251,20 @@ impl LabelWorker {
 
     /// Hands the reader the first thread that owes a read; whether one went.
     pub(super) fn schedule_thread_read(&mut self) -> bool {
-        let Some(key) = self
+        let Some((&number, thread)) = self
             .threads
-            .iter()
-            .find(|(_, thread)| thread.needs_read)
-            .map(|(key, _)| key.clone())
+            .iter_mut()
+            .find(|(_, thread)| thread.schedule.needs_read)
         else {
             return false;
         };
-        let Some(number) = number_of(&key) else {
-            return false;
-        };
-        let thread = self.threads.get_mut(&key).expect("found above");
-        thread.needs_read = false;
-        let record = self.records.get(&key);
+        thread.schedule.needs_read = false;
+        let record = self.thread_records.get(&number);
         // As a pane's reader: one with its events goes on after its
         // checkpoint, one that lost them (a restart) at its last message,
         // and one with no goal yet from the start, so its first context
         // holds the requests from the first on.
-        let after = if thread.events_loaded {
+        let after = if thread.schedule.events_loaded {
             record.and_then(|record| record.thread_checkpoint)
         } else if self.summaries && record.is_none_or(PaneRecord::needs_initial_context) {
             None
@@ -300,13 +273,12 @@ impl LabelWorker {
                 .and_then(|record| record.thread_anchor)
                 .map(|anchor| anchor.saturating_sub(1))
         };
-        self.read_in_flight = Some(key.clone());
+        self.read_in_flight = Some(Unit::Thread(number));
         self.reader.submit_thread(ReaderJob::Thread {
-            key,
             number,
             generation: thread.generation,
             after,
-            from_start: !thread.events_loaded,
+            from_start: !thread.schedule.events_loaded,
         });
         true
     }
@@ -315,22 +287,19 @@ impl LabelWorker {
     /// learns its requests and places, and its turn is decided.
     pub(super) fn accept_thread_read(
         &mut self,
-        key: &str,
+        number: u64,
         generation: u64,
         from_start: bool,
         result: Result<ThreadTranscript, ReadFailure>,
         now: Instant,
     ) -> bool {
-        if self.read_in_flight.as_deref() == Some(key) {
+        if self.read_in_flight == Some(Unit::Thread(number)) {
             self.read_in_flight = None;
         }
-        let Some(number) = number_of(key) else {
-            return false;
-        };
         let asks = self.asks();
         let Some(thread) = self
             .threads
-            .get_mut(key)
+            .get_mut(&number)
             .filter(|thread| thread.generation == generation)
         else {
             return false;
@@ -356,7 +325,7 @@ impl LabelWorker {
                     ReadFailure::Refused(reason) => ("read.refused", reason),
                 };
                 let logged = format!("{kind}:{reason}");
-                if thread.last_failure.as_deref() != Some(logged.as_str()) {
+                if thread.schedule.last_failure.as_deref() != Some(logged.as_str()) {
                     crate::diagnostic!(json!({
                         "component": "labels",
                         "kind": kind,
@@ -364,44 +333,48 @@ impl LabelWorker {
                         "thread": number,
                         "reason": reason,
                     }));
-                    thread.last_failure = Some(logged);
+                    thread.schedule.last_failure = Some(logged);
                 }
                 // A thread gone since is told as gone; any other failure is
                 // tried again on the backoff, then waits for its next turn.
                 if !matches!(failure, ReadFailure::Refused(_)) {
                     let wait = READ_RETRY_BACKOFF
-                        .get(usize::from(thread.read_retries))
+                        .get(usize::from(thread.schedule.read_retries))
                         .copied()
                         .unwrap_or(UNAVAILABLE_RETRY);
-                    thread.read_retries = thread.read_retries.saturating_add(1);
-                    if usize::from(thread.read_retries) <= READ_RETRY_BACKOFF.len() {
-                        thread.follow_up_at = Some(now + wait);
+                    thread.schedule.read_retries = thread.schedule.read_retries.saturating_add(1);
+                    if usize::from(thread.schedule.read_retries) <= READ_RETRY_BACKOFF.len() {
+                        thread.schedule.follow_up_at = Some(now + wait);
                     }
                 }
                 return false;
             }
         };
-        thread.last_failure = None;
-        thread.read_retries = 0;
+        thread.schedule.last_failure = None;
+        thread.schedule.read_retries = 0;
         if std::mem::take(&mut thread.provisional) {
-            thread.events.pop_back();
+            thread.schedule.events.pop_back();
         }
         if from_start {
-            thread.events.clear();
+            thread.schedule.events.clear();
         }
-        thread.events.extend(transcript.events.iter().cloned());
+        thread
+            .schedule
+            .events
+            .extend(transcript.events.iter().cloned());
         // The running turn's words so far stand last until the record holds
         // its reply, after every item read.
         if thread.turn.working
             && let Some(words) = transcript.running.clone()
         {
             let offset = thread
+                .schedule
                 .events
                 .back()
                 .map_or(0, |event| event.offset)
                 .max(transcript.checkpoint.unwrap_or(0))
                 + 1;
-            thread.events.push_back(LabelEvent {
+            thread.schedule.events.push_back(LabelEvent {
                 kind: LabelEventKind::Assistant,
                 at_unix_ms: crate::links::now_ms(),
                 text: words,
@@ -411,24 +384,25 @@ impl LabelWorker {
             });
             thread.provisional = true;
         }
-        retain_bounded(&mut thread.events);
-        thread.events_loaded = true;
+        retain_bounded(&mut thread.schedule.events);
+        thread.schedule.events_loaded = true;
         thread.unanswered = transcript.unanswered;
         if transcript.relay.is_some() {
             thread.relay.clone_from(&transcript.relay);
         }
         thread.facts = Some(transcript.facts.clone());
         let anchor = thread
+            .schedule
             .events
             .iter()
             .rfind(|event| event.kind == LabelEventKind::Human)
             .map(|event| event.offset);
-        let events = thread.events.make_contiguous().to_vec();
+        let events = thread.schedule.events.make_contiguous().to_vec();
         let unanswered = thread.unanswered;
         let record = self
-            .records
-            .entry(key.to_owned())
-            .or_insert_with(|| record_of(number, crate::links::now_ms()));
+            .thread_records
+            .entry(number)
+            .or_insert_with(|| new_record(number, crate::links::now_ms()));
         record.thread_checkpoint = transcript.checkpoint.or(record.thread_checkpoint);
         record.thread_anchor = anchor.or(record.thread_anchor);
         self.dirty = true;
@@ -446,7 +420,7 @@ impl LabelWorker {
             record.end = None;
         }
         self.record_thread(number, &transcript, asks);
-        changed | self.decide(key, now)
+        changed | self.decide(&Unit::Thread(number), now)
     }
 
     /// Writes what the read found to the record: the thread's requests and
@@ -508,7 +482,7 @@ impl LabelWorker {
                 settled: true,
                 state: if self
                     .threads
-                    .get(&key(number))
+                    .get(&number)
                     .is_some_and(|thread| thread.turn.working)
                 {
                     "working".to_owned()
