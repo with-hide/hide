@@ -24209,6 +24209,9 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
     assert_eq!(kept.kind, "report");
     assert_eq!(kept.intent, format!("safety-net:mission-1:{now}"));
     assert_eq!(kept.recipient.pane_id, "recipient");
+    // A report rings an awake recipient and owes no answer; a sleeping one
+    // reads it at its next wake.
+    assert!(kept.rings() && !kept.waiting_answer && !kept.wakes_a_sleeper());
     assert!(
         kept.body
             .contains(&format!("hide letter send {conductor_id} --kind request")),
@@ -24218,4 +24221,52 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
     assert!(kept.body.contains("mission-1") && kept.body.contains("node cause"));
     let mut guard = runtime.lock().unwrap();
     assert!(!guard.drive_safety_net_parents(now + 60_000));
+}
+
+/// mission-144 D2: the episode's notice ends with the mission's close and
+/// with the operator's put-away, and a parent that ended after it was told
+/// strands nothing: the operator's card comes 20 minutes after the notice.
+#[test]
+fn the_parents_notice_ends_with_the_close_or_a_put_away_and_an_ended_parent_strands_nothing() {
+    for end in ["close", "put_away", "parent_ended"] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        net_standing(&mut runtime, Starter::Parent);
+        let now = crate::runtime::unix_milliseconds();
+        runtime.drive_safety_net_parents(now);
+        runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()));
+        assert!(net_parent(&runtime).is_some(), "{end}");
+        match end {
+            "close" => {
+                command(
+                    &mut runtime,
+                    "sender",
+                    json!({"op": "close", "end": "cancelled"}),
+                )
+                .unwrap();
+                runtime.drive_safety_net_parents(now);
+                assert_eq!(net_parent(&runtime), None, "{end}");
+            }
+            "put_away" => {
+                told_minutes_ago(&mut runtime, 21);
+                runtime.snapshot_delta_payload(0);
+                assert!(runtime.mission_put_away_event("mission-1"), "{end}");
+                assert_eq!(net_parent(&runtime), None, "{end}");
+            }
+            _ => {
+                let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+                ledger
+                    .agents
+                    .iter_mut()
+                    .find(|record| record.id == "agent-2")
+                    .unwrap()
+                    .ended = true;
+                runtime.delivery_ledger = Ok(Arc::new(ledger));
+                assert_eq!(net_view(&runtime), None, "{end}: still the parent's time");
+                told_minutes_ago(&mut runtime, 21);
+                let card = net_view(&runtime).expect("the operator's card");
+                assert_eq!(card.parent_told.unwrap().agent_id, "agent-2");
+            }
+        }
+    }
 }

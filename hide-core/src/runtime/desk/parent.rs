@@ -4415,4 +4415,47 @@ pub(super) mod tests {
         );
         assert!(bot.end_lines().is_empty(), "question first: no end line");
     }
+
+    /// mission-144 D3: the safety net's `report` from Hide's own
+    /// `hide:safety-net` identity to a thread that started a Conductor wakes
+    /// the thread at rest with the letter's words, and owes no answer, so it
+    /// never calls the operator through the thread's line.
+    #[test]
+    fn hides_safety_net_report_wakes_a_resting_thread_and_owes_no_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let hide = Actor::hide(crate::runtime::mission_net::SAFETY_NET_ROLE, NODE);
+        let thread = bot
+            .ledger
+            .agents
+            .iter()
+            .find(|record| record.actor.same_identity(&bot.thread))
+            .unwrap()
+            .id
+            .clone();
+        let sent = crate::delivery::mailbox::apply(
+            &mut bot.ledger,
+            &hide,
+            Some(&bot.thread.clone()),
+            &Command::Send {
+                target: thread,
+                intent: "safety-net:mission-1:5".into(),
+                body: "The Conductor you started, agent-7, has rested 20 minutes.".into(),
+                kind: "report".into(),
+                now: false,
+                force: false,
+            },
+            10,
+        )
+        .expect("sent");
+        assert_eq!(sent["waiting_answer"], false);
+        bot.install();
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the report woke the thread: {sends:?}");
+        assert!(
+            sends[0].1.contains("has rested 20 minutes"),
+            "{}",
+            sends[0].1
+        );
+    }
 }

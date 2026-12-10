@@ -1944,6 +1944,9 @@ impl Runtime {
             return refused("mission_asks_nothing");
         }
         mission.put_away_unix_ms = Some(now);
+        // Put away, the net's episode ends: one that stands again tells the
+        // Conductor's parent again before the operator.
+        mission.net_parent = None;
         crate::diagnostic!(json!({
             "component": "missions", "kind": "mission.put_away", "mission": id,
         }));
