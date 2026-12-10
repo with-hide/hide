@@ -675,7 +675,10 @@ fn a_bot_threads_session_takes_no_star_and_a_held_one_waits_off_its_row() {
     let mut runtime = with_session();
     let _dirs = hold_dirs(&mut runtime);
     runtime.snapshot.navigator.agents[0].unread = false;
-    assert!(runtime.star_session("session"), "the operator's own session");
+    assert!(
+        runtime.star_session("session"),
+        "the operator's own session"
+    );
     runtime.snapshot.navigator.agents[0].bot_thread = Some(1);
     runtime.sync_session_state();
     assert!(runtime.snapshot.navigator.agents[0].revisit.is_none());
