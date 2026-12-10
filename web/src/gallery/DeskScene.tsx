@@ -30,6 +30,8 @@ import { LineButton } from "../LinkSessions";
 import { OutputShelf } from "../components/desk/output-shelf";
 import { ThreadHead, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "../components/desk/thread-list";
+import { ThreadListRail } from "../components/desk/thread-list-rail";
+import { DeskListColumn } from "../components/desk/list-column";
 import { ThreadViews } from "../components/desk/thread-views";
 import { threadList, type ListSession } from "../threadList";
 import { FileDropZone } from "../components/desk/file-drop";
@@ -926,7 +928,7 @@ const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onVie
 /**
  * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the
  * one-row head with the panel toggle closed with the orange dot and open with the green one, the list column with
- * every group and each 작업 row state, and 볼 것 all as picture cards.
+ * every group and each 작업 row state, the same column folded to its rail, and 볼 것 all as picture cards.
  */
 function ThreadLeftStates() {
   const sessions: ListSession[] = [
@@ -945,7 +947,12 @@ function ThreadLeftStates() {
     <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
       <div className="flex w-(--size-settings-sheet-w) max-w-full flex-col gap-sm">{head(false, true)}{head(true, false)}</div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
-        <div className="flex w-(--size-tree-ideal) min-w-0 shrink-0 flex-col border-r border-border bg-sidebar"><ThreadList model={model} picked={{ session: "w1:b", views: false }} reveal={null} actions={LIST_ACTIONS} /></div>
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null }} rail={null} onChange={noop}><ThreadList model={model} picked={{ session: "w1:b", views: false }} reveal={null} actions={LIST_ACTIONS} /></DeskListColumn>
+        <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
+      </div>
+      {/* Folded to its rail (operator decision 2026-12-10, thread80 mockup ③): the marks alone, the turn's dot among them. */}
+      <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border" data-desk-scene-thread-rail="true">
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<ThreadListRail model={model} picked={{ session: "w1:b", views: false }} actions={LIST_ACTIONS} />} onChange={noop}>{null}</DeskListColumn>
         <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
       </div>
     </div>

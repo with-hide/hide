@@ -209,6 +209,17 @@ pub struct DeskLane {
     /// The session panel's width: the edge between it and Desk's desk.
     /// 한눈에 takes the same width, standing where the session panel does.
     pub session_width: Option<u32>,
+    /// The width of a thread's list column at the left's edge, dragged by
+    /// the edge between it and what the left shows; it stays while the
+    /// column is folded, which unfolds back to it.
+    pub list_width: Option<u32>,
+    /// The thread's list column folded to its icon rail; written only while
+    /// true.
+    #[serde(
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub list_folded: bool,
     /// The one fold of a Hide before each bot's room kept its own, read once
     /// into the default bot's [`DeskBotSide`] and never written.
     #[serde(

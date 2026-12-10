@@ -3658,10 +3658,14 @@ export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thum
  * window reads past and sends as null since a session opens at the left (operator decision 2026-12-09, thread #66).
  */
 export type DeskBotSide = { thread?: number; session?: string; from?: number; glance_folded?: boolean };
-/** The widths of Desk's two panels as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
+/** The widths of Desk's two panels and a thread's list column as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {
   view_width: number | null;
   session_width: number | null;
+  /** A thread's list column's width, kept while it is folded to its rail; null (or absent from an older core) until dragged. */
+  list_width?: number | null;
+  /** The thread's list column folded to its icon rail; absent while unfolded. */
+  list_folded?: boolean;
   /**
    * Each bot room's right side, by bot id; a bot with none shows 개요, unfolded. The core still keeps 한눈에's tab and
    * group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47).
