@@ -119,8 +119,13 @@ pub(super) struct SessionAsk {
     name: String,
     /// A sign-in or a permission step: the operator's alone (B17).
     human: bool,
-    /// One line of what it asks, for the operator's line.
+    /// One line of what it asks, for the operator's line; empty while
+    /// `subject` says it.
     line: String,
+    /// What stopped it on a screen only a person ends, the row's or the
+    /// raise's own (`AskSubject::Screen`), which each window words in place
+    /// of `line`, as the session's row says it.
+    subject: Option<crate::model::AskSubject>,
     since_ms: u64,
     /// A question Hide AI read off the root's turn end, not one its agent
     /// put up itself (a native question, an approval, a block): left at
@@ -709,9 +714,13 @@ impl Runtime {
             // What it asks in the words its own row's second line says
             // (`detail`), so the thread's line and the session's row read
             // alike (with-hide/hide#3838); a native question names no hook
-            // message.
+            // message. A stop on a screen only a person ends is said by its
+            // subject, as the row says it, never by a message of the turn
+            // before (with-hide/hide#3841).
+            let subject = screen_subject(row.ask_subject.as_ref());
             let line = match human {
                 Some(turn) => turn.place.clone(),
+                None if subject.is_some() => String::new(),
                 None => row
                     .asked
                     .as_ref()
@@ -727,6 +736,7 @@ impl Runtime {
                 name: row.identity_label.clone(),
                 human: human.is_some(),
                 line: line.chars().take(LINE_CHARS).collect(),
+                subject,
                 since_ms,
                 read_by_ai: human.is_none() && read_by_ai(row),
             });
@@ -753,6 +763,7 @@ impl Runtime {
                     .chars()
                     .take(LINE_CHARS)
                     .collect(),
+                subject: screen_subject(raised.subject.as_ref()),
                 since_ms,
                 // A raise does not say whether its question was the agent's
                 // own, so it stays until answered.
@@ -1146,6 +1157,7 @@ impl Runtime {
                 name: ask.name,
                 pane_id: ask.pane_id,
                 line: ask.line,
+                subject: ask.subject,
             },
             SessionCallOf::Letter { pane, line } => {
                 let row = self.agent_rows().find(|row| row.pane_id == pane);
@@ -1155,6 +1167,7 @@ impl Runtime {
                         .unwrap_or_else(|| pane.clone()),
                     pane_id: pane,
                     line,
+                    subject: None,
                 }
             }
         }
@@ -1583,6 +1596,17 @@ fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
             demand,
             crate::agent_state::AgentDemand::Question | crate::agent_state::AgentDemand::Approval
         )
+}
+
+/// The subject of a row or a raise when it is a stop on a screen only a
+/// person ends, the one subject a session's call carries: the others are
+/// said by its line.
+fn screen_subject(
+    subject: Option<&crate::model::AskSubject>,
+) -> Option<crate::model::AskSubject> {
+    subject
+        .filter(|subject| matches!(subject, crate::model::AskSubject::Screen { .. }))
+        .cloned()
 }
 
 /// The threads whose entry differs between `before` and `after`.
@@ -2384,6 +2408,47 @@ pub(super) mod tests {
 
         bot.row(|row| row.set_activity("working"));
         assert_ne!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+    }
+
+    /// with-hide/hide#3841: a thread whose session stopped on a screen only
+    /// a person ends says, over its box and in 내 차례, what stopped it, the
+    /// one value the session's row says it by, never a message of the turn
+    /// before; the screen let go, the line goes with it.
+    #[test]
+    fn a_thread_whose_session_stopped_on_a_screen_says_why_over_its_box() {
+        let stop = crate::model::AskSubject::Screen {
+            asks: hide_agent_adapter::definition::Asks::AnotherAccount,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| {
+            asking(row);
+            row.ask_subject = Some(stop.clone());
+            row.message = Some("Earlier turn's message".into());
+        });
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let line = bot
+            .runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .and_then(|section| section.asks.first().cloned())
+            .expect("its 내 차례 line");
+        assert!(
+            matches!(&line.ask, DeskThreadAskKind::Session { line, subject, .. }
+                if line.is_empty() && subject.as_ref() == Some(&stop)),
+            "said by what stopped it: {line:?}"
+        );
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question, Some(line), "the tray shows the line");
+
+        bot.row(|row| {
+            row.set_activity("working");
+            row.ask_subject = None;
+        });
         assert_eq!(super::super::tests::page(&bot.runtime).question, None);
     }
 

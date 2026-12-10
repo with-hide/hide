@@ -4230,7 +4230,7 @@ export type DeskThreadAsk = {
    * step is one only a person takes (B17, B19, B45); `mission` a mission a session it started conducts asks, which calls as this line
    * alone (with-hide/hide issue 3802), `line` its decision's words, absent for a gate, a merge or a raise.
    */
-  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string } | { kind: "mission"; mission: string; title: string; line?: string };
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string; /** What stopped it on a screen only a person ends (`screen`), the session row's own subject, worded in place of `line`, then empty; absent otherwise and from an older core. */ subject?: AskSubject | null } | { kind: "mission"; mission: string; title: string; line?: string };
   /** Every mission the thread records that asks now, first asked first; each calls as this line, not its own (with-hide/hide issue 3802). */
   missions?: string[];
 };

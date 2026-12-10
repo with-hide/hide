@@ -45,4 +45,13 @@ describe("deskAskLine", () => {
     expect(deskAskLine({ ask: { kind: "session", name: "outside-files", line: "계정을 고르세요" } }, t)).toBe("outside-files · 계정을 고르세요");
     expect(deskAskLine({ ask: { kind: "session", name: "outside-files", line: "" } }, t)).toBe("outside-files");
   });
+
+  // with-hide/hide issue 3841: a session stopped on a screen only a person ends is said by what stopped it, as its row says it.
+  it("names a session stopped on a screen by what stopped it, in every language", () => {
+    const ko = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+    const en = initializeInterfaceI18n("en").getFixedT(null, "translation");
+    const stop = { kind: "session", name: "outside-files", line: "", subject: { cause: "screen", asks: "another_account" } } as const;
+    expect(deskAskLine({ ask: stop }, ko)).toBe("outside-files · 다른 계정 세션이라 멈췄어요");
+    expect(deskAskLine({ ask: stop }, en)).toBe("outside-files · Stopped: this session belongs to another account");
+  });
 });

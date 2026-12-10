@@ -262,9 +262,12 @@ export function deskAskLine(ask: { ask: DeskAskWords }, t: (key: MessageKey) => 
   switch (ask.ask.kind) {
     case "approval":
       return t(CARD_ASK[ask.ask.card]);
-    case "session":
-      // A letter it left unanswered carries no line of its own: the session's name says who waits.
-      return ask.ask.line ? `${ask.ask.name} · ${ask.ask.line}` : ask.ask.name;
+    case "session": {
+      // A stop on a screen only a person ends is said by what stopped it, as the session's row says it (with-hide/hide
+      // issue 3841); a letter it left unanswered carries no line of its own: the session's name says who waits.
+      const line = ask.ask.subject?.cause === "screen" ? t(`agents.screen.${ask.ask.subject.asks}`) : ask.ask.line;
+      return line ? `${ask.ask.name} · ${line}` : ask.ask.name;
+    }
     case "question":
     case "bot":
       return ask.ask.line;

@@ -2541,6 +2541,11 @@ pub enum DeskThreadAskKind {
         name: String,
         pane_id: String,
         line: String,
+        /// What stopped it, while it stands on a screen only a person ends
+        /// (`AskSubject::Screen`, the session row's own `ask_subject`),
+        /// which the window words in place of `line`, then empty.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subject: Option<crate::model::AskSubject>,
     },
     /// A mission a session the thread started conducts asks the operator
     /// (with-hide/hide#3802, operator decision 2026-12-09): in 내 차례 the
