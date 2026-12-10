@@ -4592,6 +4592,17 @@ fn a_thread_is_in_each_project_it_worked_in_and_its_open_lines_leave_with_it() {
     let summaries = store.ledger_summaries(&project.key).unwrap();
     let sessions: Vec<_> = summaries.iter().map(|summary| &summary.session).collect();
     assert_eq!(sessions, [&thread], "only the thread that worked here");
+    // A write to the thread reaches its projects' next summary pass.
+    let reach = store
+        .session_reach(&std::collections::BTreeSet::from([thread.clone()]))
+        .unwrap();
+    assert!(
+        reach
+            .places
+            .contains(&("device-a".to_owned(), "/repo".to_owned())),
+        "{:?}",
+        reach.places
+    );
     let summary = &summaries[0];
     assert_eq!(
         summary.thread,

@@ -1211,7 +1211,10 @@ impl LabelWorker {
             }
             if thread.next_analysis_at.is_some_and(|at| now >= at) {
                 thread.next_analysis_at = None;
-                if thread.events_loaded {
+                // A running turn is read again first, so its start reads
+                // what the turn has written by now, as a pane's start reads
+                // its session file as it stands.
+                if thread.events_loaded && !thread.turn.working {
                     changed |= self.decide(&id, now);
                 } else {
                     thread.needs_read = true;

@@ -84,6 +84,10 @@ pub(crate) struct ThreadTranscript {
     /// The questions the turn that ended was handed, with the reply that
     /// ended it.
     pub(crate) relay: Option<(u64, Vec<RelayQuestion>)>,
+    /// The words the turn that runs has written so far, which the record
+    /// holds only once the turn ends: a turn's start reads them as a
+    /// session's start reads the messages its file holds so far (B6).
+    pub(crate) running: Option<String>,
 }
 
 /// What a thread is named and placed by besides its words: its bot, its

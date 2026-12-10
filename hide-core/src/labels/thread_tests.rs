@@ -30,6 +30,8 @@ const PLACE: &str = "/work/app";
 struct Desk {
     items: Mutex<Vec<DeskItem>>,
     relay: Mutex<Option<(u64, Vec<RelayQuestion>)>>,
+    /// The words the turn that runs has written so far.
+    running: Mutex<Option<String>>,
     reads: Mutex<Vec<Option<u64>>>,
 }
 
@@ -63,6 +65,7 @@ impl TranscriptSource for Desk {
                 places: vec![(super::LOCAL_TARGET.into(), PLACE.into())],
             },
             relay: self.relay.lock().unwrap().clone(),
+            running: self.running.lock().unwrap().clone(),
         })
     }
 }
@@ -422,4 +425,43 @@ fn an_untold_thread_is_not_read_and_a_stopped_turn_is_not_judged() {
     bench.turn(&harness, false, 1, 0);
     assert_eq!(harness.backend.calls(), 0);
     assert!(bench.worker.take_thread_labels().is_empty());
+}
+
+/// D-07, B6: a turn's start reads what the running turn has written so far,
+/// as a session's start reads the messages its file holds so far, and its
+/// line is the thread's working line; the turn's end reads the reply the
+/// record holds in their place.
+#[test]
+fn a_threads_start_reads_the_running_turns_words_and_its_end_the_reply() {
+    let harness = Harness::new();
+    let desk = Arc::new(Desk::default());
+    let mut bench = bench(&harness, &desk, harness.store());
+    desk.push(user(1, "README 한 줄 만들어줘"));
+    desk.push(reply(2, "만들었어요."));
+    harness.backend.answer("README 한 줄 작성", "done", "");
+    bench.turn(&harness, false, 1, 1);
+    bench.worker.take_thread_labels();
+
+    desk.push(user(3, "테스트 문서도 써줘"));
+    let running = "테스트 문서 초안을 쓰는 중이에요";
+    *desk.running.lock().unwrap() = Some(running.into());
+    harness.backend.begin("README 한 줄 작성");
+    bench.turn(&harness, true, 2, 2);
+    let start = harness.backend.inputs.lock().unwrap()[1].clone();
+    assert!(start.contains(running), "{start}");
+    let [label] = bench.worker.take_thread_labels().try_into().unwrap();
+    assert_eq!(
+        label.working_line.as_deref(),
+        Some("README 한 줄 작성 진행")
+    );
+
+    *desk.running.lock().unwrap() = None;
+    desk.push(reply(4, "테스트 문서를 썼어요."));
+    harness.backend.answer("README 한 줄 작성", "done", "");
+    bench.turn(&harness, false, 3, 3);
+    let end = harness.backend.inputs.lock().unwrap()[2].clone();
+    assert!(
+        end.contains("테스트 문서를 썼어요") && !end.contains(running),
+        "{end}"
+    );
 }
