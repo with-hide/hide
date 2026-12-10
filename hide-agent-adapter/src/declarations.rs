@@ -221,6 +221,14 @@ const OMP_UPDATES: &[UpdateRoute] = &[
 // `AppData\Local\agy\bin` under the home folder: the documented page has
 // no update command, so the update is its install command, which installs
 // the newest release.
+/// The variable that turns agy's own update check off, as a name and the
+/// value agy reads. agy honours only the exact value `true`: with `1`,
+/// `TRUE` or `yes` (agy 1.5.27, measured 2026-12-10) a run still starts
+/// `agy --bg-updater`, which on Windows starts a console program from a
+/// process without a console, and Windows opens a terminal window for it.
+/// Every agy child Hide starts in the background (`hide_ai`'s Antigravity
+/// backend) and the journey's private home set it.
+pub const ANTIGRAVITY_UPDATE_OFF: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
 const ANTIGRAVITY_INSTALL: &str = "https://antigravity.google/docs/getting-started?tab=cli";
 const ANTIGRAVITY_UPDATES: &[UpdateRoute] = &[
     UpdateRoute {
@@ -798,8 +806,8 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         key: AgentId::Antigravity,
         fake_home: journey::FakeHome::Exception {
             auto_update: Some(journey::AutoUpdate::Environment {
-                name: "AGY_CLI_DISABLE_AUTO_UPDATE",
-                value: "1",
+                name: ANTIGRAVITY_UPDATE_OFF.0,
+                value: ANTIGRAVITY_UPDATE_OFF.1,
             }),
             reason: "The API-key environment has not been proven.",
         },

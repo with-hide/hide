@@ -224,7 +224,10 @@ impl AntigravityCliBackend {
     fn environment(workspace: &Path) -> [(&'static str, String); 2] {
         [
             ("PATH", no_programs(workspace)),
-            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1".to_owned()),
+            (
+                hide_agent_adapter::ANTIGRAVITY_UPDATE_OFF.0,
+                hide_agent_adapter::ANTIGRAVITY_UPDATE_OFF.1.to_owned(),
+            ),
         ]
     }
 
