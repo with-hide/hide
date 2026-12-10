@@ -211,7 +211,9 @@ pub struct DeskLane {
     pub session_width: Option<u32>,
     /// The width of a thread's list column at the left's edge, dragged by
     /// the edge between it and what the left shows; it stays while the
-    /// column is folded, which unfolds back to it.
+    /// column is folded, which unfolds back to it. Written only once
+    /// dragged, so a store no one dragged it in reads as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub list_width: Option<u32>,
     /// The thread's list column folded to its icon rail; written only while
     /// true.
