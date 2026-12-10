@@ -31,6 +31,7 @@ import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
+import { ThreadMark } from "./desk/thread-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 
@@ -154,7 +155,8 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
 
 /**
  * A Hide Bot thread's finished reply no window has read, its line to read (mission-132 bot-reads): a session whose
- * parent is its bot, drawn as a session's finished turn is, on the same row body. The done mark beside its bot's face,
+ * parent is its bot, drawn as a session's finished turn is, on the same row body. The thread's own mark (`ThreadMark`,
+ * as its room's reply bar draws it: green for a finished reply, the white dot for a stopped or cut one) beside its bot's face,
  * `#N` and its first post with the time its reply came, the reply's one line (Hide AI's summary of it, else its first
  * line), and the 볼 것 chip of a View it opened that the operator has not looked at, which opens that View at once on
  * the thread's desk; no line names the bot, whose face says it (operator 2026-12-06). A press opens its replies, which reads it, and the line leaves; a
@@ -191,7 +193,7 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark="done" />
+          <ThreadMark row={row} />
           <AskFace bot={bot} />
         </>}
         head={<>
