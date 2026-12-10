@@ -8693,6 +8693,21 @@ mod tests {
             ("봇 스레드 분석", "what runs now?")
         );
         assert_eq!(row.working_line.as_deref(), Some("시안 두 개 만드는 중"));
+        // Summaries off while the bot works: the line goes with the title,
+        // and comes back with them (B3).
+        runtime.ai_settings.as_mut().unwrap().agent_summary = false;
+        runtime.desk_titles_follow_summaries();
+        let row = newest_row(&mut runtime);
+        assert_eq!(
+            (row.title.as_str(), row.working_line.as_deref()),
+            ("what runs now?", None)
+        );
+        runtime.ai_settings.as_mut().unwrap().agent_summary = true;
+        runtime.desk_titles_follow_summaries();
+        assert_eq!(
+            newest_row(&mut runtime).working_line.as_deref(),
+            Some("시안 두 개 만드는 중")
+        );
         let mention = runtime
             .desk_mention_threads()
             .into_iter()

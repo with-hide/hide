@@ -270,8 +270,11 @@ impl Runtime {
         self.compose_desk_mentions();
     }
 
-    /// The working line of thread `thread`'s turn that runs (D-07, B6).
+    /// The working line of thread `thread`'s turn that runs (D-07, B6),
+    /// shown only while Hide AI's summaries are, as a session's line is.
     pub(super) fn desk_working_line(&self, thread: u64) -> Option<String> {
-        self.desk.labels.working.get(&thread).cloned()
+        self.agent_summary()
+            .then(|| self.desk.labels.working.get(&thread).cloned())
+            .flatten()
     }
 }
