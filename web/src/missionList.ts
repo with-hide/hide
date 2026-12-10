@@ -209,7 +209,7 @@ export function rowLine<M extends MissionBrief>(mission: M, turn: TurnItem<M["no
  * plain words on both lists, with no mark inside it (operator decision
  * 2026-12-04, list-tidy option 가).
  */
-export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFunction<"translation">): string {
+export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFunction<"translation">, parentName?: string): string {
   switch (line.kind) {
     case "decision":
       return line.text;
@@ -219,7 +219,7 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
     case "takeover":
       return `${t("mission.noConductor")} · ${line.left > 0 ? t("missionScreen.takeoverLeft", { count: line.left }) : t("missionScreen.takeoverReport")}`;
     case "safety_net":
-      return safetyNetLine(line.net, t);
+      return safetyNetLine(line.net, t, parentName);
     case "letters":
       return heldLettersText(line.letters, t);
     case "worker_blocked":
@@ -241,15 +241,16 @@ export function rowLineText<N extends MissionNodeBrief>(line: RowLine<N>, t: TFu
 }
 
 /** A mission's 내 차례 row in words (mission-126 A1): what it asks first, as the Missions list's row says it. */
-export function missionAskText<M extends MissionBrief>(ask: { mission: M; lead: TurnItem<M["nodes"][number]> }, t: TFunction<"translation">): string {
+/** `parentName`: the safety net's parent told first as the screens name it (`netParentName`), else the card says its registration name. */
+export function missionAskText<M extends MissionBrief>(ask: { mission: M; lead: TurnItem<M["nodes"][number]> }, t: TFunction<"translation">, parentName?: string): string {
   const line = rowLine(ask.mission, ask.lead);
-  return line ? rowLineText(line, t) : "";
+  return line ? rowLineText(line, t, parentName) : "";
 }
 
 /** What follows it on the row: `외 N건 (<the next ask>)`, the rest counted with the next named; null when it asks one thing. */
-export function missionAskMore<M extends MissionBrief>(ask: { mission: M; more: number; next: TurnItem<M["nodes"][number]> | null }, t: TFunction<"translation">): string | null {
+export function missionAskMore<M extends MissionBrief>(ask: { mission: M; more: number; next: TurnItem<M["nodes"][number]> | null }, t: TFunction<"translation">, parentName?: string): string | null {
   if (ask.more <= 0 || !ask.next) return null;
-  return t("mission.askMore", { count: ask.more, next: missionAskText({ mission: ask.mission, lead: ask.next }, t) });
+  return t("mission.askMore", { count: ask.more, next: missionAskText({ mission: ask.mission, lead: ask.next }, t, parentName) });
 }
 
 /**

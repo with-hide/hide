@@ -4,6 +4,7 @@ import { rowBot, rowBotFace } from "./deskBots";
 import { frontDeviceId } from "./devices";
 import { deviceScope } from "./agentScope";
 import { missionAskText } from "./missionList";
+import { netParentName } from "./missions";
 import { allAgents, elsewhereNeedsYou } from "./navigation";
 import { askBotLine, ownAskKey, standOwnAsks, type OwnAsk } from "./ownAsks";
 import { projectRows } from "./projects";
@@ -44,7 +45,7 @@ export function paletteNeedsYou(rest: SnapshotRest | null, agents: AgentRow[], a
         }];
       }
       case "mission":
-        return [{ ...base, kind: "mission", title: own.ask.mission.title, subtitle: missionAskText(own.ask, t), missionId: own.ask.mission.id, deviceId: own.ask.mission.device_id }];
+        return [{ ...base, kind: "mission", title: own.ask.mission.title, subtitle: missionAskText(own.ask, t, netParentName(own.ask.mission.safety_net, agents)), missionId: own.ask.mission.id, deviceId: own.ask.mission.device_id }];
       case "automation":
         return [{ ...base, kind: "automation", title: own.ask.automation.name, subtitle: t("automationScreen.ask.line", { reason: pauseReasonText(own.ask.reason, t) }), automationId: own.ask.automation.id }];
       default:

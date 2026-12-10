@@ -879,9 +879,9 @@ export function shownEscalation(mission: { conductor_letters?: MissionHeldLetter
  * The safety net in one line, as a mission's row and a Needs You row say it: the held count with what is missing, no Conductor at
  * all, or why its Conductor has not settled them in the card's own words (`safetyNetUnsettledText`, the core's `notice_held`).
  */
-export function safetyNetLine(net: MissionSafetyNet, t: TFunction<"translation">): string {
+export function safetyNetLine(net: MissionSafetyNet, t: TFunction<"translation">, parentName?: string): string {
   const count = net.nodes.length;
-  return net.conductor_present ? t("mission.net.line", { count, why: safetyNetUnsettledText(net, t) }) : t("mission.net.noConductor", { count });
+  return net.conductor_present ? t("mission.net.line", { count, why: safetyNetUnsettledText(net, t, parentName) }) : t("mission.net.noConductor", { count });
 }
 
 /**
@@ -1019,14 +1019,25 @@ export function heldLettersText(letters: MissionHeldLetters, t: TFunction<"trans
  * operator (`notice_held`); else, once the Conductor's parent was told first (`parent_told`, mission-144 E1), that it got it first
  * and it is still stuck; else that the Conductor has not settled what is held.
  */
-export function safetyNetUnsettledText(net: MissionSafetyNet, t: TFunction<"translation">): string {
+export function safetyNetUnsettledText(net: MissionSafetyNet, t: TFunction<"translation">, parentName?: string): string {
   if (net.notice_held) return t("mission.net.untold", { why: t(`mission.net.heldFor.${net.notice_held}`) });
   const parent = net.parent_told;
   if (!parent) return t("mission.net.unsettled");
   // A Hide Bot thread is named by its number (`#86`), an agent by its name: both are inserted values, so the words after them take no
   // particle that depends on their last sound (docs/LOCALIZATION.md, Writing the copy).
   if (parent.thread != null) return t("mission.net.parentThread", { thread: parent.thread });
-  return t("mission.net.parentAgent", { name: parent.name });
+  return t("mission.net.parentAgent", { name: parentName ?? parent.name });
+}
+
+/**
+ * The agent told first of a safety net as the operator's screens name it (`netParentName` below): the title its row shows
+ * (`identity_label`), found by the registration name `parent_told.name`, which is the row's `id`; none for a thread, which is
+ * named by its number, or while the agent is not in the snapshot, when the card says the registration name.
+ */
+export function netParentName(net: MissionSafetyNet | null | undefined, rows: readonly Pick<AgentRow, "id" | "identity_label">[] | null | undefined): string | undefined {
+  const parent = net?.parent_told;
+  if (!parent || parent.thread != null) return undefined;
+  return rows?.find((row) => row.id === parent.name)?.identity_label || undefined;
 }
 
 /**

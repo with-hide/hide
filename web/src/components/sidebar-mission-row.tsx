@@ -24,7 +24,7 @@ import { KindIcon } from "./kind-mark";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
 import { FoldLane } from "./sidebar-agent-row";
-import { NetHandBack } from "./safety-net-choices";
+import { NetHandBack, useNetParentName } from "./safety-net-choices";
 import { RowPlace, SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
 import { ToolLabel } from "./tool-mark";
@@ -76,8 +76,9 @@ export function useMissionPlace(ask: MissionAsk): string | null {
  */
 export function MissionAskLine({ ask, className }: { ask: Pick<MissionAskOf<MissionBrief>, "mission" | "lead" | "more" | "next">; className?: string }) {
   const { t } = useInterfaceTranslation();
-  const what = missionAskText(ask, t);
-  const more = missionAskMore(ask, t);
+  const parentName = useNetParentName(ask.mission.safety_net);
+  const what = missionAskText(ask, t, parentName);
+  const more = missionAskMore(ask, t, parentName);
   return (
     <span className={cn("flex min-w-0 items-baseline gap-xs text-caption", className)} data-ask-line="mission" data-mission-ask-lead={ask.lead.kind}>
       <span className="min-w-0 truncate text-warning" title={what}>{what}</span>
@@ -159,7 +160,8 @@ export function SidebarMissionRow({ ask, inset, actions, place: placed = true, m
   const place = placed ? project : null;
   const device = useMissionDevice(ask);
   const tool = ask.mission.tool;
-  const name = [ask.mission.title, device, t("mission.attention"), missionAskText(ask, t), missionAskMore(ask, t), place].filter(Boolean).join(", ");
+  const parentName = useNetParentName(ask.mission.safety_net);
+  const name = [ask.mission.title, device, t("mission.attention"), missionAskText(ask, t, parentName), missionAskMore(ask, t, parentName), place].filter(Boolean).join(", ");
   const menu = missionRowMenu(ask, actions, t);
   const more = t("taskLens.more", { name: ask.mission.title });
   return (

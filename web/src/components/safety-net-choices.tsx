@@ -1,8 +1,9 @@
 import { EllipsisIcon } from "lucide-react";
 import { useInterfaceTranslation } from "../i18n/client";
+import { useShellStore } from "../store";
 import { cn } from "../lib/utils";
-import type { HeldRowChoice } from "../missions";
-import type { MissionHeldNode } from "../snapshot";
+import { netParentName, type HeldRowChoice } from "../missions";
+import type { MissionHeldNode, MissionSafetyNet } from "../snapshot";
 import { EntryDropdown, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 
@@ -13,6 +14,11 @@ import { Button } from "./ui/button";
 // row with what the core lists for it, `다시 진행` and `이 단계 빼기`, the
 // second turning into `빼기 확인` on its first press and sent only on the
 // next. The caller sends the one event a press means; these draw.
+
+/** The safety net's parent told first by the title the window's rows show it with (`netParentName`); none for a thread or an agent not listed. */
+export function useNetParentName(net: MissionSafetyNet | null | undefined): string | undefined {
+  return useShellStore((s) => netParentName(net, s.agents));
+}
 
 /** `size="phone"` draws at the phone's touch size. */
 type Size = "desktop" | "phone";
