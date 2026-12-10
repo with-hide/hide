@@ -281,3 +281,57 @@ it.each([1, 2])("a key emitted while held input drains follows all %s accepted s
     { pane_id: "w1:p1", bytes_base64: "a" },
   ]);
 });
+
+/** The textarea, with one Hangul syllable after another composed into it and sent, as the input method writes them. */
+async function composed(syllables: string[]) {
+  const textarea = document.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "";
+  for (const syllable of syllables) {
+    textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    textarea.value += syllable;
+    textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: syllable, bubbles: true }));
+    await vi.advanceTimersByTimeAsync(1);
+    textarea.dispatchEvent(new CompositionEvent("compositionend", { data: syllable, bubbles: true }));
+    await vi.advanceTimersByTimeAsync(1);
+  }
+  return textarea;
+}
+
+/** A key the input method takes (229) outside a composition, writing `value` into the textarea as it does. */
+function inputMethodKey(textarea: HTMLTextAreaElement, value: string, data: string) {
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code: "KeyF", keyCode: 229, bubbles: true }));
+  textarea.value = value;
+  // A browser's own input event crosses shadow roots (`composed`), which is how xterm tells it from a pasted one.
+  textarea.dispatchEvent(new InputEvent("input", { inputType: "insertText", data, bubbles: true, composed: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Process", code: "KeyF", keyCode: 229, bubbles: true }));
+}
+
+// with-hide/hide issue 3788: right after an input source switch the macOS
+// Korean input method commits the first jamo on its own, then replaces it with
+// the syllable on the next key; the program read every syllable of the line
+// again after the lone jamo.
+it("an input method replacing the jamo it committed reaches the program as Backspace and the syllable", async () => {
+  const sent = terminal("w1:p1");
+  vi.useFakeTimers();
+  const textarea = await composed(["한", "글"]);
+  inputMethodKey(textarea, "한글ㄹ", "ㄹ");
+  inputMethodKey(textarea, "한글로", "로");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent().map((payload) => payload.bytes_base64).join("")).toBe("한글ㄹ\x7f로");
+});
+
+it("a composition an input method key starts is sent once, with the space that ends it", async () => {
+  const sent = terminal("w1:p1");
+  vi.useFakeTimers();
+  const textarea = await composed(["한"]);
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Process", code: "KeyR", keyCode: 229, bubbles: true }));
+  textarea.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  textarea.value = "한글";
+  textarea.dispatchEvent(new CompositionEvent("compositionupdate", { data: "글", bubbles: true }));
+  textarea.dispatchEvent(new CompositionEvent("compositionend", { data: "글", bubbles: true }));
+  textarea.value = "한글 ";
+  textarea.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: " ", bubbles: true, composed: true }));
+  textarea.dispatchEvent(new KeyboardEvent("keyup", { key: "Process", code: "KeyR", keyCode: 229, bubbles: true }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent().map((payload) => payload.bytes_base64).join("")).toBe("한글 ");
+});
