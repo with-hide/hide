@@ -113,9 +113,12 @@ export function GlancePanel({ now = null, week, projects, start = null, automati
         </Hint>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg">
-        {now}
-        {/* The week line's row lights past its words, which stand on the parts' names. */}
-        <div className="-mx-xs">{week}</div>
+        {/* The now line and the week line stand together as 개요's first part, a part's head-to-row step apart (operator
+            2026-12-11, PR 3881); the week line's row lights past its words, which stand on the parts' names. */}
+        <div className="flex min-w-0 flex-col gap-xs" data-desk-glance-top="true">
+          {now}
+          <div className="-mx-xs">{week}</div>
+        </div>
         <Part head={<PartHead icon={<FolderIcon />} label={projects.rows.length > 0 ? <CountedName phrase={(options) => t("desk.glance.projects", options)} count={projects.rows.length} /> : t("desk.glance.projectsNone")} />} label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">
           {projects.rows.map((row) => <ProjectRow key={row.project?.id ?? NO_PROJECT_ROW} row={row} projects={projects} />)}
           {start}
