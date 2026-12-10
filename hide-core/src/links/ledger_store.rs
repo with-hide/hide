@@ -2464,6 +2464,7 @@ impl LinkStore {
                 ended_at_unix_ms: session.ended_at,
                 open_missed,
                 subtree_open_missed: subtree.get(&identity).copied().unwrap_or(0),
+                thread: None,
                 missed,
                 asks,
                 last_line,

@@ -1534,6 +1534,7 @@ impl Runtime {
             title: thread_title(line),
             text: line.text.clone(),
             text_cut: line.text_cut,
+            working_line: None,
             files: line.files,
             attachments: line.attachments.clone(),
             preview: line.preview.clone(),
@@ -2559,6 +2560,7 @@ impl Runtime {
                     number: line.number,
                     bot: bot.to_owned(),
                     title: thread_title(line),
+                    text: line.text.clone(),
                     state: desk_thread_state(line, facts.get(&line.number).unwrap_or(&none)),
                 })
             })
@@ -3151,5 +3153,131 @@ mod tests {
         assert!(body.queued.is_empty() && body.conversation.items.is_empty());
         let line = threads.line(number).unwrap();
         assert_eq!((line.queued, line.paused), (0, false));
+    }
+
+    /// The keys a value writes are ones the contract's def names, and the
+    /// ones it requires are there.
+    fn fits(def: &serde_json::Value, value: &serde_json::Value) -> Result<(), String> {
+        let named: Vec<&String> = def["properties"].as_object().unwrap().keys().collect();
+        let have: Vec<&String> = value.as_object().unwrap().keys().collect();
+        let open = def["additionalProperties"] != serde_json::Value::Bool(false);
+        for key in &have {
+            if !open && !named.contains(key) {
+                return Err(format!("{key} is not in the contract: {value}"));
+            }
+        }
+        for key in def["required"].as_array().unwrap() {
+            let key = key.as_str().unwrap();
+            if value.get(key).is_none() {
+                return Err(format!("{key} is missing: {value}"));
+            }
+        }
+        for (key, shape) in def["properties"].as_object().unwrap() {
+            let Some(field) = value.get(key) else {
+                continue;
+            };
+            let typed = match shape["type"].as_str() {
+                Some("string") => field.is_string(),
+                Some("integer") => field.is_u64(),
+                Some("boolean") => field.is_boolean(),
+                _ => true,
+            };
+            if !typed || shape.get("const").is_some_and(|value| value != field) {
+                return Err(format!("{key} is not its contract's {shape}: {field}"));
+            }
+            if let Some(values) = shape["enum"].as_array()
+                && !values.contains(field)
+            {
+                return Err(format!("{key} is none of {values:?}: {field}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// PRD bot-thread-analysis c1: a thread's row, its `@` menu entry and
+    /// the source a record line names it by are the shapes
+    /// `contracts/hided-ws.schema.json` names, so the screen draws the AI
+    /// title, the first post, the working line and the thread chip from the
+    /// contract alone.
+    #[test]
+    fn a_threads_row_mention_and_source_are_the_shapes_the_wire_contract_names() {
+        use crate::links::ledger::{SessionIdentity, SessionWorkSummary, ThreadSource};
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../contracts/hided-ws.schema.json"))
+                .unwrap();
+        let defs = &schema["$defs"];
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        let mut posted = line(0);
+        posted.text = "첫 줄이에요\n둘째 줄에만 있는 낱말".into();
+        let body = ThreadBody::lost(&mut posted);
+        let number = runtime.desk.threads.create(posted, body);
+        runtime.compose_desk_sections();
+
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let row = section.rows.iter().find(|row| row.number == number).unwrap();
+        let mut wire = serde_json::to_value(row).unwrap();
+        fits(&defs["deskThreadRowLabel"], &wire).unwrap();
+        assert!(wire.get("working_line").is_none(), "no turn runs: {wire}");
+        assert_eq!(wire["text"], "첫 줄이에요\n둘째 줄에만 있는 낱말");
+        let mut working = row.clone();
+        working.working_line = Some("시안 두 개 만드는 중".into());
+        wire = serde_json::to_value(&working).unwrap();
+        fits(&defs["deskThreadRowLabel"], &wire).unwrap();
+        assert_eq!(wire["working_line"], "시안 두 개 만드는 중");
+
+        let mentions = runtime.snapshot.desk_mentions.as_deref().unwrap();
+        let mention = mentions
+            .threads
+            .iter()
+            .find(|thread| thread.number == number)
+            .unwrap();
+        let wire = serde_json::to_value(mention).unwrap();
+        fits(&defs["deskMentionThread"], &wire).unwrap();
+        assert_eq!(wire["text"], "첫 줄이에요\n둘째 줄에만 있는 낱말");
+        assert_eq!(wire["title"], row.title);
+
+        let source = ThreadSource {
+            bot: "bot-2".into(),
+            bot_name: "지킬".into(),
+            number: 75,
+            item: Some(12),
+            gone: true,
+        };
+        let wire = serde_json::to_value(&source).unwrap();
+        fits(&defs["threadSource"], &wire).unwrap();
+        let live = ThreadSource {
+            item: None,
+            gone: false,
+            ..source
+        };
+        let work = SessionWorkSummary {
+            session: SessionIdentity::thread("node", 75),
+            title: "봇 스레드 대화분석".into(),
+            fallback_title: "hide-bot".into(),
+            native_title: None,
+            manual_title: None,
+            cwd: None,
+            ended_at_unix_ms: None,
+            open_missed: 0,
+            subtree_open_missed: 0,
+            missed: Vec::new(),
+            thread: Some(live),
+            asks: Vec::new(),
+            last_line: None,
+            committed_at_unix_ms: None,
+            parent: None,
+        };
+        let wire = serde_json::to_value(&work).unwrap();
+        assert_eq!(
+            wire["session"],
+            serde_json::json!({"device_id": "node", "agent": "hide-bot", "session_id": "75"})
+        );
+        assert_eq!(
+            wire["thread"],
+            serde_json::json!({"bot": "bot-2", "bot_name": "지킬", "number": 75})
+        );
+        fits(&defs["threadSource"], &wire["thread"]).unwrap();
+        assert_eq!(SessionIdentity::thread("node", 75).thread_number(), Some(75));
     }
 }

@@ -4188,6 +4188,7 @@ pub(super) mod tests {
             ended_at_unix_ms: None,
             open_missed: 0,
             subtree_open_missed: 0,
+            thread: None,
             missed: Vec::new(),
             asks: asks
                 .iter()

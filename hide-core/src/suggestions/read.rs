@@ -302,6 +302,7 @@ fn evidence(line: &Line, input: &ReadInput<'_>) -> Vec<SuggestionEvidenceSnapsho
             given: record.said.as_ref().and_then(|said| said.given),
             excerpt: None,
             unreadable: false,
+            thread: None,
         })
         .collect()
 }

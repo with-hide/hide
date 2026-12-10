@@ -6406,6 +6406,11 @@ pub struct BacklogOriginSnapshot {
     /// this device and never sent to GitHub (D-21).
     pub request: Option<String>,
     pub answer: Option<String>,
+    /// The Hide Bot thread the missed line came from, with its item, which
+    /// the item's source chip names in place of a session (PRD
+    /// bot-thread-analysis B11); absent for a session's line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::links::ledger::ThreadSource>,
 }
 
 impl BacklogOriginSnapshot {

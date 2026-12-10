@@ -294,6 +294,52 @@ pub struct SessionIdentity {
     pub session_id: String,
 }
 
+/// The `agent` of a Hide Bot thread's conversation in the record (PRD
+/// bot-thread-analysis D-02, D-03): the thread is one conversation, named by
+/// its number on the core that keeps it, whichever agent session its bot
+/// ran it in, so a profile switch keeps one record (B19).
+pub const THREAD_AGENT: &str = "hide-bot";
+
+impl SessionIdentity {
+    /// Thread `number`'s conversation on the core `device`.
+    pub fn thread(device: &str, number: u64) -> Self {
+        Self {
+            device_id: device.to_owned(),
+            agent: THREAD_AGENT.to_owned(),
+            session_id: number.to_string(),
+        }
+    }
+
+    /// The thread this conversation is, when it is a thread's.
+    pub fn thread_number(&self) -> Option<u64> {
+        (self.agent == THREAD_AGENT)
+            .then(|| self.session_id.parse().ok())
+            .flatten()
+    }
+}
+
+/// The Hide Bot thread a record line came from (PRD bot-thread-analysis
+/// D-09, D-10, D-14): what its chip draws (the bot's face, `지킬 #75`) and
+/// where a press goes. `contracts/hided-ws.schema.json`, `threadSource`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSource {
+    /// The bot's id, whose face the chip draws.
+    pub bot: String,
+    /// The bot's name as the thread's record last read it, so a bot renamed
+    /// or deleted since still names its threads.
+    pub bot_name: String,
+    pub number: u64,
+    /// The thread item the line names: the message the turn answered, whose
+    /// reply follows it. Absent on a work summary, whose missed lines name
+    /// theirs as `turn_offset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    /// The thread was deleted or let go: the chip is dimmed and opens
+    /// nothing (D-14, B17).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
 /// Conversation-owned words, separate from a pane's current execution.
 /// Uses the link ledger's existing session retention and bounded PR list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -833,6 +879,10 @@ pub struct SessionWorkSummary {
     pub open_missed: usize,
     pub subtree_open_missed: usize,
     pub missed: Vec<MissedWork>,
+    /// The Hide Bot thread this conversation is ([`THREAD_AGENT`]), which
+    /// its lines' chip names in place of a session's; absent for a session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadSource>,
     /// The questions to the operator that still wait, oldest first, as the
     /// record's `나를 기다리는 것` lists them; the row reads them (status-model.md,
     /// A question still waiting). Core only.

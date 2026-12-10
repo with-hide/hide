@@ -121,6 +121,11 @@ pub struct PhoneThreadRow {
     /// line of words, else the letter it handed; none for a reply that only
     /// started a session.
     pub line: Option<PhoneThreadLine>,
+    /// Hide AI's line for the turn its bot runs now, as the desktop's row
+    /// has it (`DeskThreadRow::working_line`, PRD bot-thread-analysis B22);
+    /// absent otherwise, so a phone that predates it reads nothing new.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_line: Option<String>,
     pub replies: u32,
     pub sessions: u32,
     pub state: DeskThreadState,
@@ -421,6 +426,7 @@ impl PhoneThreadRow {
             },
             files: row.files,
             line,
+            working_line: row.working_line.clone(),
             replies: row.replies,
             sessions: row.sessions,
             state: row.state,
@@ -565,6 +571,7 @@ mod tests {
             title: format!("thread {number}"),
             text: "secret first post past its title".into(),
             text_cut: false,
+            working_line: None,
             files: 1,
             attachments: vec![DeskAttachment {
                 name: "a.png".into(),
