@@ -2130,6 +2130,26 @@ describe("Hide Bot's room", () => {
     expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
   });
 
+  // PRD bot-thread-analysis D-07, B6, B7: the reply bar and the conversation's foot say Hide AI's line for the turn once it
+  // came, timed as before; at the turn's end the bar is its replies again.
+  it("says Hide AI's turn line on the reply bar and at the conversation's foot while the bot answers", async () => {
+    const answered: DeskItem = { kind: "reply", id: 2, agent: "claude", text: "x", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([answered], { state: "thinking", row: { mark: "going" } }));
+    await act(async () => useShellStore.setState({ deskLive: writingNow({ text: "", step: "other", sent_at_ms: Date.now() - 7_000 }) }));
+    const foot = () => document.body.querySelector(`${OPEN} [data-working-line]`);
+    expect(foot()?.textContent).toContain("Running a command");
+    await show(desk(), thread([answered], { state: "thinking", row: { mark: "going", working_line: "시안 두 개 만드는 중" } }));
+    expect(foot()?.getAttribute("data-working-line-ai")).toBe("true");
+    expect(foot()?.textContent).toMatch(/^시안 두 개 만드는 중·\ds$/);
+    await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
+    const bar = () => document.body.querySelector("[data-desk-thread-row='1'] [data-desk-thread-bar]")!;
+    expect(bar().querySelector("[data-working-line]")?.textContent).toMatch(/^시안 두 개 만드는 중·\ds$/);
+    await act(async () => useShellStore.setState({ deskLive: null }));
+    await show(desk(), thread([answered], { state: "done", row: { mark: "quiet" } }));
+    expect(bar().querySelector("[data-working-line]")).toBeNull();
+    expect(bar().querySelector("[data-desk-thread-replies]")?.textContent).toBe("1 reply");
+  });
+
   it("keeps one working line from the send to the turn's end, saying its step, and drops it while an approval waits (feedback 1 c3)", async () => {
     await render(desk(), undefined, thread());
     const line = () => document.body.querySelector(`${OPEN} [data-working-line]`)?.getAttribute("data-working-line") ?? null;

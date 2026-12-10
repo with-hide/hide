@@ -437,6 +437,32 @@ it("draws a room with the desktop's list: one dot per thread, the core's mark le
   }
 });
 
+// PRD bot-thread-analysis B1, B5, B6, B22: the phone names a thread by Hide AI's title in its head, keeps the post's own
+// words in the room's list, and says Hide AI's turn line on the reply bar and at the conversation's foot while it works.
+it("keeps the post in the room, the AI title in the head, and Hide AI's turn line while the bot answers", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const working = row(12, { title: "서명 키 점검", text: "Check the 1.3.1 signing\nand the notarization", state: "thinking", mark: "going", replies: 0, working_line: "서명 키 비교하는 중" });
+    await serve({ ...BOTS, rows: [working], asks: [] });
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    const thread = () => q('[data-desk-thread-row="12"]')!;
+    expect(thread().querySelector("[data-desk-thread-text]")?.textContent).toContain("and the notarization");
+    expect(thread().querySelector("[data-desk-thread-bar] [data-working-line]")?.textContent).toBe("서명 키 비교하는 중");
+    await click('[data-desk-thread-open="12"]');
+    await answer({ ok: true, value: { ...page(), row: working, items: [] } satisfies PhoneThreadPage });
+    expect(q("[data-desk-thread-title]")?.textContent).toBe("#12 서명 키 점검");
+    expect(q('[data-desk-item="working"] [data-working-line]')?.textContent).toBe("서명 키 비교하는 중");
+    // A Mac before the post rode the row sends its first line as the title, which the room shows as the post.
+    // Back goes to the room it was opened from.
+    await click('[data-desk-thread-close="back"]');
+    await serve({ ...BOTS, rows: [row(12, { title: "Check the 1.3.1 signing", rev: 4 })], asks: [] });
+    expect(thread().querySelector("[data-desk-thread-text]")?.textContent).toContain("Check the 1.3.1 signing");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a thread's question as one line of 내 차례 that opens the thread at its card, and answers it by a choice", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {

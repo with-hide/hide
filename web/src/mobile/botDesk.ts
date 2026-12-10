@@ -27,7 +27,7 @@ export function openerOf(row: { automation?: string; connection?: string }): Des
   return { kind: "operator" };
 }
 
-/** A room's row as the desktop's list draws it: the title stands for the post, its last reply's line for the preview. */
+/** A room's row as the desktop's list draws it: its post, else its title, standing for the post, its last reply's line for the preview. */
 export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
   return {
     number: row.number,
@@ -38,8 +38,10 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     ...(row.last_reply_at_unix_ms !== undefined ? { last_reply_at_unix_ms: row.last_reply_at_unix_ms } : {}),
     agent: row.agent,
     title: row.title,
-    text: row.title,
-    text_cut: false,
+    // The post as it was sent (B5); a Mac before the post rode the row sends its first line as the title.
+    text: row.text ?? row.title,
+    text_cut: row.text_cut ?? false,
+    ...(row.working_line ? { working_line: row.working_line } : {}),
     files: row.files,
     attachments: [],
     preview: row.line,

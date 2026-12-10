@@ -21,7 +21,8 @@ const PHASE_WORDS = {
  * The one line that says an agent is working (feedback 1 c3), at the foot of
  * Desk's conversation and of a session's thread alike: Hide's small owl
  * looking about (`WorkingOwl`), what it does now in a
- * short word from a closed set, then how long the turn has run. Only the word
+ * short word from a closed set, or on a Hide Bot thread Hide AI's line for the turn once it came (`line`), then how
+ * long the turn has run. Only the word
  * moves, a slow shimmer (`.working-shimmer`), still under reduced motion; the
  * time stays still. Its height is fixed, so the conversation does not jump
  * when it goes. The caller draws it from the moment a message is sent until
@@ -32,12 +33,12 @@ const PHASE_WORDS = {
  * beside it already says who works, and the owl, Hide watching an agent, stays
  * in a pane's conversation (operator 2026-12-06, mission-132 thread-chips).
  */
-export function WorkingLine({ phase, since, place, owl = true }: { phase: WorkingPhase; since: number | null; place?: number; owl?: boolean }) {
+export function WorkingLine({ phase, since, place, line, owl = true }: { phase: WorkingPhase; since: number | null; place?: number; /** Hide AI's line for the turn, said in place of the word (a Hide Bot thread's, PRD bot-thread-analysis B6). */ line?: string; owl?: boolean }) {
   const { t } = useInterfaceTranslation();
   return (
-    <p role="status" className="flex h-(--size-control-compact) shrink-0 items-center gap-xxs text-caption text-muted-foreground" data-working-line={phase}>
+    <p role="status" className="flex h-(--size-control-compact) min-w-0 shrink-0 items-center gap-xxs text-caption text-muted-foreground" data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
       {owl ? <WorkingOwl className="mr-xxs" /> : null}
-      <span className="working-shimmer">{phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase])}</span>
+      <span className="working-shimmer min-w-0 truncate">{line ?? (phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase]))}</span>
       {since !== null ? <><span aria-hidden="true">·</span><Elapsed since={since} /></> : null}
     </p>
   );

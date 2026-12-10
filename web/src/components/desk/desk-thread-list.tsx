@@ -151,7 +151,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, onOpen
       <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-xs">
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails || turn ? row.agent : null} badge={null} />
-        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
+        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} line={turn.line} owl={false} /></span> : row.replies > 0 ? (
           // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
           <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>

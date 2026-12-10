@@ -842,20 +842,26 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  */
 export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
 
-/** A Hide Bot thread's working line: its word, the place in the seat line it says, and when its time counts from. */
-export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?: number };
+/**
+ * A Hide Bot thread's working line: its word, the place in the seat line it says, when its time counts from, and Hide
+ * AI's line for the turn (`line`), which the line says in place of the word once it came (PRD bot-thread-analysis D-07, B6).
+ */
+export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?: number; line?: string };
 
 /**
  * What a Hide Bot thread's working line says (mission-132), counted from when its message was sent: `불러오는 중` while
  * its seat's process opens or it is about to take a seat, `대기 n번째` while it waits in the seat line, then what its
  * agent does; nothing while a card asks the operator, its agent cannot take the message (`blocked`), or nothing runs.
- * `sent` is when the message that waits was sent, null when no message waits.
+ * `sent` is when the message that waits was sent, null when no message waits. While its agent works, Hide AI's line for
+ * the turn (`working_line`, the turn start's line a session's working line says) stands in place of the word once it came,
+ * with the same time (PRD bot-thread-analysis D-07, B6); a seat's wait and its opening keep their words.
  */
-export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked">, asks: boolean, sent: number | null): ThreadTurnLine | null {
+export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked" | "working_line">, asks: boolean, sent: number | null): ThreadTurnLine | null {
   if (asks) return null;
-  if (live) return { phase: live.loading ? "loading" : deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms };
+  const line = row.working_line ? { line: row.working_line } : {};
+  if (live) return live.loading ? { phase: "loading", since: live.sent_at_ms ?? live.started_at_ms } : { phase: deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms, ...line };
   if (row.state === "waiting" && row.blocked === null) return row.wait !== null ? { phase: "waiting", since: sent, place: row.wait } : { phase: "loading", since: sent };
-  if (row.state === "thinking") return { phase: "thinking", since: null };
+  if (row.state === "thinking") return { phase: "thinking", since: null, ...line };
   return null;
 }
 
