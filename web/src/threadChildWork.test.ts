@@ -52,7 +52,7 @@ describe("a bot thread's sessions line", () => {
 
   it("says what a session waits on the operator for, and nothing while it works", () => {
     expect(t(childHold(session("a", { ask: "approval" }))!)).toBe("Waiting for approval");
-    expect(t(childHold(session("a", { limit: true }))!)).toBe("Usage limit");
+    expect(t(childHold(session("a", { ask: "blocked" }))!)).toBe("Blocked");
     expect(childHold(session("a"))).toBeNull();
   });
 });

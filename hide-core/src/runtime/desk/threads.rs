@@ -26,7 +26,7 @@ use crate::desk::thread_store::{
     ThreadSpawned, ThreadStore, ThreadsMigrated, ThreadsRestored,
 };
 use crate::model::{
-    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskGlanceFile, DeskHostState,
+    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskAskKind, DeskGlanceFile, DeskHostState,
     DeskJobActivity, DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind,
     DeskThreadBlocked, DeskThreadChildSession, DeskThreadChildWork, DeskThreadCounts,
     DeskThreadMade, DeskThreadPreview, DeskThreadProject, DeskThreadRow, DeskThreadState,
@@ -956,26 +956,19 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.open_ask().is_some()
 }
 
-/// Session `spawned` of a thread as its reply bar lists it (`child_work`),
-/// while it works (`working`, the pass's one reading of it) or waits on the
-/// operator: its row asks, or its last turn ended on its account's usage
-/// limit with nothing of it going on. A session that conducts a mission is
-/// its mission's line, never its own; one at rest or ended is not listed.
+/// Session `spawned` of a thread as the pass reads it for its reply bar
+/// (`child_work`): while it works (`working`, the pass's one reading of it)
+/// or its row asks, with what it asks; whether that ask is the operator's
+/// is its thread's 내 차례 line's to say ([`shown_child_work`]). A session
+/// that conducts a mission is its mission's line, never its own; one at
+/// rest or ended is not listed.
 fn child_session(
     spawned: &ThreadSpawned,
     found: &ThreadCard<'_>,
     working: bool,
 ) -> Option<DeskThreadChildSession> {
     let card = &found.card;
-    if card.mission.is_some() {
-        return None;
-    }
-    let ask = card.ask;
-    let limit = ask.is_none()
-        && found.row.is_some_and(|row| {
-            crate::agent_state::turn::turn_end(row) == Some(crate::model::SessionEnd::Limit)
-        });
-    if !working && ask.is_none() && !limit {
+    if card.mission.is_some() || (!working && card.ask.is_none()) {
         return None;
     }
     Some(DeskThreadChildSession {
@@ -984,22 +977,42 @@ fn child_session(
         title: card.title.clone(),
         agent_kind: card.agent_kind.clone(),
         mark: card.mark,
-        ask,
-        limit,
+        ask: card.ask,
         started_at_unix_ms: spawned.at_ms,
     })
 }
 
-/// A thread's listed sessions in the order its reply bar reads them: those
-/// that wait on the operator first, then the newest started first, so the
-/// one it names is what the operator acts on, else the latest work.
+/// A thread's sessions newest started first, the order its reply bar reads
+/// the ones at work in.
 fn children_in_order(mut children: Vec<DeskThreadChildSession>) -> Vec<DeskThreadChildSession> {
-    children.sort_by(|a, b| {
-        b.held()
-            .cmp(&a.held())
-            .then(b.started_at_unix_ms.cmp(&a.started_at_unix_ms))
-    });
+    children.sort_by(|a, b| b.started_at_unix_ms.cmp(&a.started_at_unix_ms));
     children
+}
+
+/// What a thread's row says its sessions do, from the pass's read (`work`)
+/// and the session its 내 차례 line calls the operator about (`called`,
+/// only while the thread asks): that one first, with what it asks (a letter
+/// it waits on read as a question), then those at work; a session that asks
+/// only its bot is left out, since its bot takes it up and the row's dot
+/// says no one called the operator, so the row's two lines never disagree
+/// (operator, 2026-12-10).
+pub(super) fn shown_child_work(
+    mut work: DeskThreadChildWork,
+    called: Option<&str>,
+) -> DeskThreadChildWork {
+    let mut held = None;
+    work.sessions.retain_mut(|session| {
+        if called.is_some() && session.pane_id.as_deref() == called {
+            session.ask = Some(session.ask.unwrap_or(DeskAskKind::Question));
+            held = Some(session.clone());
+            return false;
+        }
+        session.ask.is_none()
+    });
+    if let Some(held) = held {
+        work.sessions.insert(0, held);
+    }
+    work
 }
 
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
@@ -1684,7 +1697,14 @@ impl Runtime {
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
             missions: line.missions.clone(),
-            child_work: self.desk.threads.child_work(line.number),
+            child_work: shown_child_work(
+                self.desk.threads.child_work(line.number),
+                ask.filter(|_| state == DeskThreadState::Asking)
+                    .and_then(|(ask, _)| match &ask.ask {
+                        DeskThreadAskKind::Session { pane_id, .. } => Some(pane_id.as_str()),
+                        _ => None,
+                    }),
+            ),
             mission_answers: line
                 .mission_answers
                 .iter()

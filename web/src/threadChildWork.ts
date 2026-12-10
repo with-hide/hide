@@ -40,10 +40,13 @@ const HOLD: Record<NonNullable<DeskThreadChildSession["ask"]>, MessageKey> = {
   blocked: "desk.list.child.hold.blocked",
 };
 
-/** What a session waits on the operator for, in the words after its name (`· 승인 기다림`), or null while it works. */
-export function childHold(session: Pick<DeskThreadChildSession, "ask" | "limit">): MessageKey | null {
-  if (session.ask) return HOLD[session.ask];
-  return session.limit ? "desk.list.child.hold.limit" : null;
+/**
+ * What a session waits on the operator for, in the words after its name (`· 승인 기다림`), or null while it works: the
+ * core sets `ask` only on the session its thread's 내 차례 line calls the operator about, so the line and the row's dot
+ * say the same turn.
+ */
+export function childHold(session: Pick<DeskThreadChildSession, "ask">): MessageKey | null {
+  return session.ask ? HOLD[session.ask] : null;
 }
 
 /** How many agent logos the sessions line stacks before the name, the named session's first. */

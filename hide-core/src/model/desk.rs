@@ -2344,8 +2344,11 @@ pub struct DeskThreadChildWork {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
     /// The sessions it started that conduct none of those missions and
-    /// work or wait on the operator, those that wait first, then the newest
-    /// started first; at most `MAX_SPAWNED`, a thread's own cap.
+    /// work, newest started first, after the one its 내 차례 line calls the
+    /// operator about, which stands first with what it asks; a session that
+    /// asks only its bot, which takes it up, is not listed, so this line
+    /// and the row's dot never disagree on whose turn it is (operator,
+    /// 2026-12-10). At most `MAX_SPAWNED`, a thread's own cap.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<DeskThreadChildSession>,
 }
@@ -2356,9 +2359,10 @@ impl DeskThreadChildWork {
     }
 }
 
-/// One session a thread started that works or waits on the operator, as
-/// its card names it: what a press opens (`pane_id`, none while it waits in
-/// Desk's queue or starts), its name and agent, and what it waits for.
+/// One session a thread started that works or that its thread calls the
+/// operator about, as its card names it: what a press opens (`pane_id`, none
+/// while it waits in Desk's queue or starts), its name and agent, and what
+/// it waits for.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadChildSession {
     /// Its card's id, the spawn's intent.
@@ -2369,23 +2373,14 @@ pub struct DeskThreadChildSession {
     /// Its sidebar row's mark, as every list draws the session; none while
     /// it has no row (waiting in Desk's queue, starting).
     pub mark: Option<crate::agent_state::RowMark>,
-    /// What it asks the operator, while its row asks (`DeskJobActivity::Asking`).
+    /// What it asks the operator, while its thread's 내 차례 line calls the
+    /// operator about it; none while it works.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<DeskAskKind>,
-    /// Its last turn ended on its account's usage limit and nothing of it
-    /// goes on (`turn::turn_end`), which the operator clears.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub limit: bool,
     /// When its thread started it.
     pub started_at_unix_ms: u64,
 }
 
-impl DeskThreadChildSession {
-    /// It waits on the operator rather than working.
-    pub fn held(&self) -> bool {
-        self.ask.is_some() || self.limit
-    }
-}
 
 /// The most Views a thread's row carries of what its sessions made, those
 /// not looked at first, then the newest; past it `more` says the rest were

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseCoreLanguage } from "./daemon-actions";
+import { agentRunner } from "./agent-pane";
 import { setAgentState } from "./fixture-agents";
 import { connectStateDir, useControl } from "./hided-control.mjs";
 import { startRooms, type AgentRunner } from "./hide-bot-stack";
@@ -55,14 +56,19 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
     await expect(page.locator(`[data-desk-left-session="${other}"]`)).toHaveCount(0);
 
-    // The other asks for approval: it comes first, still, its wait in the warning colour.
-    await setAgentState(daemon, other, "blocked");
+    // The other waits on a step only a person takes (`hide agent ask-human`), which its thread calls the operator about
+    // at once: the bar's dot is their turn, and the session comes first, still, its wait in the warning colour; the two
+    // lines say one thing (operator 2026-12-10).
+    const otherAgent = agentRunner(engine, daemon.stateDir, other);
+    const asked = await otherAgent(["agent", "ask-human", "permission", "GitHub 로그인"]);
+    expect(asked.out.trim().split("\n").at(-1) ?? "", "ask-human").toContain('"ok":true');
+    await expect(bar(page).locator("[data-desk-thread-state]")).toHaveAttribute("data-desk-thread-state", "asking");
     await expect(sessions).toHaveAttribute("data-desk-thread-child-held", "true");
     await expect(sessions.locator(`[data-desk-thread-child-session="${other}"]`)).toBeVisible();
-    await expect(sessions.locator('[data-desk-thread-child-hold="approval"]')).toHaveText("· 승인 기다림");
+    await expect(sessions.locator("[data-desk-thread-child-hold]")).toHaveText("· 막힘");
     await expect(sessions.locator("[data-desk-thread-child-dot]")).toHaveCount(0);
     await expect(sessions.locator("[data-desk-thread-child-name]")).not.toHaveClass(/working-shimmer/);
-    await screenshot(page, "bot-thread-child-approval");
+    await screenshot(page, "bot-thread-child-held");
 
     // The live session leads a mission: its line comes first, and the session leaves the sessions line for it.
     // The core reads this machine's projects just after it starts; until then it answers that it is still reading.
@@ -79,7 +85,9 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     await expect(sessions).toHaveAttribute("data-desk-thread-child-count", "1");
     await screenshot(page, "bot-thread-child-mission-and-session");
 
-    // The other back at rest: the mission's line alone.
+    // The other's step taken and back at rest: the mission's line alone.
+    const cleared = await otherAgent(["agent", "ask-human", "--clear"]);
+    expect(cleared.out.trim().split("\n").at(-1) ?? "", "ask-human --clear").toContain('"ok":true');
     await setAgentState(daemon, other, "idle");
     await expect(sessions).toHaveCount(0);
     await expect(missionLine).toBeVisible();

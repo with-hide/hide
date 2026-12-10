@@ -121,7 +121,7 @@ function SessionsLine({ sessions, onSession }: { sessions: readonly DeskThreadCh
         <LogoStack kinds={logos} />
         <span className={cn("min-w-0 truncate", hold ? "text-subtle-foreground" : "working-shimmer")} data-desk-thread-child-name="true">{named.title}</span>
       </Button>
-      {hold ? <span className="shrink-0 text-warning" data-desk-thread-child-hold={named.ask ?? "limit"}>· {t(hold)}</span> : null}
+      {hold ? <span className="shrink-0 text-warning" data-desk-thread-child-hold={named.ask}>· {t(hold)}</span> : null}
       {rest.length > 0 ? <AllSessions sessions={sessions} more={rest.length} onSession={onSession} /> : null}
     </div>
   );

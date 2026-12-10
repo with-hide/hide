@@ -4,14 +4,16 @@
 //! move while its bot rests and its sessions or missions work.
 
 use super::super::jobs::tests::{desk, session_row, thread_row};
-use crate::model::DeskAskKind;
+use super::super::parent::tests::{Bot, CHILD_PANE, ended};
+use crate::agent_state::RowMark;
+use crate::model::{DeskAskKind, DeskThreadState, SidebarAgentSnapshot};
 use crate::runtime::tests::ps::mission;
 
-/// The sessions it started that work or ask are listed, the one that asks
-/// first with what it asks, then the newest started; one at rest is not,
-/// and the list is gone once every one rests.
+/// The sessions it started that work are listed newest started first; one
+/// at rest is not, nor one that asks only its bot, which its thread has not
+/// called the operator about, and the list is gone once every one rests.
 #[test]
-fn a_thread_lists_its_sessions_at_work_the_asking_one_first_then_the_newest() {
+fn a_thread_lists_its_sessions_at_work_newest_first_and_not_one_asking_only_its_bot() {
     let root = tempfile::tempdir().unwrap();
     let mut runtime = desk(root.path(), &["b0", "b1", "b2", "b3"]);
     runtime.start_test_desk();
@@ -45,14 +47,8 @@ fn a_thread_lists_its_sessions_at_work_the_asking_one_first_then_the_newest() {
         .iter()
         .map(|one| (one.pane_id.as_deref(), one.ask, one.started_at_unix_ms))
         .collect();
-    assert_eq!(
-        listed,
-        [
-            (Some("p1"), Some(DeskAskKind::Question), 20),
-            (Some("p2"), None, 30),
-            (Some("p0"), None, 10),
-        ]
-    );
+    assert_ne!(row.state, DeskThreadState::Asking, "no one called");
+    assert_eq!(listed, [(Some("p2"), None, 30), (Some("p0"), None, 10)]);
     assert!(row.child_work.missions.is_empty());
 
     runtime.snapshot.navigator.agents = ["p0", "p1", "p2", "p3"]
@@ -124,4 +120,39 @@ fn a_thread_lists_its_asking_mission_before_its_newest() {
         thread_row(&runtime, thread).child_work.missions,
         ["m-asks", "m-new", "m-old"]
     );
+}
+
+/// A session's prompt the thread's turn left open: once the thread calls the
+/// operator about it, its row's dot is the operator's turn and its sessions
+/// line names that session first with what it asks; while it asks only its
+/// bot, which a session's ask wakes, it is not listed (operator 2026-12-10:
+/// the row's two lines say one thing).
+#[test]
+fn a_session_waits_on_the_operator_in_its_thread_s_row_only_while_its_thread_calls_them() {
+    let asking = |row: &mut SidebarAgentSnapshot| {
+        row.set_activity("stopped");
+        row.demand = "approval".into();
+        row.blocked = true;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut bot = Bot::new(root.path());
+    bot.runtime.desk_thread_spawned(1, "intent-fix");
+    bot.row(asking);
+    bot.runtime.refresh_desk_jobs();
+    let row = thread_row(&bot.runtime, 1);
+    assert_ne!(row.state, DeskThreadState::Asking, "its bot takes it up");
+    assert!(row.child_work.sessions.is_empty(), "{:?}", row.child_work);
+
+    let (tag, _) = bot.sends().pop().expect("the ask woke the bot");
+    ended(&mut bot.runtime, 0, tag);
+    bot.runtime.refresh_desk_jobs();
+    let row = thread_row(&bot.runtime, 1);
+    assert_eq!((row.state, row.mark), (DeskThreadState::Asking, RowMark::Turn));
+    let listed: Vec<(Option<&str>, Option<DeskAskKind>)> = row
+        .child_work
+        .sessions
+        .iter()
+        .map(|one| (one.pane_id.as_deref(), one.ask))
+        .collect();
+    assert_eq!(listed, [(Some(CHILD_PANE), Some(DeskAskKind::Approval))]);
 }
