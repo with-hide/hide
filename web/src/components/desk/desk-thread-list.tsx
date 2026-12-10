@@ -159,9 +159,9 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
   const replyAt = showReplyDetails ? row.last_reply_at_unix_ms : undefined;
   const work = child && row.child_work ? row.child_work : null;
   return (
-    <div className="group/bar relative mt-xs -ml-xs flex min-w-0 flex-col rounded-sm px-xs text-caption text-muted-foreground" data-desk-thread-bar={row.number}>
+    <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 flex-col rounded-sm px-xs text-caption text-muted-foreground", size === "phone" && "min-h-(--size-touch-target)")} data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
-      <span className={cn("pointer-events-none relative flex min-w-0 items-center gap-xs", size === "phone" ? "min-h-(--size-touch-target)" : "h-(--size-control)")}>
+      <span className={cn("pointer-events-none relative flex min-w-0 items-center gap-xs", size === "phone" ? "flex-1" : "h-(--size-control)")}>
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={showReplyDetails || turn ? row.agent : null} badge={null} />
         {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
