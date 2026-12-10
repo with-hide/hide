@@ -54,7 +54,7 @@ The operator may follow a run's terminal there, and the Workspace and Changes th
 A default folder its machine reads inside a Git repository around it (a home folder that is a repository) is that repository's, not a project of its own, and stops the automation as `folder_in_repository`.
 
 A run follows its agent's row.
-A finished turn records the result at once: the state, the answer's first paragraph (from `request.answer`, then from the whole answer read on a worker) and the native session id.
+A finished turn records the result at once: the state, the answer's first paragraph (from `request.answer`, then from the whole answer read on a worker) and the native session id; a finished turn that waits only for the reply to a letter it sent (`AgentWait::Reply`, `agent_state::rests_on_a_reply`) is finished too, since the reply is the recipient's work, while its terminal stays open until the reply comes or its wait ends, the refusal it rests on in the close below (with-hide/hide#3854).
 A provider error, an agent that exited, a start that does not leave within three minutes, and a turn that stopped after work with no answer and no refusal (`stopped_without_answer`, how a refusal reads for an agent whose hooks do not name one) are transient failures, tried again in the same conversation up to three attempts (D-17).
 A person ends a run only by [■ 멈추기] or by ending its turn while the automation screen shows its terminal (`automation_run_viewing`): it ends stopped (`stopped_by_person`), not tried again.
 A turn refused for the account's usage limit is not tried again either: its run's record becomes the skipped line a time at the limit is (`Automation::skip_run`), so the screen and the phone draw both one way and the next run's prompt passes over both.
