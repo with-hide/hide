@@ -163,3 +163,58 @@ it("lists the files and pages the question shows, and a press opens one beside t
   expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
   expect(useUiStore.getState().screen).toEqual(screen);
 });
+
+// mission-144 E1, E5: the mission a thread's session conducts holds its safety net in the thread as the map's 내 차례 draws it,
+// `Conductor에게 다시 맡기기` and a held row's `⋯`, and a press there is the map's one `mission_attention` event.
+it("holds the mission's safety net in the thread as the map draws it, and its hand-back is the map's one event", async () => {
+  const since = Date.now() - 43 * 60_000;
+  const net = mission({
+    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
+    safety_net: { conductor_present: true, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "warning_stopped", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }], choices: ["hand_back"], parent_told: { agent_id: "t", name: "#86", thread: 86, told_at_unix_ms: since } },
+    asks: [{ kind: "safety_net", since_unix_ms: since }],
+  });
+  const { sent, host } = await mount(net);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
+  expect(card.textContent).toContain("봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요");
+  expect(card.querySelector("[data-mission-conversation]")).toBeNull();
+  expect(card.querySelector("[data-mission-held-more='screen']")).not.toBeNull();
+  await act(async () => (card.querySelector("[data-mission-net-choice='hand_back']") as HTMLButtonElement).click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "", action: "hand_back", since_unix_ms: since } }]);
+});
+
+// mission-144 E1: from an older core the net lists no choice, so the thread's card is today's card: the Conductor's terminal and no ⋯.
+it("keeps today's safety net card in the thread from an older core that lists no choice", async () => {
+  const since = Date.now() - 25 * 60_000;
+  const older = mission({
+    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
+    safety_net: { conductor_present: true, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "warning_stopped", pr: null, since_unix_ms: since }] },
+    asks: [{ kind: "safety_net", since_unix_ms: since }],
+  });
+  const { sent, host } = await mount(older);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
+  expect(card.textContent).toContain("Conductor가 아직 풀지 못했어요");
+  expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+  expect(card.querySelector("[data-mission-held-more]")).toBeNull();
+  const terminal = card.querySelector<HTMLButtonElement>("[data-mission-conversation]")!;
+  expect(terminal.textContent).toBe("터미널로 이동");
+  await act(async () => terminal.click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "focus_pane", payload: expect.objectContaining({ pane_id: "p1" }) }]);
+});
+
+// mission-144 E6 with E2: with no Conductor the thread's card keeps 지휘 다시 열기 and each held row's listed choices.
+it("keeps 지휘 다시 열기 in the thread's card with no Conductor and still offers each held row's listed choices", async () => {
+  const since = Date.now() - 25 * 60_000;
+  const gone = mission({
+    conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false },
+    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
+    safety_net: { conductor_present: false, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "worker_ended", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }], choices: [] },
+    asks: [{ kind: "takeover", since_unix_ms: since }],
+  });
+  const { sent, host } = await mount(gone);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
+  expect(card.querySelector("[data-mission-takeover]")).not.toBeNull();
+  expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+  await act(async () => card.querySelector("[data-mission-held-more='screen']")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await act(async () => [...document.querySelectorAll<HTMLElement>("[role='menuitem']")][0]!.click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "screen", action: "resume", since_unix_ms: since } }]);
+});

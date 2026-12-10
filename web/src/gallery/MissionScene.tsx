@@ -522,6 +522,17 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
     if (fixture.mission.safety_net) fixture.mission.safety_net.notice_held = "draft";
     return fixture;
   }
+  // mission-144: the card with the core's one-press choices. `net-hand-back`: one stopped step 22 minutes, `Conductor에게 다시 맡기기`
+  // and the row's `⋯`; `net-parent`: the same 43 minutes after Hide Bot thread #86 got it first; `net-parent-agent`: an agent did;
+  // `net-choices`: the five-node card with every row's choices, one offering `다시 진행` alone. `stall` and `net` stay an older core's.
+  if (shown === "net-hand-back" || shown === "net-parent" || shown === "net-parent-agent") return handBackNet(missionFixture("running", now), now, shown);
+  if (shown === "net-choices") {
+    const fixture = decidedOrNet(missionFixture("running", now), now, "net");
+    const net = fixture.mission.safety_net!;
+    net.choices = ["hand_back"];
+    net.nodes = net.nodes.map((held, index) => ({ ...held, choices: index === 3 ? ["resume"] : ["resume", "drop"] }));
+    return fixture;
+  }
   // `notice-held`: Hide's notice to the Conductor held two minutes behind its input's text, 내 차례's letters row counting it (B2).
   if (shown === "notice-held") {
     const fixture = missionFixture("running", now);
@@ -692,6 +703,27 @@ function stalledOrHeld({ mission, rest }: { mission: Mission; rest: SnapshotRest
 }
 
 /**
+ * The mission-144 card for one step whose worker stopped after its warning: 22 minutes with the Conductor's own card, or 43 once
+ * the Conductor's parent was told first (`net-parent`, Hide Bot thread #86; `net-parent-agent`, an agent), with the core's choices.
+ */
+function handBackNet({ mission, rest }: { mission: Mission; rest: SnapshotRest }, now: number, shown: "net-hand-back" | "net-parent" | "net-parent-agent"): { mission: Mission; rest: SnapshotRest } {
+  mission.decision = null;
+  mission.question = null;
+  const node = mission.nodes.find((one) => one.key === "screen") ?? mission.nodes.find((one) => one.status === "working")!;
+  const since = now - (shown === "net-hand-back" ? 22 : 43) * MINUTE;
+  const told = now - 23 * MINUTE;
+  mission.safety_net = {
+    conductor_present: true,
+    since_unix_ms: since,
+    nodes: [{ key: node.key, title: node.title, reason: "warning_stopped", pr: null, since_unix_ms: since, choices: ["resume", "drop"] }],
+    choices: ["hand_back"],
+    ...(shown === "net-parent" ? { parent_told: { agent_id: "agent-thread-86", name: "#86", thread: 86, told_at_unix_ms: told } } : {}),
+    ...(shown === "net-parent-agent" ? { parent_told: { agent_id: "agent-lead", name: "release-lead", told_at_unix_ms: told } } : {}),
+  };
+  return { mission, rest };
+}
+
+/**
  * The running mission with nothing on the operator's turn and the lines its
  * Conductor skipped on its own listed beside the map (`decided`), or with
  * cells its Conductor left unresolved over 20 minutes on five nodes, raises
@@ -760,7 +792,8 @@ export function withMissionAsk(rest: SnapshotRest, deviceId: string, now: number
   mission.asks = fixtureAsks(mission);
   const devices = rest.navigator?.devices?.map((device) => device.id !== deviceId ? device : {
     ...device,
-    agent_scope: { ...device.agent_scope, mission_asks: [mission.id], overview_needs_you: device.agent_scope.overview_needs_you + 1, groups: { ...device.agent_scope.groups, needs_you: device.agent_scope.groups.needs_you + 1 } },
+    // The core files a mission's own row in Needs You (`own_groups`); a scope without it lists no mission row.
+    agent_scope: { ...device.agent_scope, own_groups: { ...(device.agent_scope.own_groups ?? { automation_asks: "needs_you" as const, automation_looks: "done" as const, desk_asks: "needs_you" as const }), mission_asks: "needs_you" as const }, mission_asks: [mission.id], overview_needs_you: device.agent_scope.overview_needs_you + 1, groups: { ...device.agent_scope.groups, needs_you: device.agent_scope.groups.needs_you + 1 } },
   });
   return { ...rest, missions: fixture.missions, navigator: { ...rest.navigator!, devices: devices ?? [] } };
 }
@@ -822,6 +855,31 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     frame = requestAnimationFrame(press);
     return () => cancelAnimationFrame(frame);
   }, [pick, fixture]);
+  // `menu=<key>`: the held row's `⋯` opened, as a press opens it; `menu=<key>:confirm` then presses `이 단계 빼기` once, which turns it into `빼기 확인`.
+  const menu = params.get("menu");
+  useEffect(() => {
+    if (!menu) return;
+    const [key, step] = menu.split(":");
+    let frame = 0;
+    let left = 120;
+    const press = () => {
+      const more = document.querySelector<HTMLElement>(`[data-mission-held-more="${key}"]`);
+      if (!more) {
+        if ((left -= 1) > 0) frame = requestAnimationFrame(press);
+        return;
+      }
+      more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, pointerType: "mouse" }));
+      if (step !== "confirm") return;
+      const drop = () => {
+        const item = document.querySelector<HTMLElement>('[data-menu-item="drop"]');
+        if (item) item.click();
+        else frame = requestAnimationFrame(drop);
+      };
+      frame = requestAnimationFrame(drop);
+    };
+    frame = requestAnimationFrame(press);
+    return () => cancelAnimationFrame(frame);
+  }, [menu, fixture]);
   // `hint=role`: the first checker beside a card takes focus, which opens its hover, the role's name under the agent and its state;
   // `hint=options` the head's options line, `hint=node:<key>` that node's card, each opening its hover the same way.
   const hint = params.get("hint");

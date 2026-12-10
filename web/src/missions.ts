@@ -15,7 +15,7 @@ import { orderByDependencies } from "./projectBoard";
 import { humanTurnText } from "./humanTurn";
 import { resumeProvider } from "./linkPanel";
 import { lineNode, nodeKindWord, resultLine, waitCard, waitCardWords } from "./missionLine";
-import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
+import type { AgentRow, AgentStartChoice, BackgroundAi, ChangeRequestRef, Device, HumanKind, Mission, MissionAttention, MissionBrief, MissionSafetyNet, MissionHeldNode, MissionSkip, MissionNodeBrief, MissionTurnAsk, MissionAttentionReason, MissionHeldCellReason, MissionChecker, MissionCriterion, MissionCriterionState, MissionHeldLetters, MissionNodeWait, MissionTurn, MissionNodeWork, MissionStopCause, MissionWorker, MissionEvent, MissionEventsSnapshot, MissionGate, MissionHideAction, MissionLandingAction, MissionNode, MissionNodePr, MissionNodeWarning, MissionVerdict, PrState, PullRequest, RowMark, SnapshotRest, MissionExternal, MissionOutside, MissionWaitTarget } from "./snapshot";
 import { pullLabel, pullName } from "./codeHost";
 
 export function missionOf(rest: SnapshotRest | null | undefined, id: string): Mission | null {
@@ -1014,9 +1014,44 @@ export function heldLettersText(letters: MissionHeldLetters, t: TFunction<"trans
   return `${waiting} · ${t(`mission.letters.reason.${letters.reason}`)}`;
 }
 
-/** The safety net card's second line: that the Conductor has not got Hide's notice and why, while the core says it is held on the operator (`notice_held`), else that it has not settled what is held. */
+/**
+ * The safety net card's second line: that the Conductor has not got Hide's notice and why, while the core says it is held on the
+ * operator (`notice_held`); else, once the Conductor's parent was told first (`parent_told`, mission-144 E1), that it got it first
+ * and it is still stuck; else that the Conductor has not settled what is held.
+ */
 export function safetyNetUnsettledText(net: MissionSafetyNet, t: TFunction<"translation">): string {
-  return net.notice_held ? t("mission.net.untold", { why: t(`mission.net.heldFor.${net.notice_held}`) }) : t("mission.net.unsettled");
+  if (net.notice_held) return t("mission.net.untold", { why: t(`mission.net.heldFor.${net.notice_held}`) });
+  const parent = net.parent_told;
+  if (!parent) return t("mission.net.unsettled");
+  // A Hide Bot thread is named by its number (`#86`), an agent by its name: both are inserted values, so the words after them take no
+  // particle that depends on their last sound (docs/LOCALIZATION.md, Writing the copy).
+  if (parent.thread != null) return t("mission.net.parentThread", { thread: parent.thread });
+  return t("mission.net.parentAgent", { name: parent.name });
+}
+
+/**
+ * The safety net card's way out, which every surface draws in the same place (mission-144 E1, E6): with no Conductor, 지휘 다시
+ * 열기 (`takeover`); with one, `Conductor에게 다시 맡기기` (`hand_back`) when the core lists it, else the Conductor's terminal, as an
+ * older core that lists no choice had it.
+ */
+export type SafetyNetWayOut = "takeover" | "hand_back" | "terminal";
+
+export function safetyNetWayOut(net: MissionSafetyNet): SafetyNetWayOut {
+  if (!net.conductor_present) return "takeover";
+  return net.choices?.includes("hand_back") ? "hand_back" : "terminal";
+}
+
+/** What a safety net card is drawn for: a press leaves the card's choices off until the core's next card, whose `since` or rows differ. */
+export function safetyNetKey(net: MissionSafetyNet): string {
+  return [net.since_unix_ms, ...net.nodes.map((held) => `${held.key}@${held.since_unix_ms}`)].join(" ");
+}
+
+/** A held row's one-press choices behind its `⋯` (mission-144 E2): only those the core lists, `다시 진행` before `이 단계 빼기`; none from an older core. */
+export type HeldRowChoice = "resume" | "drop";
+
+export function heldRowChoices(held: MissionHeldNode): HeldRowChoice[] {
+  const listed = held.choices ?? [];
+  return (["resume", "drop"] as const).filter((choice) => listed.includes(choice));
 }
 
 /**

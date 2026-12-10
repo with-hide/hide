@@ -503,7 +503,7 @@ export type ServerFrame =
   | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number }
   /** The core's one notice list as this computer's phone reads it (mission-135 phone, `PhoneNotices`): where each own line stands, and 내 차례's whole count. */
   | ({ type: "notices" } & PhoneNotices)
-  /** hided's answer to `answer_mission`, `ask_mission_material` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
+  /** hided's answer to `answer_mission`, `ask_mission_material`, `settle_mission_net` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
   | { type: "mission_result"; request_id?: string; mission?: string | null; ok: boolean; reason: string | null }
   /** The open pull requests this Mac lists, the cards it read and its one feedback read; `omitted` counts the ones past the frame's cap. */
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
@@ -622,6 +622,8 @@ export type PhoneMessage =
   | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean }
   /** The decision card's `자료 요청` for the question `key` names; the core asks the Conductor once per question. */
   | { type: "ask_mission_material"; request_id: string; mission: string; key: number }
+  /** A one-press choice on the mission's safety net card (mission-144): the card's `hand_back` with no node, or a held row's `resume` or `drop` with its node, with the `since_unix_ms` the card or the row was drawn with. */
+  | { type: "settle_mission_net"; request_id: string; mission: string; action: "hand_back" | "resume" | "drop"; since_unix_ms: number; node?: string }
   /** A closed View of the decision opened again on the Mac first; the row's `reopens` says what became of it. */
   | { type: "reopen_mission_view"; request_id: string; mission: string; key: number; view: string }
   /** The PR tab's own requests: `pr` is the list's key (`PhonePr.key`), `head` the card's head commit the merge was confirmed for. */
@@ -826,7 +828,7 @@ export function sameKey(a: AgentKey | null, b: AgentKey | null): boolean {
 type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusal.phoneLimit";
 
 /** The other input, refusal, row and start sentences carry no value. */
-type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
+type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.net.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
 /** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
 type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused" | "desk.thread.input.composer_unreadable";
@@ -1137,6 +1139,18 @@ export function missionReopenFailure(reason: string | null): Notice {
       return { key: "mobile.mission.reopen.offline" };
     default:
       return { key: "mobile.mission.reopen.failed" };
+  }
+}
+
+/** Why a choice on a mission's safety net card did not reach the core, in the phone's words: the card moved on, the Mac was out of reach, or it was refused. */
+export function missionNetFailure(reason: string | null): Notice {
+  switch (reason) {
+    case "gone":
+      return { key: "mobile.mission.net.gone" };
+    case "offline":
+      return { key: "mobile.mission.net.offline" };
+    default:
+      return { key: "mobile.mission.net.failed" };
   }
 }
 
