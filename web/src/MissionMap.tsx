@@ -85,25 +85,22 @@ import { pullName } from "./codeHost";
 // gives the mission or a node (issue 3465).
 
 
-/**
- * `onNode` hears a node card picked, so a page that holds the map beside a
- * thread can show the node's own (Desk, PRD session-docs-and-assistant B34).
- */
-export function MissionMap({ missionId, actions, onNode }: { missionId: string; actions: Actions; onNode?: (node: MissionNode) => void }) {
+/** A mission's map, a node picked on it opening only its summary beside it (operator decision 2026-12-09, thread #66). */
+export function MissionMap({ missionId, actions }: { missionId: string; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const mission = useShellStore((s) => missionOf(s.rest, missionId));
   const failed = useShellStore((s) => s.rest?.missions?.failed ?? null);
   if (failed) return <MapState text={t("mission.unreadable")} tone="text-destructive" state="unreadable" />;
   if (!mission) return <MapState text={t("mission.gone")} state="gone" />;
   // Another mission is another page: it opens at 맞춤 with nothing picked.
-  return <MissionBody key={mission.id} mission={mission} actions={actions} onNode={onNode} />;
+  return <MissionBody key={mission.id} mission={mission} actions={actions} />;
 }
 
 function MapState({ text, tone, state }: { text: string; tone?: string; state: string }) {
   return <p className={cn("px-md py-md text-body text-muted-foreground", tone)} data-mission-state={state}>{text}</p>;
 }
 
-function MissionBody({ mission, actions, onNode }: { mission: Mission; actions: Actions; onNode?: (node: MissionNode) => void }) {
+function MissionBody({ mission, actions }: { mission: Mission; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const [root, rootRef] = useState<HTMLDivElement | null>(null);
   const [page, pageRef] = useState<HTMLDivElement | null>(null);
@@ -169,11 +166,7 @@ function MissionBody({ mission, actions, onNode }: { mission: Mission; actions: 
                 )}
                 report={(dimmed) => <ReportCard mission={mission} dimmed={dimmed} />}
                 selected={selected}
-                onSelect={(key) => {
-                  select(selected === key ? null : key);
-                  const picked = selected === key ? undefined : mission.nodes.find((one) => one.key === key);
-                  if (picked) onNode?.(picked);
-                }}
+                onSelect={(key) => select(selected === key ? null : key)}
               />
             </MissionMapCanvas>
           }

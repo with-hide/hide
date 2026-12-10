@@ -19,13 +19,14 @@ describe("a bot's room", () => {
 
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
     const open = openThread(DESK_ROOM_CLOSED, 4, "b1");
-    expect(open).toMatchObject({ bot: "b1", thread: 4, session: null });
+    expect(open).toMatchObject({ bot: "b1", thread: 4, left: null });
     expect(openBot(open, "b1")).toBe(open);
-    expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, session: null });
-    // A side an older Hide kept on a thread's session tab comes back on that thread: the session lives in the Workspace.
-    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, session: null, from: null, desk: false });
-    expect(openBot(open, "hide", { session: "w1:p9" })).toMatchObject({ bot: "hide", thread: null, session: "w1:p9" });
-    expect(openSession(open, "w1:p3")).toMatchObject({ bot: "b1", thread: null, session: "w1:p3" });
+    expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, left: null });
+    // A side an older Hide kept with a session comes back on its thread, else on 개요: a session never stands at the
+    // right (operator decision 2026-12-09, thread #66).
+    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, left: null });
+    expect(openBot(open, "hide", { session: "w1:p9" })).toMatchObject({ bot: "hide", thread: null, left: null });
+    expect(openSession(open, "w1:p3")).toMatchObject({ bot: "b1", thread: 4, left: { session: { pane: "w1:p3" } } });
   });
 });
 

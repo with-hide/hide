@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import type { DeskOutput } from "./desk";
+import type { Mission, MissionNode, SessionPull, ViewDisplaySnapshot } from "./snapshot";
+import { listKey, staleListKeys, threadList, type ListSession, type ThreadListInput } from "./threadList";
+
+// A Hide Bot thread's list (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I, frames 1, 4, 5;
+// mission-141 decisions D-A, D-B, D-C). The expected groups are the design's, written out here, not read back from the module.
+
+const output = (id: string, seen = false): DeskOutput => ({ id, kind: "doc", label: `${id}.md`, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: `/repo/${id}.md`, url: null });
+const line = (pane: string, extra: Partial<ListSession> = {}): ListSession => ({ pane, name: `session ${pane}`, mark: "going", read: false, words: "작업 중", ended: false, agent: "claude", ...extra });
+const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `PR ${number}`, state: "pending", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
+const tab = (id: string, kind: ViewDisplaySnapshot["kind"]): ViewDisplaySnapshot => ({ id, tab_id: null, path: "", label: id, kind, committed: null, preview: false, state: "open", reason: null });
+
+function mission(id: string, conductor: string, workers: string[] = []): Mission {
+  const nodes = workers.map((pane, index) => ({ key: `n${index}`, pane_id: pane }) as MissionNode);
+  return { id, title: id, workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: conductor, name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes, merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null } as Mission;
+}
+
+function input(extra: Partial<ThreadListInput> = {}): ThreadListInput {
+  return { outputs: [], more: false, stamps: new Map(), missions: [], started: [], opened: [], lines: new Map(), cleared: new Set(), pulls: [], displays: [], ...extra };
+}
+
+const groups = (model: ReturnType<typeof threadList>) => [
+  ...(model.views ? ["views"] : []),
+  ...(model.missions.length ? ["missions"] : []),
+  ...(model.work.length ? ["work"] : []),
+  ...(model.pulls.length ? ["pulls"] : []),
+  ...(model.browser.length ? ["browser"] : []),
+];
+
+describe("a thread's list", () => {
+  it("draws no group that is empty, and only the groups that hold something, in their fixed order", () => {
+    expect(groups(threadList(input()))).toEqual([]);
+    expect(threadList(input()).count).toBe(0);
+    expect(groups(threadList(input({ pulls: [pull(3)], outputs: [output("a")] })))).toEqual(["views", "pulls"]);
+  });
+
+  it("shows the first five Views in the core's order, the rest one older line, and counts every one", () => {
+    // The core sends them not looked at first, then the newest (`made.rs`); the list keeps that order.
+    const outputs = [output("u1"), output("u2"), output("s1", true), output("s2", true), output("s3", true), output("s4", true), output("s5", true)];
+    const model = threadList(input({ outputs }));
+    expect(model.views?.lines.map((one) => one.id)).toEqual(["u1", "u2", "s1", "s2", "s3"]);
+    expect(model.views?.older).toBe(2);
+    expect(model.views?.total).toBe(7);
+    expect(model.count).toBe(7);
+  });
+
+  it("lists a mission's Conductor and the workers opened at the left under its line, and never again in 작업 (D-A, D-B)", () => {
+    const lines = new Map([line("cond"), line("w1"), line("w2"), line("other"), line("mine")].map((one) => [one.pane, one]));
+    const model = threadList(input({
+      missions: [mission("mission-141", "cond", ["w1", "w2"])],
+      // The thread started its Conductor and one session of its own; the operator opened worker w1 from the node summary, and another session.
+      started: ["cond", "mine"],
+      opened: ["other", "w1"],
+      lines,
+    }));
+    expect(model.missions.map((one) => [one.mission.id, one.sessions.map((session) => session.pane)])).toEqual([["mission-141", ["cond", "w1"]]]);
+    expect(model.work.map((session) => session.pane)).toEqual(["mine"]);
+    // A mission line, its two sessions and the one session.
+    expect(model.count).toBe(4);
+  });
+
+  it("keeps an ended session dimmed until its × clears it, and a running one whatever its key (D-C)", () => {
+    const lines = new Map([line("done", { ended: true, mark: null, words: "끝남" }), line("live")].map((one) => [one.pane, one]));
+    expect(threadList(input({ started: ["done", "live"], lines })).work.map((one) => [one.pane, one.ended])).toEqual([["done", true], ["live", false]]);
+    const cleared = new Set([listKey({ session: "done" }), listKey({ session: "live" })]);
+    // A running session has no close, so a key for it clears nothing.
+    expect(threadList(input({ started: ["done", "live"], lines, cleared })).work.map((one) => one.pane)).toEqual(["live"]);
+  });
+
+  // Review round 1, R2: a View cleared with × comes back when an agent opens it again, however it was looked at, by the
+  // stamp the core moves on every open (`agent_opened_unix_ms`, shown as `opened_at_unix_ms`).
+  it("takes a View off with its × until an agent opens it again, looked at or not", () => {
+    const fresh = output("v1", false);
+    const looked = output("v2", true);
+    const stamps = new Map([["v1", 100], ["v2", 200]]);
+    const cleared = new Set([listKey({ view: fresh, stamp: 100 }), listKey({ view: looked, stamp: 200 })]);
+    expect(threadList(input({ outputs: [fresh, looked, output("v3")], stamps, cleared })).views?.lines.map((one) => one.id)).toEqual(["v3"]);
+    // Opened again: the not-looked-at one with the same not-looked-at state, the looked-at one now read again.
+    const reopened = new Map([["v1", 300], ["v2", 400]]);
+    expect(threadList(input({ outputs: [fresh, output("v2", true)], stamps: reopened, cleared })).views?.lines.map((one) => one.id)).toEqual(["v1", "v2"]);
+    // With no stamp the key falls back to whether it was looked at.
+    expect(threadList(input({ outputs: [looked], cleared: new Set([listKey({ view: looked, stamp: null })]) })).views).toBeNull();
+  });
+
+  // Decision D-E: a cleared View that changed since is let go, so once read again it does not leave the list again.
+  it("lets go of a cleared View's line once the View changed, and keeps the others", () => {
+    const looked = output("v1", true);
+    const kept = output("v2", true);
+    const cleared = [listKey({ view: looked, stamp: null }), listKey({ view: kept, stamp: null }), listKey({ session: "p1" })];
+    const reopened = output("v1", false);
+    const key = (one: DeskOutput) => listKey({ view: one, stamp: null });
+    expect(staleListKeys(cleared, [reopened, kept], key)).toEqual([cleared[0]]);
+    expect(staleListKeys(cleared, [looked, kept], key)).toEqual([]);
+  });
+
+  // Review round 1, R4: the core's row keeps 12 Views and says it left older ones out; the list says so too.
+  it("says the row left older Views out rather than count its twelve as all", () => {
+    const outputs = Array.from({ length: 12 }, (_, at) => output(`v${at}`, true));
+    const model = threadList(input({ outputs, more: true }));
+    expect(model.views).toMatchObject({ total: 12, older: 7, more: true });
+    expect(model.views?.all).toHaveLength(12);
+  });
+
+  // Review round 1, R6: a worker the thread started belongs to its listed mission before the operator opens it.
+  it("lists a worker the thread started under its mission, never in 작업, opened or not", () => {
+    const lines = new Map([line("cond"), line("worker"), line("mine")].map((one) => [one.pane, one]));
+    const model = threadList(input({ missions: [mission("mission-141", "cond", ["worker"])], started: ["cond", "worker", "mine"], lines }));
+    expect(model.missions[0]?.sessions.map((one) => one.pane)).toEqual(["cond", "worker"]);
+    expect(model.work.map((one) => one.pane)).toEqual(["mine"]);
+  });
+
+  // Review round 1, R5: the core sends pull requests worst state first; the list unfolds the newest first.
+  it("leaves out a session whose row and card are both gone, and lists the pull requests and the desk's browser tabs, newest first", () => {
+    const model = threadList(input({
+      started: ["gone"],
+      pulls: [{ ...pull(1), state: "failed" }, pull(4), pull(3), pull(2)],
+      displays: [tab("file", "file"), tab("b1", "browser"), tab("card", "card"), tab("b2", "browser")],
+    }));
+    expect(model.work).toEqual([]);
+    expect(model.pulls.map((one) => one.number)).toEqual([4, 3, 2, 1]);
+    expect(model.browser.map((one) => one.id)).toEqual(["b2", "b1"]);
+    expect(model.count).toBe(6);
+  });
+});

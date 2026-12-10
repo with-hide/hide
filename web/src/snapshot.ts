@@ -3653,7 +3653,10 @@ export type DeskOutputKind = "image" | "page" | "doc" | "pr";
  * carry `url`.
  */
 export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thumb: string | null; seen: boolean; pr_state: PrState | null; device_id: string | null; checkout: string | null; path: string | null; url: string | null };
-/** A thread (its replies, or the tab of `session`), a session beside the room (`from`, a quick view out of that thread), or 개요, folded (`▯|`) or not. */
+/**
+ * A thread, or 개요, folded (`▯|`) or not. `session` and `from` are an older window's session beside the room, which this
+ * window reads past and sends as null since a session opens at the left (operator decision 2026-12-09, thread #66).
+ */
 export type DeskBotSide = { thread?: number; session?: string; from?: number; glance_folded?: boolean };
 /** The widths of Desk's two panels as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {

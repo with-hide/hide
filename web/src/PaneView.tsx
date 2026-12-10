@@ -469,7 +469,7 @@ export const PaneView = memo(function PaneView({
         )}
         {/* The fork mark stays at every width: an icon alone, and a side fork is what makes a narrow pane. */}
         {agentKind ? <PaneForkMark pane={pane} actions={actions} /> : null}
-        {/* What the session made reads in one order wherever it is drawn, here and in a Hide Bot thread's rows (`MadeParts`).
+        {/* What the session made reads in one order wherever it is drawn, here and in the phone's thread head (`MadeParts`).
             The views chip and ◧ are one two-cell button (D-43): the left cell lists what the pane's agent opened and what the
             operator opened from its terminal's links, a shell's included (D-54), the right puts the pane beside its desk, filled
             with the pair view accent while pressed. A pane with nothing to show draws neither. Below the tight breakpoint the

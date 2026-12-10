@@ -104,7 +104,7 @@ import { archiveWorking } from "./archive";
 import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
-import { closeSession as closeDeskSession, deskShown, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { clearFromList, forgetFromList, revealInList, showViews, takeReveal, toggleLeft, type ListReveal, closeSide as closeDeskSession, deskShown, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -1814,8 +1814,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * The room this window shows (`deskSides.ts`): the core keeps its right side for its bot and brings the desk of its
      * thread in front (`desk_front`).
      */
-    noteDeskFront({ bot, thread, session, from }: DeskRoomSide) {
-      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session, from } });
+    noteDeskFront({ bot, thread }: DeskRoomSide) {
+      // A session no longer stands at the right (operator decision 2026-12-09, thread #66), so the side names none.
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null } });
     },
     /** The thread whose replies this window shows (`windowThread.ts`): the core reads it while it shows. */
     noteShownThread(thread: number | null) {
@@ -2994,15 +2995,15 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * The shared chord toggles a session's conversation and its terminal in place: the session panel beside Desk
-     * (its terminal drawn there, `deskRoom.terminal`), or the focused pane.
+     * The shared chord toggles a session's conversation and its terminal in place: the session at the left of Hide
+     * Bot's room (its terminal drawn there, `DeskLeftSession.terminal`), or the focused pane.
      */
     deskTerminal() {
       const state = ui();
       if (state.screen?.kind === "desk") {
-        const pane = state.deskRoom.session;
+        const pane = leftSession(state.deskRoom);
         if (!pane) return;
-        if (!state.deskRoom.terminal) useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
+        if (!state.deskRoom.left?.session?.terminal) useUiStore.setState({ sessionDrafts: visitSessionTerminal(state.sessionDrafts, pane) });
         state.setDeskRoom(toggleDeskTerminal);
         return;
       }
@@ -3012,12 +3013,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A session opened beside Desk (PRD desk-2-ui B2, B3, B7, B13, B47): Desk
-     * comes to the front with that session's conversation at its right;
-     * `answer` gives the keyboard to its input box. Desk's desk stays as it
-     * was (PRD desk-own-desk D-03, B13, B36).
+     * A session opened in Hide Bot's room (PRD desk-2-ui B2, B3, B7, B13, B47; operator decision 2026-12-09, thread
+     * #66): Desk comes to the front with that session's conversation at the left, the thread or 개요 at the right
+     * staying; `answer` gives the keyboard to its input box, and `terminal` shows its terminal in place of its conversation.
      */
-    openDeskSession(paneId: string, options: { answer?: boolean; from?: number } = {}) {
+    openDeskSession(paneId: string, options: { answer?: boolean; terminal?: boolean } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       // The room first, then the screen: the room left behind is no visit of the recent order.
       ui().setDeskRoom((room) => openDeskSession(room, paneId, options));
@@ -3134,29 +3134,30 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * `파일 ⇧⌘E` beside Desk (PRD desk-own-desk B37): the Explorer of the open
-     * session's checkout in the desk's tool column, or that column closed.
-     * The Explorer lists that checkout whatever is in front.
+     * `파일 ⇧⌘E` in Hide Bot's room (PRD desk-own-desk B37): with a session at the left, the tree of its checkout in
+     * the left's column, or that column closed; with none and a thread at the right, the thread's `파일`.
      */
     deskToggleExplorer() {
       const room = ui().deskRoom;
-      // On a thread's replies tab it is that tab's `파일`, which knows the thread's projects (Doop 12-04 ⑨, 3).
-      if (ui().screen?.kind === "desk" && !room.session && room.thread !== null) return ui().requestDeskFiles();
-      if (ui().screen?.kind !== "desk" || !room.session) return diagnostic("desk explorer: no session open beside Desk");
-      if (!room.explorer && !checkoutOfPane(rest(), room.session)) return diagnostic("desk explorer: the session's checkout is not listed");
-      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
-      ui().setDeskRoom((now) => toggleDeskExplorer(now, tabs));
+      const session = leftSession(room);
+      // With no session at the left it is the thread's `파일`, which knows the thread's projects (Doop 12-04 ⑨, 3).
+      if (ui().screen?.kind === "desk" && session === null && room.thread !== null) return ui().requestDeskFiles();
+      if (ui().screen?.kind !== "desk" || session === null) return diagnostic("desk explorer: no session at the left");
+      const open = room.left?.tree && "pane" in room.left.tree && room.left.tree.pane === session;
+      if (!open && !checkoutOfPane(rest(), session)) return diagnostic("desk explorer: the session's checkout is not listed");
+      ui().setDeskRoom(toggleDeskExplorer);
     },
 
     /**
-     * A project's `파일`, on a thread's replies tab (Doop 12-04 ⑨, 3) or its row of 개요's `프로젝트` (drawing ⑪ ②): the
-     * Explorer of `project`'s own folder in the tool column of the desk in front, the thread's or the room's own, or
-     * that column closed. A project the catalog no longer lists opens nothing.
+     * A project's `파일`, on a thread's head (Doop 12-04 ⑨, 3) or its row of 개요's `프로젝트` (drawing ⑪ ②): the tree of
+     * `project`'s own folder in the left's column, the thread's or the room's own, or that column closed. A project
+     * the catalog no longer lists opens nothing.
      */
     deskToggleProjectFiles(project: string) {
       const room = ui().deskRoom;
-      if (ui().screen?.kind !== "desk" || room.session || room.settings) return diagnostic("desk files: a session or the bot settings stand at the right");
-      if (room.folder !== project && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
+      if (ui().screen?.kind !== "desk" || room.settings) return diagnostic("desk files: the bot settings stand at the right");
+      const listed = room.left?.tree && "project" in room.left.tree && room.left.tree.project === project;
+      if (!listed && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
       const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
       ui().setDeskRoom((now) => toggleProjectFiles(now, project, tabs));
     },
@@ -3220,6 +3221,51 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** The desk's `⤢` (B40). */
     deskToggleExpanded() {
       ui().setDeskRoom(toggleDeskExpanded);
+    },
+
+    /** The thread head's panel toggle (operator decision 2026-12-09, thread #66): the left opens on the thread's list, or folds. */
+    deskToggleList() {
+      if (ui().deskRoom.thread === null) return diagnostic("desk list: no thread at the right");
+      ui().setDeskRoom(toggleLeft);
+    },
+
+    /** A thread head's mission or PR chip: the left opens with the thread's list at that line. */
+    deskRevealInList(item: ListReveal) {
+      if (ui().deskRoom.thread === null) return diagnostic("desk list: no thread at the right");
+      ui().setDeskRoom((room) => revealInList(room, item));
+    },
+
+    /** The thread's list scrolled to what a chip asked for. */
+    deskListRevealed() {
+      ui().setDeskRoom(takeReveal);
+    },
+
+    /** `×` on a line of the thread's list (decision D-C): the line leaves the list, kept with the thread's left (`listKey`). */
+    deskListClear(key: string) {
+      ui().setDeskRoom((room) => clearFromList(room, key));
+    },
+
+    /** Cleared lines of Views that changed since (decision D-E): let go, so those Views stay on the thread's list. */
+    deskListForget(keys: readonly string[]) {
+      ui().setDeskRoom((room) => forgetFromList(room, keys));
+    },
+
+    /** `볼 것 N` or `이전 N개 ›` on the thread's list: 볼 것 all, as picture cards, in the left's content. */
+    deskShowViews() {
+      ui().setDeskRoom(showViews);
+    },
+
+    /**
+     * A browser tab pressed on the thread's list: that tab in front on the thread's desk, which the left's content shows;
+     * the desk is the front Workspace on Hide Bot's screen, so the core takes the focus there.
+     */
+    deskFocusTab(displayId: string) {
+      const room = ui().deskRoom;
+      const desk = deskWorkspaceOf(rest(), deskThread(room));
+      if (!desk) return diagnostic("desk list: no desk to focus a tab on");
+      ui().setDeskRoom(showDesk);
+      ui().setViewFocusRequest({ workspace: workspaceKey(desk), displayId, from: null });
+      dispatch({ schema_version: 2, kind: "view_layout", payload: viewLayoutPayload(desk, { action: "focus", display_id: displayId }) });
     },
 
     /**
@@ -4484,9 +4530,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     /**
      * ⌘E in Desk's room (operator decision 2026-11-27, replacing 2026-11-25's close and reopen of the session): Desk's
-     * desk shows, with the keyboard in its area in front, as a work tab's ⌘E opens its right lane, and pressed again
-     * folds it, its tabs kept, the keyboard going back to where it was. The session beside Desk stays as it is; `‹ 한눈에`
-     * closes it. A desk with no tab has nothing to show, which only the log says.
+     * desk shows at the left, with the keyboard in its area in front, as a work tab's ⌘E opens its right lane, and pressed
+     * again folds the left, a session there with it, its tabs kept, the keyboard going back to where it was. A desk
+     * with no tab has nothing to show, which only the log says.
      */
     deskToggleDesk() {
       const view = deskViewOf(rest(), deskThread(ui().deskRoom));
@@ -4529,7 +4575,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // On Hide Bot's screen the find is over the conversation where the keyboard is (`deskFindPlace`): another place
       // ends the find standing and opens the bar there.
       if (ui().screen?.kind === "desk" && target === undefined) {
-        const place = deskFindPlace(ui().deskRoom, focusedPlace(document.activeElement) !== null);
+        const at = focusedPlace(document.activeElement);
+        const place = deskFindPlace(ui().deskRoom, at === null ? null : at.closest("[data-desk-tab-panel]") ? "left" : "side");
         const was = ui().overlay === "find" ? ui().deskFind : null;
         if (was && sameDeskFind(was, place)) {
           document.querySelector<HTMLInputElement>("[data-find-bar] input")?.focus();

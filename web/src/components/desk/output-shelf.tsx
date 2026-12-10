@@ -20,16 +20,8 @@ import { PreviewPicture, PreviewTile, tileOf, type TileFile } from "./preview-ti
 
 const ICON = "size-(--size-icon-sm) shrink-0 text-muted-foreground";
 
-/**
- * Where the chips stand: `shelf`, the line under the head of the session beside Desk; `head`, a Hide Bot thread's
- * session tab and replies tab, in one row with the pane head's own chips (`PaneWorkChip`, the children button), at
- * their size (operator decision 2026-12-04).
- */
-export type ShelfChipSize = "shelf" | "head";
-const CHIP: Record<ShelfChipSize, string> = {
-  shelf: "h-(--size-control-lg) min-w-0 gap-xs px-sm text-body font-normal text-foreground data-[state=open]:bg-secondary",
-  head: "h-(--size-sidebar-line-detail) min-w-0 gap-xxs rounded-xs px-xs text-micro font-normal text-subtle-foreground data-[state=open]:bg-secondary",
-};
+/** The `뷰 N` chip on the line under the head of the session at Desk's left. */
+const CHIP = "h-(--size-control-lg) min-w-0 gap-xs px-sm text-body font-normal text-foreground data-[state=open]:bg-secondary";
 
 /**
  * The Views a session opened, split as the list draws them (PRD desk-own-desk
@@ -136,7 +128,7 @@ export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row 
   if (count === 0) return null;
   return (
     <section className="flex shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md py-xs" data-desk-shelf={count}>
-      <ShelfChips outputs={outputs} more={more} pulls={pulls} row={row} size="shelf" onOpen={onOpen} onPull={onPull} />
+      <ShelfChips outputs={outputs} more={more} pulls={pulls} row={row} onOpen={onOpen} onPull={onPull} />
     </section>
   );
 }
@@ -149,13 +141,13 @@ export function shelfCount(outputs: readonly DeskOutput[], pulls: readonly Sessi
 
 /**
  * What a session made, as chips, in the pane head's order (`MadeParts`): one `뷰 N` chip, with the 볼 것 mark while any
- * View is not looked at yet, then `work` (the work chip, or a thread's missions), then the PR mark every row and the
- * pane head draw (`AgentPrMark`), over the session's row's list or, with no row, the pull requests gathered here. The
+ * View is not looked at yet, then the PR mark every row and the pane head draw (`AgentPrMark`), over the session's
+ * row's list or, with no row, the pull requests gathered here. The
  * `뷰 N` chip opens its list floating over the conversation, which neither the conversation nor the input box moves
  * for; a press on a row opens it on Desk's desk and closes the list, as Escape and a press outside do. A View row
  * shows its preview tile beside it under the pointer.
  */
-export function ShelfChips({ outputs, more = false, pulls, row = null, work = null, size, onOpen, onPull }: {
+function ShelfChips({ outputs, more = false, pulls, row = null, onOpen, onPull }: {
   /** Newest first, at most 32 (`DeskJob.outputs`). */
   outputs: readonly DeskOutput[];
   /** Older Views were left out of `outputs` (B27). */
@@ -163,9 +155,6 @@ export function ShelfChips({ outputs, more = false, pulls, row = null, work = nu
   pulls: readonly SessionPull[];
   /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
   row?: AgentRow | null;
-  /** Between the Views and the pull requests, as the pane head draws its work chip there. */
-  work?: ReactNode;
-  size: ShelfChipSize;
   onOpen: (output: DeskOutput) => void;
   /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
   onPull: (pull: SessionPull, external: boolean) => void;
@@ -179,15 +168,15 @@ export function ShelfChips({ outputs, more = false, pulls, row = null, work = nu
   };
   return (
     <MadeParts
-      views={count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} size={size} onOpen={onOpen} /> : null}
-      work={work}
+      views={count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} onOpen={onOpen} /> : null}
+      work={null}
       pr={prs.pulls.length > 0 ? <AgentPrMark agent={row} pulls={prs.pulls} side="bottom" onOpen={openPull} onExternal={(pull) => onPull(pull, true)} /> : null}
     />
   );
 }
 
 /** `뷰 N` and its floating list (B21-B25, B27). */
-function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; size: ShelfChipSize; onOpen: (output: DeskOutput) => void }) {
+function ViewsChip({ toLook, seen, more, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; onOpen: (output: DeskOutput) => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
@@ -197,7 +186,7 @@ function ViewsChip({ toLook, seen, more, size, onOpen }: { toLook: DeskOutput[];
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={cn(CHIP[size], "shrink-0")} aria-label={toLook.length > 0 ? `${t("desk.views.chip", { count })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count })} data-desk-views={count} data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}>
+        <Button variant="outline" size="sm" className={cn(CHIP, "shrink-0")} aria-label={toLook.length > 0 ? `${t("desk.views.chip", { count })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count })} data-desk-views={count} data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}>
           <ViewsChipFace count={count} unseen={toLook.length > 0} />
           <Chevron aria-hidden="true" className={ICON} />
         </Button>
@@ -232,7 +221,7 @@ export function ViewsChipFace({ count, unseen, icon = ICON }: { count: number; u
 
 /**
  * One View as every list of them draws it: the pane head's `뷰 N` menu (`PaneViews`), the `뷰 N` chip's menu of a
- * session beside Desk and of a Hide Bot thread (`ShelfChips`), and the 볼 것 line of the tray over the input box
+ * session at Desk's left (`ShelfChips`), and the 볼 것 line of the tray over the input box
  * (`ThreadAsks`). Each screen hands its own Views as these values (`outputLines`, `openedLines`).
  */
 export type ViewLine = {

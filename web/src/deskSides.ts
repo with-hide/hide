@@ -4,17 +4,16 @@
 // room's thread in front (`desk_front`), so a room comes back as it was left
 // after another bot's, another screen and a restart.
 
-import { DEFAULT_BOT, DESK_ROOM_CLOSED, followMoved, openBot, type DeskRoomWindow } from "./deskRoom";
+import { DEFAULT_BOT, DESK_ROOM_CLOSED, openBot, type DeskRoomWindow } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
-/** What the window names to the core of its room: the bot and the room's right side. */
-export type DeskRoomSide = Pick<DeskRoomWindow, "bot" | "thread" | "session" | "from">;
+/** What the window names to the core of its room: the bot and the thread at the room's right. */
+export type DeskRoomSide = Pick<DeskRoomWindow, "bot" | "thread">;
 
-/** `bot`'s room come forward with the right side the core keeps for it, a session resumed elsewhere since followed. */
+/** `bot`'s room come forward with the right side the core keeps for it. */
 export function comeToBot(room: DeskRoomWindow, bot: string): DeskRoomWindow {
-  const { desk, deskJobs } = useShellStore.getState();
-  return followMoved(openBot(room, bot, desk?.lane.bot_sides?.[bot]), deskJobs?.moved ?? []);
+  return openBot(room, bot, useShellStore.getState().desk?.lane.bot_sides?.[bot]);
 }
 
 /**
@@ -28,7 +27,7 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
   let sent: string | undefined;
   let found = false;
   const report = () => {
-    const { connection, desk, deskJobs } = useShellStore.getState();
+    const { connection, desk } = useShellStore.getState();
     if (connection !== "live") {
       sent = undefined;
       return;
@@ -38,13 +37,13 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
       found = true;
       const kept = desk.lane.bot_sides?.[DEFAULT_BOT];
       // The change names the room through the subscription below.
-      useUiStore.getState().setDeskRoom((room) => (room === DESK_ROOM_CLOSED && kept ? followMoved({ ...room, thread: kept.thread ?? null, session: kept.session ?? null, from: kept.from ?? null }, deskJobs?.moved ?? []) : room));
+      useUiStore.getState().setDeskRoom((room) => (room === DESK_ROOM_CLOSED && kept ? { ...room, thread: kept.thread ?? null } : room));
     }
-    const { bot, thread, session, from } = useUiStore.getState().deskRoom;
-    const key = JSON.stringify([bot, thread, session, from]);
+    const { bot, thread } = useUiStore.getState().deskRoom;
+    const key = JSON.stringify([bot, thread]);
     if (key === sent) return;
     sent = key;
-    send({ bot, thread, session, from });
+    send({ bot, thread });
   };
   const unsubscribeShell = useShellStore.subscribe((state, previous) => {
     if (state.connection !== previous.connection || (!found && state.desk !== previous.desk)) report();

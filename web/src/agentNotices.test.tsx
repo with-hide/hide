@@ -332,7 +332,7 @@ it("words a batch and each line no agent row carries, and opens what its line op
     expect(sent.at(-1)).toEqual({ schema_version: 2, kind: "sidebar_project_set", payload: { project: null, lens: "tasks" } });
     await act(async () => open?.("agent:hide:bot|desk:7:12"));
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, session: null });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, left: null });
     await act(async () => open?.("agent:hide:automation|auto-1"));
     expect(useUiStore.getState().screen).toEqual({ kind: "automations" });
     expect(useUiStore.getState().automations).toMatchObject({ selected: "auto-1", run: null });

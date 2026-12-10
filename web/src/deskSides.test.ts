@@ -12,8 +12,8 @@ import { useUiStore } from "./ui";
 
 /** The core's lane as `desk_front` and `desk_lane` leave it (`hide-core`, `desk_bot_side_keep`), which this window reads back. */
 let kept: Record<string, DeskBotSide> = {};
-/** The rooms the window named to the core, in order. */
-let named: DeskRoomSide[] = [];
+/** The rooms the window named to the core, in order, as `desk_front` carries them. */
+let named: (DeskRoomSide & { session: string | null; from: number | null })[] = [];
 let folds: { bot: string; folded: boolean }[] = [];
 let stop = () => {};
 
@@ -27,7 +27,7 @@ const section = (): DeskSection => ({
 
 const actions = createActions((event) => {
   if (event.kind === "desk_front") {
-    const { bot, thread, session, from } = event.payload as DeskRoomSide;
+    const { bot, thread, session, from } = event.payload as DeskRoomSide & { session: string | null; from: number | null };
     named.push({ bot, thread, session, from });
     kept[bot] = { ...(kept[bot]?.glance_folded ? { glance_folded: true } : {}), ...(thread === null ? {} : { thread }), ...(session === null ? {} : { session }), ...(from === null ? {} : { from }) };
   } else if (event.kind === "desk_lane") {
@@ -50,8 +50,8 @@ const start = () => {
   stop = installDeskRoom((room) => actions.noteDeskFront(room));
 };
 const room = () => {
-  const { bot, thread, session, from } = useUiStore.getState().deskRoom;
-  return { bot, thread, session, from };
+  const { bot, thread, left } = useUiStore.getState().deskRoom;
+  return { bot, thread, session: left?.session?.pane ?? null };
 };
 
 beforeEach(() => {
@@ -66,34 +66,37 @@ afterEach(() => stop());
 describe("each bot room's right side", () => {
   it("comes back as it was left after another bot's room and another screen", () => {
     actions.openDeskThread(4, "hide");
-    actions.openDeskSession("w1:p2", { from: 4 });
+    // A session at the left is no right side (operator decision 2026-12-09, thread #66): the core keeps the thread.
+    actions.openDeskSession("w1:p2");
+    expect(named.at(-1)).toEqual({ bot: "hide", thread: 4, session: null, from: null });
     actions.openDeskBot("b1");
-    expect(room()).toEqual({ bot: "b1", thread: null, session: null, from: null });
+    expect(room()).toEqual({ bot: "b1", thread: null, session: null });
     actions.openDeskThread(9, "b1");
     useUiStore.getState().setScreen({ kind: "main" });
     actions.openDeskBot("hide");
-    expect(room()).toEqual({ bot: "hide", thread: null, session: "w1:p2", from: 4 });
+    // The thread comes back; the left, which another screen folded, does not.
+    expect(room()).toEqual({ bot: "hide", thread: 4, session: null });
     actions.openDeskBot("b1");
-    expect(room()).toEqual({ bot: "b1", thread: 9, session: null, from: null });
+    expect(room()).toEqual({ bot: "b1", thread: 9, session: null });
     // Closed, it stays closed.
     actions.deskCloseSession();
     actions.openDeskBot("hide");
     actions.openDeskBot("b1");
-    expect(room()).toEqual({ bot: "b1", thread: null, session: null, from: null });
+    expect(room()).toEqual({ bot: "b1", thread: null, session: null });
   });
 
-  it("comes from the core to a window that starts again, a session resumed since followed to its pane", () => {
+  it("comes from the core to a window that starts again, a side an older Hide kept on a session coming back on 개요", () => {
     kept = { hide: { thread: 4 }, b1: { session: "w1:p2" } };
     named = [];
     start();
     expect(named).toEqual([]);
-    useShellStore.setState({ desk: section(), deskJobs: { moved: [{ pane_id: "w1:p2", live_pane_id: "w1:p7" }], jobs: [] } as never });
-    expect(room()).toEqual({ bot: "hide", thread: 4, session: null, from: null });
+    useShellStore.setState({ desk: section() });
+    expect(room()).toEqual({ bot: "hide", thread: 4, session: null });
     // Its first word to the core is the room it took, never an empty one over it.
     expect(named).toEqual([{ bot: "hide", thread: 4, session: null, from: null }]);
     actions.openDeskBot("b1");
-    expect(room()).toEqual({ bot: "b1", thread: null, session: "w1:p7", from: null });
-    expect(kept.b1).toEqual({ session: "w1:p7" });
+    expect(room()).toEqual({ bot: "b1", thread: null, session: null });
+    expect(kept.b1).toEqual({});
   });
 
   it("names the room again to a new connection, a move made while it was down included", () => {
