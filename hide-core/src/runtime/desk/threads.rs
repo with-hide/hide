@@ -3215,7 +3215,11 @@ mod tests {
         runtime.compose_desk_sections();
 
         let section = runtime.snapshot.desk_threads.as_deref().unwrap();
-        let row = section.rows.iter().find(|row| row.number == number).unwrap();
+        let row = section
+            .rows
+            .iter()
+            .find(|row| row.number == number)
+            .unwrap();
         let mut wire = serde_json::to_value(row).unwrap();
         fits(&defs["deskThreadRowLabel"], &wire).unwrap();
         assert!(wire.get("working_line").is_none(), "no turn runs: {wire}");
@@ -3278,6 +3282,9 @@ mod tests {
             serde_json::json!({"bot": "bot-2", "bot_name": "지킬", "number": 75})
         );
         fits(&defs["threadSource"], &wire["thread"]).unwrap();
-        assert_eq!(SessionIdentity::thread("node", 75).thread_number(), Some(75));
+        assert_eq!(
+            SessionIdentity::thread("node", 75).thread_number(),
+            Some(75)
+        );
     }
 }
