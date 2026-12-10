@@ -642,11 +642,12 @@ type RoomActions = {
   /** A card: its session at the left; `답하기` gives its input box the keyboard. */
   job: (job: DeskJob, answer?: boolean) => void;
   /**
-   * A session a thread names by its pane, pressed by its mark, its chip, its line over the box or its card: at the
-   * left where it runs now, the thread staying at the right (operator decision 2026-12-09, thread #66); one whose pane
-   * is gone opens its record there. `answer` gives its input box the keyboard.
+   * A session a thread names by its pane, pressed by its mark, its chip, its line over the box, its card or its row in
+   * the thread's list: at the left where it runs now, the thread staying at the right (operator decision 2026-12-09,
+   * thread #66); one whose pane is gone opens its record there. `answer` gives its input box the keyboard; `terminal`
+   * shows its terminal, as a row of the thread's list does (operator decision 2026-12-10, thread #80).
    */
-  pane: (pane: string | null, answer?: boolean) => void;
+  pane: (pane: string | null, how?: { answer?: boolean; terminal?: boolean }) => void;
   /** A mission chip: its map in front of Desk's desk. */
   mission: (missionId: string) => void;
   /** A chip, a letter's name, a handed line: that session at the left, by its pane, or by the name its sidebar row carries. */
@@ -655,15 +656,15 @@ type RoomActions = {
 
 function useRoomActions(actions: Actions): RoomActions {
   return useMemo(() => {
-    const open = (pane: string, answer = false) => actions.openDeskSession(pane, { answer });
+    const open = (pane: string, how: { answer?: boolean; terminal?: boolean } = {}) => actions.openDeskSession(pane, how);
     // A session that moved panes is opened where it runs now, as the left's own session follows it.
-    const pane = (paneId: string | null, answer = false) => {
+    const pane = (paneId: string | null, how: { answer?: boolean; terminal?: boolean } = {}) => {
       if (paneId === null) return useShellStore.getState().noteDiagnostic("desk session: the session pressed has no pane");
-      open(livePane(useShellStore.getState().deskJobs?.moved, paneId), answer);
+      open(livePane(useShellStore.getState().deskJobs?.moved, paneId), how);
     };
     return {
       job: (job, answer = false) => {
-        if (job.pane_id) open(job.pane_id, answer);
+        if (job.pane_id) open(job.pane_id, { answer });
         else useShellStore.getState().noteDiagnostic("desk job: no pane behind the card pressed");
       },
       pane,
@@ -809,7 +810,9 @@ function useThreadListActions(actions: Actions, room: RoomActions, openOutput: (
     },
     onViewsAll: () => actions.deskShowViews(),
     onMission: room.mission,
-    onSession: (pane) => room.pane(pane),
+    // A session's row opens its terminal, its conversation a press of `터미널 ⌘J` away; one asleep or ended has no
+    // terminal to show and opens on its conversation or its record (operator decision 2026-12-10, thread #80).
+    onSession: (pane) => room.pane(pane, { terminal: true }),
     onClear: (pane) => actions.deskListClear(listKey({ session: pane })),
     onWorkspace: (pane) => actions.openAgent(pane),
     onEnd: (pane) => actions.closeSession(pane),
@@ -1230,7 +1233,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   };
   const chatActions: DeskChatActions = {
     onOpen: (job) => room.pane(job.pane_id),
-    onAnswer: (job) => room.pane(job.pane_id, true),
+    onAnswer: (job) => room.pane(job.pane_id, { answer: true }),
     onCancel: (job) => actions.deskJobCancel(job.id),
     onRequeue: (job) => actions.deskJobRequeue(job.id),
     onRetry: (job) => actions.deskJobRequeue(job.id),
@@ -1290,7 +1293,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const threadMission = useThreadMission(thread, row.asking_missions ?? NO_MADE_MISSIONS, row.missions ?? NO_MADE_MISSIONS, row.mission_answers ?? NO_MISSION_ANSWERS, actions);
   const trayLines = useThreadTray({
     question, folds: page?.question_folds ?? false, held: page?.held_question ?? null, head: trayHead, items, more: page?.more ?? false, earlier, work,
-    onSessionAsk: (pane) => room.pane(pane, true),
+    onSessionAsk: (pane) => room.pane(pane, { answer: true }),
     // The mission's own card stands over the box (`threadMission.ask`), which the tray leaves its question to.
     onMission: null,
     onOpen: openRunning, face: ROW_FACE,

@@ -1252,6 +1252,12 @@ describe("Hide Bot's room", () => {
     await act(async () => chips.find((chip) => chip.dataset.deskSessionChip === "asker")!.click());
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p5", terminal: false } } });
     expect(focused()).toHaveLength(before);
+
+    // A session's row in the thread's list opens it on its terminal, its conversation a press of `터미널 ⌘J` away
+    // (operator decision 2026-12-10, thread #80).
+    await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p6'] [data-slot='row-overlay-button']");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p6", terminal: true } } });
+    expect(focused()).toHaveLength(before);
   });
 
   // The activity lines, option B (operator 2026-12-04): a session the bot started, its letter and its end stand as one
