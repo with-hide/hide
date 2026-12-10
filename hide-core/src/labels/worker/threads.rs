@@ -38,6 +38,9 @@ pub(super) struct ThreadState {
     pub(super) needs_read: bool,
     /// The newest reply after the newest message ended unjudged.
     pub(super) unanswered: bool,
+    /// The last event is the running turn's words so far, which the next
+    /// read replaces ([`ThreadTranscript::running`]).
+    pub(super) provisional: bool,
     pub(super) facts: Option<ThreadFacts>,
     /// The reply the relay questions were handed with, and those questions.
     pub(super) relay: Option<(u64, Vec<RelayQuestion>)>,
@@ -121,6 +124,7 @@ impl ThreadState {
             events_loaded: false,
             needs_read: true,
             unanswered: false,
+            provisional: false,
             facts: None,
             relay: None,
             next_analysis_at: None,
@@ -379,10 +383,34 @@ impl LabelWorker {
         };
         thread.last_failure = None;
         thread.read_retries = 0;
+        if std::mem::take(&mut thread.provisional) {
+            thread.events.pop_back();
+        }
         if from_start {
             thread.events.clear();
         }
         thread.events.extend(transcript.events.iter().cloned());
+        // The running turn's words so far stand last until the record holds
+        // its reply, after every item read.
+        if thread.turn.working
+            && let Some(words) = transcript.running.clone()
+        {
+            let offset = thread
+                .events
+                .back()
+                .map_or(0, |event| event.offset)
+                .max(transcript.checkpoint.unwrap_or(0))
+                + 1;
+            thread.events.push_back(LabelEvent {
+                kind: LabelEventKind::Assistant,
+                at_unix_ms: crate::links::now_ms(),
+                text: words,
+                offset,
+                images: 0,
+                sender: None,
+            });
+            thread.provisional = true;
+        }
         retain_bounded(&mut thread.events);
         thread.events_loaded = true;
         thread.unanswered = transcript.unanswered;

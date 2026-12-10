@@ -2761,6 +2761,24 @@ impl LinkStore {
                 .map_err(failed)?;
             reach.branches.extend(found);
             let mut ids = BTreeSet::from([key.id.clone()]);
+            // A Hide Bot thread's conversation is in the projects its record
+            // names, not under a cwd (PRD bot-thread-analysis D-11).
+            if key.agent == crate::links::ledger::THREAD_AGENT {
+                let places: Option<String> = self
+                    .connection
+                    .query_row(
+                        "SELECT places FROM ledger_threads WHERE device=?1 AND id=?2",
+                        params![key.device, key.id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(failed)?;
+                if let Some(places) = places {
+                    let places: Vec<DevicePath> = serde_json::from_str(&places)
+                        .map_err(|_| "ledger_thread_places_invalid".to_owned())?;
+                    reach.places.extend(places);
+                }
+            }
             if let Some(row) = self.session(&key)? {
                 if let Some(cwd) = row.cwd {
                     reach.places.push((key.device.clone(), cwd));

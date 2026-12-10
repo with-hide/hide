@@ -151,6 +151,13 @@ impl Runtime {
                 places,
             },
             relay: self.desk.labels.relay.get(&number).cloned(),
+            running: self
+                .desk
+                .seats
+                .iter()
+                .find_map(|(_, seat)| seat.turn.as_ref().filter(|turn| turn.thread == number))
+                .map(|turn| turn.answer.text().to_owned())
+                .filter(|words| !words.trim().is_empty()),
             ..ThreadTranscript::default()
         });
         match self.desk.threads.body(number) {
