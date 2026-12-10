@@ -148,6 +148,9 @@ export type RowTurn = {
   left: { background: number; children: number; subagents: number };
 };
 
+/** The thread a mission's Conductor was handed off by (`SidebarAgentSnapshot::bot_conductor`): its bot, absent for the default bot's, and its number. */
+export type BotConductor = { bot?: string; thread: number };
+
 export type AgentRow = {
   /** Absent on older cores; the shell offers no conversation toggle then. */
   thread_capability?: ThreadCapability;
@@ -159,6 +162,8 @@ export type AgentRow = {
   tool?: ToolWork;
   /** The operator's lists leave this row out (`agent_state::listed_for_operator`); the core's scopes already did, and the phone reads it. */
   unlisted?: boolean;
+  /** The Hide Bot thread that handed this mission's Conductor off, from the core's record of the handoff: the row wears that bot's face and opens the thread. */
+  bot_conductor?: BotConductor;
   resolved?: { at_unix_ms: number; source: "operator" | "automatic" } | null;
   /** Resolved within the last 24 hours, so Sessions still lists it. */
   resolved_recent?: boolean;

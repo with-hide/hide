@@ -472,6 +472,13 @@ pub mod phone {
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
+        /// The Hide Bot thread that handed this mission's Conductor off
+        /// (`SidebarAgentSnapshot::bot_conductor`), whose bot's face the
+        /// phone's row wears and whose thread it opens, as the desktop's
+        /// does. Absent on every other row, so a phone that predates it
+        /// reads nothing new.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub bot_conductor: Option<crate::model::BotConductorSnapshot>,
         /// The row's mark (`RowMark`): `turn`, `going`, `waiting`, `done`, `unread`, `quiet` or `asleep`.
         pub mark: String,
         /// What an in-progress row waits on (`AgentWait`), which its line
@@ -1264,6 +1271,12 @@ pub mod phone {
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                bot_conductor: agent.get("bot_conductor").and_then(|conductor| {
+                    Some(crate::model::BotConductorSnapshot {
+                        bot: conductor.get("bot").and_then(Value::as_str).map(str::to_owned),
+                        thread: conductor.get("thread")?.as_u64()?,
+                    })
+                }),
                 mark: str_of(agent, "mark").to_owned(),
                 wait: agent.get("wait").and_then(Value::as_str).map(str::to_owned),
                 descendants_working: agent

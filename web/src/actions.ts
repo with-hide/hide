@@ -3274,6 +3274,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * from the sidebar); a thread's session tab, 개요 and ⌘K still open a session beside Hide Bot.
      */
     openSidebarRow(paneId: string) {
+      // A mission's Conductor a bot's thread handed off opens that thread, whose face its row wears (operator 2026-12-10).
+      const state = useShellStore.getState();
+      const conductor = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(paneId)?.bot_conductor;
+      if (conductor && deskOn(state.desk)) return this.openDeskThread(conductor.thread, conductor.bot);
       this.openListedAgent(paneId);
     },
 

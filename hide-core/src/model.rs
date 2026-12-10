@@ -1168,6 +1168,21 @@ pub struct ConnectionStarter {
     pub name: String,
 }
 
+/// The Hide Bot thread that handed a mission's Conductor off (PRD Hide Bot 2
+/// D-39): the Conductor stays the operator's and listed, and its row wears
+/// the bot's face and opens that thread. Read from the coordination ledger's
+/// handoffs (`HideStarted::bot_handoffs`), the record that places the
+/// Conductor in its thread's tab, never judged again from the row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BotConductorSnapshot {
+    /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
+    /// as a thread row leaves it out (`DeskThreadRow::bot`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// The thread's number.
+    pub thread: u64,
+}
+
 /// The home's turn: the operator is to act on the work the agent did
 /// (D-14). The agent's own question, approval or block is the row's demand,
 /// not this.
@@ -2910,6 +2925,12 @@ pub struct SidebarAgentSnapshot {
     /// every other row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bot_thread: Option<u64>,
+    /// The Hide Bot thread that handed this row's session off as a mission's
+    /// Conductor (`BotConductorSnapshot`), which its row wears the bot's face
+    /// for and opens; absent for every other row, a thread's own work
+    /// (`bot_thread`) included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_conductor: Option<BotConductorSnapshot>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home or an
     /// external tool keeps, while it asks nothing of the operator. Written

@@ -64,6 +64,30 @@ it("leads a connection's row's second line with the connection's name, and the o
   }
 });
 
+// Operator 2026-12-10: a mission's Conductor a bot's thread handed off wears that bot's face in its logo's place, as the
+// desktop's board row does, and a press opens that thread's page; any other row keeps its logo and opens the agent.
+it("draws a Conductor a bot's thread handed off with the bot's face and opens that thread when pressed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const bot = (id: string, over: object = {}) => ({ id, name: id, default: false, look: { animal: "owl", color: "teal" }, agent: null, model: null, effort: null, ...over });
+  patch({ screen: "app", tab: "agents", bots: { bots: [bot("hide", { default: true }), bot("planner")], rows: [] }, groups: [{ group: "working", count: 2, rows: [
+    agent("conductor", { group: "working", mark: "going", bot_conductor: { bot: "planner", thread: 7 } }),
+    agent("own", { group: "working", mark: "going" }),
+  ].map((row) => ({ kind: "agent" as const, ...row })) }] });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(<App />));
+  try {
+    const row = (pane: string) => container.querySelector<HTMLElement>(`[data-phone-row="local|${pane}"]`)!;
+    expect(row("conductor").querySelector('[data-phone-conductor-bot="planner"] [data-bot-face]')).not.toBeNull();
+    expect(row("own").querySelector("[data-phone-conductor-bot]")).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-phone-agent="local|conductor"]')!.click());
+    expect([usePhone.getState().botOpen, usePhone.getState().threadOpen]).toEqual(["planner", 7]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 // A list hided cut to fit one relay message says how many agents it left out, in the PR list's line.
 it("says under the list how many agents the Mac left out of the frame", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
