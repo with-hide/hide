@@ -450,7 +450,7 @@ it("settles the safety net from the phone in one press each, says the parent tol
   const nodes = [node("a", "working")];
   const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const], parent_told: { agent_id: "agent-86", name: "#86", thread: 86, told_at_unix_ms: now - 23 * 60_000 } };
   const offered = mission("m-net", { nodes, safety_net: net });
-  const older = mission("m-old", { nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map(({ choices: _, ...one }) => one) } });
+  const older = mission("m-old", { nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map((one) => ({ ...one, choices: undefined })) } });
   const { container, click, serve, socket, unmount } = await connect([offered, older]);
   const settles = () => socket.sent.filter((message) => message.type === "settle_mission_net");
   try {

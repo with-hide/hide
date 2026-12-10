@@ -1390,7 +1390,7 @@ it("settles the safety net in one press: the card hands it back, a row's ⋯ res
     expect(fresh.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "", action: "hand_back", since_unix_ms: net.since_unix_ms }]);
   } finally { await fresh.unmount(); }
   // An agent told first is named by its name; an older core lists no choice and keeps today's card, the Conductor's terminal and no ⋯.
-  const older = await mount({ items: [mission({ nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map(({ choices: _, ...one }) => one), parent_told: { agent_id: "agent-lead", name: "release-lead", told_at_unix_ms: now } } })] });
+  const older = await mount({ items: [mission({ nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map((one) => ({ ...one, choices: undefined })), parent_told: { agent_id: "agent-lead", name: "release-lead", told_at_unix_ms: now } } })] });
   try {
     const card = older.q('[data-mission-turn-item="safety_net"]')!;
     expect(card.querySelector("[data-mission-safety-net-parent]")?.textContent).toBe("release-lead heard first but it is still stuck");
