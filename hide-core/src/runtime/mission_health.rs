@@ -2019,6 +2019,9 @@ impl Runtime {
                 return Err("mission_attention_choice_refused".into());
             }
         } else if (payload.action != OperatorAction::Resume || payload.since_unix_ms.is_some())
+            // A raise row on the net's card names its raise as the node's
+            // panel does, so it shares the panel's rule: it stands while the
+            // raise does, whether or not the card still stands.
             && !attention.as_ref().is_some_and(names_it)
         {
             return Err("mission_attention_moved".into());

@@ -941,8 +941,8 @@ pub struct PendingWake {
     pub owed: Vec<Owed>,
     /// What a `resolved` wake of the operator's `hand_back` hands the
     /// Conductor (mission-144 D4): every node the net held, and the parent
-    /// told first. A build before it reads the wake as the operator's
-    /// settling of its one node.
+    /// told first. A build before it cannot read the wake's `hand_back`
+    /// action, so it cannot read a book that holds one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handed_back: Option<HandedBack>,
 }
@@ -2006,6 +2006,9 @@ pub struct NetParent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
     pub told_at_unix_ms: u64,
+    /// The letter's words as they were written when the notice was owed,
+    /// sent as they are, so a resend converges on the first letter.
+    pub body: String,
     pub letter: NetLetter,
 }
 

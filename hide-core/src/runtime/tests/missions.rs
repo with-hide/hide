@@ -23680,6 +23680,12 @@ enum Starter {
     Thread,
     /// Its parent's registration ended with no agent after it.
     Ended,
+    /// A pane agent spawned it with `--parent`, and a Hide Bot thread is its
+    /// origin too: the parent hears first.
+    Both,
+    /// A fork of a pane agent's session: its origin is the source it was
+    /// forked from, which asked nothing.
+    Fork,
 }
 
 use crate::missions::OperatorAction;
@@ -23747,10 +23753,21 @@ fn net_standing(runtime: &mut Runtime, starter: Starter) -> Option<String> {
     let mut agents = Vec::new();
     let seat = match starter {
         Starter::Operator => None,
-        Starter::Parent | Starter::Beside | Starter::Ended => {
+        Starter::Parent | Starter::Beside | Starter::Ended | Starter::Fork => {
             let mut parent = net_registration("agent-2", &recipient);
             parent.ended = matches!(starter, Starter::Ended);
             agents.push(parent);
+            Some("agent-2".to_owned())
+        }
+        Starter::Both => {
+            agents.push(net_registration("agent-2", &recipient));
+            runtime.start_test_desk();
+            let thread = runtime.test_new_thread();
+            agents.push(net_registration(
+                "agent-3",
+                &Actor::desk_thread(thread, crate::node::TEST_NODE),
+            ));
+            conductor.origin = Some("agent-3".into());
             Some("agent-2".to_owned())
         }
         Starter::Thread => {
@@ -23764,8 +23781,12 @@ fn net_standing(runtime: &mut Runtime, starter: Starter) -> Option<String> {
         }
     };
     match starter {
-        Starter::Parent | Starter::Ended => conductor.parent = seat.clone(),
+        Starter::Parent | Starter::Ended | Starter::Both => conductor.parent = seat.clone(),
         Starter::Beside | Starter::Thread => conductor.origin = seat.clone(),
+        Starter::Fork => {
+            conductor.origin = seat.clone();
+            conductor.forked = true;
+        }
         Starter::Operator => {}
     }
     agents.insert(0, conductor);
@@ -23777,7 +23798,7 @@ fn net_standing(runtime: &mut Runtime, starter: Starter) -> Option<String> {
     };
     runtime.hide_started = crate::coordination::started::hide_started(&ledger);
     runtime.delivery_ledger = Ok(Arc::new(ledger));
-    seat.filter(|_| !matches!(starter, Starter::Ended))
+    seat.filter(|_| !matches!(starter, Starter::Ended | Starter::Fork))
 }
 
 fn net_view(runtime: &Runtime) -> Option<crate::runtime::missions::SafetyNetView> {
@@ -23819,13 +23840,19 @@ fn told_minutes_ago(runtime: &mut Runtime, minutes: u64) {
 
 /// mission-144 D1, D2, D3: once the net stands, a Conductor's `--parent`
 /// agent, the pane agent that started it `--beside`, and the Hide Bot
-/// thread that handed it off each get one notice and the operator no card;
+/// thread that handed it off each get one notice and the operator no card
+/// (a parent before an origin, when the registration names both);
 /// the operator's card stands once the net still stands 20 minutes after
 /// that notice, naming the parent told first, and the parent is not told
 /// again in the episode.
 #[test]
 fn a_conductors_parent_hears_of_its_safety_net_first_and_the_operator_twenty_minutes_later() {
-    for starter in [Starter::Parent, Starter::Beside, Starter::Thread] {
+    for starter in [
+        Starter::Parent,
+        Starter::Beside,
+        Starter::Thread,
+        Starter::Both,
+    ] {
         let fixture = conducting();
         let mut runtime = fixture.runtime.lock().unwrap();
         let seat = net_standing(&mut runtime, starter).unwrap();
@@ -23861,11 +23888,12 @@ fn a_conductors_parent_hears_of_its_safety_net_first_and_the_operator_twenty_min
 }
 
 /// mission-144 D1: a Conductor the operator started, one whose parent
-/// ended, and one whose parent's letter was refused reach the operator at
-/// 20 minutes as before, with no parent named.
+/// ended, a fork (whose origin is the session it was forked from) and one
+/// whose parent's letter was refused reach the operator at 20 minutes as
+/// before, with no parent named.
 #[test]
 fn a_conductor_with_no_parent_or_an_unreachable_one_reaches_the_operator_at_twenty_minutes() {
-    for starter in [Starter::Operator, Starter::Ended] {
+    for starter in [Starter::Operator, Starter::Ended, Starter::Fork] {
         let fixture = conducting();
         let mut runtime = fixture.runtime.lock().unwrap();
         assert_eq!(net_standing(&mut runtime, starter), None);
@@ -24219,8 +24247,56 @@ fn the_parents_notice_is_one_report_letter_in_the_ledger_from_hide() {
         kept.body
     );
     assert!(kept.body.contains("mission-1") && kept.body.contains("node cause"));
-    let mut guard = runtime.lock().unwrap();
-    assert!(!guard.drive_safety_net_parents(now + 60_000));
+    // The core stopped after the ledger kept the letter and before the
+    // notice was saved as sent, and the held facts moved since: the resend
+    // carries the words and the recipient the notice was written for, and
+    // converges on the same letter.
+    {
+        let mut guard = runtime.lock().unwrap();
+        assert!(!guard.drive_safety_net_parents(now + 60_000));
+        guard
+            .missions
+            .book
+            .get_mut("mission-1")
+            .unwrap()
+            .net_parent
+            .as_mut()
+            .unwrap()
+            .letter = crate::missions::NetLetter::Owed;
+        let mission = guard.missions.book.get_mut("mission-1").unwrap();
+        assert!(
+            !crate::runtime::mission_health::raise(
+                mission,
+                "fix",
+                crate::missions::AttentionReason::PrClosed,
+                None,
+                now
+            )
+            .is_empty()
+        );
+        net_restart(&mut guard);
+        guard.drive_safety_net_parents(now + 120_000);
+    }
+    super::wait_for("the resend is settled", || {
+        net_parent(&runtime.lock().unwrap()).unwrap().letter != crate::missions::NetLetter::Owed
+    });
+    assert_eq!(
+        net_parent(&runtime.lock().unwrap()).unwrap().letter,
+        crate::missions::NetLetter::Sent {
+            letter: letter.clone()
+        },
+        "the same letter"
+    );
+    let ledger = store::load(&path).unwrap();
+    assert_eq!(
+        ledger
+            .letters
+            .iter()
+            .filter(|kept| kept.sender.pane_id == "hide:safety-net")
+            .count(),
+        1,
+        "one letter however often it is sent"
+    );
 }
 
 /// mission-144 D2: the episode's notice ends with the mission's close and
@@ -24252,6 +24328,28 @@ fn the_parents_notice_ends_with_the_close_or_a_put_away_and_an_ended_parent_stra
                 runtime.snapshot_delta_payload(0);
                 assert!(runtime.mission_put_away_event("mission-1"), "{end}");
                 assert_eq!(net_parent(&runtime), None, "{end}");
+                // What was put away tells the parent nothing again, after a
+                // restart too.
+                assert!(!runtime.drive_safety_net_parents(now + 60_000));
+                net_restart(&mut runtime);
+                assert!(!runtime.drive_safety_net_parents(now + 120_000));
+                assert_eq!(net_parent(&runtime), None, "{end}: after a restart");
+                // A raise after the put-away begins the next episode.
+                let later = crate::runtime::unix_milliseconds() + 1;
+                let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+                assert!(
+                    !crate::runtime::mission_health::raise(
+                        mission,
+                        "fix",
+                        crate::missions::AttentionReason::PrClosed,
+                        None,
+                        later
+                    )
+                    .is_empty()
+                );
+                runtime.save_missions();
+                assert!(runtime.drive_safety_net_parents(later));
+                assert_eq!(net_parent(&runtime).unwrap().told_at_unix_ms, later);
             }
             _ => {
                 let mut ledger = (*runtime.delivery_state().unwrap()).clone();
@@ -24269,4 +24367,152 @@ fn the_parents_notice_ends_with_the_close_or_a_put_away_and_an_ended_parent_stra
             }
         }
     }
+}
+
+/// The core started again over the same book: every mission read back from
+/// its saved encoding, and what the runtime keeps in memory only (the
+/// Conductor's arrival and rest, a send on its way) gone, as at a start.
+fn net_restart(runtime: &mut Runtime) {
+    for mission in &mut runtime.missions.book.missions {
+        let bytes = crate::missions::encode_mission(mission).unwrap();
+        *mission = crate::missions::decode(&bytes)
+            .unwrap()
+            .book
+            .missions
+            .remove(0);
+    }
+    runtime.missions.net_sending = false;
+    let rested = crate::runtime::unix_milliseconds() - 40 * NET_MINUTE;
+    runtime
+        .missions
+        .conductor_seen
+        .insert("mission-1".into(), rested);
+    runtime
+        .missions
+        .conductor_rest_seen
+        .insert("mission-1".into(), rested);
+}
+
+/// mission-144 D2 (once per episode, review round 1): a notice kept as sent
+/// and read back after a restart tells the parent nothing more, and the
+/// operator's card still comes 20 minutes after the notice, not after the
+/// restart.
+#[test]
+fn a_sent_notice_read_back_after_a_restart_tells_the_parent_once_and_times_the_card_from_it() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now);
+    runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()));
+    told_minutes_ago(&mut runtime, 15);
+    let told = net_parent(&runtime).unwrap();
+    net_restart(&mut runtime);
+    assert_eq!(
+        net_parent(&runtime),
+        Some(told.clone()),
+        "read back as kept"
+    );
+    assert!(!runtime.drive_safety_net_parents(now), "told once");
+    assert_eq!(net_view(&runtime), None, "15 minutes after the notice");
+    told_minutes_ago(&mut runtime, 21);
+    assert!(net_view(&runtime).unwrap().parent_told.is_some());
+    assert!(net_asks(&runtime));
+}
+
+/// mission-144 D4 and the Conductor's ruling of review round 1: a raise row
+/// on the net's card names its raise by the raise's own time, as the node's
+/// panel does, so after a hand-back its `resume` stands on the unchanged
+/// raise; a `drop` that raise does not offer is refused; a press naming a
+/// time no raise has (a wrong one, or one settled and raised again) is
+/// refused `mission_attention_moved` and tells the Conductor nothing.
+#[test]
+fn a_raise_row_shares_the_node_panels_rule_after_the_card_left() {
+    use crate::missions::AttentionReason;
+    use crate::runtime::mission_health::MissionAttentionPayload;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Operator);
+    let now = crate::runtime::unix_milliseconds();
+    let then = now - 30 * NET_MINUTE;
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    assert!(
+        !crate::runtime::mission_health::raise(
+            mission,
+            "fix",
+            AttentionReason::UnplannedPr,
+            Some(9),
+            then
+        )
+        .is_empty()
+    );
+    runtime.save_missions();
+    let press = |runtime: &mut Runtime, node: &str, action, since| {
+        runtime.mission_attention_act(
+            &MissionAttentionPayload {
+                mission: "mission-1".into(),
+                node: node.into(),
+                action,
+                since_unix_ms: Some(since),
+            },
+            now,
+        )
+    };
+    let card = net_view(&runtime).expect("the operator's card");
+    assert!(
+        press(
+            &mut runtime,
+            "",
+            OperatorAction::HandBack,
+            card.since_unix_ms
+        )
+        .unwrap()
+    );
+    assert_eq!(net_view(&runtime), None, "the card left");
+    let wakes = |runtime: &Runtime| runtime.missions.book.get("mission-1").unwrap().wake_seq;
+    let raised = |runtime: &Runtime, node: &str| {
+        runtime
+            .missions
+            .book
+            .get("mission-1")
+            .unwrap()
+            .node(node)
+            .unwrap()
+            .attention
+            .clone()
+            .unwrap()
+    };
+    let fix = raised(&runtime, "fix").since_unix_ms;
+    let before = wakes(&runtime);
+    assert_eq!(
+        press(&mut runtime, "fix", OperatorAction::Drop, fix).unwrap_err(),
+        "mission_attention_choice_refused",
+        "an unplanned pull request's raise offers no drop"
+    );
+    let cause = raised(&runtime, "cause").since_unix_ms;
+    assert_eq!(
+        press(&mut runtime, "cause", OperatorAction::Resume, cause - 1).unwrap_err(),
+        "mission_attention_moved"
+    );
+    assert_eq!(wakes(&runtime), before, "a refused press tells no one");
+    assert!(press(&mut runtime, "cause", OperatorAction::Resume, cause).unwrap());
+    assert_eq!(wakes(&runtime), before + 1, "the Conductor is told once");
+    // Raised again: the old row's time names a raise that is gone.
+    let mission = runtime.missions.book.get_mut("mission-1").unwrap();
+    assert!(
+        !crate::runtime::mission_health::raise(
+            mission,
+            "cause",
+            AttentionReason::WorkerEnded,
+            None,
+            now
+        )
+        .is_empty()
+    );
+    let before = wakes(&runtime);
+    assert_eq!(
+        press(&mut runtime, "cause", OperatorAction::Resume, cause).unwrap_err(),
+        "mission_attention_moved"
+    );
+    assert_eq!(wakes(&runtime), before);
 }
