@@ -45,6 +45,10 @@ use crate::missions::{Mission, NetLetter, NetParent, OperatorAction};
 /// a Hide Bot thread reads only letters.
 pub(crate) const SAFETY_NET_ROLE: &str = "safety-net";
 
+/// Why a notice still owed 20 minutes after it was owed is settled as
+/// refused: the operator was asked in its place.
+const EXPIRED: &str = "expired";
+
 /// How long one letter to a parent may take to be kept.
 const SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -331,8 +335,15 @@ impl Runtime {
             })
             .collect();
         owed.sort_by_key(|(_, told)| told.told_at_unix_ms);
+        let now = super::unix_milliseconds();
         for (id, told) in owed {
             let at = told.told_at_unix_ms;
+            // Owed 20 minutes, it already counts as refused and the operator
+            // was asked: it is settled so, never sent late.
+            if now.saturating_sub(at) >= SAFETY_NET_AFTER_MS {
+                self.settle_net_letter(&id, at, Err(EXPIRED.into()), now);
+                continue;
+            }
             let prepared = match self.net_letter(&id, &told, ledger) {
                 Ok(prepared) => prepared,
                 Err(code) => {
@@ -542,6 +553,20 @@ impl Runtime {
         else {
             return false;
         };
+        // A letter kept once the notice had been owed 20 minutes comes after
+        // the operator was asked in its place (`net_reach`): the notice
+        // stays refused, so a late send never takes a standing card back.
+        let kept = kept.and_then(|letter| {
+            if now.saturating_sub(at) >= SAFETY_NET_AFTER_MS {
+                crate::diagnostic!(json!({
+                    "component": "missions", "kind": "mission.net_parent_late",
+                    "mission": id, "letter_id": letter,
+                }));
+                Err(EXPIRED.to_owned())
+            } else {
+                Ok(letter)
+            }
+        });
         match kept {
             Ok(letter) => {
                 crate::diagnostic!(json!({

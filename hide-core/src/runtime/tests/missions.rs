@@ -24501,6 +24501,46 @@ fn the_cards_twenty_minutes_count_from_the_letter_kept_and_an_owed_one_counts_as
     );
 }
 
+/// mission-144 D2 (review round 3), in time order: a notice owed 21
+/// minutes has put the card up with no parent named; its letter kept only
+/// then leaves the notice refused and the card standing, after a restart
+/// too; and a pass that finds a notice owed that long settles it refused
+/// rather than sending it late.
+#[test]
+fn a_notice_owed_twenty_minutes_stays_refused_and_a_late_letter_never_takes_the_card_back() {
+    use crate::missions::NetLetter;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    let now = crate::runtime::unix_milliseconds();
+    runtime.drive_safety_net_parents(now - 21 * NET_MINUTE);
+    let owed = net_parent(&runtime).unwrap().told_at_unix_ms;
+    let card = net_view(&runtime).expect("owed 21 minutes: the operator's");
+    assert_eq!(card.parent_told, None);
+    assert!(runtime.settle_net_letter("mission-1", owed, Ok("letter-9".into()), now));
+    assert!(
+        matches!(net_parent(&runtime).unwrap().letter, NetLetter::Refused { ref reason } if reason == "expired"),
+        "a late letter leaves the notice refused"
+    );
+    assert!(net_view(&runtime).is_some(), "the card stays");
+    net_restart(&mut runtime);
+    rested_minutes_ago(&mut runtime, 40);
+    assert!(net_view(&runtime).is_some(), "after a restart too");
+    assert!(!runtime.drive_safety_net_parents(now), "no second notice");
+
+    // A pass that finds one owed that long settles it, sending nothing.
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    net_standing(&mut runtime, Starter::Parent);
+    runtime.drive_safety_net_parents(now - 21 * NET_MINUTE);
+    runtime.drive_safety_net_parents(now);
+    assert!(matches!(
+        net_parent(&runtime).unwrap().letter,
+        NetLetter::Refused { ref reason } if reason == "expired"
+    ));
+    assert!(net_view(&runtime).is_some());
+}
+
 /// mission-144 D4 and the Conductor's ruling of review round 1: a raise row
 /// on the net's card names its raise by the raise's own time, as the node's
 /// panel does, so after a hand-back its `resume` stands on the unchanged
