@@ -666,6 +666,42 @@ fn a_star_holds_a_quiet_task_survives_restart_and_done_takes_it() {
     );
 }
 
+/// Operator decision 2026-12-10: a Hide Bot thread's session is called only
+/// through its thread's line, so it takes no ★ of its own, as a delegated
+/// child does not, and one it held while it was the operator's waits off its
+/// row until it is theirs again (the thread left or Hide Bot was turned off).
+#[test]
+fn a_bot_threads_session_takes_no_star_and_a_held_one_waits_off_its_row() {
+    let mut runtime = with_session();
+    let _dirs = hold_dirs(&mut runtime);
+    runtime.snapshot.navigator.agents[0].unread = false;
+    assert!(
+        runtime.star_session("session"),
+        "the operator's own session"
+    );
+    runtime.snapshot.navigator.agents[0].bot_thread = Some(1);
+    runtime.sync_session_state();
+    assert!(runtime.snapshot.navigator.agents[0].revisit.is_none());
+    assert!(runtime.finish_revisit("session"));
+    assert!(
+        !runtime.star_session("session"),
+        "the thread's work takes no ★"
+    );
+    assert!(runtime.snapshot.ui_state.revisit_sessions.is_empty());
+    runtime.snapshot.navigator.agents[0].bot_thread = None;
+    assert!(runtime.star_session("session"), "the operator's again");
+    runtime.snapshot.navigator.agents[0].bot_thread = Some(1);
+    runtime.sync_session_state();
+    assert!(runtime.snapshot.navigator.agents[0].revisit.is_none());
+    runtime.snapshot.navigator.agents[0].bot_thread = None;
+    runtime.sync_session_state();
+    assert!(
+        runtime.snapshot.navigator.agents[0]
+            .revisit
+            .is_some_and(|revisit| revisit.starred)
+    );
+}
+
 #[test]
 fn an_unread_question_never_waits_read_and_a_read_block_waits_as_a_read_question() {
     // B3, B4: the current state wins. Operator decision 2026-11-23: a block
