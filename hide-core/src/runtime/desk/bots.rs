@@ -435,9 +435,8 @@ impl Runtime {
             memory: None,
         };
         let memory = bot
-            .memory_project
-            .clone()
-            .filter(|_| bot.memory)
+            .own_memory()
+            .cloned()
             .map(|memory| super::seat::SeatMemory {
                 database: self.memory_database_path(),
                 node: self.node.clone(),
@@ -485,11 +484,7 @@ impl Runtime {
             None => self.desk_grant_post(grant)?,
         };
         let bot = self.desk.bots.list.get(bot)?;
-        let memory = bot
-            .memory_project
-            .clone()
-            .filter(|_| bot.memory && !bot.deleting);
-        Some((bot.id.clone(), memory))
+        Some((bot.id.clone(), bot.own_memory().cloned()))
     }
 
     /// Bot `bot`'s default project while it is a registered project of this

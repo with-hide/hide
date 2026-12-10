@@ -145,6 +145,12 @@ pub(crate) struct Bot {
 }
 
 impl Bot {
+    /// Its own Memory while that is on: what its new sessions are given and
+    /// its seat's `<bot>:m<n>` cards are read from.
+    pub(crate) fn own_memory(&self) -> Option<&BotMemory> {
+        self.memory_project.as_ref().filter(|_| self.memory)
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self.id == DEFAULT_BOT
     }
