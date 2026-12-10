@@ -153,6 +153,13 @@ pub struct SessionRef {
     pub id: String,
 }
 
+impl SessionRef {
+    /// What this conversation is (PRD bot-thread-analysis D-10).
+    pub fn conversation(&self) -> crate::links::ledger::Conversation<&Self> {
+        crate::links::ledger::Conversation::stored(&self.agent, &self.id, self)
+    }
+}
+
 /// A fact before the store numbered it: what a source hands the ledger.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Observation {

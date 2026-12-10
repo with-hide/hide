@@ -201,7 +201,7 @@ impl ReadTools for NodeReads {
         // A Hide Bot thread's record rests on its record line alone: the
         // thread's words are the desk's, which no node reads (PRD
         // bot-thread-analysis, Risks: a thread's evidence is thinner).
-        if session.agent == crate::links::ledger::THREAD_AGENT {
+        if session.conversation().thread().is_some() {
             return Err(ReadRefused::Unavailable("thread_words_not_read".into()));
         }
         let agent = Agent::from_kind(&session.agent)

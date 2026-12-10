@@ -669,6 +669,11 @@ struct LabelsFile {
     version: u32,
     #[serde(default)]
     targets: BTreeMap<String, BTreeMap<String, PaneRecord>>,
+    /// This machine's Hide Bot threads' records, by thread number (PRD
+    /// bot-thread-analysis D-02): beside its panes', which an older build
+    /// reads past.
+    #[serde(default)]
+    threads: BTreeMap<u64, PaneRecord>,
     /// Each device's [`DeviceMark`]s, the only thing of a device that is
     /// written. Read as raw values so that one entry this build cannot read
     /// (a word a newer build wrote) is dropped alone and never takes the
@@ -813,7 +818,12 @@ impl LabelStore {
                 "over_cap": dropped,
             }));
         }
-        for record in targets.values_mut().flat_map(BTreeMap::values_mut) {
+        let mut threads = file.threads;
+        for record in targets
+            .values_mut()
+            .flat_map(BTreeMap::values_mut)
+            .chain(threads.values_mut())
+        {
             record.upgrade_v3();
             record.carry_found_reference();
         }
@@ -827,6 +837,7 @@ impl LabelStore {
             file: Arc::new(Mutex::new(LabelsFile {
                 version: SCHEMA_VERSION,
                 targets,
+                threads,
                 devices: BTreeMap::new(),
             })),
             saver: Mutex::new(None),
@@ -845,6 +856,7 @@ impl LabelStore {
             file: Arc::new(Mutex::new(LabelsFile {
                 version: SCHEMA_VERSION,
                 targets: BTreeMap::new(),
+                threads: BTreeMap::new(),
                 devices: BTreeMap::new(),
             })),
             saver: Mutex::new(None),
@@ -859,6 +871,23 @@ impl LabelStore {
     /// A worker's starting records.
     pub(crate) fn target(&self, key: &str) -> BTreeMap<String, PaneRecord> {
         self.lock().targets.get(key).cloned().unwrap_or_default()
+    }
+
+    /// This machine's threads' starting records.
+    pub(crate) fn threads(&self) -> BTreeMap<u64, PaneRecord> {
+        self.lock().threads.clone()
+    }
+
+    /// Replaces this machine's threads' records, which reach disk.
+    pub(crate) fn save_threads(&self, threads: &BTreeMap<u64, PaneRecord>) {
+        {
+            let mut file = self.lock();
+            if &file.threads == threads {
+                return;
+            }
+            file.threads.clone_from(threads);
+        }
+        self.save_later();
     }
 
     /// Replaces a worker's records. This machine's records reach disk; a
@@ -999,6 +1028,8 @@ fn write_store(path: &Path, node: &str, writing: &Mutex<()>, file: &Mutex<Labels
             version: u32,
             targets: BTreeMap<&'a str, &'a BTreeMap<String, PaneRecord>>,
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+            threads: &'a BTreeMap<u64, PaneRecord>,
+            #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             devices: DeviceMarks,
         }
         let (devices, dropped) = device_marks(file.targets.iter());
@@ -1017,6 +1048,7 @@ fn write_store(path: &Path, node: &str, writing: &Mutex<()>, file: &Mutex<Labels
                 .filter(|(target, _)| target.as_str() == node)
                 .map(|(target, records)| (target.as_str(), records))
                 .collect(),
+            threads: &file.threads,
             devices,
         })
     };

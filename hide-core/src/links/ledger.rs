@@ -299,8 +299,40 @@ pub struct SessionIdentity {
 /// The `agent` of a Hide Bot thread's conversation in the record (PRD
 /// bot-thread-analysis D-02, D-03): the thread is one conversation, named by
 /// its number on the core that keeps it, whichever agent session its bot
-/// ran it in, so a profile switch keeps one record (B19).
+/// ran it in, so a profile switch keeps one record (B19). Only
+/// [`Conversation::stored`] reads it, and the record's session search
+/// leaves it out in its query.
 pub const THREAD_AGENT: &str = "hide-bot";
+
+/// What a conversation is (PRD bot-thread-analysis D-02): an agent's
+/// session, named by `S`, or a Hide Bot thread, by its number on the core
+/// that keeps it. The label worker judges both alike, and the record and the
+/// suggestion records store a thread as the agent [`THREAD_AGENT`] with its
+/// number for an id.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Conversation<S> {
+    Session(S),
+    Thread(u64),
+}
+
+impl<S> Conversation<S> {
+    /// The conversation stored as `agent`'s `id`, `session` when it is an
+    /// agent's: the one place a stored conversation is told a thread's.
+    pub fn stored(agent: &str, id: &str, session: S) -> Self {
+        match id.parse().ok().filter(|_| agent == THREAD_AGENT) {
+            Some(number) => Self::Thread(number),
+            None => Self::Session(session),
+        }
+    }
+
+    /// The thread it is, when it is one.
+    pub fn thread(&self) -> Option<u64> {
+        match self {
+            Self::Thread(number) => Some(*number),
+            Self::Session(_) => None,
+        }
+    }
+}
 
 impl SessionIdentity {
     /// Thread `number`'s conversation on the core `device`.
@@ -312,11 +344,9 @@ impl SessionIdentity {
         }
     }
 
-    /// The thread this conversation is, when it is a thread's.
-    pub fn thread_number(&self) -> Option<u64> {
-        (self.agent == THREAD_AGENT)
-            .then(|| self.session_id.parse().ok())
-            .flatten()
+    /// What this conversation is.
+    pub fn conversation(&self) -> Conversation<&Self> {
+        Conversation::stored(&self.agent, &self.session_id, self)
     }
 }
 

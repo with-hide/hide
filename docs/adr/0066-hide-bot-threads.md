@@ -117,7 +117,7 @@ A thread that holds a reply no window has read, asks nothing and has nothing at 
 The core keeps a card, a native prompt or an unanswered request ahead of a read question, and an unread thread verdict also takes precedence over a read child question.
 For a session question Hide AI read, the thread's turn-end judgment names the specific child question its reply put to the operator and quotes the words that conveyed it.
 The core checks the quote against the completed reply and records its item for that question alone.
-It judges the handed questions in that one turn end, at most the turn's line limit less its own new lines (nine), using the whole stored reply with the same masking as the summary context; a question past them is not relayed and reaches the operator as its session's own.
+It judges the handed questions in that one turn end, every one of them, each with a line of its own in the answer beside the turn's own lines (`relay_children`), using the whole stored reply with the same masking as the summary context; they are at most one for each of the thread's sessions that asks on its own screen, so the thread's sessions bound them, as the batches of the path before did.
 A silent turn or a reply about another question leaves it unread.
 Once the operator reads the associated item and nothing else calls them, the core puts the ask in `desk_threads.resting` for the desktop task list and sends the dimmed mark as `mark_read` to both clients.
 

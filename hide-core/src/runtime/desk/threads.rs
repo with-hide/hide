@@ -3283,7 +3283,7 @@ mod tests {
         );
         fits(&defs["threadSource"], &wire["thread"]).unwrap();
         assert_eq!(
-            SessionIdentity::thread("node", 75).thread_number(),
+            SessionIdentity::thread("node", 75).conversation().thread(),
             Some(75)
         );
     }
