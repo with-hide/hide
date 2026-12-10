@@ -160,6 +160,8 @@ export const liveDocumentTheme = EditorView.theme({
   // A list's mark stands right in its box, a mark's gap from the words, in the words' colour.
   "&": { "--md-list-step": "2.5em" },
   "&.cm-editor .cm-md-list-mark": { textAlign: "right", paddingRight: "0.75em" },
+  // A bullet sits a little further from the words than a number, as a page's list markers do.
+  "&.cm-editor .cm-md-list-mark.cm-md-bullet": { paddingRight: "1.1em" },
   "&.cm-editor .cm-md-bullet": { color: "var(--foreground)" },
   "&.cm-editor .cm-line.cm-md-list + .cm-line.cm-md-list": { paddingTop: "0.333em" },
   "&.cm-editor .cm-line.cm-md-task-done": { color: "var(--muted-foreground)", textDecoration: "line-through", textDecorationColor: "color-mix(in srgb, currentColor 70%, transparent)" },
