@@ -476,8 +476,21 @@ fn a_bot_sessions_delegated_child_is_listed_as_a_delegated_child_and_calls_no_on
         crate::agent_state::apply_lineage(&mut agents, &workspaces, &[]);
         assert!(agents[1].delegated && !agents[1].unlisted, "{doing:?}");
         assert_eq!(agents[1].group, bot_group(doing), "{doing:?}");
-        let runtime = settled(agents);
+        let mut runtime = settled(agents);
         assert_eq!(reach_in(&runtime), everywhere("working", None), "{doing:?}");
+        // The child's pane is in the checkout too, so the task holds it.
+        runtime.snapshot.navigator.workspaces[0].checkouts[0].tabs[0]
+            .panes
+            .push(pane("child", "/fixture/work"));
+        runtime.refresh_agent_scopes();
+        let device = &runtime.snapshot.navigator.devices[0].agent_scope;
+        assert!(
+            device
+                .raised
+                .iter()
+                .all(|raised| raised.shown.iter().all(|row| row.pane_id != "child")),
+            "{doing:?}: the child is raised nowhere"
+        );
         let cards = &runtime.snapshot.navigator.devices[0]
             .agent_scope
             .tasks
