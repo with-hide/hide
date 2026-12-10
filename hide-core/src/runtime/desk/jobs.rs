@@ -1104,7 +1104,6 @@ impl Runtime {
         crate::model::DeskJobSnapshot,
         Option<&'a SidebarAgentSnapshot>,
     ) {
-        use crate::model::DeskJobReason;
         let mut card = self.desk_blank_card(
             &spawn.intent,
             &spawn.name,
@@ -1148,8 +1147,11 @@ impl Runtime {
             DeskJobState::Starting
         } else if row.is_none() && !card.disconnected {
             if registration.is_none_or(|registration| registration.ended) {
-                card.reason = Some(DeskJobReason::Exited);
-                DeskJobState::Failed
+                // Its session started and ended, most often by its parent's
+                // `hide agent end` once its work was done: an end, not a
+                // failure. A program that ended mid-turn is told by the
+                // thread's session end line.
+                DeskJobState::Ended
             } else {
                 // Its agent registered and its row is not read yet: still
                 // starting for Desk, which says nothing of what it does.
@@ -2757,6 +2759,28 @@ pub(super) mod tests {
                 .any(|job| job.state == DeskJobState::Closed)
         );
         assert!(Arc::ptr_eq(&room, runtime.snapshot.desk.as_ref().unwrap()));
+    }
+
+    /// A session Desk started whose agent ended, its parent's `hide agent
+    /// end` once its work was done, and whose pane went with it reads ended,
+    /// not failed: no reason, no failure, and no place held.
+    #[test]
+    fn a_session_whose_agent_ended_with_its_pane_reads_ended_not_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), &["a"]);
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        for agent in &mut ledger.agents {
+            if agent.actor.pane_id == "p0" {
+                agent.ended = true;
+            }
+        }
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        let ended = card(&runtime, "a");
+        assert_eq!(
+            (ended.state, ended.reason, ended.failure),
+            (DeskJobState::Ended, None, None)
+        );
+        assert!(!ended.holds_place());
     }
 
     #[test]

@@ -256,10 +256,14 @@ impl Runtime {
             })
     }
 
-    /// Lays on each row the thread whose work it is (`bot_thread`), by its
-    /// pane and the session its registration holds, so an agent that took
-    /// the pane later is not the thread's; a start's pane is the thread's
-    /// while the start waits for its agent's session (`BotWork::agent_id`).
+    /// Lays on each row the thread whose work it is (`bot_thread`, with its
+    /// bot as `bot_work`, whose face the row wears), by its pane and the
+    /// session its registration holds, so an agent that took the pane later
+    /// is not the thread's; a start's pane is the thread's while the start
+    /// waits for its agent's session (`BotWork::agent_id`). A thread's start
+    /// it no longer keeps, a mission's Conductor, gets the thread and its bot
+    /// instead (`bot_conductor`), so its listed row wears the bot's face and
+    /// opens that thread.
     pub(in crate::runtime) fn lay_bot_work(&self, agents: &mut [SidebarAgentSnapshot]) {
         let kept = self.bot_work_kept();
         let node = self.node.as_str();
@@ -268,6 +272,11 @@ impl Runtime {
             .filter(|work| work.agent_id.is_none())
             .map(|work| (work.pane(node), work.thread))
             .collect();
+        // A thread's own start its threads no longer keep is a mission's
+        // Conductor (D-39): `bot_starts` less `bot_work_kept`, the records
+        // that place it in its thread's tab, a handoff or a session under
+        // the thread that went on to conduct.
+        let starts = self.bot_starts();
         for agent in agents {
             agent.bot_thread = kept
                 .iter()
@@ -283,6 +292,33 @@ impl Runtime {
                         .find(|(pane, _)| *pane == agent.pane_id)
                         .map(|(_, thread)| *thread)
                 });
+            agent.bot_work = agent.bot_thread.map(|thread| self.bot_thread_of(thread));
+            agent.bot_conductor = if agent.bot_thread.is_some() {
+                None
+            } else {
+                starts
+                    .iter()
+                    .find(|work| match &work.session {
+                        Some(session) => {
+                            work.pane_id == agent.pane_id
+                                && agent.lineage_session.as_ref() == Some(session)
+                        }
+                        None => work.agent_id.is_none() && work.pane(node) == agent.pane_id,
+                    })
+                    .map(|work| self.bot_thread_of(work.thread))
+            };
+        }
+    }
+
+    /// Thread `thread` with its bot, as a row names it (`BotThreadSnapshot`).
+    fn bot_thread_of(&self, thread: u64) -> crate::model::BotThreadSnapshot {
+        crate::model::BotThreadSnapshot {
+            bot: self
+                .desk
+                .threads
+                .line(thread)
+                .and_then(|line| line.bot.clone()),
+            thread,
         }
     }
 
@@ -1279,7 +1315,7 @@ impl Runtime {
         &self,
         number: u64,
         read: &Read,
-    ) -> Vec<crate::labels::DeskReplyQuestion> {
+    ) -> Vec<crate::labels::thread::RelayQuestion> {
         let parent = &self.desk.parent;
         let Some(told) = parent.told.get(&number) else {
             return Vec::new();
@@ -1295,7 +1331,7 @@ impl Runtime {
                     && read.asks.contains(&ask.key)
                     && told.asks.get(&ask.key) == Some(&None)
             })
-            .map(|ask| crate::labels::DeskReplyQuestion {
+            .map(|ask| crate::labels::thread::RelayQuestion {
                 key: ask.key.clone(),
                 name: ask.name.clone(),
                 text: ask.line.clone(),
@@ -2096,13 +2132,19 @@ pub(super) mod tests {
             .unwrap()
     }
 
+    /// Hide AI's turn-end judgment of the reply `through`, which relayed the
+    /// questions of `panes` it was handed (PRD bot-thread-analysis D-12).
     fn relay(bot: &mut Bot, through: u64, panes: &[&str], question: bool) {
-        let job = bot.runtime.desk.verdicts.last().expect("a reply to judge");
-        assert_eq!(job.reply, through);
+        let questions = bot
+            .runtime
+            .desk_label_relay_of(1)
+            .filter(|(reply, _)| *reply == through)
+            .map(|(_, questions)| questions.clone())
+            .unwrap_or_default();
         let relayed = panes
             .iter()
             .map(|pane| {
-                job.questions
+                questions
                     .iter()
                     .find(|ask| ask.key.0 == *pane)
                     .expect("the turn was handed that question")
@@ -2110,14 +2152,14 @@ pub(super) mod tests {
                     .clone()
             })
             .collect();
-        bot.runtime.desk_report(Report::Verdict {
-            thread: 1,
-            reply: through,
-            read: Some(crate::labels::DeskReplyRead {
+        bot.runtime
+            .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: 1,
+                reply: Some(through),
                 verdict: Some(("Which signing key?".into(), question)),
                 relayed,
-            }),
-        });
+                ..Default::default()
+            }]);
     }
 
     /// B16: a session's request wakes its thread at rest; the turn reads it
@@ -2376,13 +2418,11 @@ pub(super) mod tests {
             assert!(bot.sends().is_empty(), "the same question wakes it no more");
             // Thread #11: Hide AI reads the declining reply as the thread's own
             // question to the operator too, so both stand on the one line.
-            let asks = &bot.runtime.desk.verdicts.last().unwrap().questions;
-            relay(
-                bot,
-                reply,
-                if asks.is_empty() { &[] } else { &[CHILD_PANE] },
-                true,
-            );
+            let handed = bot
+                .runtime
+                .desk_label_relay_of(1)
+                .is_some_and(|(at, asks)| *at == reply && !asks.is_empty());
+            relay(bot, reply, if handed { &[CHILD_PANE] } else { &[] }, true);
         };
 
         let root = tempfile::tempdir().unwrap();
@@ -2554,7 +2594,7 @@ pub(super) mod tests {
         rows[1].message = Some("Which branch?".into());
         bot.runtime.desk_note_session_asks();
         let first = reply(&mut bot, "Which signing key should the first session use?");
-        assert_eq!(bot.runtime.desk.verdicts.last().unwrap().questions.len(), 2);
+        assert_eq!(bot.runtime.desk_label_relay_of(1).unwrap().1.len(), 2);
         assert!(event(
             &mut bot.runtime,
             "desk_thread_seen",
@@ -2603,10 +2643,9 @@ pub(super) mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let through = reply(&mut bot, &words);
-        let job = bot.runtime.desk.verdicts.last().unwrap();
-        assert_eq!(job.questions.len(), 11);
-        let tenth = job
-            .questions
+        let (_, questions) = bot.runtime.desk_label_relay_of(1).unwrap();
+        assert_eq!(questions.len(), 11);
+        let tenth = questions
             .iter()
             .find(|ask| ask.key.0 == panes[9])
             .unwrap()
@@ -2618,14 +2657,13 @@ pub(super) mod tests {
             "desk_thread_seen",
             json!({"thread": 1, "through": through })
         ));
-        bot.runtime.desk_report(Report::Verdict {
-            thread: 1,
-            reply: through,
-            read: Some(crate::labels::DeskReplyRead {
-                verdict: None,
+        bot.runtime
+            .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: 1,
+                reply: Some(through),
                 relayed: vec![tenth],
-            }),
-        });
+                ..Default::default()
+            }]);
         assert!(
             matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { pane_id, .. }] if pane_id == panes[10])
         );
@@ -2644,14 +2682,13 @@ pub(super) mod tests {
             json!({"text": "What else?"})
         ));
         let later = reply(&mut bot, "Which version should I deploy?");
-        bot.runtime.desk_report(Report::Verdict {
-            thread: 1,
-            reply: later,
-            read: Some(crate::labels::DeskReplyRead {
+        bot.runtime
+            .desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: 1,
+                reply: Some(later),
                 verdict: Some(("Which version?".into(), true)),
-                relayed: Vec::new(),
-            }),
-        });
+                ..Default::default()
+            }]);
         assert!(event(
             &mut bot.runtime,
             "desk_thread_seen",
@@ -4188,6 +4225,7 @@ pub(super) mod tests {
             ended_at_unix_ms: None,
             open_missed: 0,
             subtree_open_missed: 0,
+            thread: None,
             missed: Vec::new(),
             asks: asks
                 .iter()

@@ -56,8 +56,13 @@ export const REMOTE_BOUNDS = {
 /** How long after the operator's press a page may open a window or this Mac's browser. */
 export const PRESS_WITHIN_MS = 1_000;
 const MAX_TEXT = 8192;
-/** Outside-file grants one sync may name: the host holds at most 32 (`MAX_EXTERNAL_GRANTS`), and the shell's opens on their way add a few. */
-const MAX_EXTERNAL_LISTED = 256;
+/**
+ * Outside-file grants one sync may name, or draw: the host remembers at most
+ * 320 (`MAX_REMEMBERED_FILES`), and the rest is room for the shell's opens on
+ * their way and the tabs of files just forgotten, which the core closes next.
+ * The core takes as many in `external_grants` (`MAX_EXTERNAL_GRANTS_LISTED`).
+ */
+export const MAX_EXTERNAL_LISTED = 512;
 const MAX_EXTENT = 100_000;
 const COMMANDS: ReadonlySet<string> = new Set<BrowserCommand>(["back", "forward", "reload", "stop", "focus", "zoom_in", "zoom_out", "zoom_reset"]);
 /** The widest viewport a device size may ask for, in CSS pixels. */
@@ -98,6 +103,11 @@ function externalGrant(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 }
 
+/** An absent list of grants, or one of at most `MAX_EXTERNAL_LISTED` grant ids. */
+function externalGrants(value: unknown): boolean {
+  return value === undefined || (Array.isArray(value) && value.length <= MAX_EXTERNAL_LISTED && value.every(externalGrant));
+}
+
 function rect(value: unknown): BrowserRect | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object") return undefined;
@@ -120,9 +130,9 @@ function device(value: unknown): BrowserDevicePlacement | null | undefined {
 /** A sync message, or null when any part of it is out of shape. */
 export function parseSync(value: unknown): BrowserSync | null {
   if (typeof value !== "object" || value === null) return null;
-  const { workspace, displays, retained, attachment_epoch, authorized_scopes, node, external_grants, inventoried } = value as Record<string, unknown>;
+  const { workspace, displays, retained, attachment_epoch, authorized_scopes, node, external_grants, external_shown, inventoried } = value as Record<string, unknown>;
   if (inventoried !== undefined && inventoried !== true) return null;
-  if (external_grants !== undefined && (!Array.isArray(external_grants) || external_grants.length > MAX_EXTERNAL_LISTED || !external_grants.every(externalGrant))) return null;
+  if (!externalGrants(external_grants) || !externalGrants(external_shown)) return null;
   if (attachment_epoch !== undefined && (typeof attachment_epoch !== "string" || attachment_epoch.length === 0 || attachment_epoch.length > 64 || /[^A-Za-z0-9-]/.test(attachment_epoch))) return null;
   if (workspace !== null && !workspaceIdentity(workspace)) return null;
   if (node !== undefined && !identity(node)) return null;
@@ -180,6 +190,7 @@ export function parseSync(value: unknown): BrowserSync | null {
     ...(authorized_scopes === undefined ? {} : { authorized_scopes: scopes }),
     ...(node === undefined ? {} : { node: node as string }),
     ...(external_grants === undefined ? {} : { external_grants: external_grants as string[] }),
+    ...(external_shown === undefined ? {} : { external_shown: external_shown as string[] }),
     ...(inventoried ? { inventoried: true as const } : {}),
   };
 }
@@ -197,7 +208,7 @@ export function parseRemoteSync(value: unknown): BrowserSync | null {
   if (!Array.isArray(displays) || displays.length > REMOTE_BOUNDS.placements) return null;
   if (!Array.isArray(retained) || retained.length > REMOTE_BOUNDS.retained) return null;
   if (displays.some((display) => typeof display !== "object" || display === null || "grant" in display)) return null;
-  const sync = parseSync({ ...(value as Record<string, unknown>), authorized_scopes: undefined, attachment_epoch: undefined, external_grants: undefined });
+  const sync = parseSync({ ...(value as Record<string, unknown>), authorized_scopes: undefined, attachment_epoch: undefined, external_grants: undefined, external_shown: undefined });
   if (!sync) return null;
   return { workspace: sync.workspace, displays: sync.displays, retained: sync.retained, ...(sync.node ? { node: sync.node } : {}), ...(sync.inventoried ? { inventoried: true as const } : {}) };
 }

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, linkedFile, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, routedPageRequest, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
+import { appScheme, browserPartition, deviceEmulation, isLocalNetworkHost, linkedFile, localNetworkReach, localPageRequest, isPopup, loadable, parseRemoteSync, placeIn, popupBounds, MAX_AUTHORIZED_SCOPES, MAX_EXTERNAL_LISTED, MAX_SYNCED_DISPLAYS, offScreenBounds, overCap, parseCommand, parseSync, parseTarget, REMOTE_BOUNDS, remoteFilePartition, remotePagePartition, remoteRequest, remoteRouteAddress, routedPageRequest, sameFileAddress, toBounds, wireFileAddress } from "./browserSync";
 
 const rect = { x: 0, y: 40, width: 800, height: 600 };
 const display = { id: "d1", area_id: "a1", url: "https://a.test/", load: 3, rect, visible: true };
@@ -41,6 +41,9 @@ describe("what the shell may ask of the browser views (issue 155)", () => {
     const external = { ...display, url: "", grant };
     const named = { ...sync, displays: [external], external_grants: [grant] };
     expect(parseSync(named)).toEqual(named);
+    // The ones drawn now, which the host never puts to sleep.
+    const drawn = { ...named, external_shown: [grant] };
+    expect(parseSync(drawn)).toEqual(drawn);
     expect(parseSync({ ...sync, external_grants: [] })).toEqual({ ...sync, external_grants: [] });
     for (const bad of [
       { ...sync, displays: [{ ...external, url: "file:///tmp/a.html" }] },
@@ -48,7 +51,9 @@ describe("what the shell may ask of the browser views (issue 155)", () => {
       { ...sync, displays: [{ ...display, url: "" }] },
       { ...sync, external_grants: ["/tmp/a.png"] },
       { ...sync, external_grants: grant },
-      { ...sync, external_grants: Array.from({ length: 257 }, () => grant) },
+      { ...sync, external_grants: Array.from({ length: MAX_EXTERNAL_LISTED + 1 }, () => grant) },
+      { ...sync, external_grants: [grant], external_shown: ["/tmp/a.png"] },
+      { ...sync, external_grants: [grant], external_shown: Array.from({ length: MAX_EXTERNAL_LISTED + 1 }, () => grant) },
     ]) expect(parseSync(bad), JSON.stringify(bad).slice(0, 120)).toBeNull();
   });
 

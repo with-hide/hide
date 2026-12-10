@@ -94,25 +94,31 @@
 }
 
 /*
- * A bot room's post its thread's dot says to read (with-hide/hide issue 3819): a faint lavender wash, the bot tile's
- * lavender at 6%, the share the operator picked on 2026-12-09 (Doop IU3tK-WzHi, frame 00iBWW-gwt, option 1), the same
- * in Dark and Light. A layer of the lavender at that opacity under the row's content, not a color-mix(): the phone's
- * iOS 15 WebView has none, and Tailwind's fallback for one (`bg-selected`, `bg-bot-lavender/6`) is the colour at full
- * strength. The row is its own stacking context, so the layer sits over the row's hover fill and under its words.
+ * A bot room's post its thread's dot says to read (with-hide/hide issue 3819), on a faint wash of the dot's own colour
+ * (operator 2026-12-10, thread-bg-colors mockup): a finished reply's green (`--wash-done`), a question's yellow
+ * (`--wash-turn`); the class is picked from the dot (`threadWash`).
+ * The washes are see-through fill tokens, written as plain colours that the phone's iOS 15 WebView draws as written, laid as a layer under the
+ * row's content so it sits over the row's hover fill and under its words; the row is its own stacking context.
  */
 @layer utilities {
-  .unread-wash {
+  .wash-done,
+  .wash-turn {
     isolation: isolate;
   }
   /* Flat, never nested under the class: iOS 15 reads no CSS nesting either. */
-  .unread-wash::before {
+  .wash-done::before,
+  .wash-turn::before {
     content: "";
     position: absolute;
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background-color: var(--bot-lavender);
-    opacity: 0.06;
+  }
+  .wash-done::before {
+    background-color: var(--wash-done);
+  }
+  .wash-turn::before {
+    background-color: var(--wash-turn);
   }
 }
 
@@ -525,6 +531,16 @@ html[data-view-drag="row-resize"] * {
   mask-position: 0 0, right var(--badge-hole-o) bottom var(--badge-hole-i), right var(--badge-hole-i) bottom var(--badge-hole-o),
     right var(--badge-hole-o) bottom var(--badge-hole-o), right var(--badge-hole-f) bottom var(--badge-hole-o),
     right var(--badge-hole-o) bottom var(--badge-hole-f), right var(--badge-hole-f) bottom var(--badge-hole-f);
+}
+
+/*
+ * A logo laid under the one before it in a stack (`LogoStack`, a bot thread's
+ * sessions line): cut where that logo stands, its overlap, and a sliver of air
+ * after it, so whatever ground the row has (a wash, the hover, the selection)
+ * shows between them and no colour is painted, as a badge's cutout does.
+ */
+@utility logo-under {
+  mask-image: linear-gradient(to right, transparent calc(var(--spacing-xxs) * 2), black calc(var(--spacing-xxs) * 2));
 }
 
 /* A filled control's hover: --secondary and --accent both see through, so the

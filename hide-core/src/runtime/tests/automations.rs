@@ -1189,6 +1189,52 @@ fn a_run_goes_from_its_start_to_its_answer_and_its_terminal_closes_once_nothing_
     assert_eq!(harness.records(&id)[0].get("pane_id"), None);
 }
 
+/// with-hide/hide#3854: a finished turn whose letter still waits for its
+/// recipient to take it in is the run's answer, so the run ends and the
+/// times after it are not skipped as `previous_running`; a turn that waits
+/// on the reply without an answer is still going. The terminal waits for
+/// the reply, then closes.
+#[test]
+fn a_finished_turn_waiting_for_a_letters_reply_ends_the_run_and_its_terminal_waits() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    let awaiting = |row: &mut SidebarAgentSnapshot| {
+        row.wait = Some(crate::model::AgentWait::Reply);
+        row.group = "working".into();
+    };
+
+    harness.tick(1);
+    harness.show(&pane, working);
+    harness.tick(1);
+    harness.show(&pane, |row| {
+        stopped(row);
+        awaiting(row);
+    });
+    harness.tick(1);
+    assert_eq!(harness.run(&id).0, "running", "no answer yet");
+
+    harness.show(&pane, |row| {
+        answered(row);
+        awaiting(row);
+    });
+    harness.tick(1);
+    assert_eq!(
+        harness.run(&id),
+        (json!("succeeded"), json!(1), Value::Null)
+    );
+    harness.tick(1);
+    assert!(
+        harness.open().contains(&pane),
+        "the reply holds the terminal"
+    );
+
+    harness.show(&pane, answered);
+    harness.tick(1);
+    assert_eq!(harness.closed(), [pane]);
+}
+
 /// mission-123 phone-looks: the cleanup of a finished run closes its pane
 /// on the engine, which takes no View with it; the one its agent opened is
 /// still open, and the phone still reads it by the run's registration.

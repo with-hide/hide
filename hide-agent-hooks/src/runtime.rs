@@ -56,7 +56,8 @@ macro_rules! intent_table {
 /// from the one list of lines both are made of: a part marked `pane` names
 /// what only an agent in a pane has (its checkout, a pane beside it, a diff
 /// shown beside it), and a Hide Bot seat's agent, which has none, is not
-/// told it (ADR 0068).
+/// told it (ADR 0068); a part marked `by` says the same to each in its own
+/// words: a seat reads its bot's own Memory beside its project's.
 macro_rules! start_text {
     ($caller:ident) => {
         concat!(
@@ -65,7 +66,10 @@ macro_rules! start_text {
             start_text!(@pane $caller "- `hide checkout show` shows this checkout and the commands this pane may run.\n"),
             "- `hide --help` lists the topics, and `hide <topic> --help` prints one topic's commands.\n",
             "- `hide session list` lists this Project's sessions, and `hide session show <id>` reads one.\n",
-            "- `hide memory show <id>` reads a Project Memory card in full, and `hide memory search <words>` finds others.\n",
+            start_text!(@by $caller
+                "- `hide memory show <id>` reads a Project Memory card in full, and `hide memory search <words>` finds others.\n",
+                "- `hide memory show <id>` reads a Memory card in full, this bot's own (`<bot>:m<n>`) or its project's (`m<n>`), and `hide memory search <words>` finds cards in both.\n"
+            ),
             "| The operator asks | Run |\n",
             "| --- | --- |\n",
             "| show a file",
@@ -85,6 +89,12 @@ macro_rules! start_text {
     };
     (@pane seat $line:literal) => {
         ""
+    };
+    (@by pane $pane:literal, $seat:literal) => {
+        $pane
+    };
+    (@by seat $pane:literal, $seat:literal) => {
+        $seat
     };
 }
 
@@ -801,7 +811,8 @@ mod tests {
     }
 
     /// ADR 0068: a Hide Bot seat's start text is a pane's less what only a
-    /// pane has: its checkout, a pane beside it and a diff shown beside it;
+    /// pane has: its checkout, a pane beside it and a diff shown beside it,
+    /// and its Memory line names its bot's own cards beside its project's;
     /// and its whole start is made the same way.
     #[test]
     fn a_seat_s_start_text_is_a_pane_s_without_the_pane_s_own_parts() {
@@ -813,6 +824,10 @@ mod tests {
                     .replace(
                         "`hide file open <path>`, `hide diff open <path>` or",
                         "`hide file open <path>` or",
+                    )
+                    .replace(
+                        "reads a Project Memory card in full, and `hide memory search <words>` finds others.",
+                        "reads a Memory card in full, this bot's own (`<bot>:m<n>`) or its project's (`m<n>`), and `hide memory search <words>` finds cards in both.",
                     )
             })
             .collect::<Vec<_>>()

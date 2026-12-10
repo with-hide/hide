@@ -91,7 +91,7 @@ const room = (page: Page) => page.locator("[data-desk-room]");
 // row is the tree's, which stays whatever the agent needs; the raised copy comes and goes as the core says it does.
 const row = (page: Page, pane: string) => page.locator(`[data-agent-open="${pane}"]:not([data-raised-group] *)`);
 
-/** Opens `name` from the session's Explorer on Desk's desk, with the session beside Desk, and gives its editor. */
+/** Opens `name` from the session's Explorer at the room's left, the desk taking the session's place, and gives its editor. */
 async function openDeskFile(page: Page, desk: Desk, name: string) {
   await openBesideHideBot(page, desk.pane);
   await page.locator("[data-desk-session-files]").click();
@@ -100,22 +100,28 @@ async function openDeskFile(page: Page, desk: Desk, name: string) {
   return page.locator("[data-desk-tab-panel] [data-editor-body] .cm-content");
 }
 
-test("a session opened beside Hide Bot is marked on its sidebar row, Escape leaves it open, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22) @platform", async ({ page }) => {
+test("a session opened in Hide Bot's room stands at its left with 개요 staying at the right, is marked on its sidebar row, Escape leaves it open, and the row's press goes to its own tab (PRD desk-2-ui B4, B6, B21; Hide Bot 2 B22; operator decision 2026-12-09) @platform", async ({ page }) => {
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-beside");
   try {
     await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
     await openBesideHideBot(page, desk.pane);
-    await expect(room(page)).toHaveAttribute("data-desk-room", "session");
+    await expect(room(page)).toHaveAttribute("data-desk-room", "panel");
     await expect(page.locator("[data-desk-screen]")).toBeVisible();
-    await expect(page.locator(`[data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
-    await expect(page.locator("[data-desk-session-panel]")).toHaveAttribute("data-desk-session-panel", "docked");
+    await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${desk.pane}"] [data-desk-thread-panel="${desk.pane}"]`)).toBeVisible();
+    // 개요 stays at the right.
+    await expect(page.locator("[data-desk-session-panel] [data-desk-glance]")).toBeVisible();
     await expect(row(page, desk.pane)).toHaveAttribute("data-desk-beside", "true");
 
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").focus();
     await page.keyboard.press("Escape");
-    await expect(room(page)).toHaveAttribute("data-desk-room", "session");
+    await expect(room(page)).toHaveAttribute("data-desk-room", "panel");
     await expect(row(page, desk.pane)).toHaveAttribute("data-desk-beside", "true");
+
+    // The left floats over the room and the sidebar, dimmed: its ✕ folds it and 개요 stays.
+    await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
+    await expect(room(page)).toHaveAttribute("data-desk-room", "glance");
+    await expect(row(page, desk.pane)).not.toHaveAttribute("data-desk-beside", "true");
 
     await row(page, desk.pane).click();
     await expect(page.locator("[data-desk-screen]")).toHaveCount(0);
@@ -168,9 +174,11 @@ test("the session's 뷰 N list holds 볼 것 above 본 것, newest first, previe
 
     await rows.nth(1).click();
     await expect(list).toHaveCount(0);
+    // The View takes the session's place at the left (operator decision 2026-12-09, thread #66).
     await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText("notes.md");
-    await expect(page.locator("[data-desk-tab-panel]")).toHaveAttribute("data-desk-tab-panel", "beside_session");
+    await expect(page.locator("[data-desk-tab-panel] [data-desk-left]")).toHaveAttribute("data-desk-left", "views");
 
+    await openBesideHideBot(page, pane);
     await chip.click();
     await expect(list.locator('[data-desk-views-group="to_look"]')).toContainText("1");
     await expect(list.locator('[data-desk-views-group="seen"]')).toContainText("1");
@@ -201,7 +209,8 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     const terminal = page.locator(`[data-desk-session-terminal-view="${desk.pane}"]`);
     await expect(terminal.locator(".xterm-screen")).toBeVisible();
     await expect(page.locator("[data-workspace-screen]")).toHaveCount(0);
-    await expect(page.locator("[data-desk-session-terminal]")).toHaveAttribute("aria-pressed", "true");
+    // The head's switch is the pane head's conversation toggle, unpressed while the terminal shows.
+    await expect(page.locator("[data-desk-session-terminal]")).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.type("desk terminal keys");
     await expect(terminal.locator(".xterm-rows")).toContainText("desk terminal keys");
     await screenshot(page, "desk-session-terminal");
@@ -350,8 +359,9 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
   test.setTimeout(120_000);
   const desk = await startDesk(page, "desk-room-grow");
   try {
-    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
+    // Desk's box first; the session then opens at the room's left, over Desk's chat (operator decision 2026-12-09).
+    const scopes = [async () => page.locator("[data-desk-chat-column]"), async () => { await openBesideHideBot(page, desk.pane); return panel; }];
     const height = async (input: ReturnType<Page["locator"]>) => (await input.boundingBox())!.height;
     const lines = async (count: number) => {
       for (let line = 0; line < count; line += 1) {
@@ -359,7 +369,8 @@ test("Desk's box and the session's grow with their lines, stop at the composer's
         await page.keyboard.insertText(`line ${line}`);
       }
     };
-    for (const scope of [page.locator("[data-desk-chat-column]"), panel]) {
+    for (const open of scopes) {
+      const scope = await open();
       const input = scope.locator("[data-desk-composer-input]");
       await input.click();
       await page.keyboard.insertText("first");
@@ -397,10 +408,12 @@ test("past the composer's cap the caret's line stays in view after Shift+Enter, 
   page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: desk.daemon.origin });
-    await openBesideHideBot(page, desk.pane);
     const panel = page.locator(`[data-desk-thread-panel="${desk.pane}"]`);
-    // Desk's box draws a picked session as a chip; the session's text box holds its words.
-    for (const [scope, chips] of [[page.locator("[data-desk-chat-column]"), 1], [panel, 0]] as const) {
+    // Desk's box draws a picked session as a chip; the session's text box holds its words. Desk's box first; the session
+    // then opens at the room's left, over Desk's chat (operator decision 2026-12-09).
+    const scopes = [[async () => page.locator("[data-desk-chat-column]"), 1], [async () => { await openBesideHideBot(page, desk.pane); return panel; }, 0]] as const;
+    for (const [open, chips] of scopes) {
+      const scope = await open();
       const input = scope.locator("[data-desk-composer-input]");
       // The words end where the caret stands, so its line shows when less than half a line is left under the view.
       const endShows = () => expect.poll(() => input.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop < parseFloat(getComputedStyle(box).lineHeight) / 2)).toBe(true);

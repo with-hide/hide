@@ -781,13 +781,23 @@ fn strip_code_fences(text: &str) -> String {
 }
 
 /// The ledger's side of an END request: the open missed lines, the
-/// operator's open questions among them, which a turn may resolve.
-pub(crate) fn work_context(ledger: &crate::links::ledger::LedgerContext) -> String {
+/// operator's open questions among them, which a turn may resolve; then the
+/// questions of the sessions a Hide Bot thread started that its reply may
+/// relay, each `(id, "<name>: <question>")` (PRD bot-thread-analysis D-12).
+pub(crate) fn work_context(
+    ledger: &crate::links::ledger::LedgerContext,
+    relayed: &[(String, String)],
+) -> String {
     let missed = serde_json::json!(
         ledger
             .open_missed
             .iter()
             .map(|missed| serde_json::json!({"id": missed.id, "kind": missed.kind, "text": missed.text}))
+            .chain(
+                relayed
+                    .iter()
+                    .map(|(id, text)| serde_json::json!({"id": id, "kind": "ask", "text": text}))
+            )
             .collect::<Vec<_>>()
     )
     .to_string();

@@ -31,8 +31,10 @@ import type { DeskBot, DeskOutput, DeskThreadMade, LookAt } from "../snapshot";
 import { LookChip } from "./linked-view";
 import { SessionRowBody } from "./session-row";
 import { StatusMark } from "./status-mark";
+import { ThreadMark } from "./desk/thread-mark";
 import { Button } from "./ui/button";
-import { Hint } from "./ui/tooltip";
+import { ThreadPostHint } from "./desk/thread-post-hint";
+import { threadPost } from "../threadTabs";
 
 /** The Hide Bot asks the front device's tile counts (`frontDeskAsks`). */
 export function useFrontDeskAsks(frontId: string): DeskAsk[] {
@@ -93,7 +95,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
   const question = deskAskLine(ask, t);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-ask={ask.thread} data-desk-ask-kind={ask.ask.kind} data-desk-ask-rest={rest ? "true" : undefined} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
-      <Hint label={name} reveals>
+      <ThreadPostHint post={threadPost(full)} label={name} reveals>
         <Button
           variant="text"
           size="inline"
@@ -103,7 +105,7 @@ export function SidebarDeskAskRow({ ask, inset, actions, className, motionKey, r
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
           onClick={() => pressOwnAsk(actions, { kind: "desk", ask })}
         />
-      </Hint>
+      </ThreadPostHint>
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
@@ -154,7 +156,8 @@ function useThreadLook(made: DeskThreadMade | undefined): { look: LookAt; output
 
 /**
  * A Hide Bot thread's finished reply no window has read, its line to read (mission-132 bot-reads): a session whose
- * parent is its bot, drawn as a session's finished turn is, on the same row body. The done mark beside its bot's face,
+ * parent is its bot, drawn as a session's finished turn is, on the same row body. The thread's own mark (`ThreadMark`,
+ * as its room's reply bar draws it: green for a finished reply, the white dot for a stopped or cut one) beside its bot's face,
  * `#N` and its first post with the time its reply came, the reply's one line (Hide AI's summary of it, else its first
  * line), and the 볼 것 chip of a View it opened that the operator has not looked at, which opens that View at once on
  * the thread's desk; no line names the bot, whose face says it (operator 2026-12-06). A press opens its replies, which reads it, and the line leaves; a
@@ -177,7 +180,7 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
   const select = (action: ThreadRowAction) => menu.select(row, action);
   const lineItem = (
     <li data-motion-key={motionKey} data-desk-read={read.thread} className={cn("group/row group/task relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent", className)} style={{ paddingLeft: inset }}>
-      <Hint label={name} reveals>
+      <ThreadPostHint post={threadPost(row)} label={name} reveals>
         <Button
           variant="text"
           size="inline"
@@ -187,11 +190,11 @@ export function SidebarDeskReadRow({ read, inset, actions, className, motionKey,
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
           onClick={() => pressOwnAsk(actions, { kind: "desk_read", ask: read })}
         />
-      </Hint>
+      </ThreadPostHint>
       <SessionRowBody
         markClassName="pointer-events-none"
         mark={<>
-          <StatusMark mark="done" />
+          <ThreadMark row={row} />
           <AskFace bot={bot} />
         </>}
         head={<>

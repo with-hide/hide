@@ -143,7 +143,9 @@ export type SnapshotSections =
   | AccessIdPayload
   | BotStarter
   | GuestPaneClosePayload
-  | DeskTypingPayload;
+  | DeskTypingPayload
+  | ThreadSource
+  | DeskMentionThread;
 /**
  * The core's shared explicit interface language. Null follows each client's primary system language, with English for unsupported languages. Invalid stored values publish en with a diagnostic and remain stored until an explicit edit.
  */
@@ -1267,4 +1269,42 @@ export interface DeskTypingPayload {
   thread?: number;
   bot?: string;
   typing: boolean;
+}
+/**
+ * The Hide Bot thread a record line came from (`ThreadSource` in `hide-core/src/links/ledger.rs`, PRD bot-thread-analysis D-09, D-10, D-14): the chip that names it in place of a session's (the bot's face and `<bot_name> #<number>`) and where a press goes. A thread is one conversation of the record, `session` `{device_id, agent: "hide-bot", session_id: "<number>"}` whichever agent session its bot ran it in. It rides `link_summaries.projects[].work[].thread`, whose missed lines name their item as `turn_offset`, `issue_work.origins[].thread` and `suggestions` evidence's `thread`, which name it as `item`. A gone thread was deleted or let go: the chip is dimmed and opens nothing.
+ */
+export interface ThreadSource {
+  /**
+   * The bot's id, whose face the chip draws.
+   */
+  bot: string;
+  /**
+   * The bot's name as the thread's record last read it.
+   */
+  bot_name: string;
+  number: number;
+  /**
+   * The thread item the line names: the message the turn answered, whose reply follows it.
+   */
+  item?: number;
+  gone?: true;
+}
+/**
+ * A thread in the `@` menu (`desk_mentions.threads[]`, `DeskMentionThread` in `hide-core/src/model/desk.rs`): the menu matches a word typed against `title` and `text`, so a word only its first post has still finds it once Hide AI named it (PRD bot-thread-analysis D-06, B4).
+ */
+export interface DeskMentionThread {
+  number: number;
+  bot: string;
+  /**
+   * The title its row shows (`deskThreadRowLabel.title`).
+   */
+  title: string;
+  /**
+   * Its first post as its row holds it (`deskThreadRowLabel.text`).
+   */
+  text: string;
+  /**
+   * `desk_thread_state` in snapshot-wire-enums.json.
+   */
+  state: "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
 }

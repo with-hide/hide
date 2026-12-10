@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Actions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { ExternalDisplay } from "./ExternalDisplay";
+import { syncedGrants, useShownGrant } from "./externalFiles";
 import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
 import { clientI18n } from "./i18n/translator";
 import type { ViewDisplaySnapshot } from "./snapshot";
@@ -121,4 +122,69 @@ it("keeps a file the operator clicked on that computer, and a video, to the wind
 it("shows only the name in a window of the file's own machine that holds no grant", async () => {
   const container = await render();
   expect(container.textContent).toContain("This file is shown only in the Hide window that opened it: mock.html");
+});
+
+/** This window's host, holding the file and answering a shown tab's wake with `woken`. */
+function hostHolding(woken: unknown) {
+  const wake = vi.fn(async () => woken);
+  vi.stubGlobal("hideHost", {
+    kind: "electron",
+    external: { describe: async () => ({ path: "/Users/me/Downloads/아주 긴 이름의 분기 보고서 초안 최종본.txt", name: "x", kind: "text" }), wake, read: async () => ({ bytes: new TextEncoder().encode("hi") }), open: async () => null, live: async () => [] },
+  });
+  return wake;
+}
+
+it("wakes a shown outside file this window holds, and says on its tab, with its Close, when the file is gone or changed since", async () => {
+  const closeView = vi.fn();
+  for (const [woken, words, state] of [
+    [{ failure: "missing" }, "The file is gone. It may have been moved or deleted.", "external-missing"],
+    [{ failure: "changed" }, "The file has changed and can no longer be shown here.", "external-changed"],
+    [{ failure: "full" }, "Too many outside files are open. Close another outside file's tab to show this one.", "external-full"],
+  ] as const) {
+    const wake = hostHolding(woken);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    await clientI18n.changeLanguage("en");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const display = { id: "e1", kind: "external", label: "notes.txt", load: 3, external: { grant: "1".repeat(32), name: "notes.txt", kind: "text" } } as unknown as ViewDisplaySnapshot;
+    await act(async () => createRoot(container).render(<TooltipProvider><ExternalDisplay display={display} workspace={{ device_id: "mac", path: "/repo" }} actions={{ closeView } as unknown as Actions} /></TooltipProvider>));
+    await act(async () => {});
+    expect(wake).toHaveBeenCalledWith("1".repeat(32));
+    expect(container.querySelector(`[data-area-empty="${state}"]`)?.textContent).toContain(words);
+    await act(async () => (container.querySelector('[data-close-unavailable="e1"]') as HTMLElement).click());
+    expect(closeView).toHaveBeenLastCalledWith("e1");
+    document.body.innerHTML = "";
+  }
+});
+
+it("reads a shown outside file once its host woke it", async () => {
+  hostHolding({ awake: true });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("en");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const display = { id: "e2", kind: "external", label: "notes.txt", load: 1, external: { grant: "2".repeat(32), name: "notes.txt", kind: "text" } } as unknown as ViewDisplaySnapshot;
+  await act(async () => createRoot(container).render(<TooltipProvider><ExternalDisplay display={display} workspace={{ device_id: "mac", path: "/repo" }} actions={{} as Actions} /></TooltipProvider>));
+  await act(async () => {});
+  expect(container.querySelector("[data-external-text]")?.textContent).toContain("hi");
+});
+
+// A file drawn now is never put to sleep: every sync names the grants this
+// window draws, counted per tab, so a second tab of the same file closing
+// leaves it drawn.
+it("names a grant as drawn while any tab draws it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const grant = "3".repeat(32);
+  function Draw() {
+    useShownGrant(grant);
+    return null;
+  }
+  const [first, second] = [createRoot(document.createElement("div")), createRoot(document.createElement("div"))];
+  await act(async () => first.render(<Draw />));
+  await act(async () => second.render(<Draw />));
+  expect(syncedGrants([grant])?.shown).toContain(grant);
+  await act(async () => first.unmount());
+  expect(syncedGrants([grant])?.shown).toContain(grant);
+  await act(async () => second.unmount());
+  expect(syncedGrants([grant])?.shown).not.toContain(grant);
 });

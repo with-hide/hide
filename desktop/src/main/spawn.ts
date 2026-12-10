@@ -40,7 +40,11 @@ export class ChildRunner {
   run(file: string, args: readonly string[], timeoutMs: number, env?: Record<string, string | undefined>): Promise<ChildResult> {
     if (this.current) return Promise.reject(new Error(`over budget: ${MAX_CHILDREN} child already running`));
     return new Promise((resolve) => {
-      const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env });
+      // The packaged app has no console, so on Windows a console child (the
+      // `hide` CLI) would get a terminal window of its own; it gets a console
+      // without one. On Windows only the CLI runs here: VS Code, a window
+      // program, starts through `startDetached`.
+      const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env, windowsHide: true });
       this.current = child;
       let stdout = "";
       let stderr = "";

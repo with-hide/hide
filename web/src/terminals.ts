@@ -29,6 +29,7 @@ import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
 import { afterComposition } from "./afterComposition";
+import { followInputMethodEdits, type InputMethodEdits } from "./inputMethodEdits";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
 import { useUiStore } from "./ui";
@@ -108,6 +109,8 @@ type Instance = {
   commitPending: boolean;
   /** Inputs waiting behind that commit or an earlier held input, in order. */
   keysWaiting: number;
+  /** Sends what an input method changes outside a composition; from the terminal's first open. */
+  inputMethod: InputMethodEdits | null;
   disposeHandlers: () => void;
 };
 
@@ -1316,6 +1319,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     kept: null,
     commitPending: false,
     keysWaiting: 0,
+    inputMethod: null,
     disposeHandlers: () => {},
   };
   // Right after a new tab or split was asked for, keys go to that request's
@@ -1331,7 +1335,9 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     const copying = action?.kind === "copy"
       || (system === "mac" && event.metaKey && !event.shiftKey && !event.altKey && (event.code === "KeyC" || event.key.toLowerCase() === "c"));
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
-    if (!action) return true;
+    // An input method's key outside a composition sends its change from
+    // `inputMethodEdits`; xterm's own read of it would send the whole line.
+    if (!action) return !instance.inputMethod?.takes(event, instance.commitPending);
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
@@ -1375,8 +1381,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
     // While commitPending, keep xterm's commit and protocol replies direct.
     // term.open installs xterm's compositionend listener before ours
-    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149;
-    // terminals.ts:1435-1438),
+    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149; the
+    // compositionend listener `attachTerminal` adds after `term.open`),
     // so its flush task precedes our clearing task even without an onKey.
     // Otherwise every follower uses the same hold, with no new allocation
     // or task on the ordinary path when nothing is waiting.
@@ -1434,9 +1440,12 @@ export function attachTerminal(
   shown.actions = actions;
   if (fresh) {
     shown.term.open(shown.element);
+    const area = shown.term.textarea;
+    if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
+    shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
     // Added after xterm's own listener, so this clearing task runs right
     // after xterm's send of the composed text (`commitPending`).
-    shown.term.textarea?.addEventListener("compositionend", () => {
+    area.addEventListener("compositionend", () => {
       shown.commitPending = true;
       setTimeout(() => {
         shown.commitPending = false;
@@ -1448,7 +1457,7 @@ export function attachTerminal(
     // Clicking into a pane is the operator moving keyboard focus; the core
     // owns the focus pane, so the click is an event and the header follows
     // the snapshot, not the click.
-    shown.term.textarea?.addEventListener("focus", () => {
+    area.addEventListener("focus", () => {
       holdKept(shown);
       noteTerminalFocus(shown.paneId);
       // Another machine's pane is no pane of this core's: the keyboard is

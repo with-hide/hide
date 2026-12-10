@@ -104,6 +104,23 @@ describe("a Hide Bot thread's working line (mission-132)", () => {
   });
 });
 
+// PRD bot-thread-analysis D-07, B6: once Hide AI's line for the turn came, the working line says it in place of the
+// word, with the same time; before it came, a seat's wait and its opening keep their words.
+describe("a Hide Bot thread's working line says Hide AI's turn line (bot-thread-analysis B6)", () => {
+  const live = { text: "", started_at_ms: 2_000, sent_at_ms: 1_000, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] };
+  const said = { state: "thinking", wait: null, blocked: null, working_line: "시안 두 개 만드는 중" } as const;
+  it("says the line while its agent works, with the time from the send", () => {
+    expect(threadTurnLine({ ...live, step: "other" }, said, false, null)).toEqual({ phase: "other", since: 1_000, line: "시안 두 개 만드는 중" });
+    expect(threadTurnLine(null, said, false, null)).toEqual({ phase: "thinking", since: null, line: "시안 두 개 만드는 중" });
+  });
+  it("keeps the words before the line came, while the seat opens or waits, and says nothing while a card asks", () => {
+    expect(threadTurnLine({ ...live, step: "other" }, { ...said, working_line: undefined }, false, null)).toEqual({ phase: "other", since: 1_000 });
+    expect(threadTurnLine({ ...live, loading: true }, said, false, null)).toEqual({ phase: "loading", since: 1_000 });
+    expect(threadTurnLine(null, { ...said, state: "waiting", wait: 2 }, false, 900)).toEqual({ phase: "waiting", since: 900, place: 2 });
+    expect(threadTurnLine(live, said, true, null)).toBeNull();
+  });
+});
+
 describe("a Desk message's mentions (B18)", () => {
   it("reads each mention by its own marked token, so a path or a name with spaces stays whole", () => {
     const project = { kind: "project" as const, id: "~/work/my app", name: "my app" };
@@ -308,7 +325,7 @@ describe("a chip's session (D-86, B50)", () => {
 // The audit's 사소 3: one set of ended job states for Desk's room and its job card.
 describe("an ended job", () => {
   it("is every state no pane comes for, and its card is dimmed unless it failed or its agent still works or asks", () => {
-    expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "failed", "moved_out"]);
+    expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "ended", "failed", "moved_out"]);
     const states = ["queued", "starting", "working", "asking", "done", "sleeping", "failed", "cancelled", "closed", "moved_out", "archived"] as const;
     expect(states.filter((state) => jobDimmed(job(state, state)))).toEqual(["cancelled", "closed", "moved_out", "archived"]);
     // Moved out of Desk's group, a session goes on: dimmed only once its agent rests.

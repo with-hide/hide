@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskJob, DeskThreadPage } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
 import { useShellStore } from "../../store";
-import { standingSessions, ThreadFilesButton, ThreadHead, threadSessions, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./desk-thread-panel";
+import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./desk-thread-panel";
 
 // Expected answers are final.html ⑥⑦ (operator 2026-12-05): the thread's head is two rows as a pane's head is, the first
 // the bot's face, `#n <title>`, `파일` and ✕, the second `작업공간 ↗` led by one status mark per session that still stands,
@@ -33,27 +33,63 @@ afterEach(async () => {
 
 const session = (pane: string, title: string, extra: Partial<DeskJob> = {}): ThreadSession => ({ job: `j-${pane}`, pane, card: card(pane, title, extra) });
 
-async function head(props: Partial<Parameters<typeof ThreadHead>[0]> = {}) {
+type DesktopProps = Extract<Parameters<typeof ThreadHead>[0], { panel: unknown }>;
+type PhoneProps = Extract<Parameters<typeof ThreadHead>[0], { size: "phone" }>;
+
+async function render(node: React.ReactNode) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadHead thread={11} title="나 세금떄문에.. 지금 절세할수있는거" face={<span data-face="true" />} replies={53} at={Date.now() - 17 * 3_600_000} workspace={null} made={null} files={null} onClose={() => undefined} {...props} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>));
   return host;
 }
 
-it("is two rows: the thread's face, #n and title, files and ✕; then 작업공간 ↗, what was made and 답글 n · time", async () => {
+async function head(props: Partial<DesktopProps> = {}) {
+  return render(<ThreadHead thread={11} title="나 세금떄문에.. 지금 절세할수있는거" panel={<span data-panel="true" />} chips={null} workspace={null} files={null} onClose={() => undefined} {...props} />);
+}
+
+const part = (node: Element) => (node.matches("[data-panel]") ? "panel" : node.matches("[data-files]") ? "files" : node.matches("[data-desk-thread-title]") ? `title:${node.textContent}` : node.matches("[data-desk-thread-chips]") ? `chips:${node.children.length}` : node.matches("[data-desk-thread-workspace]") ? "workspace" : node.matches("[data-desk-thread-close]") ? "close" : node.tagName);
+
+it("is one row in the window: the panel toggle and 파일 at its left end, #n and title, the chips, 작업공간 ↗ and ✕", async () => {
   const closed: string[] = [];
-  const host = await head({ workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined }, made: <span data-made="true" />, files: <span data-files="true" />, onClose: () => closed.push("closed") });
+  const host = await head({ workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined }, chips: <span data-chip="true" />, files: <span data-files="true" />, onClose: () => closed.push("closed") });
+  const rows = [...host.querySelectorAll<HTMLElement>("[data-desk-thread-head-row]")];
+  expect(rows).toHaveLength(1);
+  expect([...rows[0]!.children].map(part)).toEqual(["panel", "files", "title:#11 나 세금떄문에.. 지금 절세할수있는거", "chips:1", "workspace", "close"]);
+  // No views chip and no replies line: the list holds the Views, and the head is one row.
+  expect(host.querySelector("[data-desk-views], [data-desk-thread-replies-at]")).toBeNull();
+  await act(async () => host.querySelector<HTMLElement>("[data-desk-thread-close]")!.click());
+  expect(closed).toEqual(["closed"]);
+});
+
+it("keeps the phone's two rows: ‹, the face, #n and title, 파일; then 작업공간 ↗, what was made and 답글 n · time", async () => {
+  const props: PhoneProps = { size: "phone", thread: 11, title: "나 세금떄문에.. 지금 절세할수있는거", face: <span data-face="true" />, replies: 53, at: Date.now() - 17 * 3_600_000, workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined }, made: <span data-made="true" />, files: <span data-files="true" />, onClose: () => undefined };
+  const host = await render(<ThreadHead {...props} />);
   const [first, second] = [...host.querySelectorAll<HTMLElement>("[data-desk-thread-head-row]")];
-  expect([...first!.children].map((part) => (part.matches("[data-face]") ? "face" : part.matches("[data-desk-thread-title]") ? `title:${part.textContent}` : part.matches("[data-files]") ? "files" : part.matches("[data-desk-thread-close]") ? "close" : part.tagName))).toEqual(["face", "title:#11 나 세금떄문에.. 지금 절세할수있는거", "files", "close"]);
+  expect([...first!.children].map((node) => (node.matches("[data-face]") ? "face" : node.matches("[data-desk-thread-close]") ? "back" : part(node)))).toEqual(["back", "face", "title:#11 나 세금떄문에.. 지금 절세할수있는거", "files"]);
   expect(second!.firstElementChild?.matches("[data-desk-thread-workspace]")).toBe(true);
   expect(second!.querySelector("[data-made]")).not.toBeNull();
   expect(second!.lastElementChild?.textContent).toBe("Replies 53·17h");
-  // No session tabs: they live in the Workspace.
-  expect(host.querySelector("[role=tablist], [data-desk-thread-tab]")).toBeNull();
-  await act(async () => host.querySelector<HTMLElement>("[data-desk-thread-close]")!.click());
-  expect(closed).toEqual(["closed"]);
+});
+
+it("draws the panel toggle with the list's count, PanelLeftOpen or PanelLeftClose, and the orange dot over the green one", async () => {
+  const toggled: string[] = [];
+  const closed = await render(<ThreadPanelToggle open={false} count={14} asks unseen onToggle={() => toggled.push("toggle")} />);
+  const button = closed.querySelector<HTMLElement>("[data-desk-thread-toggle]")!;
+  expect(button.dataset.deskThreadToggle).toBe("closed");
+  expect(button.textContent).toBe("14");
+  expect(button.querySelector(".lucide-panel-left-open")).not.toBeNull();
+  expect(button.dataset.deskThreadToggleDot).toBe("turn");
+  await act(async () => button.click());
+  expect(toggled).toEqual(["toggle"]);
+  const open = await render(<ThreadPanelToggle open count={3} asks={false} unseen onToggle={() => undefined} />);
+  const shown = open.querySelector<HTMLElement>("[data-desk-thread-toggle]")!;
+  expect(shown.getAttribute("aria-expanded")).toBe("true");
+  expect(shown.querySelector(".lucide-panel-left-close")).not.toBeNull();
+  expect(shown.dataset.deskThreadToggleDot).toBe("look");
+  const quiet = await render(<ThreadPanelToggle open={false} count={2} asks={false} unseen={false} onToggle={() => undefined} />);
+  expect(quiet.querySelector<HTMLElement>("[data-desk-thread-toggle]")!.dataset.deskThreadToggleDot).toBeUndefined();
 });
 
 it("leads 작업공간 ↗ with a mark per session, lists each by name and state, and goes to the session pressed", async () => {
@@ -145,4 +181,29 @@ it("leaves a diagnostic for the chord on a thread with no project, which draws n
   } finally {
     useShellStore.setState(saved, true);
   }
+});
+
+// PRD bot-thread-analysis B1, B2: the head names the thread by Hide AI's title, and its first post shows on the
+// title's hover, its start and `…` when the row holds only part of it.
+it("shows the first post on the title's hover, the title on the head", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = await head({ title: "봇 스레드 대화분석", post: "세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고…" });
+    const title = host.querySelector<HTMLElement>("[data-desk-thread-title]")!;
+    expect(title.textContent).toBe("#11 봇 스레드 대화분석");
+    await act(async () => { title.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+    const hint = document.querySelector<HTMLElement>("[data-thread-post-hint]")!;
+    expect(hint.textContent).toBe("First post세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고…");
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps the title's own hint while the row holds no words of its post", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = await head({ title: "봇 스레드 대화분석", post: null });
+    const title = host.querySelector<HTMLElement>("[data-desk-thread-title]")!;
+    await act(async () => { title.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+    expect(document.querySelector("[data-thread-post-hint]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")?.textContent).toBe("#11 봇 스레드 대화분석");
+  } finally { vi.useRealTimers(); }
 });

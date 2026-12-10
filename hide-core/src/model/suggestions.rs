@@ -373,6 +373,11 @@ pub struct SuggestionEvidenceSnapshot {
     pub excerpt: Option<String>,
     /// They could not be read again (`근거 확인 불가`).
     pub unreadable: bool,
+    /// The Hide Bot thread a session's evidence is, with the item of the
+    /// words it rests on, which the row's chip names and opens in place of a
+    /// session (PRD bot-thread-analysis D-10, B15); absent for a session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::links::ledger::ThreadSource>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

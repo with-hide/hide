@@ -108,6 +108,9 @@ export const deskBotsEnglish = {
   "deskBots.filter.empty": "No thread of this project here",
   "deskBots.filter.clear": "Show all projects",
   "deskBots.project.filter": "Show {{name}}'s threads",  "deskBots.row.open": "Open thread",
+  "deskBots.row.firstPost": "First post",
+  "deskBots.source.open": "Open {{name}} at this passage",
+  "deskBots.source.gone": "{{name}} was deleted",
   "deskBots.row.unread": "Mark as unread",
   "deskBots.row.unreadNone": "No reply yet",
   "deskBots.row.unreadAlready": "Already unread",
@@ -133,9 +136,6 @@ export const deskBotsEnglish = {
   "deskBots.tab.go": "Go to session",
   "deskBots.tab.terminal": "Terminal in place",
   "deskBots.tab.copyName": "Copy session name",
-  "deskBots.quick.back": "Back to {{thread}}",
-  "deskBots.quick.word": "Quick look",
-  "deskBots.quick.ownTab": "Open its tab",
   "deskBots.tab.gone": "The session has ended",
 };
 
@@ -244,6 +244,9 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.filter.empty": "이 프로젝트의 스레드가 없어요",
   "deskBots.filter.clear": "모든 프로젝트 보기",
   "deskBots.project.filter": "{{name}} 스레드만 보기",  "deskBots.row.open": "스레드 열기",
+  "deskBots.row.firstPost": "처음 보낸 글",
+  "deskBots.source.open": "{{name}} 해당 대목 열기",
+  "deskBots.source.gone": "지운 스레드 · {{name}}",
   "deskBots.row.unread": "안 읽음으로 표시",
   "deskBots.row.unreadNone": "답글이 아직 없어요",
   "deskBots.row.unreadAlready": "이미 안 읽음",
@@ -269,9 +272,6 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "세션으로 가기",
   "deskBots.tab.terminal": "이 자리에서 터미널로",
   "deskBots.tab.copyName": "세션 이름 복사",
-  "deskBots.quick.back": "{{thread}} 스레드로 돌아가기",
-  "deskBots.quick.word": "잠깐 보기",
-  "deskBots.quick.ownTab": "탭으로",
   "deskBots.tab.gone": "세션이 끝났어요",
 };
 
@@ -380,6 +380,9 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.filter.empty": "这里没有该项目的线程",
   "deskBots.filter.clear": "显示所有项目",
   "deskBots.project.filter": "只看 {{name}} 的线程",  "deskBots.row.open": "打开线程",
+  "deskBots.row.firstPost": "最初发送的内容",
+  "deskBots.source.open": "打开 {{name}} 的这一段",
+  "deskBots.source.gone": "已删除的话题 · {{name}}",
   "deskBots.row.unread": "标为未读",
   "deskBots.row.unreadNone": "还没有回复",
   "deskBots.row.unreadAlready": "已是未读",
@@ -405,9 +408,6 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "前往会话",
   "deskBots.tab.terminal": "在此处显示终端",
   "deskBots.tab.copyName": "复制会话名称",
-  "deskBots.quick.back": "返回 {{thread}}",
-  "deskBots.quick.word": "快速查看",
-  "deskBots.quick.ownTab": "转到标签页",
   "deskBots.tab.gone": "会话已结束",
 };
 
@@ -516,6 +516,9 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.filter.empty": "このプロジェクトのスレッドはありません",
   "deskBots.filter.clear": "すべてのプロジェクトを表示",
   "deskBots.project.filter": "{{name}} のスレッドだけ表示",  "deskBots.row.open": "スレッドを開く",
+  "deskBots.row.firstPost": "最初の投稿",
+  "deskBots.source.open": "{{name}} の該当箇所を開く",
+  "deskBots.source.gone": "削除したスレッド · {{name}}",
   "deskBots.row.unread": "未読にする",
   "deskBots.row.unreadNone": "まだ返信がありません",
   "deskBots.row.unreadAlready": "すでに未読",
@@ -541,9 +544,6 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.tab.go": "セッションへ移動",
   "deskBots.tab.terminal": "この場所でターミナルに",
   "deskBots.tab.copyName": "セッション名をコピー",
-  "deskBots.quick.back": "{{thread}} に戻る",
-  "deskBots.quick.word": "クイックビュー",
-  "deskBots.quick.ownTab": "タブへ",
   "deskBots.tab.gone": "セッションは終了しました",
 };
 

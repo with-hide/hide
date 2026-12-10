@@ -36,7 +36,7 @@ import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
 import type { CdpPage, CdpPurpose, CdpRetirement, CdpScope } from "./browserCdp";
 import { accelerator } from "./menu";
-import { errorCode, externalPartition, type ExternalFiles } from "./externalFiles";
+import { errorCode, externalPartition, type ExternalFiles, type LetGo } from "./externalFiles";
 import { egressWords, prepareDeviceProxy, type Listener } from "./remoteEgress";
 
 
@@ -509,6 +509,7 @@ export class BrowserViews {
     private readonly externals: ExternalFiles,
     private readonly idle: IdleClock = { bound: IDLE_UNLOAD_MS, every: IDLE_CHECK_MS, now: Date.now },
   ) {
+    this.externals.onLetGo((gone) => this.letGo(gone));
     ipcMain.on(BROWSER_CYCLE_END_CHANNEL, (event, cycleId: unknown) => {
       if (!this.trusted(event)) return this.log.event("browser.ipc_refused", { channel: "cycle_end" });
       if (this.cycleInput?.cycleId === cycleId) this.cycleInput = null;
@@ -522,7 +523,7 @@ export class BrowserViews {
       // shared contract lands; older shells have no replay epoch.
       const authority = sync as typeof sync & { attachment_epoch?: string; authorized_scopes?: { workspace: string; area_id: string; incarnation?: number }[] };
       this.sync(sync.workspace, sync.displays, sync.retained, sync.inventoried === true, authority.attachment_epoch, authority.authorized_scopes);
-      if (sync.external_grants) this.keepGrants(new Set(sync.external_grants));
+      if (sync.external_grants) this.externals.keep(new Set(sync.external_grants), new Set(sync.external_shown ?? []));
     });
     ipcMain.handle(BROWSER_CAPTURE_CHANNEL, async (event, value: unknown) => {
       if (!this.trusted(event)) return null;
@@ -1211,15 +1212,16 @@ export class BrowserViews {
   }
 
   /**
-   * Lets go of every grant no tab stands on (`ExternalFiles.keep`). A page
-   * of one is closed with it and its session's storage cleared, so the page
-   * reads nothing more from the folder (B14).
+   * Closes the page of each outside file let go and clears its session's
+   * storage, so the page reads nothing more from the folder (B14): one put
+   * to sleep unloads as a hidden page does, its tab staying, and loads again
+   * once it is shown and woken; one whose tab closed closes.
    */
-  private keepGrants(named: ReadonlySet<string>): void {
-    const gone = this.externals.keep(named);
-    if (gone.length === 0) return;
-    const ids = new Set(gone.map((released) => released.id));
-    for (const page of [...this.pages.values()]) if (page.grant && ids.has(page.grant)) this.destroy(page, "closed");
+  private letGo(gone: readonly LetGo[]): void {
+    const asleep = new Map(gone.map((file) => [file.id, file.asleep]));
+    for (const page of [...this.pages.values()]) {
+      if (page.grant && asleep.has(page.grant)) this.destroy(page, asleep.get(page.grant) ? "evicted" : "closed");
+    }
     for (const { id, slot } of gone) {
       if (slot === null) continue;
       const partition = externalPartition(slot);

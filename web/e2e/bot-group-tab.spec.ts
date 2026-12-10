@@ -173,8 +173,9 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   await expect(opened).toBeVisible();
 
   // And into the tab again (final.html ⑥⑦): 작업공간 ↗ on the thread's head, led by a mark per session standing in the
-  // tab, brings its tab to the front, and the chip of a session the thread started opens on that session's own pane
-  // there, with no tab of its own; that pane's head leads back to the thread by its `#n` (final.html ⑤).
+  // tab, brings its tab to the front. The chip of a session the thread started opens it at the room's left, the thread
+  // staying at the right (operator decision 2026-12-09, thread #66); its ↗ goes to its own pane in the thread's tab,
+  // with no tab of its own, whose head leads back to the thread by its `#n` (final.html ⑤).
   await expect(page.locator("[data-desk-thread-workspace] [data-desk-thread-workspace-mark]")).toHaveCount(started.length);
   await page.locator("[data-desk-thread-workspace-open]").click();
   await expect(crumb).toBeVisible();
@@ -183,6 +184,10 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
   await crumb.getByRole("button").click();
   await expect(opened).toBeVisible();
   await page.locator("button[data-desk-session-chip]").last().click();
+  await expect(page.locator(`[data-desk-tab-panel] [data-desk-left-session="${started[1]!.pane}"]`)).toBeVisible();
+  await expect(opened).toBeVisible();
+  await expect(page.locator(`[data-hide-bot-thread="${THREAD}"]`)).toBeVisible();
+  await page.locator("[data-desk-tab-panel] [data-desk-session-own-tab]").click();
   await expect(crumb).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__hideProbe?.paneId() ?? null)).toBe(started[1]!.pane);
   await expect(page.locator(`[data-tab="${threadTab}"][aria-selected="true"]`)).toHaveCount(1);

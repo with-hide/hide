@@ -224,6 +224,42 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
   expect(container.querySelector('[data-task-row="tool"]')?.textContent).not.toContain("Which order?");
 });
 
+// Operator 2026-12-10: a mission's Conductor a bot's thread handed off stays on the board (D-39) wearing that bot's face in
+// its logo's place, from the core's record of the handoff (`bot_conductor`), and a press opens that thread in its room.
+it("draws a Conductor a bot's thread handed off with the bot's face and opens that thread when pressed", async () => {
+  const conductor = row("conductor", { bot_conductor: { bot: "planner", thread: 7 } } as Partial<AgentRow>);
+  const own = row("own");
+  const { container, sent } = await render(snapshot([conductor, own], [card("conductor", "working", "hide-main"), card("own", "working", "hide-main")]), [conductor, own]);
+  const planner = { id: "planner", name: "Planner", default: false, look: { animal: "owl", color: "teal" }, photo: null };
+  await act(async () => useShellStore.setState({ desk: { settings: { enabled: true }, bots: [planner] } as never }));
+  const task = container.querySelector('[data-task-row="conductor"]')!;
+  expect(task.querySelector("[data-agent-mark-thread-bot] [data-bot-face]")).not.toBeNull();
+  expect(container.querySelector('[data-task-row="own"] [data-agent-mark-thread-bot]')).toBeNull();
+  sent.length = 0;
+  await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
+  const room = useUiStore.getState().deskRoom;
+  expect([room.bot, room.thread]).toEqual(["planner", 7]);
+  expect(sent.map((event) => event.kind)).not.toContain("focus_pane");
+});
+
+// Operator decision 2026-12-10: a session a bot's thread started stands on the board as a delegated child's would, wearing
+// its thread's bot's face in its logo's place (`bot_work`, the core's), with no ☆, and a press opens the session itself.
+it("draws a bot thread's session with the bot's face and no star and opens the session when pressed", async () => {
+  const session = row("session", { bot_work: { bot: "planner", thread: 7 } } as Partial<AgentRow>);
+  const { container, sent } = await render(snapshot([session], [card("session", "working", "hide-main")]), [session]);
+  const planner = { id: "planner", name: "Planner", default: false, look: { animal: "owl", color: "teal" }, photo: null };
+  await act(async () => useShellStore.setState({ desk: { settings: { enabled: true }, bots: [planner] } as never }));
+  const before = useUiStore.getState().deskRoom;
+  const task = container.querySelector('[data-task-row="session"]')!;
+  expect(task.querySelector("[data-agent-mark-thread-bot] [data-bot-face]")).not.toBeNull();
+  // Its thread's line calls the operator, so it takes no ☆ of its own, as a delegated child does not.
+  expect(task.querySelector("[data-task-revisit]")).toBeNull();
+  sent.length = 0;
+  await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
+  expect(sent.map((event) => event.kind)).toEqual(["focus_pane"]);
+  expect(useUiStore.getState().deskRoom).toEqual(before);
+});
+
 // Operator decision 2026-11-23: every row with a View to look at carries its chip, the row whose only call is the View
 // included; its line is the agent's own, and the turn mark stays. The row goes to the agent only; the chip opens the View in
 // focus mode, in one event.
