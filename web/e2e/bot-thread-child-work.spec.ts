@@ -52,7 +52,8 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     await screenshot(page, "bot-thread-child-sessions-list");
     await list.locator(`[data-desk-thread-child-row="${other}"]`).click();
     await expect(page.locator(`[data-desk-left-session="${other}"]`)).toBeVisible();
-    await page.keyboard.press("Escape");
+    await page.locator("[data-desk-left-strip] [data-desk-panel-close]").click();
+    await expect(page.locator(`[data-desk-left-session="${other}"]`)).toHaveCount(0);
 
     // The other asks for approval: it comes first, still, its wait in the warning colour.
     await setAgentState(daemon, other, "blocked");
