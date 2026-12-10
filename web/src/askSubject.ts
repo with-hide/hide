@@ -10,7 +10,7 @@ import type { AskSubject } from "./snapshot";
 
 export { humanTurnText };
 
-/** What is asked: a plan review's words, a mission decision's own line, a mission node waiting on the operator (`<node> · <why>`), a brief or letter the agent has not confirmed (`input_unconfirmed`), a person's turn, `인증 · github.com/login` (PRD ask-human B9), whose device a row draws as its chip, or a question the agent put to the operator that still waits, in its own words (`open_ask`), or what stopped the agent on a screen only a person ends (`다른 계정 세션이라 멈췄어요`, `screen`). */
+/** What is asked: a plan review's words, a mission decision's own line, a mission node waiting on the operator (`<node> · <why>`), a brief or letter the agent has not confirmed (`input_unconfirmed`), a person's turn, `인증 · github.com/login` (PRD ask-human B9), whose device a row draws as its chip, a question the agent put to the operator that still waits, in its own words (`open_ask`), or who the parent that rests without answering its delegated child's question is, as the child it left unanswered and what the operator does (`child_unanswered`), or what stopped the agent on a screen only a person ends (`다른 계정 세션이라 멈췄어요`, `screen`). */
 export function askSubjectText(t: TFunction<"translation">, subject: AskSubject): string {
   switch (subject.cause) {
     case "plan_review":
@@ -28,6 +28,8 @@ export function askSubjectText(t: TFunction<"translation">, subject: AskSubject)
       return humanTurnText(t, subject);
     case "open_ask":
       return subject.line;
+    case "child_unanswered":
+      return t(subject.answer_here ? "agentSessions.ask.childUnansweredHere" : "agentSessions.ask.childUnanswered", { child: subject.child });
     case "screen":
       return t(`agents.screen.${subject.asks}`);
   }

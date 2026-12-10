@@ -23,9 +23,10 @@ import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, takeSeek, type DeskLeftSession } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
-import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
+import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
+import { nowParts, nowSections } from "./deskNow";
 import { roomSent, threadSent } from "./components/desk/recall";
-import { freshRows, leftLive, listRows, madeView, nextThread, outputKey, threadRow } from "./deskThreads";
+import { freshRows, leftLive, listRows, madeView, outputKey, threadRow } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
@@ -58,6 +59,7 @@ import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
 import { outputTrayViews, SessionPrMark, SessionViews, type TrayViews } from "./components/desk/output-shelf";
 import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
+import { GlanceNow, GlanceNowLine } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
 import { AutomationDialog, botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
 import { AutomationDetail } from "./AutomationScreen";
@@ -355,7 +357,6 @@ export function DeskScreen({ actions }: { actions: Actions }) {
     return { label: found?.label ?? filter.id, gone: found?.gone ?? false };
   }, [filter, own, t]);
   const more = older ? older.more : (own?.more ?? threads?.more ?? false);
-  const rowOf = (number: number) => threadRow(number, threads, older?.rows ?? NO_ROWS);
   // What the room's box picks for the next post: the bot's own choice, else Hide Bot's one choice on an older core.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const agent = deskChosenAgent(selection, desk?.agents ?? NO_AGENTS);
@@ -453,7 +454,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
   // 한눈에 folded with nothing at the right: the head carries the way to unfold it.
-  const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.thread === null && place.settings === null && place.automation === null;
+  const glanceFolded = useShellStore((s) => s.desk?.lane.bot_sides?.[place.bot]?.glance_folded ?? false) && place.thread === null && place.settings === null && place.automation === null && !place.now;
   useDeskAgentOpens();
 
   if (!desk) return null;
@@ -489,10 +490,9 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const head = (
     <DeskChatHead
       bot={named ? bot : null}
-      counts={own?.counts ?? threads?.counts ?? NO_COUNTS}
+      now={nowParts(named ? own?.counts : threads?.counts)}
       picked={named && picked ? { ...picked, onClear: () => actions.deskBotFilter(botId, null) } : null}
-      onActive={() => openNext(actions, named ? botNumbers(threads?.active, botId, rowOf) : (threads?.active ?? []), place.thread)}
-      onAsking={() => openNext(actions, named ? botNumbers(threads?.asking, botId, rowOf) : (threads?.asking ?? []), place.thread)}
+      onNow={() => actions.deskOpenNow()}
       onGlance={glanceFolded ? () => actions.deskGlanceFold(false) : null}
     />
   );
@@ -623,14 +623,7 @@ function DraftComposer({ thread, bot, typing, actions, agent, opening, face, inp
   );
 }
 
-/** A head count pressed (B9): the next thread it counts, oldest first, opens at the right. */
-function openNext(actions: Actions, list: readonly number[] | undefined, open: number | null) {
-  const next = nextThread(list ?? [], open);
-  if (next !== null) actions.openDeskThread(next);
-}
-
 const NO_ROWS: readonly DeskThreadRow[] = [];
-const NO_COUNTS = { asking: 0, active: 0 };
 const NO_SELECTION = { agent: null, model: null, effort: null };
 /**
  * Where Desk's chips read their sessions (D-86): the sidebar's rows and
@@ -793,8 +786,8 @@ function DeskRoomView({ actions, room, chat, older }: { actions: Actions; room: 
       chat={chat}
       widths={lane}
       expanded={place.left?.expanded ?? false}
-      glance={side === "glance"}
-      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} room={room} onThread={onThread} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
+      glance={side === "glance" || side === "now"}
+      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "now" ? <DeskNow key={place.bot} actions={actions} bot={place.bot} older={older} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} older={older} actions={actions} room={room} onThread={onThread} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} room={room} bot={place.bot} older={older} /> : null}
       panel={shown ? (
         <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session}>
           {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : views}
@@ -1524,6 +1517,7 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
   return (
     <GlancePanel
       glance={glance}
+      now={<GlanceNowLine parts={nowParts(named ? botThreads(threads, bot)?.counts : threads?.counts)} onOpen={() => actions.deskOpenNow()} />}
       week={<BotWeekLine read={read} onOpen={() => actions.deskOpenWeek()} />}
       projects={{
         rows,
@@ -1574,6 +1568,27 @@ function DeskGlance({ actions, room, bot, older }: { actions: Actions; room: Roo
       }}
       onFile={(file) => actions.deskOpen({ kind: "output", output: file })}
       onFold={() => actions.deskGlanceFold(true)}
+    />
+  );
+}
+
+/**
+ * `개요 › 지금` (operator decision 2026-12-10, thread #85): the room's bot's threads in 내 차례, 읽을 것 and 작업 중, as the
+ * core put them in groups and counted them; a line opens its thread at the right, a 내 차례 or 읽을 것 line with the
+ * keyboard in its reply box as the sidebar's line does, and `‹ 개요` brings 개요 back, unfolded.
+ */
+function DeskNow({ actions, bot, older }: { actions: Actions; bot: string; older: readonly DeskThreadRow[] }) {
+  const threads = useShellStore((s) => s.deskThreads);
+  const named = useShellStore((s) => s.desk?.bots !== undefined);
+  const jobs = useShellStore((s) => s.deskJobs?.jobs ?? NO_JOBS);
+  const byId = useMemo(() => Object.fromEntries(jobs.map((job) => [job.id, job])), [jobs]);
+  const sections = useMemo(() => nowSections(threads, named ? botThreads(threads, bot)?.counts : threads?.counts, named ? bot : null, older), [threads, named, bot, older]);
+  return (
+    <GlanceNow
+      sections={sections}
+      jobs={byId}
+      onOpen={(line, section) => actions.openDeskThread(line.thread, bot, { reply: section.group !== "working" })}
+      onBack={() => actions.deskGlanceBack()}
     />
   );
 }

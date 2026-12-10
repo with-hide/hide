@@ -108,7 +108,7 @@ self.addEventListener("message", (event) => {
   if (!data || data.type !== "words" || !data.words || typeof data.words !== "object") return;
   const { needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body } = data.words;
   if (!isWord(needs_you) || !isWord(done)) return;
-  const statusWords = Object.fromEntries([...["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished", "look"].map((code) => `status_${code}`), "subject_plan_review", "subject_mission_decision", "subject_mission_attention", ...["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused"].map((reason) => `subject_mission_attention_${reason}`), "subject_input_unconfirmed_brief", "subject_input_unconfirmed_letter", "subject_input_unconfirmed_brief_held", "subject_input_unconfirmed_letter_held", "subject_human_turn", "subject_human_turn_auth", "subject_human_turn_permission", "subject_human_turn_install", ...["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"].map((asks) => `subject_screen_${asks}`)].map((key) => [key, data.words[key]]).filter(([, word]) => isWord(word)));
+  const statusWords = Object.fromEntries([...["question", "approval", "error", "working", "done", "idle", "unknown", "waiting", "stopped", "unfinished", "look"].map((code) => `status_${code}`), "subject_plan_review", "subject_mission_decision", "subject_mission_attention", ...["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused"].map((reason) => `subject_mission_attention_${reason}`), "subject_input_unconfirmed_brief", "subject_input_unconfirmed_letter", "subject_input_unconfirmed_brief_held", "subject_input_unconfirmed_letter_held", "subject_human_turn", "subject_human_turn_auth", "subject_human_turn_permission", "subject_human_turn_install", "subject_child_unanswered", "subject_child_unanswered_here", ...["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"].map((asks) => `subject_screen_${asks}`)].map((key) => [key, data.words[key]]).filter(([, word]) => isWord(word)));
   const words = JSON.stringify({ needs_you, done, observer_unconfirmed, letter_undelivered, phone_paired, notice_batch_title, notice_batch_body, ...statusWords });
   event.waitUntil(
     caches
@@ -134,6 +134,11 @@ function subjectWords(words, subject) {
   if (subject.cause === "human_turn") {
     const kind = words[`subject_human_turn_${subject.kind}`];
     return isWord(kind) && isWord(subject.place) ? [kind, subject.place, subject.device].filter(isWord).join(" · ") : null;
+  }
+  // A parent that rests without answering its child's question: the page's words, the child's title put in place of `{{child}}`.
+  if (subject.cause === "child_unanswered") {
+    const template = subject.answer_here === true ? words.subject_child_unanswered_here : words.subject_child_unanswered;
+    return isWord(template) && isWord(subject.child) ? template.replace("{{child}}", () => subject.child) : null;
   }
   // A stop on a screen only a person ends is worded by what stopped it.
   if (subject.cause === "screen") {

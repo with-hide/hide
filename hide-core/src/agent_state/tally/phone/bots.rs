@@ -780,6 +780,7 @@ mod tests {
                 turn: true,
                 counts: DeskThreadCounts {
                     asking: 1,
+                    reads: 1,
                     active: 2,
                 },
                 more: true,

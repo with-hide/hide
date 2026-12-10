@@ -3098,6 +3098,52 @@ impl Runtime {
             .map(|row| row.identity_label.clone())
     }
 
+    /// Whether the core reads `actor`'s own turn as standing asking: a
+    /// question or a plan approval of its own waits for an answer
+    /// (`TurnProjection::operator_wait`), on the turn laid on its pane's
+    /// observation while the pane still hosts it. An agent asleep, or one no
+    /// pass laid a turn for, asks nothing here.
+    pub(crate) fn turn_asks(&self, actor: &Actor) -> bool {
+        self.delivery_observations
+            .get(&actor.pane_id)
+            .filter(|observation| observation.actor.same_identity(actor))
+            .and_then(Observation::projected_turn)
+            .is_some_and(|projected| projected.turn.operator_wait)
+    }
+
+    /// How `letter` waits for its recipient (`Patience`), with whether its
+    /// recipient waits on its sender's answer now (`Ledger::awaited`), read
+    /// from the ledger and the turns the core laid, as each bell is judged.
+    pub(crate) fn letter_patience(
+        &self,
+        letter: &crate::delivery::ledger::Letter,
+    ) -> crate::delivery::doorbell::Patience {
+        crate::delivery::doorbell::Patience {
+            answers: self
+                .delivery_ledger
+                .as_ref()
+                .is_ok_and(|ledger| ledger.awaited(letter, |recipient| self.turn_asks(recipient))),
+            ..crate::delivery::doorbell::Patience::of(letter)
+        }
+    }
+
+    /// Whether a bell may be typed now for `letter`, the observation the
+    /// verdict was read from and whether the letter answers what its
+    /// recipient waits on. A letter no bell rings for is held to ride the
+    /// next handover (`Ledger::rings`, `Hold::Rides`).
+    pub(crate) fn delivery_letter_verdict(
+        &self,
+        letter: &crate::delivery::ledger::Letter,
+        now: u64,
+    ) -> Result<(Observation, bool), crate::delivery::doorbell::Hold> {
+        let patience = self.letter_patience(letter);
+        if !letter.rings() && !patience.answers {
+            return Err(crate::delivery::doorbell::Hold::Rides);
+        }
+        self.delivery_bell_verdict(&letter.recipient, patience, now)
+            .map(|observed| (observed, patience.answers))
+    }
+
     /// Whether a bell may be typed into the recipient's pane now for a letter
     /// that waits as `patience` says, and the observation the verdict was
     /// read from. The refusal says which fact
@@ -3204,11 +3250,7 @@ impl Runtime {
                 })
             })
             .ok_or(Hold::Letter)?;
-        crate::delivery::doorbell::judge(
-            current,
-            crate::delivery::doorbell::Patience::of(letter),
-            now,
-        )
+        crate::delivery::doorbell::judge(current, self.letter_patience(letter), now)
     }
 
     pub(crate) fn delivery_watch_work(&mut self) -> Vec<crate::delivery::worker::WatchWork> {
@@ -3490,6 +3532,7 @@ pub(crate) mod tests {
         arrived_at_unix_ms: 0,
         now: false,
         forced: false,
+        answers: false,
     };
     use crate::delivery::worker::Worker;
     use crate::handle::ChangeNotifier;
@@ -4073,6 +4116,7 @@ pub(crate) mod tests {
                 arrived_at_unix_ms: 0,
                 now: true,
                 forced: false,
+                answers: false,
             };
             assert_eq!(
                 judge(&observed(&guard, "recipient"), patience, u64::MAX),

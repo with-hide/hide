@@ -342,6 +342,17 @@ impl NodeStatus {
         matches!(self, Self::Done | Self::Dropped)
     }
 
+    /// Whether what its worker's row raises is its mission's ask, on the
+    /// mission's one 내 차례 row, and so never lifted onto the Conductor's
+    /// row: only while the node is in progress. The worker of any other
+    /// node is an ordinary delegated child, whose raise reaches the
+    /// Conductor's row as any child's does, since no mission ask holds it
+    /// (`runtime::mission_asks::asks_of`, `escalation::lift`,
+    /// docs/status-model/ownership.md, A mission adds no status).
+    pub(crate) fn asks_for_its_worker(self) -> bool {
+        self == Self::Working
+    }
+
     /// The statuses a Conductor's `hide mission node --status` sets (D-16):
     /// a plan sets `planned`.
     pub const SET_BY_CONDUCTOR: [NodeStatus; 3] = [Self::Working, Self::Done, Self::Dropped];
@@ -5030,6 +5041,18 @@ impl MissionParties<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::mission_store::{MissionStore, Restored};
+
+    /// What its worker's row raises is its mission's ask only while a node is
+    /// in progress, the one rule `mission_worker_panes` and `asks_of` share;
+    /// the worker of any other node is an ordinary delegated child.
+    #[test]
+    fn a_node_asks_for_its_worker_only_while_it_works() {
+        use super::NodeStatus::{Done, Dropped, Planned, Working};
+        assert_eq!(
+            [Planned, Working, Done, Dropped].map(super::NodeStatus::asks_for_its_worker),
+            [false, true, false, false]
+        );
+    }
 
     /// B15, B16 (with-hide/hide#2227): `leave` comes first while a Conductor
     /// holds the mission, and for an unplanned pull request also without

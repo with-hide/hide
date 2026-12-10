@@ -6,8 +6,9 @@
 //! same cap as every other end. A mark is spent only when its end lands, so
 //! an agent that started a turn between the check and the end is tried again
 //! the next minute; a node opened again drops its marks, and a child's next
-//! letter to its parent that is not a report, or a `request` or `block` sent
-//! to it, drops its report's. A mission checker's record of its line is its
+//! letter to its parent that is not a report, or a letter sent to it that
+//! would wake it asleep (a `request` or `block`, or any letter from the agent
+//! it waits on), drops its report's. A mission checker's record of its line is its
 //! report (`Origin::Record`).
 
 use std::collections::{HashMap, HashSet};
@@ -217,8 +218,9 @@ impl Runtime {
     /// Reads the letters `next` holds that `previous` did not, in the order
     /// they were sent: a delegated child's `report` to its parent marks it
     /// to sleep, and its later letter to its parent of any other kind, or a
-    /// letter sent to it that would wake it asleep
-    /// (`Letter::wakes_a_sleeper`), drops that mark. Run by every
+    /// letter sent to it that would wake it asleep (`Ledger::wakes`: one
+    /// that asks something of it, or one from the agent it waits on), drops
+    /// that mark. Run by every
     /// publish of the ledger. The ledger this runtime started on is the
     /// first `previous`, so a restart marks nothing for a report it already
     /// held; with none (the ledger could not be read) nothing is new. A
@@ -235,7 +237,7 @@ impl Runtime {
             .take_while(|letter| sequence(letter).is_some_and(|sequence| sequence >= first))
             .collect::<Vec<_>>();
         for letter in new.into_iter().rev() {
-            if letter.wakes_a_sleeper() {
+            if next.wakes(letter, |recipient| self.turn_asks(recipient)) {
                 self.drop_report_marks(next, letter, |actor| letter.recipient.same_identity(actor));
             }
             let Some(child) = next.agents.iter().rev().find(|record| {
@@ -380,7 +382,8 @@ impl Runtime {
             return false;
         };
         let mut budget = ends_left(&self.snapshot.ui_state.agent_sleep);
-        let letters = crate::agent_sleep::PaneSessions::letters(&ledger);
+        let letters =
+            crate::agent_sleep::PaneSessions::letters(&ledger, |actor| self.turn_asks(actor));
         let conductors = crate::agent_sleep::PaneSessions::conductors(&ledger, &self.missions.book);
         let mut on_screen: HashMap<Option<String>, HashSet<String>> = HashMap::new();
         let mut changed = false;

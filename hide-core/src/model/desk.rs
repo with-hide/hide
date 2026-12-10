@@ -2604,11 +2604,15 @@ pub struct DeskThreadAskMenu {
     pub ending: Option<DeskThreadEnding>,
 }
 
-/// The head's counts (D-11): threads asking, and threads thinking, waiting
-/// for a seat or working.
+/// How many threads stand in each of the groups a session's row stands in
+/// (operator decision 2026-12-10, thread #85), each thread in one: 내 차례
+/// (`asking`), 읽을 것 (`reads`) and 작업 중 (`active`), as the section's
+/// lists of the same names hold them. Counted in one place,
+/// `desk_thread_counts` (`hide-core/src/runtime/desk/threads.rs`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct DeskThreadCounts {
     pub asking: u32,
+    pub reads: u32,
     pub active: u32,
 }
 
@@ -2629,10 +2633,15 @@ pub struct DeskThreadsSection {
     /// Moves each time threads are swept, so a window reads again every
     /// thread it holds in neither list.
     pub sweep_rev: u64,
+    /// Every bot's threads in each group; each bot's own are its `counts`.
     pub counts: DeskThreadCounts,
-    /// The asking threads, oldest first.
+    /// 내 차례: the threads whose 내 차례 line asks (`asks`), when each
+    /// began asking, oldest first; a line the operator read (`resting`)
+    /// stands in no group.
     pub asking: Vec<u64>,
-    /// The thinking, waiting and working threads, oldest first.
+    /// 작업 중: the threads thinking, waiting for a seat or with a session
+    /// they started at work that stand in neither 내 차례 nor 읽을 것
+    /// (`reads`), oldest first.
     pub active: Vec<u64>,
     /// A thread has a reply the operator has not read.
     pub unread: bool,
@@ -2644,9 +2653,10 @@ pub struct DeskThreadsSection {
     pub resting: Vec<DeskThreadAsk>,
     /// The threads that hold a finished reply no window has read, each a
     /// line to read as a session's finished turn is, the thread being a
-    /// session whose parent is its bot (mission-132 bot-reads): unread,
-    /// asking nothing and at rest, by when that reply came, oldest first;
-    /// the scope's `desk_reads` counts them.
+    /// session whose parent is its bot (mission-132 bot-reads): unread and
+    /// asking nothing, a finished reply over a session it started at work
+    /// included, by when that reply came, oldest first; 읽을 것, and the
+    /// scope's `desk_reads` lists them.
     pub reads: Vec<u64>,
     /// No thread can be read or posted: the folder holds an index this build
     /// cannot read.
@@ -2668,6 +2678,7 @@ pub struct DeskBotThreads {
     pub unread: bool,
     /// A thread of it stands in Needs You (B2's orange dot).
     pub turn: bool,
+    /// Its threads in 내 차례, 읽을 것 and 작업 중, from the section's lists.
     pub counts: DeskThreadCounts,
     /// Its threads older than the section's rows, which `list` with its
     /// `bot` reads (B7).

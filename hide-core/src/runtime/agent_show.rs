@@ -318,7 +318,7 @@ fn waiting(
         );
         return Some(waiting);
     }
-    if let Some(subject) = &row.ask_subject {
+    if let Some(subject) = row.ask_subject.as_ref().filter(|subject| subject.is_laid()) {
         let mut waiting = match subject {
             AskSubject::PlanReview { .. } => Waiting::on(WaitCause::PlanReview, None, None),
             AskSubject::MissionDecision { line, .. } => {
@@ -368,6 +368,9 @@ fn waiting(
                 );
                 waiting
             }
+            // Not laid (the filter above), so the row's own question below
+            // is its wait; the arm keeps the match whole.
+            AskSubject::ChildUnanswered { .. } => Waiting::on(WaitCause::Question, None, None),
         };
         waiting.on = Some(OPERATOR.to_owned());
         waiting.since_unix_ms = row.laid_since_unix_ms;

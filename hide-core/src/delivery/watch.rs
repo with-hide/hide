@@ -1725,6 +1725,7 @@ mod tests {
             hook_confirmed: Some(true),
             waiting_answer: open,
             reply_to: None,
+            answers: None,
             created_at_unix_ms: now,
             finished_at_unix_ms: (!open).then_some(now),
             bell_errors: 0,

@@ -1203,7 +1203,13 @@ impl Runtime {
             // operator clears, as a block is.
             (Some(crate::model::AskSubject::InputUnconfirmed { .. }), _) => DeskAskKind::Blocked,
             (Some(crate::model::AskSubject::HumanTurn { .. }), _) => DeskAskKind::Blocked,
-            (Some(crate::model::AskSubject::OpenAsk { .. }), _) => DeskAskKind::Question,
+            (
+                Some(
+                    crate::model::AskSubject::OpenAsk { .. }
+                    | crate::model::AskSubject::ChildUnanswered { .. },
+                ),
+                _,
+            ) => DeskAskKind::Question,
             // A screen only a person ends stopped it: a block, said by why.
             (Some(crate::model::AskSubject::Screen { .. }), _) => DeskAskKind::Blocked,
             (None, AgentStatusCode::Approval) => DeskAskKind::Approval,
@@ -3406,6 +3412,53 @@ pub(super) mod tests {
         let (state, asking, active, rested) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
         assert!(rested > working);
+    }
+
+    /// Operator decision 2026-12-10 (thread #85): a thread stands in one of
+    /// the sidebar's groups, as a session's row does. Its finished reply not
+    /// read stands over a session it started at work, as a session's
+    /// finished turn stands over its children, so it is among 읽을 것 alone
+    /// and counted there once, its bot's counts the same; read, it is among
+    /// 작업 중 again.
+    #[test]
+    fn a_finished_reply_over_a_session_at_work_is_to_read_and_not_working() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), &["b0"]);
+        runtime.start_test_desk();
+        let thread = runtime.test_thread();
+        runtime.desk_thread_spawned(thread, "intent-b0");
+        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, true)];
+        runtime.refresh_desk_jobs();
+        let groups = |runtime: &Runtime| {
+            let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+            let bots = section.bots.iter().fold((0, 0, 0), |sum, of| {
+                (
+                    sum.0 + of.counts.asking,
+                    sum.1 + of.counts.reads,
+                    sum.2 + of.counts.active,
+                )
+            });
+            let counts = (
+                section.counts.asking,
+                section.counts.reads,
+                section.counts.active,
+            );
+            assert_eq!(bots, counts, "a bot counts its own threads alike");
+            (section.reads.clone(), section.active.clone(), counts)
+        };
+        assert_eq!(groups(&runtime), (vec![], vec![thread], (0, 0, 1)));
+
+        runtime.test_thread_reply(thread, 1);
+        assert_eq!(groups(&runtime), (vec![thread], vec![], (0, 1, 0)));
+
+        runtime
+            .desk
+            .threads
+            .line_mut(thread)
+            .expect("a thread")
+            .seen = 1;
+        runtime.compose_desk_threads();
+        assert_eq!(groups(&runtime), (vec![], vec![thread], (0, 0, 1)));
     }
 
     /// Operator 2026-12-04 (review of mission-124 polish, round 3): the

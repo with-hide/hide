@@ -672,6 +672,8 @@ test("the phone caches group and row status words in the desktop language", asyn
         status_waiting: "대기",
         status_stopped: "멈춤",
         status_unfinished: "일 남음",
+        subject_child_unanswered: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기",
+        subject_child_unanswered_here: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하기",
         subject_human_turn: "사람 차례",
         subject_human_turn_auth: "인증",
         subject_human_turn_install: "설치 확인",

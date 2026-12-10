@@ -138,7 +138,7 @@ describe("개요's projects", () => {
 // draws only that.
 describe("a bot's tile", () => {
   const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
-  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, active: 1 }, more: false });
+  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, reads: 0, active: 1 }, more: false });
   const working = (bot: string, thread: number): Notice => ({ kind: "bot_thread_working", place: { kind: "bot", device: "local", bot, thread }, group: "working", alerts: { dot: true, count: false, push: false } });
 
   it("works only while the notice list says a thread of it works, and its turn is the section's", () => {

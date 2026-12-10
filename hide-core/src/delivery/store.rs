@@ -126,8 +126,23 @@ impl LedgerStore {
         let read = read_from(&store.connection).map_err(|code| refused(path, &code))?;
         let ledger = store
             .fill_said(read)
+            .and_then(|read| store.fill_answers(read))
             .map_err(|error| refused(path, error.code()))?;
         Ok((store, ledger, opened))
+    }
+
+    /// A ledger an earlier build wrote links no letter to the request it
+    /// answers (`Letter::answers`): an open request whose asked agent's
+    /// letter still waits for the asker is linked to it as a send of this
+    /// build would have linked them (`mailbox::link_answers`), and written
+    /// at once, so the letter rings and wakes as the answer from the first
+    /// pass on. The ledger cannot open until the fill is durable.
+    fn fill_answers(&mut self, read: Ledger) -> Result<Ledger, SaveError> {
+        let mut filled = read.clone();
+        if super::mailbox::link_answers(&mut filled, super::worker::now()) {
+            self.write(&read, &filled)?;
+        }
+        Ok(filled)
     }
 
     /// A ledger an earlier build wrote has no record of a child's word to
@@ -310,11 +325,14 @@ fn upgraded(ledger: &mut Ledger, imported: bool) {
 }
 
 /// `ledger`, an earlier build's, as an import or an upgrade keeps it: its
-/// letters addressed (`Ledger::address_letters`), each it ended finished at
-/// the time `kept`, the store's, gives it, which the start's clock set.
+/// letters addressed (`Ledger::address_letters`) and its waiting requests
+/// linked to their answers (`LedgerStore::fill_answers`), each it ended
+/// finished at the time `kept`, the store's, gives it, which the start's
+/// clock set.
 #[cfg(test)]
 pub(crate) fn as_upgraded(mut ledger: Ledger, kept: &Ledger) -> Ledger {
     ledger.address_letters(crate::runtime::hide_notice, 0);
+    super::mailbox::link_answers(&mut ledger, 0);
     for (letter, kept) in ledger.letters.iter_mut().zip(&kept.letters) {
         if letter.finished_at_unix_ms == Some(0) {
             letter.finished_at_unix_ms = kept.finished_at_unix_ms;
@@ -1459,6 +1477,58 @@ mod tests {
         drop(store);
         let (_, reopened, _) = LedgerStore::open(&path).unwrap();
         assert_eq!(record(&reopened).said_at, Some(7), "kept on the disk");
+    }
+
+    /// A ledger an earlier build wrote, holding a request that waits on its
+    /// answer and a letter of the asked agent's to its asker still waiting
+    /// for the asker, opens with the letter linked as that request's answer
+    /// and the request's wait ended, still pending for the asked agent, and
+    /// keeps the link on the disk (docs/delivery/letters-while-working.md, A
+    /// letter from the agent it waits on).
+    #[test]
+    fn a_ledger_an_earlier_build_wrote_opens_with_its_waiting_requests_answered() {
+        let (_root, state) = state();
+        let path = hide_kit::layout::delivery_store(&state);
+        let (a, b) = (actor("w1:p1"), actor("w1:p2"));
+        let mut ledger = Ledger::default();
+        let asked = mailbox::send(&mut ledger, &a, &b, "ask", "which?", "request", None, 1)
+            .unwrap()
+            .id;
+        // As an earlier build wrote them: the request still waits and the
+        // progress letter names nothing.
+        let news = mailbox::send(&mut ledger, &b, &a, "news", "a.txt", "progress", None, 2)
+            .unwrap()
+            .id;
+        for letter in &mut ledger.letters {
+            letter.answers = None;
+            if letter.id == asked {
+                letter.waiting_answer = true;
+            }
+        }
+        ledger.validate().unwrap();
+        let (mut store, empty, _) = LedgerStore::open(&path).unwrap();
+        store.write(&empty, &ledger).unwrap();
+        drop(store);
+        let find = |ledger: &Ledger, id: &str| {
+            ledger
+                .letters
+                .iter()
+                .find(|letter| letter.id == id)
+                .cloned()
+                .unwrap()
+        };
+        let (_, opened, _) = LedgerStore::open(&path).unwrap();
+        assert_eq!(
+            find(&opened, &news).answers.as_deref(),
+            Some(asked.as_str())
+        );
+        let request = find(&opened, &asked);
+        assert!(!request.waiting_answer);
+        assert_eq!(request.state, ledger::State::Pending, "b still receives it");
+        assert!(opened.rings(&find(&opened, &news), |_| false));
+        assert!(opened.wakes(&find(&opened, &news), |_| false));
+        let (_, reopened, _) = LedgerStore::open(&path).unwrap();
+        assert_eq!(reopened, opened, "kept on the disk");
     }
 
     /// D-31: a write is the rows that changed. A ledger kept as it is writes

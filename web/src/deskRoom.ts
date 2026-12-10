@@ -92,6 +92,12 @@ export type DeskRoomWindow = {
    */
   week: boolean;
   /**
+   * `개요 › 지금` stands in 개요's place (operator decision 2026-12-10, thread #85): the bot's threads in 내 차례, 읽을 것
+   * and 작업 중, opened by the head's counts or 개요's first line; `‹ 개요`, any other open at the right and leaving the
+   * room close it, as the week's detail.
+   */
+  now: boolean;
+  /**
    * The automation whose detail stands at the right, where 개요 or a thread stands (mission-135 bot-side-automation,
    * operator 2026-12-07): a press on an automation inside the room (a 개요 row, a reply's automation chip) keeps the
    * operator in the bot (`openAutomation` in `actions.ts` decides). `‹ 개요`, any other open at the right, the
@@ -114,7 +120,7 @@ const KEPT_DESKS = 32;
 /** The default bot's id, Hide (`hide_core::desk::bots::DEFAULT_BOT`). */
 export const DEFAULT_BOT = "hide";
 
-export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, automation: null, editing: null };
+export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null };
 
 /**
  * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right; null for the room's
@@ -140,7 +146,7 @@ function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
 }
 
 /** Every move of the right side starts from this: nothing at the right asks for a keyboard any more. */
-const RIGHT_CLEARED = { answer: null, reply: null, seek: null, settings: null, week: false, automation: null, reveal: null } as const;
+const RIGHT_CLEARED = { answer: null, reply: null, seek: null, settings: null, week: false, now: false, automation: null, reveal: null } as const;
 
 /**
  * A bot's tile pressed (B7): its room, its right side as it was left (`side`, operator 2026-12-04), 개요 where nothing
@@ -252,15 +258,17 @@ export function takeAnswer(room: DeskRoomWindow, pane: string): DeskRoomWindow {
 }
 
 /**
- * What stands at Desk's right: the bot settings, an automation's detail or the thread open there, else 개요 unless the
- * operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing and Desk's chat takes the room's width.
- * A session never stands there: it opens at the left (operator decision 2026-12-09, thread #66).
+ * What stands at Desk's right: the bot settings, an automation's detail, `개요 › 지금` or the thread open there, else
+ * 개요 unless the operator folded this bot room's (`desk.lane.bot_sides`, `▯|`), else nothing and Desk's chat takes the
+ * room's width; `지금` stands with 개요 folded too, and its `‹ 개요` unfolds it. A session never stands there: it opens
+ * at the left (operator decision 2026-12-09, thread #66).
  */
-export type RightSide = "settings" | "automation" | "thread" | "glance" | null;
+export type RightSide = "settings" | "automation" | "now" | "thread" | "glance" | null;
 
 export function rightSide(room: DeskRoomWindow, folded: boolean): RightSide {
   if (room.settings !== null) return "settings";
   if (room.automation !== null) return "automation";
+  if (room.now) return "now";
   if (room.thread !== null) return "thread";
   return folded ? null : "glance";
 }
@@ -436,7 +444,17 @@ export function followMoved(room: DeskRoomWindow, moved: readonly DeskMoved[]): 
 
 /** 개요's `최근 7일` line (mission-134 decision 11): the week's detail stands in 개요's place; only while 개요 stands at the right. */
 export function openWeek(room: DeskRoomWindow): DeskRoomWindow {
-  return room.thread === null && room.settings === null && room.automation === null && !room.week ? { ...room, week: true } : room;
+  return room.thread === null && room.settings === null && room.automation === null && !room.week && !room.now ? { ...room, week: true } : room;
+}
+
+/**
+ * The head's counts or 개요's first line (operator decision 2026-12-10, thread #85): `개요 › 지금` stands at the right in
+ * 개요's place, whatever stood there (a thread, the bot settings, an automation, the week's detail, nothing with 개요
+ * folded), with the left of the room's own desk, as `‹ 개요` brings it; `‹ 개요` goes back to 개요.
+ */
+export function openNow(room: DeskRoomWindow): DeskRoomWindow {
+  if (room.now) return room;
+  return withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, now: true });
 }
 
 /**
@@ -458,7 +476,7 @@ export function editAutomationOver(room: DeskRoomWindow, automation: string | nu
  * left (B13). The left never closes a thread, nor a thread closing a session the room's own desk shows.
  */
 export function closeSide(room: DeskRoomWindow): DeskRoomWindow {
-  if (room.thread === null && room.settings === null && room.automation === null && !room.week) return room;
+  if (room.thread === null && room.settings === null && room.automation === null && !room.week && !room.now) return room;
   return withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null });
 }
 
@@ -468,7 +486,7 @@ export function closeSide(room: DeskRoomWindow): DeskRoomWindow {
  * yet is let go with the room, and a session's terminal goes back to its tab.
  */
 export function leaveRoom(room: DeskRoomWindow): DeskRoomWindow {
-  return room.left !== null || room.reveal !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.settings !== null || room.week || room.automation !== null || room.editing !== null ? { ...room, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, automation: null, editing: null } : room;
+  return room.left !== null || room.reveal !== null || room.answer !== null || room.reply !== null || room.seek !== null || room.kept.length > 0 || room.settings !== null || room.week || room.now || room.automation !== null || room.editing !== null ? { ...room, left: null, reveal: null, answer: null, reply: null, seek: null, kept: [], settings: null, week: false, now: false, automation: null, editing: null } : room;
 }
 
 /**
