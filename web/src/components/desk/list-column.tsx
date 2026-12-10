@@ -58,6 +58,7 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
       <div
         className={cn("absolute inset-y-0 left-0 flex min-w-0 flex-col border-r border-border bg-sidebar", preview === null ? "w-full" : "z-20")}
         style={preview === null ? undefined : { width: folded ? "var(--size-rail)" : preview.width }}
+        data-desk-list-drawn={preview === null ? "rest" : "preview"}
       >
         {folded ? rail : children}
         <ColumnEdge
@@ -82,7 +83,10 @@ export function DeskListColumn({ tool, lane, rail, onChange, children }: {
           onLand={() => {
             const current = drag.current;
             drag.current = null;
-            if (current) land(current.landed);
+            if (!current) return;
+            // A press that did not move changes nothing, even where the left's half drew the column under its width.
+            if (current.landed === current.start) setPreview(null);
+            else land(current.landed);
           }}
           onCancel={() => {
             drag.current = null;

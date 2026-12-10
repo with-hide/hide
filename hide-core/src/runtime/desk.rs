@@ -8153,7 +8153,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _) = runtime(root.path());
         assert!(event(&mut runtime, "desk_lane", json!({"list_width": 200})));
-        assert!(event(&mut runtime, "desk_lane", json!({"list_folded": true})));
+        assert!(event(
+            &mut runtime,
+            "desk_lane",
+            json!({"list_folded": true})
+        ));
         assert!(!event(
             &mut runtime,
             "desk_lane",
@@ -8164,7 +8168,11 @@ mod tests {
             list_folded: true,
             ..Default::default()
         };
-        assert_eq!(lane(&runtime), folded, "folding keeps the width it unfolds to");
+        assert_eq!(
+            lane(&runtime),
+            folded,
+            "folding keeps the width it unfolds to"
+        );
         let read =
             crate::desk::decode_for_test(&crate::desk::encode_for_test(&runtime.desk.stored))
                 .unwrap();
