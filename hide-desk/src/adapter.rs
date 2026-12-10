@@ -164,6 +164,34 @@ impl AdapterId {
         }
     }
 
+    /// How the adapter says that a turn its agent started on its own has
+    /// ended: the agent woke itself with no prompt of Desk's open, as Claude
+    /// Code and Grok do when a background command or subagent they did not
+    /// wait on ends, and ACP v1 answers no prompt for it. Each adapter that
+    /// sends such a turn says its end in a message of its own, measured on
+    /// 2026-12-07: claude-agent-acp 0.99.1 ends the cycle at its result,
+    /// whose `usage_update` alone carries the session's `cost`, and Grok
+    /// ends every turn with `_x.ai/session_notification` `turn_completed`.
+    /// An agent with none sends no such turn over ACP: Codex and omp leave
+    /// a background end for the next prompt, Antigravity keeps the prompt
+    /// open until its background command ends, and Pi runs none; their
+    /// unprompted words stay out of every turn ([`crate::session::TurnReader`]).
+    pub fn own_turn_end(self) -> Option<OwnTurnEnd> {
+        match self.0 {
+            AgentId::ClaudeCode => Some(OwnTurnEnd {
+                method: "session/update",
+                pointer: "/update/cost",
+                value: None,
+            }),
+            AgentId::Grok => Some(OwnTurnEnd {
+                method: "_x.ai/session_notification",
+                pointer: "/update/sessionUpdate",
+                value: Some("turn_completed"),
+            }),
+            _ => None,
+        }
+    }
+
     /// Where a profile's own program (`hide agent profile`'s program, a
     /// wrapper run in the agent's place) goes in this agent's Desk process
     /// (mission-132, a bot's profile): the process itself for an agent
@@ -222,6 +250,28 @@ pub struct FailedTurnMark {
 impl FailedTurnMark {
     pub fn marks(self, update: &Value) -> bool {
         update.pointer(self.pointer).and_then(Value::as_str) == Some(self.value)
+    }
+}
+
+/// The message that ends a turn the agent started on its own
+/// ([`AdapterId::own_turn_end`]): a notification of `method` whose params
+/// hold `pointer`, with the string `value` there when one is named.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OwnTurnEnd {
+    pub method: &'static str,
+    pub pointer: &'static str,
+    pub value: Option<&'static str>,
+}
+
+impl OwnTurnEnd {
+    pub fn ends(self, method: &str, params: &Value) -> bool {
+        method == self.method
+            && params
+                .pointer(self.pointer)
+                .is_some_and(|held| match self.value {
+                    Some(value) => held.as_str() == Some(value),
+                    None => !held.is_null(),
+                })
     }
 }
 
