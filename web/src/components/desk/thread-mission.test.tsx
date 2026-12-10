@@ -181,3 +181,22 @@ it("holds the mission's safety net in the thread as the map draws it, and its ha
   await act(async () => (card.querySelector("[data-mission-net-choice='hand_back']") as HTMLButtonElement).click());
   expect(sent).toEqual([{ schema_version: 2, kind: "mission_attention", payload: { mission: "mission-140", node: "", action: "hand_back", since_unix_ms: since } }]);
 });
+
+// mission-144 E1: from an older core the net lists no choice, so the thread's card is today's card: the Conductor's terminal and no ⋯.
+it("keeps today's safety net card in the thread from an older core that lists no choice", async () => {
+  const since = Date.now() - 25 * 60_000;
+  const older = mission({
+    nodes: [{ key: "screen", title: "화면", status: "working" } as unknown as Mission["nodes"][number]],
+    safety_net: { conductor_present: true, since_unix_ms: since, nodes: [{ key: "screen", title: "화면", reason: "warning_stopped", pr: null, since_unix_ms: since }] },
+    asks: [{ kind: "safety_net", since_unix_ms: since }],
+  });
+  const { sent, host } = await mount(older);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140'] [data-mission-turn-item='safety_net']")!;
+  expect(card.textContent).toContain("Conductor가 아직 풀지 못했어요");
+  expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+  expect(card.querySelector("[data-mission-held-more]")).toBeNull();
+  const terminal = card.querySelector<HTMLButtonElement>("[data-mission-conversation]")!;
+  expect(terminal.textContent).toBe("터미널로 이동");
+  await act(async () => terminal.click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "focus_pane", payload: expect.objectContaining({ pane_id: "p1" }) }]);
+});
