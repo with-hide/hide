@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { PhoneAgent } from "./protocol";
+import type { PhoneAgent, PhoneBot } from "./protocol";
 import { applyFrame, patch, usePhone } from "./store";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
@@ -69,7 +69,7 @@ it("leads a connection's row's second line with the connection's name, and the o
 it("draws a Conductor a bot's thread handed off with the bot's face and opens that thread when pressed", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  const bot = (id: string, over: object = {}) => ({ id, name: id, default: false, look: { animal: "owl", color: "teal" }, agent: null, model: null, effort: null, ...over });
+  const bot = (id: string, over: Partial<PhoneBot> = {}): PhoneBot => ({ id, name: id, default: false, look: null, agent: null, model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, ...over });
   patch({ screen: "app", tab: "agents", bots: { bots: [bot("hide", { default: true }), bot("planner")], rows: [] }, groups: [{ group: "working", count: 2, rows: [
     agent("conductor", { group: "working", mark: "going", bot_conductor: { bot: "planner", thread: 7 } }),
     agent("own", { group: "working", mark: "going" }),
