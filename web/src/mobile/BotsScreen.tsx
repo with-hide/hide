@@ -18,6 +18,7 @@ import { StatusMark } from "../components/status-mark";
 import { BotTileBody, botTileClass } from "../components/sidebar-bots";
 import { DeskEmpty } from "../components/desk/desk-chat";
 import { DeskThreadList } from "../components/desk/desk-thread-list";
+import { ThreadMark } from "../components/desk/thread-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { useConversationFoot } from "../useConversationFoot";
@@ -234,7 +235,7 @@ export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: P
 
 /**
  * A Hide Bot thread's finished reply to read, one line per thread in 읽을 것 (mission-132 bot-reads), as the desktop's
- * `SidebarDeskReadRow` draws it: the done mark beside its bot's face, `#N` and its first post with the time its reply came, and the
+ * `SidebarDeskReadRow` draws it: the thread's own mark (`ThreadMark`) beside its bot's face, `#N` and its first post with the time its reply came, and the
  * reply's one line; a press opens the thread, which reads it, and the line leaves. `computer` is the gathered view's.
  */
 export function BotReadRow({ row, bot, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
@@ -248,7 +249,7 @@ export function BotReadRow({ row, bot, computer, onOpen }: { row: PhoneThreadRow
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><StatusMark mark="done" /><BotFace bot={bot} size="mark" /></>}
+          mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}

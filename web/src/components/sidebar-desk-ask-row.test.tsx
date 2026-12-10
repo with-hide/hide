@@ -125,7 +125,7 @@ it("reads and undoes a retained ask from both menu entry points after its full r
 // mission-132 bot-reads: a thread is a session whose parent is its bot, so its finished reply not read is a line to
 // read drawn as a session's finished turn is, with the 볼 것 chip a session row shows for a View its bot opened, from
 // what the core says the thread made (its row's `made`, mission-135).
-const finished: DeskThreadRow = { ...threadRowOf(true), title: "3장 슬라이드 정리해줘", state: "done", mark: "quiet", mark_read: false, bot: "b2", preview: { kind: "text", text: "**3장**을 12장으로 줄였어요\n다음은 4장" }, last_reply_at_unix_ms: Date.now() };
+const finished: DeskThreadRow = { ...threadRowOf(true), title: "3장 슬라이드 정리해줘", state: "done", mark: "done", mark_read: false, bot: "b2", preview: { kind: "text", text: "**3장**을 12장으로 줄였어요\n다음은 4장" }, last_reply_at_unix_ms: Date.now() };
 const read: DeskRead = { thread: 7, row: finished, since_unix_ms: Date.now(), device_id: "local" };
 const file = (seen: boolean, id = "v1") => ({ id, kind: "page" as const, label: `chapter-${id}.html`, thumb: null, seen, pr_state: null, device_id: "local", checkout: "/work/lecture", path: `/work/lecture/chapter-${id}.html` as string | null, url: null as string | null, project: null });
 // The bot opened them, so 한눈에 lists them too, where opening one finds it.
@@ -150,6 +150,15 @@ it("draws the done mark and its bot's face, #N and its first post, the reply's l
   expect(row.querySelector("[data-session-row-foot]")?.textContent).toBe("chapter-v1.html외 1개");
   // One chip names the first View not looked at, and how many more there are.
   expect(row.querySelectorAll("[data-look-chip]")).toHaveLength(1);
+});
+
+// issue 3867: the line wears the thread's own mark, the one its post in the room wears, not a fixed green; a
+// stopped thread whose reply is not read is the white dot to read there and here.
+it("draws a stopped unread thread's white mark as its room does, not the finished green", async () => {
+  await renderRead([], () => true, { ...finished, state: "stopped", mark: "unread" });
+  const mark = document.querySelector("[data-desk-read='7'] [data-mark]");
+  expect(mark?.getAttribute("data-mark")).toBe("unread");
+  expect(mark?.querySelector("circle")?.getAttribute("class")).toContain("fill-foreground");
 });
 
 it("prefers Hide AI's summary of the reply, and shows no chip once every View it opened was looked at", async () => {
