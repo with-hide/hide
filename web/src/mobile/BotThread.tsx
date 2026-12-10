@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { ThreadHead } from "../components/desk/desk-thread-panel";
-import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type ReplyChipSource } from "../components/desk/desk-chat";
+import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type DeskLiveAnswer, type ReplyChipSource } from "../components/desk/desk-chat";
 import type { MentionedAutomation } from "../components/desk/glance-automations";
 import { ViewsChipFace } from "../components/desk/output-shelf";
 import { MadeParts } from "../components/made-parts";
@@ -19,7 +19,7 @@ import { AgentPrMark } from "../components/pr-mark";
 import { AuthorFace, AuthorName } from "../components/desk/post-author";
 import { JOINED_ROOM, ThreadMessage } from "../components/conversation/thread-message";
 import { Button } from "../components/ui/button";
-import type { DeskMention } from "../desk";
+import { threadTurnLine, type DeskMention } from "../desk";
 import type { SessionPull } from "../snapshot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -96,15 +96,16 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     askedKey.current = viewsKey;
     if (!first && connected) openThreadLooks(thread);
   }, [connected, looksUp, thread, viewsKey]);
-  // The tray over the box, the desktop room's own (`useThreadTray`): the thread's question, the Views its sessions made not
-  // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here (B40).
+  // The tray over the box, the desktop room's own (`useThreadTray`): what the thread asks, the Views its sessions made not
+  // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here
+  // (B40), and a mission's question opens its mission page, which has no card over the phone's box.
   const desk = useMemo(() => (page?.page ? deskPageOf(page.page, items) : null), [page?.page, items]);
   const trayHead = useMemo(() => (desk ? { item: desk.first.item, at_ms: desk.first.at_ms } : null), [desk]);
   const olderMore = page?.olderMore ?? page?.page?.more ?? false;
   const firstItem = items[0]?.id ?? null;
   const earlier = useCallback(() => { if (firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
-  const trayLines = useThreadTray({ question: page?.page?.question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onOpen: nothing, face: ROW_FACE });
+  const trayLines = useThreadTray({ question: page?.page?.question ?? null, folds: false, held: page?.page?.held_question ?? null, head: trayHead, items: desk?.items ?? NO_DESK_ITEMS, more: olderMore, earlier, work, onMission: openMission, onOpen: nothing, face: ROW_FACE });
   const views = useMemo(() => {
     const outputs = made?.outputs ?? [];
     return outputTrayViews(lookOutputs(outputs), (output) => {
@@ -267,6 +268,9 @@ const PHONE_REPLY_CHIPS: ReplyChipSource = {
   },
 };
 
+/** A running turn that has written nothing yet, which the working line stands under. */
+const NO_WORDS_YET: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], missions: [] };
+
 /** The thread's conversation, the desktop's `DeskChat` over the page the phone holds, its waiting replies under it. */
 function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, olderFailed, goTo, onGoEnd }: { bot: PhoneBot; thread: number; page: NonNullable<NonNullable<ReturnType<typeof usePhone.getState>["botPage"]>["page"]>; items: ReturnType<typeof pageItems>; desk: ReturnType<typeof deskPageOf>; olderMore: boolean; olderReading: boolean; olderFailed: boolean; goTo: { item: number; press: number } | null; onGoEnd: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -277,6 +281,10 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
   const missions = usePhone((s) => s.missions);
   const automations = usePhone((s) => s.automations);
   const writer = useMemo(() => ({ face: { default: bot.default, name: bot.name, look: bot.look, photo: null }, name: bot.name, agent: page.row.agent }), [bot, page.row.agent]);
+  // The desktop thread's working line at the foot, from the row the phone holds: `생각 중` while its agent works, Hide AI's
+  // line for the turn once it came (PRD bot-thread-analysis B6, B22). The phone is sent no running turn's words, so the
+  // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
+  const working = useMemo(() => threadTurnLine(null, page.row, page.row.state === "asking", null), [page.row]);
   // What the phone can open of what the words name: another thread of a bot it lists, a mission or an automation it holds.
   const onMention = (mention: DeskMention) => {
     if (mention.kind !== "thread") return;
@@ -308,7 +316,7 @@ function ThreadChat({ bot, thread, page, items, desk, olderMore, olderReading, o
   return (
     <>
       <ReplyChips.Provider value={PHONE_REPLY_CHIPS}>
-        <DeskChat size="phone" items={desk.items} first={desk.first} jobs={desk.jobs} agents={NO_AGENTS} bot={writer} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} {...actions} />
+        <DeskChat size="phone" items={desk.items} first={desk.first} jobs={desk.jobs} agents={NO_AGENTS} bot={writer} earlier={earlier} goTo={goTo} onGoEnd={onGoEnd} live={working ? NO_WORDS_YET : null} working={working} {...actions} />
       </ReplyChips.Provider>
       {page.queued.length > 0 ? (
         <ol className="flex min-w-0 flex-col pb-sm" data-phone-bot-queued={page.queued.length}>

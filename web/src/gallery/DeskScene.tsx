@@ -27,7 +27,13 @@ import { GlanceConnections } from "../components/desk/glance-connections";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
-import { OutputShelf } from "../components/desk/output-shelf";
+import { SessionPrMark, SessionViews } from "../components/desk/output-shelf";
+import { ThreadHead, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
+import { ThreadList, type ThreadListActions } from "../components/desk/thread-list";
+import { ThreadListRail } from "../components/desk/thread-list-rail";
+import { DeskListColumn } from "../components/desk/list-column";
+import { ThreadViews } from "../components/desk/thread-views";
+import { threadList, type ListSession } from "../threadList";
 import { FileDropZone } from "../components/desk/file-drop";
 import { FilePathChip } from "../components/desk/file-path-chip";
 import { PreviewTileView, type TileFile } from "../components/desk/preview-tile";
@@ -68,6 +74,7 @@ import {
   AGENTS, AGENTS_PREPARING, AGENTS_PROFILED, AGENTS_LONG_MODEL, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
   mentionItems, missionItems, missionLayoutScene, OUTPUTS, PICTURES, RECORD_THREAD, SESSION_VIEWS, SESSIONS, stateItems, statusItems, storyJobs, switchedItems, WORKER_THREAD,
 } from "./deskSceneData";
+import { missionScreenMissions } from "./missionScreenSceneData";
 
 /** Each scene, with the proposal-v2 scene it pairs with or the PRD behaviors it adds. */
 export const DESK_SCENES = [
@@ -124,6 +131,7 @@ export const DESK_SCENES = [
   { state: "ended", label: "끝난 세션: 기록 칩 · 상세 카드 · 기록 읽기 · 이어서 하기 (frame J, K)" },
   { state: "drop", label: "파일을 Desk 대화 칸 한가운데로 끌어온 순간: 입력칸 테두리만 (피드백 2, L 가)" },
   { state: "drop-session", label: "파일을 옆 세션 패널로 끌어온 순간: 그 입력칸 테두리만 (피드백 2, L 나)" },
+  { state: "thread-left", label: "스레드 머리 한 줄 · 패널 토글(닫힘·열림, 주황·초록 점) · 목록 칸 · 볼 것 전체 그림 카드 (2026-12-09 #66)" },
   { state: "tiles", label: "종류별 미리보기 타일 · 못 만들 때의 타일 (피드백 2, M [1], 라)" },
   { state: "file-chips", label: "답 속 파일 칩: 프로젝트 안 · 밖 · 없는 경로 · 코드 (피드백 2, M [2], 가)" },
   { state: "settings", label: "Settings › 봇 (B4, B19, B21)" },
@@ -252,8 +260,11 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
     ? <SessionAskCard ask={{ kind: "permission", turn: `${job.id}:turn`, since_ms: 2 * 60_000, command: job.question, choices: [{ id: "1", label: "Yes" }, { id: "2", label: "Yes, and don't ask again for this command" }, { id: "3", label: "No, and tell Codex what to do differently" }], answerable: true }} disabled={false} waited="2분" picked={null} answer={null} error={null} onPick={noop} onAnswer={noop} onTerminal={noop} onWrite={noop} />
     : null;
   return <>
-    <SessionHead paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.activity === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
-    <OutputShelf outputs={job.outputs} pulls={scenePulls(job)} onOpen={noop} onPull={noop} />
+    <SessionHead
+      paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.activity === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop}
+      views={<SessionViews outputs={job.outputs} onOpen={noop} />}
+      pr={<SessionPrMark outputs={job.outputs} pulls={scenePulls(job)} onOpen={noop} onPull={noop} />}
+    />
     <ThreadView
       job={job} running={job.activity === "working"} views={null} lines={lines} reading={reading} failure={failure} bots={bots}
       composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
@@ -450,7 +461,7 @@ const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: {
 
 /** Desk's room as a scene sets it. */
 function Room({ chat, session = null, glance = false, panel = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode }) {
-  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
+  return <DeskRoom chat={chat} side={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
 /**
@@ -713,6 +724,13 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
             <PaneThreadChipView thread={17} name="#17 mention 버튼 정리" face={<HideBotFace className="size-(--size-hide-badge)" />} onOpen={noop} />
             <span className="min-w-0 truncate">@ 버튼을 hover에서만 보이게 바꾸는 중</span>
           </div>
+          {/* PRD bot-thread-analysis D-09, D-14: the same chip where a record line names the thread it came from, the bot's
+              name before `#n`, and dimmed once that thread was deleted. */}
+          <div className="flex h-(--size-pane-header) shrink-0 items-center gap-xs border-b border-border bg-card px-sm text-caption text-muted-foreground" data-desk-scene-thread-source="true">
+            <span className="min-w-0 truncate">앱 tray 동작을 실제 앱에서 확인</span>
+            <PaneThreadChipView thread={75} name="지킬 #75 봇 스레드 대화분석" bot="지킬" face={<HideBotFace className="size-(--size-hide-badge)" />} label="지킬 #75 해당 대목 열기" onOpen={noop} />
+            <PaneThreadChipView thread={72} name="지킬 #72 계속 노란 점 원인" bot="지킬" face={<HideBotFace className="size-(--size-hide-badge)" />} label="지운 스레드 · 지킬 #72" gone onOpen={noop} />
+          </div>
           <pre className="min-h-0 flex-1 overflow-hidden bg-background p-md font-mono text-caption text-subtle-foreground">{"⏺ PaneHeader의 @ 버튼을 hover에서만 보이게 바꿀게요.\n  Edit web/src/PaneHeader.tsx\n  Ran bash scripts/verify-web.sh --filter PaneHeader\n\n❯ 아이콘 크기도 14로 줄여 주세요\n\n⏺ 14로 줄일게요…"}</pre>
         </div>
       );
@@ -767,6 +785,9 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         session={<FileDropZone tray={sceneTray([])} dragging className="flex min-h-0 min-w-0 flex-1 flex-col"><ThreadColumn job={jobs.gallery!} updates={thread.updates} parts={thread.parts} /></FileDropZone>} />;
       break;
     }
+    case "thread-left":
+      body = <ThreadLeftStates />;
+      break;
     case "tiles":
       body = <TileStates />;
       break;
@@ -909,6 +930,46 @@ function OutputsCriteria() {
         <h3 className="text-caption font-medium text-muted-foreground">{t("desk.outputs.title")}</h3>
         <DeskOutputs outputs={kept} onOpen={noop} />
       </section>
+    </div>
+  );
+}
+
+const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onViewsAll: noop, onMission: noop, onSession: noop, onClear: noop, onWorkspace: noop, onEnd: noop, onPull: noop, onBrowser: noop, onRevealed: noop };
+
+/**
+ * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the
+ * one-row head with the panel toggle closed with the orange dot and open with the green one, the list column with
+ * every group, a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
+ * in the sidebar's selection fill (thread #77), the same column folded to its rail, and 볼 것 all as picture cards.
+ */
+function ThreadLeftStates() {
+  const conducted = missionScreenMissions("w1", "/repo", "w2", "/other", Date.now())[0]!;
+  const mission = { ...conducted, conductor: { ...conducted.conductor, pane_id: "w1:cond" } };
+  const sessions: ListSession[] = [
+    { pane: "w1:cond", name: "hide 공개 이슈 6건 정리", mark: "asleep", read: false, words: "잠듦", ended: false, agent: "claude" },
+    { pane: "w1:a", name: "Windows 검사 실패", mark: "turn", read: false, words: "내 차례", ended: false, agent: "codex" },
+    { pane: "w1:b", name: "멈춘 탭", mark: "going", read: false, words: "작업 중", ended: false, agent: "claude" },
+    { pane: "w1:c", name: "원격 파일 보기", mark: "quiet", read: false, words: "쉬는 중", ended: false, agent: "claude" },
+    { pane: "w1:d", name: "입력창 화살표", mark: null, read: false, words: "끝남", ended: true, agent: "codex" },
+  ];
+  const outputs = [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes, OUTPUTS.light1, OUTPUTS.light2, OUTPUTS.galleryPage];
+  const pulls: SessionPull[] = [1, 2, 3, 4].map((number) => ({ url: `https://github.com/o/r/pull/${3780 + number}`, number: 3780 + number, title: `PR ${number}`, state: number === 1 ? "pending" : "merged", own: true, holders: [], stale: false, last_read_at_unix_ms: null }));
+  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: [] });
+  const head = (open: boolean, asks: boolean) => (
+    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen onToggle={noop} />} files={null} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
+  );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
+      <div className="flex w-(--size-settings-sheet-w) max-w-full flex-col gap-sm">{head(false, true)}{head(true, false)}</div>
+      <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null }} rail={null} onChange={noop}><ThreadList model={model} picked={{ session: "w1:b", views: false }} reveal={null} actions={LIST_ACTIONS} /></DeskListColumn>
+        <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
+      </div>
+      {/* Folded to its rail (operator decision 2026-12-10, thread80 mockup ③): the marks alone, the turn's dot among them. */}
+      <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border" data-desk-scene-thread-rail="true">
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<ThreadListRail model={model} picked={{ session: "w1:b", views: false }} actions={LIST_ACTIONS} />} onChange={noop}>{null}</DeskListColumn>
+        <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
+      </div>
     </div>
   );
 }

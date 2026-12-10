@@ -56,6 +56,9 @@ export function jobStateWords(t: T, job: DeskJob): string {
       return t("desk.job.starting");
     case "open":
       return doing ?? "";
+    case "ended":
+      // The word an ended session's head says after its title, so its line and its head read alike.
+      return t("desk.job.done");
     case "failed":
       return t("desk.job.failed");
     case "cancelled":
@@ -71,7 +74,6 @@ export function jobStateWords(t: T, job: DeskJob): string {
 
 const REASON: Record<string, MessageKey> = {
   spawn_failed: "desk.jobReason.spawn_failed",
-  exited: "desk.jobReason.exited",
   device_disconnected: "desk.jobReason.device_disconnected",
 };
 
@@ -96,7 +98,7 @@ const FAILURE: Record<DeskJobFailure, MessageKey> = {
   other: "desk.jobFailure.other",
 };
 
-/** A failed job's words: why its start failed when it never started, else how it ended. */
+/** A failed job's words: why its start failed, grouped by what the operator can do, else its reason's. */
 function failedWords(t: T, job: DeskJob): string | null {
   return job.failure ? t(FAILURE[job.failure]) : jobReasonWords(t, job.reason);
 }
@@ -246,11 +248,6 @@ export type DeskJobCardActions = {
  * start failed, that it was cancelled) and the one thing to do about it (취소, 다시 시도, 다시 맡기기). A session that
  * started adds nothing: its name opens it, and its card shows on hover.
  */
-/** Whether a failed job never started: its start failed in the queue (or its device was not there), not a session that ended. */
-function startFailed(job: DeskJob): boolean {
-  return job.reason === "spawn_failed" || job.failure === "device_unavailable";
-}
-
 export function StartTrail({ job, actions }: { job: DeskJob; actions: Pick<DeskJobCardActions, "onCancel" | "onRetry" | "onRequeue"> }) {
   const { t } = useInterfaceTranslation();
   const trail = (state: string, kind: string, label: string, onPress: () => void, tone?: string) => (
@@ -265,9 +262,8 @@ export function StartTrail({ job, actions }: { job: DeskJob; actions: Pick<DeskJ
     case "queued":
       return trail(jobStateWords(t, job), "cancel", t("desk.job.cancel"), () => actions.onCancel(job));
     case "failed": {
-      // Only a start the queue still holds can start again (`desk_job_requeue`); a session that started and then
-      // ended is its name alone, which opens it or its record.
-      if (!startFailed(job)) return null;
+      // A failed job is a start the queue still holds, which can start again (`desk_job_requeue`); a session that
+      // started and then ended is `ended`, its name alone, which opens it or its record.
       const why = failedWords(t, job);
       return trail(why ? `${t("desk.job.failed")}: ${why}` : t("desk.job.failed"), "retry", t("desk.action.retry"), () => actions.onRetry(job), "text-destructive");
     }

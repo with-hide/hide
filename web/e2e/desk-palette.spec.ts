@@ -111,7 +111,7 @@ test("⌘P with a session beside Desk searches its checkout and opens the file o
     await switchDeskOn(page);
     await page.locator('[data-sidebar-bot="hide"]').click();
     await openBesideHideBot(page, engine.panes[0]);
-    await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "session");
+    await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "panel");
 
     await page.keyboard.press(chord("open_file"));
     const palette = page.locator('[data-palette="Open file"]');

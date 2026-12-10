@@ -8,7 +8,7 @@
 // desktop's.
 
 import type { TFunction } from "i18next";
-import { goBack, openAddress } from "./connection";
+import { goBack, openAddress, openPrPage } from "./connection";
 import { mentionWords } from "../desk";
 import { useEffect, useMemo, useRef } from "react";
 import { useElapsed } from "../components/elapsed";
@@ -18,6 +18,8 @@ import { StatusMark } from "../components/status-mark";
 import { BotTileBody, botTileClass } from "../components/sidebar-bots";
 import { DeskEmpty } from "../components/desk/desk-chat";
 import { DeskThreadList } from "../components/desk/desk-thread-list";
+import type { RowPulls } from "../components/desk/thread-child-work";
+import { ThreadMark } from "../components/desk/thread-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { useConversationFoot } from "../useConversationFoot";
@@ -35,7 +37,10 @@ import { ConnectionLine } from "./OfflineText";
 import { PageHead } from "./layout";
 import type { Presence } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneThreadRow } from "./protocol";
+import type { SessionPull } from "../snapshot";
 import { closeBot, openBot, openThread, setBotDraft, usePhone } from "./store";
+
+const NO_PULLS: readonly SessionPull[] = [];
 
 /** A bot's tile in the section, with the computer it runs on; `here` is the computer this page is open on. */
 export type BotTileItem = { host: GatheredHost | null; here: boolean; bot: BotTileOf };
@@ -125,7 +130,22 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
   const dim = unreachable && !connected;
   const box = useBotBar({ bot });
   const postBox = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
-  const rows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []).map(deskRowOf), [bot.id, frameRows, older?.rows]);
+  const phoneRows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []), [bot.id, frameRows, older?.rows]);
+  const rows = useMemo(() => phoneRows.map(deskRowOf), [phoneRows]);
+  const prs = usePhone((s) => s.prs?.items ?? null);
+  // Each bar's PR mark, as the thread's own head draws it (`BotThread`): what its sessions made that the phone's PR list
+  // holds, a press opening that pull request's page.
+  const pulls = useMemo<RowPulls>(() => {
+    const held = new Map(phoneRows.map((row) => [row.number, (row.made?.pulls ?? []).filter((pull) => prs?.some((pr) => pr.url === pull.url))]));
+    return {
+      of: (row) => held.get(row.number) ?? NO_PULLS,
+      onOpen: (pull) => {
+        const pr = prs?.find((one) => one.url === pull.url);
+        if (!pr) throw new Error(`pull request ${pull.url} is not one the phone holds`);
+        openPrPage(pr.key);
+      },
+    };
+  }, [phoneRows, prs]);
   const more = older ? older.more : bot.more;
   // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
   const unread = rows.length === 0 && more && !older && connected;
@@ -184,6 +204,7 @@ export function BotRoom({ bot }: { bot: PhoneBot }) {
             // cannot send yet, as the desktop's does. A phone's post names no project yet, so it offers the first tasks
             // that need none.
             empty={<div className="flex py-xl"><DeskEmpty bot={face} project={false} onExample={(text) => (connected && box.sends ? sendBot(postBox, text) : setBotDraft(boxKey(postBox), text))} /></div>}
+            pulls={pulls}
             onMore={() => readOlderRows(bot.id)}
             onOpen={(thread) => openThread(bot.id, thread)}
           />
@@ -234,7 +255,7 @@ export function BotAskRow({ ask, bot, rest = false, computer, onOpen }: { ask: P
 
 /**
  * A Hide Bot thread's finished reply to read, one line per thread in 읽을 것 (mission-132 bot-reads), as the desktop's
- * `SidebarDeskReadRow` draws it: the done mark beside its bot's face, `#N` and its first post with the time its reply came, and the
+ * `SidebarDeskReadRow` draws it: the thread's own mark (`ThreadMark`) beside its bot's face, `#N` and its first post with the time its reply came, and the
  * reply's one line; a press opens the thread, which reads it, and the line leaves. `computer` is the gathered view's.
  */
 export function BotReadRow({ row, bot, computer, onOpen }: { row: PhoneThreadRow; bot: BotFaceOf; computer?: string; onOpen: () => void }) {
@@ -248,7 +269,7 @@ export function BotReadRow({ row, bot, computer, onOpen }: { row: PhoneThreadRow
       <div className="pointer-events-none relative flex">
         <SessionRowBody
           size="phone"
-          mark={<><StatusMark mark="done" /><BotFace bot={bot} size="mark" /></>}
+          mark={<><ThreadMark row={row} /><BotFace bot={bot} size="mark" /></>}
           head={<>
             <span className="min-w-0 flex-1 truncate text-title font-medium text-foreground">{title}</span>
             {since ? <span className="shrink-0 font-mono text-body text-muted-foreground">{since}</span> : null}

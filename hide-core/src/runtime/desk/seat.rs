@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 
 use super::worker::{OpenSessions, Report, Reporter, launch_for};
 use crate::desk::{DeskCredential, DeskPlatform};
+use crate::labels::worker::SightedMemoryReceipt;
 
 /// Messages from the agent waiting for the runner; past this, reply text is
 /// dropped (and logged) rather than held, while requests and answers still
@@ -176,6 +177,15 @@ pub(super) enum SeatReport {
         tag: u64,
         outcome: TurnOutcome,
     },
+    /// The agent of the process `grant` started turn `tag` on its own, with
+    /// no prompt of Desk's open: it woke itself, as when background work it
+    /// did not wait on ended. The turn's words and calls follow under `tag`
+    /// and its end as [`SeatReport::TurnEnded`], as a prompt's do.
+    OwnTurn {
+        grant: u64,
+        tag: u64,
+        adapter: AdapterId,
+    },
     /// A file the message names is gone (Desk's folder dropped it past its
     /// cap), so the agent was not asked; the turn ends next.
     AttachmentsGone {
@@ -192,6 +202,12 @@ pub(super) enum SeatReport {
         card: permission::Card,
         hide_line: bool,
     },
+    /// The message carrying the bot's Memory went into its session (PRD
+    /// Hide Bot 2 B25), with the receipt Memory signed for that session,
+    /// for the runtime to record as a hook's session-start index is. Not a
+    /// report of the seat's turn or process: the session was given the
+    /// cards, whatever the seat holds when it is read.
+    MemoryGiven(SightedMemoryReceipt),
     /// The memory the tree of the process `grant` holds now (D-07).
     Measured {
         grant: u64,
@@ -269,6 +285,7 @@ impl Runner {
         reporter: Reporter,
         open: OpenSessions,
         grants: Arc<AtomicU64>,
+        tags: Arc<AtomicU64>,
     ) -> std::io::Result<Self> {
         let (orders, received) = mpsc::channel();
         let worker = SeatWorker {
@@ -282,6 +299,7 @@ impl Runner {
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open,
             grants,
+            tags,
             ends: Arc::new(AtomicU64::new(0)),
             measuring: Arc::new(AtomicBool::new(false)),
             running: None,
@@ -363,6 +381,10 @@ struct SeatWorker {
     /// written here.
     open: OpenSessions,
     grants: Arc<AtomicU64>,
+    /// Desk's turn tags, which the runtime takes for a message's turn and
+    /// this runner for a turn the agent starts on its own, so no two turns
+    /// share one.
+    tags: Arc<AtomicU64>,
     /// Counts the ends asked of the runner, bumped as each is handed to it:
     /// a `Send` handed over before an end ([`Send::ends`] behind this count)
     /// is a turn the runtime gave up, so it opens nothing, and a process it
@@ -477,6 +499,9 @@ pub(super) struct SeatBot {
 pub(super) struct SeatMemory {
     pub database: PathBuf,
     pub node: crate::node::NodeId,
+    /// The bot's id, which names its cards in the index (`b3:m12`), apart
+    /// from its project's that the seat's hooks give (`m12`).
+    pub bot: String,
     /// The project the bot's Memory was turned on as, read as it is, never
     /// by the folder's path again (review round 1).
     pub memory: crate::desk::bots::BotMemory,
@@ -487,25 +512,40 @@ pub(super) struct SeatMemory {
 const MEMORY_READ: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl SeatMemory {
-    /// What the bot's Memory gives session `session_id` of `adapter`; none
-    /// when it holds nothing or cannot be read in time.
+    /// What the bot's Memory gives session `session_id` of `adapter`, as
+    /// the receipt of its start the runtime records once the session holds
+    /// it ([`SeatReport::MemoryGiven`]); none when it holds nothing or
+    /// cannot be read in time.
+    fn given(&self, adapter: AdapterId, session_id: &str) -> Option<SightedMemoryReceipt> {
+        let text = self.context(adapter, session_id)?;
+        Some(SightedMemoryReceipt {
+            context_reset: false,
+            provider: adapter.as_str(),
+            session_id: session_id.to_owned(),
+            // The folder the session runs in is the bot's Memory project's.
+            cwd: self.memory.root.clone(),
+            // The brief opens the session, before any event it stores, as
+            // an agent's own session-start index does; a guide told again
+            // to a resumed session is named there too, and is the same
+            // receipt when its cards are the same.
+            offset: 0,
+            text,
+        })
+    }
+
+    /// The index and receipt the bot's Memory renders for a session start.
     fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
         let until = std::time::Instant::now() + MEMORY_READ;
-        let root = hide_platform::path::from_wire(&self.memory.root)
+        let identity = self
+            .memory
+            .identity(&self.node)
             .inspect_err(|error| {
                 crate::diagnostic!(json!({
                     "component": "desk", "kind": "desk.bot_memory_unread",
-                    "error": error.to_string(),
+                    "error": error,
                 }));
             })
             .ok()?;
-        let identity = hide_project::ProjectIdentity {
-            id: self.memory.id.clone(),
-            checkout_root: root.clone(),
-            root,
-            device_id: self.node.as_str().to_owned(),
-            kind: hide_project::ProjectKind::Folder,
-        };
         hide_memory::hook::context_until(
             &self.database,
             &identity,
@@ -515,6 +555,7 @@ impl SeatMemory {
                 session_id,
                 prompt: None,
                 task_context: None,
+                card_owner: Some(&self.bot),
             },
             move || std::time::Instant::now() >= until,
         )
@@ -546,6 +587,7 @@ impl SeatReport {
             | SeatReport::Usage { grant, .. }
             | SeatReport::Choice { grant, .. }
             | SeatReport::Running { grant, .. }
+            | SeatReport::OwnTurn { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -700,9 +742,15 @@ struct Running {
     /// arrived after its prompt went out, so a `session/load`'s replay still
     /// waiting in the channel is no turn's.
     turn: session::TurnReader,
+    /// Work the agent did with no turn running, which its adapter tells no
+    /// end of, was logged: once per process.
+    unprompted_logged: bool,
     /// What this session has been told of Desk's guide and the work
     /// placement, which decides how each message goes to it.
     guide: hide_desk::Guide,
+    /// The receipt of the bot's Memory the guide carries, until the message
+    /// carrying it goes into the session ([`SeatReport::MemoryGiven`]).
+    memory: Option<SightedMemoryReceipt>,
     /// The folder its session opened in: Desk's working folder, or its
     /// bot's (PRD Hide Bot 2 D-17).
     work: PathBuf,
@@ -753,6 +801,12 @@ impl SeatWorker {
                     && running.turn.running().is_some()
                 {
                     let _ = session::cancel(running.host.connection(), &running.session_id);
+                }
+                // No prompt is answered for a turn the agent started on its
+                // own, so its stop ends it here; what the agent still sends
+                // of the stopped work belongs to no turn.
+                if let Some(tag) = self.running.as_ref().and_then(|running| running.turn.own()) {
+                    self.own_turn_ended(tag, TurnOutcome::Cancelled);
                 }
             }
             SeatOrder::Answer { rpc_id, outcome } => {
@@ -863,7 +917,19 @@ impl SeatWorker {
             &text,
             send.tag,
         ) {
-            Ok(()) => running.turn.start(send.tag, from),
+            Ok(()) => {
+                running.turn.start(send.tag, from);
+                // The session holds the message now, and with the guide the
+                // bot's Memory, however the turn ends.
+                let given = running
+                    .guide
+                    .carried_guide()
+                    .then(|| running.memory.take())
+                    .flatten();
+                if let Some(given) = given {
+                    self.tell(SeatReport::MemoryGiven(given));
+                }
+            }
             Err(error) => {
                 self.turn_failed(send.adapter, &error);
                 let ended = TurnEnd {
@@ -934,11 +1000,12 @@ impl SeatWorker {
         let fresh = send.resume.is_none() || resume_failed;
         if fresh || send.retell {
             let mut brief = send.bot.brief.clone();
-            brief.memory = send
+            running.memory = send
                 .bot
                 .memory
                 .as_ref()
-                .and_then(|memory| memory.context(send.adapter, &running.session_id));
+                .and_then(|memory| memory.given(send.adapter, &running.session_id));
+            brief.memory = running.memory.as_ref().map(|given| given.text.clone());
             let guide = if fresh {
                 hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
             } else {
@@ -1100,8 +1167,13 @@ impl SeatWorker {
                 announced: HashMap::new(),
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then_some(opened.windows),
-                turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark()),
+                // What arrived before the session opened, a load's replay,
+                // begins no turn of the agent's own.
+                turn: session::TurnReader::new(opened.prelude, adapter.failed_turn_mark())
+                    .own_turns(adapter.own_turn_end(), self.arrivals.next()),
+                unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
+                memory: None,
                 record,
                 node: None,
                 since_ms: 0,
@@ -1178,12 +1250,16 @@ impl SeatWorker {
     }
 
     fn incoming(&mut self, number: u64, incoming: Incoming) {
-        let Some(running) = &mut self.running else {
+        if self.running.is_none() {
             return;
-        };
+        }
         match incoming {
             Incoming::Notification { method, params } if method == "session/update" => {
                 let update = session::read_update(&params);
+                self.own_turn_begins(number, &update);
+                let Some(running) = &mut self.running else {
+                    return;
+                };
                 let text = running.turn.read(number, &update);
                 // The agent writing puts the call it spoke of behind it.
                 let cleared = text.as_ref().is_some_and(|(tag, _)| running.wrote(*tag));
@@ -1249,14 +1325,22 @@ impl SeatWorker {
                     }
                     self.tell(SeatReport::Text { tag, text });
                 }
+                self.own_turn_ends(&method, &params);
             }
             Incoming::Notification { method, params } if method == context::MODELS_UPDATE => {
-                if let Some(windows) = &mut running.windows {
+                if let Some(windows) = self
+                    .running
+                    .as_mut()
+                    .and_then(|running| running.windows.as_mut())
+                {
                     *windows = context::Windows::read(&params);
                 }
             }
-            Incoming::Notification { .. } => {}
+            Incoming::Notification { method, params } => self.own_turn_ends(&method, &params),
             Incoming::Request { id, method, params } => {
+                let Some(running) = &self.running else {
+                    return;
+                };
                 if method == "session/request_permission" {
                     self.permission(id, &params);
                 } else {
@@ -1268,6 +1352,9 @@ impl SeatWorker {
                 }
             }
             Incoming::Reply { tag, result } => {
+                let Some(running) = &mut self.running else {
+                    return;
+                };
                 let adapter = running.adapter;
                 let usage = running
                     .windows
@@ -1353,11 +1440,82 @@ impl SeatWorker {
                 self.turn_ended(tag, outcome, past_cap);
             }
             Incoming::Closed { why } => {
+                let Some(running) = &self.running else {
+                    return;
+                };
                 let tail = running.host.stderr_tail();
                 let detail = if tail.is_empty() { why } else { tail };
                 self.end_process_with(EndCause::Crashed, Some(detail), None);
             }
         }
+    }
+
+    /// Begins a turn of the agent's own when `update`, numbered `number`, is
+    /// work it does while no turn runs, for an adapter that tells such a
+    /// turn's end ([`session::TurnReader::begins_own`]); work of an adapter
+    /// that tells none stays out of every turn and is logged once. A
+    /// message the runtime handed over just before still goes: its prompt
+    /// takes the turn over, as the agent takes it into the work under way.
+    fn own_turn_begins(&mut self, number: u64, update: &Update) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        if !running.turn.begins_own(number, update) {
+            if running.turn.unprompted(number, update) && !running.unprompted_logged {
+                running.unprompted_logged = true;
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.unprompted_work",
+                    "adapter": running.adapter.as_str(),
+                    "seat": self.seat,
+                    "grant": running.grant,
+                }));
+            }
+            return;
+        }
+        let tag = self.tags.fetch_add(1, Ordering::SeqCst) + 1;
+        running.turn.start_own(tag, number);
+        running.since_ms = crate::links::now_ms();
+        let (grant, adapter) = (running.grant, running.adapter);
+        self.tell(SeatReport::OwnTurn {
+            grant,
+            tag,
+            adapter,
+        });
+    }
+
+    /// Ends the turn the agent started on its own when `method` with
+    /// `params` is its adapter's end of it.
+    fn own_turn_ends(&mut self, method: &str, params: &Value) {
+        let Some(tag) = self
+            .running
+            .as_ref()
+            .and_then(|running| running.turn.ends_own(method, params))
+        else {
+            return;
+        };
+        self.own_turn_ended(tag, TurnOutcome::Done);
+    }
+
+    /// The turn `tag` the agent started on its own ends as `outcome`, or as
+    /// failed when its adapter marked it so, with what its record wrote.
+    fn own_turn_ended(&mut self, tag: u64, outcome: TurnOutcome) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let Some(answered) = running.turn.end(tag) else {
+            return;
+        };
+        if let Some(text) = answered.rest {
+            self.tell(SeatReport::Text { tag, text });
+        }
+        let outcome = match (outcome, answered.failed) {
+            (TurnOutcome::Done, Some(words)) => TurnOutcome::Failed(first_line(&words)),
+            (outcome, _) => outcome,
+        };
+        self.read_record(tag);
+        let past_cap = self.past_cap();
+        self.turn_ended(tag, outcome, past_cap);
     }
 
     /// Asks the record's thread for what the session's record wrote since
@@ -1780,10 +1938,10 @@ pub(super) mod tests {
         };
         let arrivals = session::Arrivals::default();
         let host = Host::start(&launch, arrivals.sink(|_, _| {})).unwrap();
-        let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark());
+        let mut turn = session::TurnReader::new(None, adapter.failed_turn_mark())
+            .own_turns(adapter.own_turn_end(), arrivals.next());
         turn.start(tag, arrivals.next());
         let (orders, _) = mpsc::channel();
-        let (worker_orders, _) = mpsc::channel();
         let grant = runtime
             .lock()
             .unwrap()
@@ -1794,7 +1952,7 @@ pub(super) mod tests {
         SeatWorker {
             seat: 0,
             platform: Arc::new(NoCapability),
-            reporter: Reporter::for_test(runtime, worker_orders),
+            reporter: Reporter::for_test(runtime),
             orders,
             queued: Arc::new(AtomicUsize::new(0)),
             arrivals,
@@ -1802,6 +1960,7 @@ pub(super) mod tests {
             dropped_reported: Arc::new(AtomicBool::new(false)),
             open: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             grants: Arc::new(AtomicU64::new(grant)),
+            tags: Arc::clone(&runtime.lock().unwrap().desk.tags),
             ends: Arc::new(AtomicU64::new(0)),
             measuring: Arc::new(AtomicBool::new(false)),
             running: Some(Running {
@@ -1820,7 +1979,9 @@ pub(super) mod tests {
                 announced_order: Vec::new(),
                 windows: adapter.context_in_reply().then(Default::default),
                 turn,
+                unprompted_logged: false,
                 guide: hide_desk::Guide::resumed(),
+                memory: None,
                 record: None,
                 node: None,
                 since_ms: 0,
@@ -1886,6 +2047,117 @@ pub(super) mod tests {
             runtime.desk.test_queued(),
             runtime.desk.test_seat().host.state,
         )
+    }
+
+    /// Thread #41 (2026-12-07): the bot said it would report when its
+    /// background command ended, Claude Code woke itself when it did and
+    /// answered, and the thread never showed the answer, so the operator
+    /// asked again. Frames as claude-agent-acp 0.99.1 sends them after the
+    /// prompt's answer: the woken turn's call and words, then its result's
+    /// `usage_update` with `cost`. The turn is the thread's, thinking while
+    /// it runs, its words the bot's reply; a message sent meanwhile waits
+    /// for its end, and ■ ends it at once since no prompt will.
+    #[test]
+    fn a_turn_the_agent_starts_on_its_own_is_its_thread_s_reply_and_holds_the_next_message() {
+        use crate::runtime::desk::tests::stop;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        event(&mut runtime, "desk_select", json!({"agent": "claude"}));
+        say(&mut runtime, json!({"text": "사업소득 찾아 줘"}));
+        let one = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        let runtime = Arc::new(Mutex::new(runtime));
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one.tag);
+        let update = |update: Value| Incoming::Notification {
+            method: "session/update".into(),
+            params: json!({"sessionId": "s1", "update": update}),
+        };
+        let said = |text: &str| {
+            update(json!({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text}}))
+        };
+        let result = || {
+            update(
+                json!({"sessionUpdate": "usage_update", "used": 48247, "size": 1_000_000,
+                "cost": {"amount": 0.43, "currency": "USD"},
+                "_meta": {"_claude/origin": {"kind": "task-notification"}}}),
+            )
+        };
+        let replies = |runtime: &Arc<Mutex<Runtime>>| -> Vec<String> {
+            items(&runtime.lock().unwrap())
+                .into_iter()
+                .filter_map(|item| match item {
+                    DeskItem::Reply { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        worker.incoming(100, said("Aside가 찾고 있어요. 끝나면 알려 드릴게요."));
+        worker.incoming(101, result());
+        worker.incoming(
+            102,
+            Incoming::Reply {
+                tag: one.tag,
+                result: Ok(json!({"stopReason": "end_turn"})),
+            },
+        );
+        assert_eq!(after(&runtime), (false, 0, Some(DeskHostState::Ready)));
+        // A background command's late status is no work of a new turn.
+        worker.incoming(
+            103,
+            update(
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": "bg1",
+                "status": "completed"}),
+            ),
+        );
+        assert_eq!(after(&runtime), (false, 0, Some(DeskHostState::Ready)));
+
+        // The agent wakes itself: its first call begins its own turn.
+        worker.incoming(
+            104,
+            update(json!({"sessionUpdate": "tool_call", "toolCallId": "read1",
+                "status": "pending", "title": "Read File", "kind": "read"})),
+        );
+        assert_eq!(after(&runtime), (true, 0, Some(DeskHostState::Thinking)));
+        assert!(say(
+            &mut runtime.lock().unwrap(),
+            json!({"text": "어케 됏어"})
+        ));
+        assert_eq!(
+            sends(&received),
+            Vec::<String>::new(),
+            "it waits for the turn"
+        );
+        worker.incoming(105, said("2024년 사업소득은 아직 확인하지 못했습니다."));
+        worker.incoming(106, result());
+        assert_eq!(
+            replies(&runtime),
+            [
+                "Aside가 찾고 있어요. 끝나면 알려 드릴게요.",
+                "2024년 사업소득은 아직 확인하지 못했습니다."
+            ]
+        );
+        let two = sent(&received);
+        assert_eq!(two.text, "어케 됏어");
+        runtime
+            .lock()
+            .unwrap()
+            .test_seat_report(SeatReport::TurnEnded {
+                tag: two.tag,
+                outcome: TurnOutcome::Done,
+            });
+
+        // ■ on a turn the agent started stops it at once.
+        worker.incoming(107, said("다시 찾아볼게요."));
+        assert!(runtime.lock().unwrap().desk.test_seat().turn.is_some());
+        assert_eq!(stop(&mut runtime.lock().unwrap(), Some(1)), json!(null));
+        worker.handle(SeatOrder::Cancel);
+        assert!(!after(&runtime).0, "■ ended the agent's own turn");
+        assert_eq!(
+            replies(&runtime).last().map(String::as_str),
+            Some("다시 찾아볼게요.")
+        );
+        worker.end_process();
     }
 
     /// S2, from the worker: a process that dies under a turn tells that
@@ -2928,6 +3200,156 @@ pub(super) mod tests {
             open_refusal(OpenError::Failed("x".into()), false),
             OpenError::Failed("x".into())
         );
+    }
+
+    /// B25: the bot's Memory a new session's first message carries is
+    /// recorded as an agent's own session-start index is, once that message
+    /// is in the session: the cards it lists were given, so one quiet past
+    /// the stale line stays fresh, and the session that got them may not
+    /// report one stale on an index line alone, where before it read as
+    /// never given.
+    #[test]
+    fn a_bot_s_memory_in_a_new_session_is_recorded_as_given_to_that_session() {
+        const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        runtime.lock().unwrap().install_worker_context(
+            Arc::downgrade(&runtime),
+            crate::handle::ChangeNotifier::noop(),
+        );
+        let (database, node, link) = {
+            let runtime = runtime.lock().unwrap();
+            (
+                runtime.memory_database_path(),
+                runtime.node.clone(),
+                runtime.own_node(),
+            )
+        };
+        // The bot's folder, its Memory on with one card learned 40 days ago.
+        let folder = root.path().join("bot");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = crate::memory_hook::project_identity(
+            link.as_ref(),
+            &node,
+            &hide_platform::path::to_wire_lossy(&folder),
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        let learned = crate::links::now_ms() - 40 * DAY_MS;
+        {
+            let mut store = hide_memory::MemoryStore::open(&database).unwrap();
+            store
+                .ensure_project(&project.id, &project.root, node.as_str())
+                .unwrap();
+            store.set_enabled(&project.id, true, true).unwrap();
+            store
+                .apply_candidates(
+                    &hide_memory::AnalysisBatch {
+                        id: "learned".into(),
+                        project_id: project.id.clone(),
+                        provider: "claude".into(),
+                        analysis_provider: "claude".into(),
+                        session_id: "earlier".into(),
+                        content_hash: "learned".into(),
+                        created_at_unix_ms: learned,
+                    },
+                    &[hide_memory::Candidate {
+                        text: "Count the statistics from the newest origin".into(),
+                        title: String::new(),
+                        aliases: Vec::new(),
+                        kind: hide_memory::CandidateKind::Rule,
+                        confidence: 0.9,
+                        salience: 0.9,
+                        source_offsets: vec![1],
+                        human_offsets: vec![1],
+                        source_times: Default::default(),
+                        source_words: Default::default(),
+                        cited_paths: Vec::new(),
+                        relation: hide_memory::CandidateRelation::New,
+                    }],
+                )
+                .unwrap();
+        }
+        let memory = SeatMemory {
+            database: database.clone(),
+            node,
+            bot: "b1".to_owned(),
+            memory: crate::desk::bots::BotMemory {
+                id: project.id.clone(),
+                root: hide_platform::path::to_wire_lossy(&project.root),
+            },
+        };
+
+        // The thread's next message opens a new session of the bot.
+        let record = root.path().join("requests.jsonl");
+        let mut worker =
+            worker_recording(&runtime, root.path(), AdapterId::CLAUDE, one, Some(&record));
+        let mut two = the_next_message(&runtime, &received, one);
+        two.resume = None;
+        two.bot.memory = Some(memory);
+        let opened = worker.running.take().unwrap();
+        let session = opened.session_id.clone();
+        assert!(worker.start_opened(&two.opening(), opened, false, Choices::default()));
+        worker.send(two);
+
+        let stale = |store: &mut hide_memory::MemoryStore| {
+            store
+                .report_stale(
+                    &project.id,
+                    1,
+                    &hide_memory::StaleReporter {
+                        runtime: AdapterId::CLAUDE.as_str(),
+                        session_id: &session,
+                        report_offset: None,
+                    },
+                    "moved",
+                    crate::links::now_ms(),
+                )
+                .unwrap()
+        };
+        // Waited for by reading alone: a report polled in a loop is a write
+        // that held the store while the receipt was written, and the
+        // receipt was refused as `database is locked`.
+        crate::runtime::tests::wait_for("the session's Memory receipt", || {
+            let read = rusqlite::Connection::open_with_flags(
+                &database,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            read.query_row(
+                "SELECT EXISTS(SELECT 1 FROM injection_receipts WHERE project_id=?1 AND session_id=?2)",
+                rusqlite::params![project.id, session],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(false)
+        });
+        let mut store = hide_memory::MemoryStore::open(&database).unwrap();
+        assert!(matches!(
+            stale(&mut store),
+            hide_memory::StaleOutcome::Refused(hide_memory::StaleRefusal::IndexOnly)
+        ));
+        let aged = store
+            .age_cards(&project.id, crate::links::now_ms())
+            .unwrap();
+        assert!(aged.staled.is_empty(), "{aged:?}");
+        let card = store.item_by_number(&project.id, 1).unwrap().unwrap();
+        assert_eq!(card.aging, hide_memory::Aging::Fresh);
+        // The index names the bot's card by the bot, apart from its
+        // project's bare `m1`, while the receipt keeps the store's name.
+        let first = std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|request| request["method"] == "session/prompt")
+            .and_then(|request| {
+                request["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .expect("the first message");
+        assert!(first.contains("\nb1:m1 "), "{first}");
+        assert!(first.contains("items=\"m1@"), "{first}");
+        worker.end_process();
     }
 
     /// The work still running is named as a pane row names its subagents:

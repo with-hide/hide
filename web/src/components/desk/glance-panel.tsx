@@ -1,4 +1,4 @@
-import { ArrowUpRightIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { DeskJob } from "../../desk";
 import { roomProjects, startedBy, type RoomProject } from "../../deskBots";
@@ -323,25 +323,3 @@ export function GlanceCrumb({ title, lead = null, onBack }: { title: string; lea
   );
 }
 
-/**
- * A quick view's head (PRD Hide Bot 2 D-28, B23, B24; drawing ④): `‹ <thread>` going back to the thread whose chip
- * opened the session, `잠깐 보기` saying it is only a look, and `↗ 탭으로` going to the session's own tab.
- */
-export function QuickViewCrumb({ thread, onBack, onOwnTab }: { thread: string; onBack: () => void; onOwnTab: () => void }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <nav aria-label={t("deskBots.quick.back", { thread })} className="flex h-(--size-tab-strip) shrink-0 items-center gap-xxs border-b border-border px-xs text-caption text-muted-foreground" data-desk-quick-crumb="true">
-      <Hint label={t("deskBots.quick.back", { thread })}>
-        <Button variant="ghost" size="sm" className="h-(--size-control-compact) min-w-0 gap-xxs px-xs text-caption font-normal text-foreground" data-desk-quick-back="true" onClick={onBack}>
-          <ChevronLeftIcon aria-hidden="true" />
-          <span className="min-w-0 truncate">{thread}</span>
-        </Button>
-      </Hint>
-      <span className="ml-auto shrink-0 px-xs" data-desk-quick-word="true">{t("deskBots.quick.word")}</span>
-      <Button variant="ghost" size="sm" className="h-(--size-control-compact) shrink-0 gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-quick-own-tab="true" onClick={onOwnTab}>
-        <ArrowUpRightIcon aria-hidden="true" />
-        {t("deskBots.quick.ownTab")}
-      </Button>
-    </nav>
-  );
-}

@@ -306,6 +306,22 @@ fn end_schema(limits: LabelLimits) -> Value {
     })
 }
 
+/// What a turn end is told when its open questions include those of the
+/// sessions a Hide Bot thread started (`child-<n>`), which its reply may
+/// relay to the operator (PRD hide-bot-threads D-29, bot-thread-analysis
+/// D-12): `relayed_questions` reads the lines it asks for.
+const RELAY_INSTRUCTION: &str = " The open questions whose IDs start with child- are from child sessions. For each whose decision or question the assistant actually put to the operator anywhere in <complete-reply>, set same_as to that child's question ID, addressed_to to operator, and quote the exact words that convey that question. A progress report, a reference to the child, or a generic mention of questions does not convey a specific question. Keep distinct child questions distinct.";
+
+/// A turn end that weighs `children` questions of the sessions a Hide Bot
+/// thread started: told which they are, and given a line for each in its
+/// missed list beside the turn's own [`TURN_MISSED_LIMIT`], so relaying them
+/// takes no line of the thread's own (PRD bot-thread-analysis D-12, B8).
+pub(crate) fn relay_children(request: &mut AiRequest, children: usize) {
+    request.system.push_str(RELAY_INSTRUCTION);
+    request.output_schema["properties"]["work"]["properties"]["missed"]["maxItems"] =
+        json!(TURN_MISSED_LIMIT + children);
+}
+
 /// One request for one pane's current context at one of its turn's two
 /// boundaries, written in `language`. `request_id` is the caller's
 /// idempotency key; `pane_id` is the subject the router de-duplicates on.
@@ -450,6 +466,16 @@ pub(crate) struct AskChecks {
 }
 
 impl JudgedWork {
+    /// Forgets the lines that name one of `ids` as the question they are,
+    /// which are no question of this conversation's own.
+    pub(crate) fn forget_same_as(&mut self, ids: &[&str]) {
+        self.missed.retain(|line| {
+            line.same_as
+                .as_deref()
+                .is_none_or(|same_as| !ids.contains(&same_as))
+        });
+    }
+
     /// Which already known questions the assistant actually put to the operator in this reply.
     pub(crate) fn relayed_questions(&self, answer: &str) -> impl Iterator<Item = &str> {
         let answer = quote_form(answer);
@@ -891,6 +917,26 @@ mod tests {
         json!({"missed": [], "resolved": []})
     }
 
+    /// D-12, B8: a turn end that weighs a thread's child questions has a
+    /// line for each beside the turn's own, so a relay takes none of them.
+    #[test]
+    fn a_relay_adds_a_line_for_each_child_question() {
+        let missed = |request: &AiRequest| {
+            request.output_schema["properties"]["work"]["properties"]["missed"]["maxItems"].clone()
+        };
+        let mut relayed = request(
+            AnalysisPhase::TurnEnd,
+            OutputLanguage::Korean,
+            "w1:p1",
+            "r".into(),
+            "",
+        );
+        assert_eq!(missed(&relayed), TURN_MISSED_LIMIT);
+        relay_children(&mut relayed, 11);
+        assert_eq!(missed(&relayed), TURN_MISSED_LIMIT + 11);
+        assert!(relayed.system.ends_with(RELAY_INSTRUCTION));
+    }
+
     /// B12, B13: each unsummarized request comes back by its id, read like
     /// the line, and its `answers` names the question it answers.
     #[test]
@@ -1115,112 +1161,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["child-0"]
         );
-    }
-
-    #[test]
-    fn a_bot_reply_reads_every_batch_of_child_questions() {
-        use super::super::{DeskReplyQuestion, desk_reply_jobs};
-
-        let questions: Vec<_> = (0..11)
-            .map(|at| DeskReplyQuestion {
-                key: (format!("pane-{at}"), 5),
-                name: format!("Child {at}"),
-                text: format!("Sign release {at}?"),
-            })
-            .collect();
-        let answer = (0..10)
-            .map(|at| format!("Sign release {at}?"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let (send, reads) = std::sync::mpsc::channel();
-        let jobs = desk_reply_jobs(
-            OutputLanguage::English,
-            1,
-            7,
-            "Report the decisions",
-            &answer,
-            &questions,
-            move |read| send.send(read.unwrap()).unwrap(),
-        );
-        assert_eq!(jobs.len(), 2);
-        for (batch, job) in jobs.into_iter().enumerate() {
-            let context = job.request.input.split_once("<open-missed>").unwrap().1;
-            let framed = context.split_once("</open-missed>").unwrap().0;
-            let supplied: Vec<Value> = serde_json::from_str(framed).unwrap();
-            assert_eq!(supplied.len(), [9, 2][batch]);
-            let reported = supplied
-                .iter()
-                .map(|question| {
-                    let (_, text) = question["text"].as_str().unwrap().split_once(": ").unwrap();
-                    line(
-                        "ask",
-                        text,
-                        question["id"].as_str(),
-                        Some("decision"),
-                        Some("operator"),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let analysis = parse(
-                AnalysisPhase::TurnEnd,
-                OutputLanguage::English,
-                end_answer(json!({"missed": reported, "resolved": []}), "question"),
-            )
-            .unwrap();
-            (job.done)(Ok((hide_ai::ProviderId::CODEX, analysis)));
-            let read = reads.try_recv().unwrap();
-            let expected = if batch == 0 { 0..9 } else { 9..10 };
-            assert_eq!(
-                read.relayed,
-                expected
-                    .map(|at| (format!("pane-{at}"), 5))
-                    .collect::<Vec<_>>()
-            );
-            assert_eq!(read.verdict.is_some(), batch == 0);
-        }
-    }
-
-    #[test]
-    fn a_long_bot_reply_preserves_questions_outside_the_summary_tail() {
-        use super::super::{DeskReplyQuestion, desk_reply_jobs};
-
-        let question = "May the release team reuse the existing signing key?";
-        let answer = format!(
-            "{question}\nContact: synthetic@example.test\n{}All checks are complete.",
-            "The last build completed successfully.\n".repeat(256),
-        );
-        let key = ("release-pane".into(), 3);
-        let (send, reads) = std::sync::mpsc::channel();
-        let mut jobs = desk_reply_jobs(
-            OutputLanguage::English,
-            4,
-            7,
-            "What is still needed?",
-            &answer,
-            &[DeskReplyQuestion {
-                key: key.clone(),
-                name: "Release".into(),
-                text: "Which credentials should we use for signing?".into(),
-            }],
-            move |read| send.send(read.unwrap()).unwrap(),
-        );
-        let job = jobs.pop().unwrap();
-        let input = &job.request.input;
-        assert!(input.contains(question));
-        assert!(input.contains("All checks are complete."));
-        assert!(!input.contains("synthetic@example.test"));
-        let work = json!({
-            "missed": [line("ask", question, Some("child-0"), Some("decision"), Some("operator"))],
-            "resolved": [],
-        });
-        let analysis = parse(
-            AnalysisPhase::TurnEnd,
-            OutputLanguage::English,
-            end_answer(work, "done"),
-        )
-        .unwrap();
-        (job.done)(Ok((hide_ai::ProviderId::CODEX, analysis)));
-        assert_eq!(reads.try_recv().unwrap().relayed, [key]);
     }
 
     /// What a stopped turn's end reads as, decided in one place and in one

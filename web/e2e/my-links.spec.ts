@@ -103,7 +103,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await post.getByText(SHORT).click();
     await expect(display).toHaveText(bare(SHORT));
     // The desk floats over the room; Escape puts it away, as it does after an answer's link.
-    const desk = page.locator('[data-desk-tab-panel="beside_session"]');
+    const desk = page.locator("[data-desk-tab-panel]");
     await page.keyboard.press("Escape");
     await expect(desk).toBeHidden();
 

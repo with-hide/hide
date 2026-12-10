@@ -1076,6 +1076,44 @@
         "typing": { "type": "boolean" }
       }
     },
+    "threadSource": {
+      "description": "The Hide Bot thread a record line came from (`ThreadSource` in `hide-core/src/links/ledger.rs`, PRD bot-thread-analysis D-09, D-10, D-14): the chip that names it in place of a session's (the bot's face and `<bot_name> #<number>`) and where a press goes. A thread is one conversation of the record, `session` `{device_id, agent: \"hide-bot\", session_id: \"<number>\"}` whichever agent session its bot ran it in. It rides `link_summaries.projects[].work[].thread`, whose missed lines name their item as `turn_offset`, `issue_work.origins[].thread` and `suggestions` evidence's `thread`, which name it as `item`. A gone thread was deleted or let go: the chip is dimmed and opens nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bot", "bot_name", "number"],
+      "properties": {
+        "bot": { "description": "The bot's id, whose face the chip draws.", "type": "string", "minLength": 1 },
+        "bot_name": { "description": "The bot's name as the thread's record last read it.", "type": "string" },
+        "number": { "type": "integer", "minimum": 1 },
+        "item": { "description": "The thread item the line names: the message the turn answered, whose reply follows it.", "type": "integer", "minimum": 0 },
+        "gone": { "type": "boolean", "const": true }
+      }
+    },
+    "deskMentionThread": {
+      "description": "A thread in the `@` menu (`desk_mentions.threads[]`, `DeskMentionThread` in `hide-core/src/model/desk.rs`): the menu matches a word typed against `title` and `text`, so a word only its first post has still finds it once Hide AI named it (PRD bot-thread-analysis D-06, B4).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "bot", "title", "text", "state"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "bot": { "type": "string", "minLength": 1 },
+        "title": { "description": "The title its row shows (`deskThreadRowLabel.title`).", "type": "string" },
+        "text": { "description": "Its first post as its row holds it (`deskThreadRowLabel.text`).", "type": "string" },
+        "state": { "description": "`desk_thread_state` in snapshot-wire-enums.json.", "type": "string", "enum": ["asking", "thinking", "waiting", "stopped", "working", "done"] }
+      }
+    },
+    "deskThreadRowLabel": {
+      "description": "The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.",
+      "type": "object",
+      "required": ["number", "title", "text", "text_cut"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "title": { "description": "Hide AI's short title, the goal of its conversation as a session's title is, renamed when its flow changes; its first post's first line (at most 120 characters) before Hide AI named it, while Hide AI is off, and for an automation's thread, which its name and day title.", "type": "string" },
+        "text": { "description": "Its first post, cut at 400 bytes, chips read as their names: the title's hover shows it and the searches match it.", "type": "string" },
+        "text_cut": { "type": "boolean" },
+        "working_line": { "description": "Hide AI's line for the turn its bot runs now, its turn start's as a session's working line is; absent before that line came, once the turn ended, and with Hide AI off.", "type": "string", "minLength": 1 }
+      }
+    },
     "clientEvent": {
       "type": "object",
       "required": ["schema_version", "kind", "payload"],

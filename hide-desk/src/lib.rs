@@ -171,6 +171,13 @@ impl Guide {
         }
     }
 
+    /// Whether the last message [`Guide::message`] wrote carried the guide,
+    /// and with it what the thread's bot adds: once that message is in the
+    /// session, the session was given it, however its turn ends.
+    pub fn carried_guide(&self) -> bool {
+        self.offered.is_some_and(|offer| offer.guide)
+    }
+
     /// The turn of the last message ended done: what an ordinary message
     /// carried is told, and goes no more.
     pub fn told(&mut self) {
@@ -405,7 +412,9 @@ mod tests {
             guide.message(Placement::Worktree, Kind::Command, "/context"),
             "/context"
         );
+        assert!(!guide.carried_guide(), "a command carries no guide");
         let next = guide.message(Placement::Worktree, Kind::Message, "fix the login");
+        assert!(guide.carried_guide());
         assert!(next.starts_with(INSTRUCTIONS), "{next}");
         assert!(next.contains(Placement::Worktree.line()));
         assert!(next.contains("<conversation>\noperator: hi\n</conversation>"));
@@ -416,6 +425,7 @@ mod tests {
             guide.message(Placement::Worktree, Kind::Message, "and the docs"),
             "and the docs"
         );
+        assert!(!guide.carried_guide());
     }
 
     #[test]

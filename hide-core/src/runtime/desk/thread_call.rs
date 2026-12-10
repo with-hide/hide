@@ -749,6 +749,7 @@ impl Runtime {
             .filter(|number| self.desk.threads.line(*number).is_none())
             .collect();
         let cleared = self.desk.cleared.get(&thread);
+        let asked = self.desk_thread_page_question(line, &facts);
         Ok(DeskThreadPage {
             row: self.desk_thread_row_of(line, &facts),
             agent: line.agent,
@@ -789,7 +790,9 @@ impl Runtime {
             cards: named,
             records,
             gone_threads: gone_threads.into_iter().collect(),
-            question: self.desk_thread_question(line, &facts),
+            question: asked.question,
+            question_folds: asked.folds,
+            held_question: asked.held,
             context: self.desk.threads.context(thread).map(Into::into),
             newer,
             ended: None,
@@ -2079,14 +2082,14 @@ pub(super) mod tests {
         sent(&received);
         call(&mut runtime, json!({"send": {"thread": 1, "text": "A로"}})).unwrap();
 
-        assert!(runtime.desk_report(Report::Verdict {
-            thread: 1,
-            reply,
-            read: Some(crate::labels::DeskReplyRead {
+        assert!(
+            runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: 1,
+                reply: Some(reply),
                 verdict: Some(("A와 B 중 고르기".into(), true)),
-                relayed: Vec::new(),
-            }),
-        }));
+                ..Default::default()
+            }])
+        );
         let row = &page(&mut runtime, 1)["row"];
         assert_eq!(row["state"], "waiting");
         assert_eq!(

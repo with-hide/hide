@@ -108,9 +108,9 @@ describe("command palette start and bot matches", () => {
 
   it("ages actual thread visits, drops the oldest past the cap and does not move a thread on an unchanged screen", () => {
     for (let number = 1; number <= 51; number += 1) {
-      observePaletteVisit(null, { kind: "desk" }, { thread: number, session: null }, number);
+      observePaletteVisit(null, { kind: "desk" }, { thread: number, left: null }, number);
     }
-    observePaletteVisit(null, { kind: "desk" }, { thread: 51, session: null }, 100);
+    observePaletteVisit(null, { kind: "desk" }, { thread: 51, left: null }, 100);
     const visits = recentPaletteVisits();
     expect(visits).toHaveLength(50);
     expect(visits[0]).toEqual({ id: "thread:51", at: 51 });

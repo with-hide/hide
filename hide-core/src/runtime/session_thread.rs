@@ -557,6 +557,23 @@ impl Runtime {
         true
     }
 
+    /// Where the session `pane_id` runs is read: the one its agent reported
+    /// while it runs, else the one its sleep kept, as a thread opened on the
+    /// pane reads it. Desk keeps it for a session its conversation names
+    /// (`desk_named_session`), so the thread is read after the pane is gone.
+    pub(in crate::runtime) fn pane_thread_reference(
+        &self,
+        pane_id: &str,
+    ) -> Option<ThreadReference> {
+        self.delivery_observations
+            .get(pane_id)
+            .and_then(|observation| observation.thread.clone())
+            .or_else(|| {
+                self.sleeping_thread(pane_id)
+                    .map(|(_, reference)| reference)
+            })
+    }
+
     /// The machine and session of an agent asleep in `pane_id`, from its
     /// sleep record (PRD agent-sleep: the record is the only holder of the
     /// conversation id while the agent sleeps), read as its row reads it.

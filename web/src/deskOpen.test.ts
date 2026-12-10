@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createActions } from "./actions";
 import { deskOpenSend, type DeskOpen } from "./deskDesk";
 import { configureDeskThreadCalls } from "./deskThreadCall";
-import { DESK_ROOM_CLOSED, deskShown, panelPlace } from "./deskRoom";
+import { DESK_ROOM_CLOSED, deskShown } from "./deskRoom";
 import type { Checkout, DeskOutput, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -50,7 +50,7 @@ afterEach(() => {
 const file = (path: string): DeskOpen => ({ kind: "file", device_id: "local", root: "/repo", path });
 
 describe("what Desk opens on its own desk", () => {
-  it("opens a file of a checkout beside the open session as one event naming that checkout, bringing no checkout in front (B10, B37, B38)", () => {
+  it("opens a file of the left session's checkout as one event naming that checkout, the desk taking the session's place at the left (B10, B37, B38)", () => {
     actions.openDeskSession("p-session");
     sent = [];
     actions.deskOpen(file("/repo/web/token.ts"), { preview: true });
@@ -60,15 +60,14 @@ describe("what Desk opens on its own desk", () => {
       { kind: "file", thread: null, workspace_id: "w-repo", checkout_id: "repo", device_id: "local", path: "/repo/web/a.ts", preview: false, beside: true },
     ]);
     expect(sent.map((event) => event.kind)).toEqual(["desk_view_open", "desk_view_open"]);
-    expect([shown(), panelPlace(useUiStore.getState().deskRoom)]).toEqual([true, "beside_session"]);
+    expect([shown(), useUiStore.getState().deskRoom.left]).toEqual([true, { session: null, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [] }]);
   });
 
-  it("opens a mission or a pull request as its card at the window's right edge when no session is open, and opens no session for it (B10, B39)", () => {
+  it("opens a mission or a pull request as its card at the left, and opens no session for it (B10, B39)", () => {
     actions.deskOpen(mission);
     actions.deskOpen({ kind: "output", output: output({ id: "pr:2911", kind: "pr", label: "#2911", pr_state: "mergeable", device_id: null, checkout: null, path: null, url: "https://github.com/o/r/pull/2911" }) });
     expect(opens()).toEqual([{ kind: "card", thread: null, card: { kind: "mission", mission: "m-39" } }, { kind: "card", thread: null, card: { kind: "pull_request", workspace_id: "w-repo", number: 2911 } }]);
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
-    expect([shown(), panelPlace(useUiStore.getState().deskRoom)]).toEqual([true, "window_edge"]);
+    expect([shown(), useUiStore.getState().deskRoom.left]).toEqual([true, { session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] }]);
   });
 
   it("opens a View a session listed through the core, which marks it seen, and a file an answer named by its checkout (D-12, B11, B25)", () => {
@@ -130,13 +129,13 @@ describe("what Desk opens on its own desk", () => {
     expect(shown()).toBe(false);
   });
 
-  it("opens the Explorer of the session's checkout in the desk's tool column with no event and closes it on a second press (B37)", () => {
+  it("opens the tree of the left session's checkout in the left's column with no event and closes it on a second press (B37)", () => {
     actions.openDeskSession("p-session");
     sent = [];
     actions.deskToggleExplorer();
-    expect([useUiStore.getState().deskRoom.desk, useUiStore.getState().deskRoom.explorer]).toEqual([true, true]);
+    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: false }, tree: { pane: "p-session" }, expanded: false, views: false, opened: ["p-session"], cleared: [] });
     actions.deskToggleExplorer();
-    expect(useUiStore.getState().deskRoom.explorer).toBe(false);
+    expect(useUiStore.getState().deskRoom.left?.tree).toBeNull();
     expect(sent).toEqual([]);
   });
 
@@ -162,26 +161,26 @@ describe("what Desk opens on its own desk", () => {
     expect(shown()).toBe(true);
   });
 
-  // Operator decision 2026-12-01: ⌘J in Desk shows the session's own terminal in the panel, Desk and its desk staying;
-  // leaving Desk gives the terminal back to its tab and folds the desk, and in that tab the same chord toggles the
-  // pane's conversation (pane conversation B10).
-  it("shows the session's terminal in place with Desk's desk kept, then toggles the pane's conversation in its own tab (B26, pane conversation B10)", () => {
-    actions.openDeskSession("p-session");
+  // Operator decision 2026-12-01: ⌘J in Desk shows the session's own terminal at the left, Desk staying; leaving Desk
+  // gives the terminal back to its tab and folds the left, and in that tab the same chord toggles the pane's
+  // conversation (pane conversation B10).
+  it("shows the session's terminal in place at the left, then toggles the pane's conversation in its own tab (B26, pane conversation B10)", () => {
     actions.deskOpen(mission);
+    actions.openDeskSession("p-session");
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(useUiStore.getState().deskRoom).toMatchObject({ session: "p-session", desk: true, terminal: true });
+    expect(useUiStore.getState().deskRoom.left).toEqual({ session: { pane: "p-session", terminal: true }, tree: null, expanded: false, views: false, opened: ["p-session"], cleared: [] });
     useUiStore.getState().setScreen({ kind: "workspace" });
-    expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
+    expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
     useShellStore.setState({ focusedPaneId: "p-session", agents: [{ pane_id: "p-session", thread_capability: "ready", thread_identity: "session-one" }] as never });
     actions.deskTerminal();
     expect(useUiStore.getState().screen).toEqual({ kind: "workspace" });
-    expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
+    expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
     expect(useUiStore.getState().paneConversation).toEqual({ paneId: "p-session", session: "session-one" });
     actions.deskTerminal();
     expect(useUiStore.getState().paneConversation).toBeNull();
     actions.openDesk();
-    expect(useUiStore.getState().deskRoom).toEqual({ ...DESK_ROOM_CLOSED, session: "p-session" });
+    expect(useUiStore.getState().deskRoom).toEqual(DESK_ROOM_CLOSED);
   });
 
   it("goes to a sidebar row's own tab from Hide Bot's room, asking the core nothing and opening nothing beside it (PRD Hide Bot 2 B22)", () => {
@@ -194,7 +193,7 @@ describe("what Desk opens on its own desk", () => {
     actions.openSidebarRow("p-session");
     configureDeskThreadCalls(null);
     expect(calls).toEqual([]);
-    expect(useUiStore.getState().deskRoom.session).toBeNull();
+    expect(useUiStore.getState().deskRoom.left).toBeNull();
     expect(sent.map((event) => event.kind)).not.toContain("desk_view_open");
     expect(sent.length).toBeGreaterThan(0);
   });

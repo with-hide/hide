@@ -20,7 +20,10 @@ export type SessionRowMenuId = "record" | "pane" | "revisit" | "put_away" | "res
 /** What a list knows that its row does not: the keys it binds to the record and the terminal ("" draws none), and whether the row's device answers. */
 export type SessionRowPlace = { recordKey: string; paneKey: string; disabled: boolean };
 
-/** 다시 볼 것 on a session: offered only on a root (the core's `star_session` refuses a delegated child), `done` while it wears the ★. */
+/**
+ * 다시 볼 것 on a session: offered only on a root that is not a Hide Bot thread's work (the core's `star_session` refuses a
+ * delegated child and a thread's session, whose thread's line calls the operator), `done` while it wears the ★.
+ */
 export type RevisitOffer = "hidden" | "star" | "done";
 
 /** A session the operator owns rather than one another agent delegated: the one that carries 다시 볼 것, 해결 and 세션 보관 for its tree. */
@@ -29,7 +32,7 @@ function sessionRoot(agent: AgentRow): boolean {
 }
 
 export function revisitOffer(agent: AgentRow | undefined): RevisitOffer {
-  if (!agent || !sessionRoot(agent)) return "hidden";
+  if (!agent || !sessionRoot(agent) || agent.bot_work) return "hidden";
   return agent.revisit?.starred === true ? "done" : "star";
 }
 

@@ -2,6 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
 import { memo, useRef, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
+import { threadBotFace } from "../deskBots";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
@@ -41,6 +42,7 @@ import { Badge } from "./ui/badge";
 import { Keycap } from "./ui/keycap";
 import { Hint } from "./ui/tooltip";
 import { useUiStore } from "../ui";
+import { leftSession } from "../deskRoom";
 
 /**
  * A control on the right of a sidebar row that waits for the pointer: its
@@ -161,6 +163,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
 }) {
   const { t } = useInterfaceTranslation();
   const main = useRef<HTMLButtonElement>(null);
+  const threadBot = useShellStore((s) => threadBotFace(agent, s.desk));
   // `Rename…` names the row's session in its title's place (docs/ui-behavior/sidebar.md).
   const session = sessionOfAgent(agent);
   const rename = useSessionRename(session, main);
@@ -312,7 +315,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
         mark={<>
           <StatusMark mark={unreachable ? null : agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} data-agent-status-mark={unreachable ? "none" : agent.mark} data-agent-status={agent.status_code} />
           {/* A Hide AI row is never in a tree; the Hide owl stands beside the status mark (PRD agent-mark-quiet D-04). The provider's logo follows the view mode or an ⌥ hold, with the owl as its badge (PRD agent-logo-view-mode D-04, D-09). An automation run's row wears the automation's repeat arrow or clock there instead (operator decisions 2026-11-21, 2026-12-02). */}
-          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} />
+          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} threadBot={threadBot} />
         </>}
         head={<>
           {/* The row button's name already reads all of this out. */}
@@ -386,7 +389,7 @@ function RowChevron({ agent, tree, returnFocus }: { agent: AgentRow; tree: Sideb
 
 /** Whether the session of `paneId` is open beside Desk, which is in front (PRD desk-2-ui B4): its rows read as selected and say so. */
 export function useBesideDesk(paneId: string): boolean {
-  return useUiStore((s) => s.screen?.kind === "desk" && s.deskRoom.session === paneId);
+  return useUiStore((s) => s.screen?.kind === "desk" && leftSession(s.deskRoom) === paneId);
 }
 
 /** The first line of a row's hint while its session is open beside Desk (B4). */

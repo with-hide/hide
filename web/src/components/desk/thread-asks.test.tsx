@@ -6,7 +6,7 @@ import type { DeskOutput } from "../../desk";
 import { useUiStore } from "../../ui";
 import type { AskLine } from "../open-asks";
 import { TooltipProvider } from "../ui/tooltip";
-import { OutputShelf, outputTrayViews } from "./output-shelf";
+import { SessionViews, outputTrayViews } from "./output-shelf";
 import type { RunningWork } from "./running-work";
 import { ROW_FACE, ThreadAsks, type TrayRunning } from "./thread-asks";
 
@@ -83,7 +83,7 @@ it("unfolds under the same head row the 뷰 N chip's own rows of the Views not l
   expect(rows().map((row) => row.dataset.deskViewRow)).toEqual(["01-hometax", "02-vat"]);
   // The rows are the chip's: the same row, drawn from the same View, reads the same in the chip's menu.
   const chip = host();
-  await act(async () => chip.root.render(<TooltipProvider><OutputShelf outputs={views} pulls={[]} onOpen={vi.fn()} onPull={vi.fn()} /></TooltipProvider>));
+  await act(async () => chip.root.render(<TooltipProvider><SessionViews outputs={views} onOpen={vi.fn()} /></TooltipProvider>));
   await act(async () => chip.element.querySelector<HTMLElement>("[data-desk-views]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   const menuRow = document.body.querySelector<HTMLElement>('[data-desk-views-list] [data-desk-view-row="01-hometax"]')!;
   expect(rows()[0]!.textContent).toBe(menuRow.textContent);

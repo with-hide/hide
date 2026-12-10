@@ -26,14 +26,12 @@ use crate::desk::thread_store::{
     ThreadSpawned, ThreadStore, ThreadsMigrated, ThreadsRestored,
 };
 use crate::model::{
-    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskGlanceFile, DeskHostState,
+    DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskAskKind, DeskGlanceFile, DeskHostState,
     DeskJobActivity, DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind,
-    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadProject,
-    DeskThreadRow, DeskThreadState, DeskThreadsSection, SidebarAgentSnapshot,
+    DeskThreadBlocked, DeskThreadChildSession, DeskThreadChildWork, DeskThreadCounts,
+    DeskThreadMade, DeskThreadPreview, DeskThreadProject, DeskThreadRow, DeskThreadState,
+    DeskThreadsSection, SidebarAgentSnapshot,
 };
-
-/// The characters of a thread's title (D-05, D-14).
-pub(super) const TITLE_CHARS: usize = 120;
 
 /// New posts that may wait for a seat; the next is refused
 /// `desk_posts_full` and stays in the box (B23).
@@ -116,6 +114,10 @@ pub(super) struct Threads {
     /// pass of Desk's cards read it; in memory only, and only threads whose
     /// sessions or bot made something.
     made: BTreeMap<u64, DeskThreadMade>,
+    /// What each thread's missions and sessions do now (`child_work`), as
+    /// the last pass of Desk's cards read it; in memory only, and only
+    /// threads with a mission open or a live session.
+    child_work: BTreeMap<u64, ChildRead>,
     /// The missions each thread records that ask, by the mission and when
     /// it first asked (`Runtime::desk_thread_asking_missions`), as the last
     /// pass read them, so a mission that starts or stops asking composes
@@ -143,15 +145,22 @@ pub(super) struct Threads {
     index_saves: std::sync::atomic::AtomicU64,
 }
 
-/// What the sessions a thread started do (D-28): one of them asks the
-/// operator, one of them is open, one of them works.
+/// What a thread's page stands over its box ([`Runtime::desk_thread_page_question`]).
+#[derive(Default)]
+pub(super) struct PageQuestion {
+    pub(super) question: Option<DeskThreadAsk>,
+    pub(super) folds: bool,
+    pub(super) held: Option<DeskThreadAsk>,
+}
+
+/// What the sessions a thread started do (D-28): one of them is open,
+/// one of them works. What one of them asks is no fact of the thread's
+/// here: a session it keeps asks the thread, whose 내 차례 line says when
+/// that calls the operator (`parent.rs`), and one it handed off is the
+/// operator's own root, whose question stands on its own row, as a pane
+/// parent's handoff's does (with-hide/hide#3838).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SpawnedFacts {
-    pub(super) asking: bool,
-    /// One of them asks from Needs You now: its row stands there, a native
-    /// question or an approval until answered, a question Hide AI read until
-    /// the operator read it (D-30).
-    pub(super) calling: bool,
     /// One of them waits in Desk's queue or holds a place, whatever it does
     /// (`DeskJobSnapshot::has_work`): what keeps the thread (`has_work`).
     pub(super) open: bool,
@@ -184,6 +193,23 @@ pub(super) struct ThreadSessionsRead {
     /// not record it yet (with-hide/hide#3802).
     led: Vec<(u64, String)>,
     made: BTreeMap<u64, DeskThreadMade>,
+    child_work: BTreeMap<u64, ChildRead>,
+}
+
+/// What one pass read of a thread's missions and sessions for its reply bar
+/// ([`shown_child_work`] makes the row's `child_work` of it): its open
+/// missions in the bar's order, and each live session it started that
+/// conducts none of them, newest started first, with whether it works.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ChildRead {
+    missions: Vec<String>,
+    sessions: Vec<(DeskThreadChildSession, bool)>,
+}
+
+impl ChildRead {
+    fn is_empty(&self) -> bool {
+        self.missions.is_empty() && self.sessions.is_empty()
+    }
 }
 
 impl Default for Threads {
@@ -200,6 +226,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
+            child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
@@ -439,17 +466,6 @@ impl Threads {
         self.revs.insert(number, self.next_rev);
     }
 
-    /// Takes a pass's read of what each thread's sessions do; a thread whose
-    /// read moved moves its `rev`, so a window holding it reads its tabs
-    /// again (review S2). Whether any moved.
-    /// What thread `thread`'s sessions do, as a pass reads it.
-    #[cfg(test)]
-    pub(super) fn test_spawned(&mut self, thread: u64, facts: SpawnedFacts) {
-        let mut read = self.spawned.clone();
-        read.insert(thread, facts);
-        self.read_spawned(read);
-    }
-
     /// What thread `number`'s sessions made, whole; `None` for a thread
     /// it does not hold, an empty one while they made nothing.
     pub(super) fn made(&self, number: u64) -> Option<&DeskThreadMade> {
@@ -475,6 +491,25 @@ impl Threads {
         true
     }
 
+    /// What the last pass read of thread `number`'s missions and sessions;
+    /// nothing while it has no mission open and no live session.
+    fn child_work(&self, number: u64) -> ChildRead {
+        self.child_work.get(&number).cloned().unwrap_or_default()
+    }
+
+    /// Takes a pass's read of what the threads' missions and sessions do
+    /// now; whether it moved, which moves the rows but no thread's page.
+    fn read_child_work(&mut self, read: BTreeMap<u64, ChildRead>) -> bool {
+        if read == self.child_work {
+            return false;
+        }
+        self.child_work = read;
+        true
+    }
+
+    /// Takes a pass's read of what each thread's sessions do; a thread whose
+    /// read moved moves its `rev`, so a window holding it reads its tabs
+    /// again (review S2). Whether any moved.
     fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
         if read == self.spawned {
             return false;
@@ -860,27 +895,26 @@ pub(super) fn ask_of(id: &str) -> Option<(u64, u64)> {
     Some((thread.parse().ok()?, item.parse().ok()?))
 }
 
-/// A thread's title (D-05, D-14): the first line of its first post's own
-/// words, after a quote it starts with (`인용해 말하기`), with no control
-/// characters, cut at [`TITLE_CHARS`].
+/// A thread's title before Hide AI named it (D-05, D-14): the first line
+/// of its first post's own words ([`crate::desk::thread_store::post_title`]).
 pub(super) fn thread_title(line: &ThreadLine) -> String {
-    // An automation's post is titled by its name and day (PRD
-    // bot-automation D-16), its body being the task as written.
-    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = &line.opener {
-        return format!("{name} · {day}")
-            .chars()
-            .take(TITLE_CHARS)
-            .collect();
+    crate::desk::thread_store::post_title(&line.opener, &line.text)
+}
+
+/// The title a thread's row and every reader of it show (PRD
+/// bot-thread-analysis D-05, D-13, B1, B3): Hide AI's short title while
+/// Hide AI's summaries are on (`ai`) and it named the thread; today's title
+/// ([`thread_title`]) before then, with them off, and for an automation's
+/// thread, which its name and day title.
+pub(super) fn shown_title(line: &ThreadLine, ai: bool) -> String {
+    let automation = matches!(
+        line.opener,
+        crate::model::DeskThreadOpener::Automation { .. }
+    );
+    match &line.ai_title {
+        Some(title) if ai && !automation && !title.trim().is_empty() => title.clone(),
+        _ => thread_title(line),
     }
-    crate::desk::thread_store::quote_words(&line.text)
-        .lines()
-        .map(str::trim)
-        .find(|text| !text.is_empty())
-        .unwrap_or_default()
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(TITLE_CHARS)
-        .collect()
 }
 
 /// What the runtime knows of a thread besides its line, read once per
@@ -898,10 +932,6 @@ pub(super) struct Facts {
     pub(super) approval: bool,
     /// Its seat holds a refusal still to tell, or a session not yet told.
     pub(super) owed: bool,
-    /// A session it started asks the operator.
-    pub(super) spawned_asking: bool,
-    /// A session it started asks from Needs You now.
-    pub(super) spawned_calling: bool,
     /// A session it started waits in Desk's queue or holds a place.
     pub(super) spawned_open: bool,
     /// A session it started has work in progress (`SpawnedFacts::working`).
@@ -915,7 +945,8 @@ pub(super) struct Facts {
     /// Its sessions owe it a read it can take now, which wakes it.
     pub(super) owes: bool,
     /// It puts up a 내 차례 line ([`Runtime::desk_thread_ask`]), read once
-    /// every other fact is in: the one answer its state reads too.
+    /// every other fact is in: the one answer its state, its line and the
+    /// `확인할 것` over its box read (with-hide/hide#3838).
     pub(super) asks: bool,
     /// Its sessions that still run (`Runtime::desk_running_by_thread`).
     pub(super) running: u32,
@@ -928,7 +959,6 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || facts.turn
         || facts.approval
         || facts.owed
-        || facts.spawned_asking
         || facts.spawned_open
         || facts.spawned_working
         || facts.sessions_owed
@@ -936,6 +966,69 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.queued > 0
         || line.stopped.is_some()
         || line.open_ask().is_some()
+}
+
+/// Session `spawned` of a thread as the pass reads it for its reply bar
+/// (`child_work`): while it works (`working`, the pass's one reading of it)
+/// or its row stands, at rest or asking, with what it asks, since whether
+/// the operator waits on it is its thread's 내 차례 line's to say
+/// ([`shown_child_work`]), a letter of a resting one too. A session that
+/// conducts a mission is its mission's line, never its own; one ended is
+/// not read.
+fn child_session(
+    spawned: &ThreadSpawned,
+    found: &ThreadCard<'_>,
+    working: bool,
+) -> Option<(DeskThreadChildSession, bool)> {
+    let card = &found.card;
+    if card.mission.is_some() || (!working && found.row.is_none()) {
+        return None;
+    }
+    let session = DeskThreadChildSession {
+        job: card.id.clone(),
+        pane_id: card.pane_id.clone(),
+        title: card.title.clone(),
+        agent_kind: card.agent_kind.clone(),
+        mark: card.mark,
+        ask: card.ask,
+        started_at_unix_ms: spawned.at_ms,
+    };
+    Some((session, working))
+}
+
+/// A thread's sessions newest started first, the order its reply bar reads
+/// the ones at work in.
+fn children_in_order(
+    mut children: Vec<(DeskThreadChildSession, bool)>,
+) -> Vec<(DeskThreadChildSession, bool)> {
+    children.sort_by_key(|(session, _)| std::cmp::Reverse(session.started_at_unix_ms));
+    children
+}
+
+/// What a thread's row says its missions and sessions do, from the pass's
+/// read and the session its 내 차례 line calls the operator about
+/// (`called`, only while the thread asks): that one first, with what it asks
+/// (a letter it waits on read as a question), then those at work, each with
+/// no ask; a session that asks only its bot is left out, since its bot takes
+/// it up and the row's dot says no one called the operator, so the row's two
+/// lines never disagree (operator, 2026-12-10).
+pub(super) fn shown_child_work(read: ChildRead, called: Option<&str>) -> DeskThreadChildWork {
+    let mut sessions = Vec::new();
+    let mut held = None;
+    for (mut session, working) in read.sessions {
+        if called.is_some() && session.pane_id.as_deref() == called {
+            session.ask = Some(session.ask.unwrap_or(DeskAskKind::Question));
+            held = Some(session);
+        } else if working {
+            session.ask = None;
+            sessions.push(session);
+        }
+    }
+    sessions.splice(0..0, held);
+    DeskThreadChildWork {
+        missions: read.missions,
+        sessions,
+    }
 }
 
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
@@ -970,11 +1063,11 @@ pub(super) fn thread_mark(
 
 /// A thread's state (D-11), first that holds: asking, thinking, waiting,
 /// stopped, working, done. It asks while it puts up a 내 차례 line, read
-/// from that line's own pick (`Facts::asks`), or a session it started asks
-/// on its own row; a seat still opening waits: its agent thinks once it
-/// took the message.
+/// from that line's own pick (`Facts::asks`) and from nothing else, so the
+/// dot never asks what the thread does not show (with-hide/hide#3838); a
+/// seat still opening waits: its agent thinks once it took the message.
 pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadState {
-    if facts.asks || facts.spawned_asking {
+    if facts.asks {
         DeskThreadState::Asking
     } else if facts.turn && !facts.loading {
         DeskThreadState::Thinking
@@ -1042,8 +1135,6 @@ impl Runtime {
         // a read of the ledger for each caller.
         for (&number, spawned) in &self.desk.threads.spawned {
             let entry = facts.entry(number).or_default();
-            entry.spawned_asking = spawned.asking;
-            entry.spawned_calling = spawned.calling;
             entry.spawned_open = spawned.open;
             entry.spawned_working = spawned.working;
             entry.spawned_cancelled = spawned.cancelled;
@@ -1228,9 +1319,11 @@ impl Runtime {
         let mut seen = Vec::new();
         let mut placed = Vec::new();
         let mut led = Vec::new();
+        let mut child_work: BTreeMap<u64, ChildRead> = BTreeMap::new();
         for line in lines() {
             // The missions the line records come first, in the order they
             // were recorded, whether or not their Conductor still stands.
+            let mut open = Vec::new();
             for id in &line.missions {
                 if let Some(mission) = self
                     .snapshot
@@ -1242,8 +1335,12 @@ impl Runtime {
                     made.entry(line.number)
                         .or_default()
                         .mission(id, mission.status.open());
+                    if mission.status.open() {
+                        open.push(id.clone());
+                    }
                 }
             }
+            let mut children = Vec::new();
             for spawned in &line.spawned {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
@@ -1255,6 +1352,10 @@ impl Runtime {
                     && !line.missions.contains(&mission.id)
                 {
                     led.push((line.number, mission.id.clone()));
+                    // Recorded once this pass is taken; its line shows it now.
+                    if mission.status.open() && !open.contains(&mission.id) {
+                        open.push(mission.id.clone());
+                    }
                 }
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
@@ -1278,16 +1379,6 @@ impl Runtime {
                         },
                     ));
                 }
-                // A session the thread keeps asks the thread, not the
-                // operator: its thread's own line says when it calls them
-                // (`parent.rs`).
-                let asking = found.card.state == DeskJobState::Open
-                    && found.card.activity == Some(DeskJobActivity::Asking)
-                    && found.row.is_none_or(|row| row.bot_thread.is_none());
-                let calling = asking
-                    && found.row.is_some_and(|row| {
-                        row.group == crate::agent_state::turn::AgentGroup::NeedsYou.name()
-                    });
                 // Its work is in progress as its own card reads its row
                 // (`DeskJobActivity::of`, every parent's reading: its own
                 // turn, or once that ended a wait it declared or the children
@@ -1303,13 +1394,14 @@ impl Runtime {
                     .is_some_and(|row| DeskJobActivity::of(row) == DeskJobActivity::Working);
                 let open = found.card.has_work();
                 let cancelled = found.card.state == DeskJobState::Cancelled;
-                if asking || open || working || cancelled {
+                if open || working || cancelled {
                     let entry = facts.entry(line.number).or_default();
-                    entry.asking |= asking;
-                    entry.calling |= calling;
                     entry.open |= open;
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
+                }
+                if let Some(child) = child_session(spawned, found, working) {
+                    children.push(child);
                 }
                 // Its identity finds its row; where its record is read is a
                 // chip's, so the index does not carry it a thousand times.
@@ -1325,6 +1417,13 @@ impl Runtime {
                 {
                     seen.push((line.number, spawned.intent.clone(), named));
                 }
+            }
+            let work = ChildRead {
+                missions: self.desk_thread_open_missions(line, open),
+                sessions: children_in_order(children),
+            };
+            if !work.is_empty() {
+                child_work.insert(line.number, work);
             }
         }
         for file in files {
@@ -1347,7 +1446,31 @@ impl Runtime {
             placed,
             led,
             made,
+            child_work,
         }
+    }
+
+    /// The missions of `open`, those thread `line` records that are still
+    /// open, as its reply bar lists them: those that ask the operator
+    /// first, the one that asked first first (`desk_thread_asking_missions`),
+    /// then the newest.
+    fn desk_thread_open_missions(&self, line: &ThreadLine, open: Vec<String>) -> Vec<String> {
+        if open.is_empty() {
+            return open;
+        }
+        let asking = self.desk_thread_asking_missions(line);
+        let mut ordered: Vec<String> = asking
+            .iter()
+            .map(|(_, id)| *id)
+            .filter(|id| open.iter().any(|one| one == id))
+            .map(str::to_owned)
+            .collect();
+        for id in open.into_iter().rev() {
+            if !ordered.contains(&id) {
+                ordered.push(id);
+            }
+        }
+        ordered
     }
 
     /// Takes a pass's read into the threads: the sessions each runs now are
@@ -1364,7 +1487,8 @@ impl Runtime {
             .sessions_seen(read.seen, read.placed, &self.desk.projects);
         let led = self.desk_record_missions(read.led);
         let made = self.desk.threads.read_made(read.made);
-        if self.desk.threads.read_spawned(read.facts) || placed || led || made {
+        let child_work = self.desk.threads.read_child_work(read.child_work);
+        if self.desk.threads.read_spawned(read.facts) || placed || led || made || child_work {
             self.compose_desk_threads();
         }
     }
@@ -1550,9 +1674,10 @@ impl Runtime {
             last_at_unix_ms: line.last_at_ms,
             last_reply_at_unix_ms: line.last_reply_at_ms,
             agent: line.agent,
-            title: thread_title(line),
+            title: shown_title(line, self.agent_summary()),
             text: line.text.clone(),
             text_cut: line.text_cut,
+            working_line: self.desk_working_line(line.number),
             files: line.files,
             attachments: line.attachments.clone(),
             preview: line.preview.clone(),
@@ -1580,9 +1705,7 @@ impl Runtime {
             unread: line.unread(),
             mark: thread_mark(state, line.unread(), !line.last_reply_cut),
             mark_read: state == DeskThreadState::Asking
-                && !(calls
-                    && (facts.spawned_calling
-                        || ask.is_some_and(|(_, read_reply)| read_reply.is_none()))),
+                && !(calls && ask.is_some_and(|(_, read_reply)| read_reply.is_none())),
             blocked: self.desk_thread_blocked(line),
             made: self
                 .desk
@@ -1591,6 +1714,14 @@ impl Runtime {
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
             missions: line.missions.clone(),
+            child_work: shown_child_work(
+                self.desk.threads.child_work(line.number),
+                ask.filter(|_| state == DeskThreadState::Asking)
+                    .and_then(|(ask, _)| match &ask.ask {
+                        DeskThreadAskKind::Session { pane_id, .. } => Some(pane_id.as_str()),
+                        _ => None,
+                    }),
+            ),
             mission_answers: line
                 .mission_answers
                 .iter()
@@ -1866,7 +1997,7 @@ impl Runtime {
                         .ok()
                         .and_then(|state| state.as_str().map(str::to_owned))
                         .unwrap_or_default(),
-                    title: thread_title(line),
+                    title: shown_title(line, self.agent_summary()),
                     result: line.summary().map(str::to_owned).or_else(|| {
                         line.preview.as_ref().map(|preview| match preview {
                             DeskThreadPreview::Text { text } => {
@@ -2146,7 +2277,7 @@ impl Runtime {
             id: ask_id(line.number, item),
             thread: line.number,
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-            title: thread_title(line),
+            title: shown_title(line, self.agent_summary()),
             since_unix_ms,
             ask,
             menu: crate::model::DeskThreadAskMenu {
@@ -2164,8 +2295,8 @@ impl Runtime {
     }
 
     /// The question thread `line` holds for the operator, read or not
-    /// ([`Self::desk_thread_held_question`]): what its `확인할 것` shows, a
-    /// fold takes and its agent's list reads.
+    /// ([`Self::desk_thread_held_question`]): what `×` folds and its
+    /// agent's list reads.
     pub(super) fn desk_thread_question(
         &self,
         line: &ThreadLine,
@@ -2173,6 +2304,32 @@ impl Runtime {
     ) -> Option<DeskThreadAsk> {
         self.desk_thread_held_question(line, facts)
             .map(|(ask, _)| ask)
+    }
+
+    /// What stands over thread `line`'s box (`확인할 것`): its one 내 차례
+    /// pick ([`Self::desk_thread_ask`]), the value its state reads, so the
+    /// thread never asks with nothing in it to answer (with-hide/hide#3838);
+    /// whether `×` folds it, which only the question it holds does
+    /// ([`Self::desk_thread_question`]); and that question under it while
+    /// the pick is another ask, a card that waits, a mission's question or a
+    /// session's call, which stand until answered and come before it.
+    pub(super) fn desk_thread_page_question(
+        &self,
+        line: &ThreadLine,
+        facts: &Facts,
+    ) -> PageQuestion {
+        let held = self.desk_thread_question(line, facts);
+        let Some((ask, _)) = self.desk_thread_ask(line, facts) else {
+            return PageQuestion::default();
+        };
+        // The pick is the held question itself, not one that only shares
+        // its id (a session's call is named by when it asked).
+        let folds = held.as_ref() == Some(&ask);
+        PageQuestion {
+            question: Some(ask),
+            folds,
+            held: held.filter(|_| !folds),
+        }
     }
 
     /// Whether the question thread `line` named after `item` still stands:
@@ -2553,7 +2710,8 @@ impl Runtime {
                 Some(crate::model::DeskMentionThread {
                     number: line.number,
                     bot: bot.to_owned(),
-                    title: thread_title(line),
+                    title: shown_title(line, self.agent_summary()),
+                    text: line.text.clone(),
                     state: desk_thread_state(line, facts.get(&line.number).unwrap_or(&none)),
                 })
             })
@@ -2615,6 +2773,8 @@ fn shown(choice: Option<&SessionChoice>) -> [Option<Ran>; 2] {
     Field::ALL.map(|field| choice.and_then(|choice| choice.get(field)).cloned())
 }
 
+#[cfg(test)]
+mod child_work_tests;
 #[cfg(test)]
 mod mission_record_tests;
 #[cfg(test)]
@@ -2809,6 +2969,7 @@ mod tests {
             last_reply_cut: false,
             seen: 0,
             verdict: None,
+            ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,
@@ -2824,8 +2985,11 @@ mod tests {
     fn a_title_is_the_first_line_with_words_without_control_characters() {
         assert_eq!(thread_title(&line(1)), "첫 줄이에요");
         let mut long = line(1);
-        long.text = "가".repeat(TITLE_CHARS + 5);
-        assert_eq!(thread_title(&long).chars().count(), TITLE_CHARS);
+        long.text = "가".repeat(crate::desk::thread_store::POST_TITLE_CHARS + 5);
+        assert_eq!(
+            thread_title(&long).chars().count(),
+            crate::desk::thread_store::POST_TITLE_CHARS
+        );
     }
 
     /// A post that quotes another thread's post (`인용해 말하기`) is titled
@@ -2973,20 +3137,6 @@ mod tests {
             .into_iter(),
         );
         assert_eq!((counts.asking, counts.active), (1, 3));
-    }
-
-    /// D-29, B38: a session the thread started that asks makes the thread
-    /// ask, and reaches Needs You on its own row, never on a second one.
-    #[test]
-    fn a_session_s_question_asks_on_the_thread_but_is_no_second_needs_you_line() {
-        let runtime = crate::runtime::tests::runtime();
-        let facts = Facts {
-            spawned_asking: true,
-            ..Facts::default()
-        };
-        let line = line(3);
-        assert_eq!(desk_thread_state(&line, &facts), DeskThreadState::Asking);
-        assert!(runtime.desk_thread_ask(&line, &facts).is_none());
     }
 
     /// Review round 1: a thread whose only fact is the question it holds
@@ -3160,5 +3310,138 @@ mod tests {
         assert!(body.queued.is_empty() && body.conversation.items.is_empty());
         let line = threads.line(number).unwrap();
         assert_eq!((line.queued, line.paused), (0, false));
+    }
+
+    /// The keys a value writes are ones the contract's def names, and the
+    /// ones it requires are there.
+    fn fits(def: &serde_json::Value, value: &serde_json::Value) -> Result<(), String> {
+        let named: Vec<&String> = def["properties"].as_object().unwrap().keys().collect();
+        let have: Vec<&String> = value.as_object().unwrap().keys().collect();
+        let open = def["additionalProperties"] != serde_json::Value::Bool(false);
+        for key in &have {
+            if !open && !named.contains(key) {
+                return Err(format!("{key} is not in the contract: {value}"));
+            }
+        }
+        for key in def["required"].as_array().unwrap() {
+            let key = key.as_str().unwrap();
+            if value.get(key).is_none() {
+                return Err(format!("{key} is missing: {value}"));
+            }
+        }
+        for (key, shape) in def["properties"].as_object().unwrap() {
+            let Some(field) = value.get(key) else {
+                continue;
+            };
+            let typed = match shape["type"].as_str() {
+                Some("string") => field.is_string(),
+                Some("integer") => field.is_u64(),
+                Some("boolean") => field.is_boolean(),
+                _ => true,
+            };
+            if !typed || shape.get("const").is_some_and(|value| value != field) {
+                return Err(format!("{key} is not its contract's {shape}: {field}"));
+            }
+            if let Some(values) = shape["enum"].as_array()
+                && !values.contains(field)
+            {
+                return Err(format!("{key} is none of {values:?}: {field}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// PRD bot-thread-analysis c1: a thread's row, its `@` menu entry and
+    /// the source a record line names it by are the shapes
+    /// `contracts/hided-ws.schema.json` names, so the screen draws the AI
+    /// title, the first post, the working line and the thread chip from the
+    /// contract alone.
+    #[test]
+    fn a_threads_row_mention_and_source_are_the_shapes_the_wire_contract_names() {
+        use crate::links::ledger::{SessionIdentity, SessionWorkSummary, ThreadSource};
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../contracts/hided-ws.schema.json"))
+                .unwrap();
+        let defs = &schema["$defs"];
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = super::super::thread_call::tests::started(root.path());
+        let mut posted = line(0);
+        posted.text = "첫 줄이에요\n둘째 줄에만 있는 낱말".into();
+        let body = ThreadBody::lost(&mut posted);
+        let number = runtime.desk.threads.create(posted, body);
+        runtime.compose_desk_sections();
+
+        let section = runtime.snapshot.desk_threads.as_deref().unwrap();
+        let row = section
+            .rows
+            .iter()
+            .find(|row| row.number == number)
+            .unwrap();
+        let mut wire = serde_json::to_value(row).unwrap();
+        fits(&defs["deskThreadRowLabel"], &wire).unwrap();
+        assert!(wire.get("working_line").is_none(), "no turn runs: {wire}");
+        assert_eq!(wire["text"], "첫 줄이에요\n둘째 줄에만 있는 낱말");
+        let mut working = row.clone();
+        working.working_line = Some("시안 두 개 만드는 중".into());
+        wire = serde_json::to_value(&working).unwrap();
+        fits(&defs["deskThreadRowLabel"], &wire).unwrap();
+        assert_eq!(wire["working_line"], "시안 두 개 만드는 중");
+
+        let mentions = runtime.snapshot.desk_mentions.as_deref().unwrap();
+        let mention = mentions
+            .threads
+            .iter()
+            .find(|thread| thread.number == number)
+            .unwrap();
+        let wire = serde_json::to_value(mention).unwrap();
+        fits(&defs["deskMentionThread"], &wire).unwrap();
+        assert_eq!(wire["text"], "첫 줄이에요\n둘째 줄에만 있는 낱말");
+        assert_eq!(wire["title"], row.title);
+
+        let source = ThreadSource {
+            bot: "bot-2".into(),
+            bot_name: "지킬".into(),
+            number: 75,
+            item: Some(12),
+            gone: true,
+        };
+        let wire = serde_json::to_value(&source).unwrap();
+        fits(&defs["threadSource"], &wire).unwrap();
+        let live = ThreadSource {
+            item: None,
+            gone: false,
+            ..source
+        };
+        let work = SessionWorkSummary {
+            session: SessionIdentity::thread("node", 75),
+            title: "봇 스레드 대화분석".into(),
+            fallback_title: "hide-bot".into(),
+            native_title: None,
+            manual_title: None,
+            cwd: None,
+            ended_at_unix_ms: None,
+            open_missed: 0,
+            subtree_open_missed: 0,
+            missed: Vec::new(),
+            thread: Some(live),
+            asks: Vec::new(),
+            last_line: None,
+            committed_at_unix_ms: None,
+            parent: None,
+        };
+        let wire = serde_json::to_value(&work).unwrap();
+        assert_eq!(
+            wire["session"],
+            serde_json::json!({"device_id": "node", "agent": "hide-bot", "session_id": "75"})
+        );
+        assert_eq!(
+            wire["thread"],
+            serde_json::json!({"bot": "bot-2", "bot_name": "지킬", "number": 75})
+        );
+        fits(&defs["threadSource"], &wire["thread"]).unwrap();
+        assert_eq!(
+            SessionIdentity::thread("node", 75).conversation().thread(),
+            Some(75)
+        );
     }
 }

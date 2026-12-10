@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { NewSessionLine } from "./new-session-line";
-import { onRail, RailEnd, RailLetter, railLinks, RailRun, RAIL_ALONE, type RailLink } from "./rail";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, RAIL_ALONE, type RailLink } from "./rail";
 import { conversationTurns, type Letter, type ToolRun } from "./rows";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -102,6 +102,29 @@ describe("RailRun", () => {
 
 const letter: Letter = { key: "l1", direction: "received", peer: { name: "release-check", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "report", first: "1.3.1을 다시 빌드해 서명했어요.", text: "1.3.1을 다시 빌드해 서명했어요.\ncodesign 통과", command: null };
 
+describe("RailItem", () => {
+  // Every step between the answers sits one step under them, drawn once here (operator 2026-12-09, "좀만 더 흐리게"),
+  // and a hover or the focus inside lifts the whole step to full; the agent's own progress words are not dimmed.
+  it("dims every step once and lifts it on hover or focus, leaving the agent's own progress words at full", async () => {
+    const host = await render(
+      <>
+        <RailItem mark="step" link={RAIL_ALONE} data-case="step">a step</RailItem>
+        <RailItem mark="letter" link={RAIL_ALONE} apart data-case="letter">a letter</RailItem>
+        <RailProgress link={RAIL_ALONE}>the agent's words</RailProgress>
+      </>,
+    );
+    for (const name of ["step", "letter"]) {
+      const classes = host.querySelector<HTMLElement>(`[data-case="${name}"]`)!.className.split(" ");
+      expect(classes).toContain("opacity-(--opacity-rail-step)");
+      expect(classes).toContain("hover:opacity-100");
+      expect(classes).toContain("focus-within:opacity-100");
+    }
+    const progress = host.querySelector<HTMLElement>("[data-rail-progress]")!.className.split(" ");
+    expect(progress).toContain("opacity-100");
+    expect(progress).not.toContain("opacity-(--opacity-rail-step)");
+  });
+});
+
 describe("RailLetter", () => {
   // Letters in a conversation (operator 2026-12-05): no arrow, no bordered kind and no mono clock; the name bright, `· 답장 · 06:15`
   // dim in the words' own face, the first line at the body size, and a step more room above and below it.
@@ -115,13 +138,17 @@ describe("RailLetter", () => {
     expect(node.dataset.conversationLetter).toBe("received");
     expect(node.textContent).toMatch(/^release-check·Report·\d\d:\d\d1\.3\.1을 다시 빌드해 서명했어요\.$/);
     expect(node.textContent).not.toMatch(/[←→]/);
-    expect(node.querySelector("[data-letter-peer]")?.className).toContain("text-foreground");
+    // Only the answer is in the foreground: the name sits one step under it (and reaches it on hover), the body under the name.
+    expect(node.querySelector("[data-letter-peer]")?.className).toMatch(/(^|\s)text-subtle-foreground(\s|$)/);
+    expect(node.querySelector("[data-letter-peer]")?.className).not.toMatch(/(^|\s)text-foreground(\s|$)/);
     expect(node.querySelector("[data-letter-peer]")?.className).toContain("font-semibold");
     // The kind and the time are words of the dim line: no box, no mono figures.
     const meta = node.querySelector<HTMLElement>("[data-letter-meta]")!;
     expect(meta.querySelector(".border, .font-mono, .text-micro")).toBeNull();
     expect(meta.querySelector("time")?.className).toBe("shrink-0");
-    expect(node.querySelector("[data-letter-body]")?.className).toMatch(/\btext-body\b.*\btext-subtle-foreground\b/);
+    // The body takes the rail's own muted colour, like a tool line, and the letter's hover lifts it one step.
+    expect(node.querySelector("[data-letter-body]")?.className).toMatch(/\btext-body\b/);
+    expect(node.querySelector("[data-letter-body]")?.className).not.toContain("foreground");
     expect(host.querySelector("[data-letter-text]")).toBeNull();
     // The press on the node opens the letter; its accessible name says whose letter it is.
     const press = node.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
@@ -218,7 +245,7 @@ describe("NewSessionLine", () => {
     expect(node.querySelector("[data-rail-gutter] svg")).not.toBeNull();
     expect(node.querySelector("[data-rail-gutter] [data-agent-mark]")).toBeNull();
     expect(node.textContent).toBe("New sessionrelease-checkshop");
-    expect(node.querySelector("[data-new-session]")?.className).toContain("text-foreground");
+    expect(node.querySelector("[data-new-session]")?.className).toContain("text-subtle-foreground");
     const press = node.querySelector<HTMLButtonElement>('button[aria-label="Open release-check"]')!;
     await act(async () => press.click());
     expect(visit).toHaveBeenCalledTimes(1);

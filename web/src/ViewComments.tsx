@@ -4,7 +4,7 @@
 // View with its Send, and the regions of an image or a PDF. The rules they
 // draw from are in `viewFeedback.ts`; the core owns every comment.
 
-import { AlertCircleIcon, CheckIcon, ChevronDownIcon, CircleHelpIcon, FilesIcon, MessageSquarePlusIcon, PencilIcon, RotateCcwIcon, SendIcon, SquareIcon, Trash2Icon, UndoIcon, ArrowUpLeftIcon } from "lucide-react";
+import { AlertCircleIcon, CheckIcon, ChevronDownIcon, CircleHelpIcon, MessageSquarePlusIcon, PencilIcon, RotateCcwIcon, SendIcon, SquareIcon, Trash2Icon, UndoIcon, ArrowUpLeftIcon } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Trans } from "react-i18next";
 import type { Actions } from "./actions";
@@ -17,7 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Hint } from "./components/ui/tooltip";
 import { AgentRecordTitle } from "./components/agent-record-title";
 import { StatusMark } from "./components/status-mark";
-import { ViewRow, viewColumns, viewWhere, type ViewLine } from "./components/desk/output-shelf";
+import { ViewRow, ViewsMenu, viewColumns, viewWhere, type ViewLine } from "./components/desk/output-shelf";
 import { useInterfaceTranslation } from "./i18n/client";
 import { allAgents } from "./paneAgents";
 import { areasOf } from "./areaLayout";
@@ -180,35 +180,23 @@ export function PaneViews({ paneId, name, actions }: { paneId: string; name: str
   const { t } = useInterfaceTranslation();
   const lines = usePaneViewLines(paneId, actions);
   if (lines.length === 0) return null;
-  const label = t("feedback.views", { count: lines.length });
   const unseen = lines.some((line) => line.unseen);
   const columns = viewColumns(lines);
   return (
-    <DropdownMenu>
-      <Hint label={t("feedback.views.hint")}>
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            aria-label={unseen ? `${label}, ${t("agents.mark.look")}` : label}
-            data-pane-views={paneId}
-            data-pane-views-unseen={unseen ? "true" : undefined}
-            className="flex h-(--size-sidebar-line-detail) shrink-0 items-center gap-xxs rounded-xs px-xs outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-secondary"
-          >
-            <span className="relative flex shrink-0">
-              <FilesIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-              {/* Any View still unseen dots the chip's icon: the row's 볼 것 mark already says there is something to look at, the dot says it is in here (PRD unseen-agent-views B10). */}
-              {unseen ? <span role="img" aria-label={t("agents.mark.look")} className="absolute -right-xxs -top-xxs size-(--size-tab-status-dot) rounded-full bg-warning" /> : null}
-            </span>
-            <span className="pane-head-narrow:hidden">{label}</span>
-          </button>
-        </DropdownMenuTrigger>
-      </Hint>
-      {/* One grid for the whole list, each row on its subgrid, so where each is, the comment counts, the times and the 볼 것 marks each line up down the list. */}
-      <DropdownMenuContent align="start" className={cn("w-(--size-view-note) max-w-full", columns.grid)} data-pane-views-list={paneId}>
-        <DropdownMenuLabel className="col-span-full">{t("feedback.views.header", { name })}</DropdownMenuLabel>
-        {lines.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <ViewsMenu
+      count={lines.length}
+      unseen={unseen}
+      hint={t("feedback.views.hint")}
+      data-pane-views={paneId}
+      data-pane-views-unseen={unseen ? "true" : undefined}
+      list={
+        // One grid for the whole list, each row on its subgrid, so where each is, the comment counts, the times and the 볼 것 marks each line up down the list.
+        <DropdownMenuContent align="start" className={cn("w-(--size-view-note) max-w-full", columns.grid)} data-pane-views-list={paneId}>
+          <DropdownMenuLabel className="col-span-full">{t("feedback.views.header", { name })}</DropdownMenuLabel>
+          {lines.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
+        </DropdownMenuContent>
+      }
+    />
   );
 }
 

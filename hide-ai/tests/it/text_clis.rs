@@ -577,7 +577,7 @@ fn agy_answers_in_its_trusted_folder_with_the_prompt_on_stdin_and_no_program_on_
     // No hook shell can be found, and agy never updates itself here.
     let path = start["env"]["PATH"].as_str().unwrap();
     assert!(!Path::new(path).exists(), "{path}");
-    assert_eq!(start["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"], "1");
+    assert_eq!(start["env"]["AGY_CLI_DISABLE_AUTO_UPDATE"], "true");
 }
 
 #[test]

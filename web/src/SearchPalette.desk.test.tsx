@@ -6,7 +6,7 @@ import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leftSession } from "./deskRoom";
 import { configureDeskThreadCalls } from "./deskThreadCall";
 import { observePaletteVisit, resetRecent } from "./recent";
 import { clientI18n } from "./i18n/translator";
@@ -108,7 +108,7 @@ describe("⌘K on Desk", () => {
   };
 
   it("opens with recent visits, bot chips and commands in one list", async () => {
-    observePaletteVisit(rest, { kind: "desk" }, { session: "p1", thread: null });
+    observePaletteVisit(rest, { kind: "desk" }, { left: { session: { pane: "p1", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] }, thread: null });
     await open("");
     expect(groups()).toEqual(["recent", "bots", "commands"]);
     expect(document.querySelector('[data-palette-row="agent:p1"]')).not.toBeNull();
@@ -168,12 +168,12 @@ describe("⌘K on Desk", () => {
     expect(threadCalls()).toHaveLength(0);
   });
 
-  it("opens a matching session beside Desk on Enter", async () => {
+  it("opens a matching session at the left of Desk on Enter", async () => {
     await open("login");
     expect(groups()).toEqual(expect.arrayContaining(["agents", "pull-requests", "missions"]));
     await highlight("agents");
     await press({});
-    expect(useUiStore.getState().deskRoom.session).toBe("p1");
+    expect(leftSession(useUiStore.getState().deskRoom)).toBe("p1");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(threadCalls()).toHaveLength(0);
   });
@@ -191,7 +191,7 @@ describe("⌘K on Desk", () => {
     await open("Deploy");
     expect(groups()).toEqual(["bots"]);
     await press({});
-    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b-deploy", thread: null, session: null });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b-deploy", thread: null, left: null });
     expect(threadCalls()).toHaveLength(0);
   });
 
@@ -205,7 +205,7 @@ describe("⌘K on Desk", () => {
       expect(focused()).toEqual([]);
       await press(held);
       expect(focused()).toEqual(["p1"]);
-      expect(useUiStore.getState().deskRoom.session).toBeNull();
+      expect(leftSession(useUiStore.getState().deskRoom)).toBeNull();
       expect(threadCalls()).toHaveLength(0);
     },
   );
@@ -217,14 +217,14 @@ describe("⌘K on Desk", () => {
     expect(mission.textContent).toContain("1/2 · fixture");
     await act(async () => mission.click());
     let room = useUiStore.getState().deskRoom;
-    expect(room.session).toBeNull();
+    expect(leftSession(room)).toBeNull();
     expect(cards().at(-1)).toEqual({ kind: "mission", mission: "mission-a" });
 
     await act(async () => useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED }));
     await open("12345");
     await press({});
     room = useUiStore.getState().deskRoom;
-    expect(room.session).toBeNull();
+    expect(leftSession(room)).toBeNull();
     expect(cards().at(-1)).toMatchObject({ kind: "pull_request", number: 12345 });
   });
 

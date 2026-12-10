@@ -137,7 +137,7 @@
     "button": 2
   },
   "web/src/ViewComments.tsx": {
-    "button": 3,
+    "button": 2,
     "textarea": 1
   },
   "web/src/WorkspaceScreen.tsx": {

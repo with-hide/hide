@@ -738,7 +738,18 @@ impl Core {
             &runtime,
             notifier.clone(),
         ) {
-            Ok(worker) => Some(worker),
+            Ok(worker) => {
+                // What a judged turn hands on (its missed problems, its
+                // improvements, its failed tools and the sessions it saw)
+                // reaches the suggestion records through this client, as its
+                // record reaches the links worker above.
+                if let Some(labels) = labels.as_ref()
+                    && let Ok(mut client) = labels.suggestions.lock()
+                {
+                    *client = Some(worker.client());
+                }
+                Some(worker)
+            }
             Err(message) => {
                 crate::diagnostic!(
                     serde_json::json!({"component":"suggestions","kind":"worker.start_failed","message":message})
@@ -2515,28 +2526,7 @@ mod tests {
                 ),
             )
             .unwrap();
-            let core = super::Core::create(
-                crate::CoreOptions {
-                    schema_version: crate::SCHEMA_VERSION,
-                    home: Some(home.path().display().to_string()),
-                    node_id: crate::node::test_node(),
-                    app_state_path: state.path().join("core-state.json").display().to_string(),
-                    host_helper_root: None,
-                    host_cli_dir: None,
-                    workspace_views_path: None,
-                    shortcut_import_path: None,
-                    local_issues_path: None,
-                    machine_name: None,
-                    windows_drives: None,
-                    account_state_folder: false,
-                },
-                std::sync::Arc::new(hide_node::Local::new(Some(home.path().to_path_buf()))),
-                None,
-                crate::node::test_devices(),
-                crate::node::test_terminals().0,
-                crate::node::test_terminals().1,
-            )
-            .expect("a core starts");
+            let core = core_in(home.path(), state.path());
             assert!(core.dispatch_bytes(&event(
                 "register_device",
                 json!({"id": "silent", "label": "Silent", "ssh_alias": "silent", "host_consent": true}),
@@ -2587,6 +2577,48 @@ mod tests {
             "payload": payload,
         }))
         .unwrap()
+    }
+
+    /// A core over a home and a state folder of its own.
+    fn core_in(home: &std::path::Path, state: &std::path::Path) -> Box<super::Core> {
+        super::Core::create(
+            crate::CoreOptions {
+                schema_version: crate::SCHEMA_VERSION,
+                home: Some(home.display().to_string()),
+                node_id: crate::node::test_node(),
+                app_state_path: state.join("core-state.json").display().to_string(),
+                host_helper_root: None,
+                host_cli_dir: None,
+                workspace_views_path: None,
+                shortcut_import_path: None,
+                local_issues_path: None,
+                machine_name: None,
+                windows_drives: None,
+                account_state_folder: false,
+            },
+            std::sync::Arc::new(hide_node::Local::new(Some(home.to_path_buf()))),
+            None,
+            crate::node::test_devices(),
+            crate::node::test_terminals().0,
+            crate::node::test_terminals().1,
+        )
+        .expect("a core starts")
+    }
+
+    /// What a judged turn hands on reaches both workers the core starts:
+    /// its record the links worker, its missed problems, improvements and
+    /// failed tools the suggestion records (PRD hide-ai-suggestions D-30).
+    #[test]
+    fn a_started_core_hands_its_label_worker_both_record_clients() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let core = core_in(home.path(), state.path());
+        let labels = core.labels.as_ref().expect("the label services start");
+        assert!(labels.ledger.lock().unwrap().is_some(), "the link record");
+        assert!(
+            labels.suggestions.lock().unwrap().is_some(),
+            "the suggestion records"
+        );
     }
 
     #[test]

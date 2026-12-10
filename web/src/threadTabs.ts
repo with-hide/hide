@@ -71,6 +71,16 @@ export function threadTabName(thread: number, title: string | null): string {
 }
 
 /**
+ * A thread's first post as its title's hover shows it (PRD bot-thread-analysis D-06, B2): the words its row holds, the
+ * first 400 bytes, with `…` when the post goes on past them; null for a post of files alone and while no row is held.
+ */
+export function threadPost(row: Pick<DeskThreadRow, "text" | "text_cut"> | null | undefined): string | null {
+  const text = row?.text.trim();
+  if (!text) return null;
+  return row!.text_cut ? `${text}…` : text;
+}
+
+/**
  * A thread tab's title: the one the core sends with the tab, which a thread pushed out of the rows keeps, else the
  * thread's row as this window holds it (a core before the tab carried it).
  */
