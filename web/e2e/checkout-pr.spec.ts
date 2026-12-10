@@ -308,7 +308,7 @@ test("a checkout's card stays open while a hint inside it opens", async ({ page 
     const project = page.locator("[data-project]").filter({ has: page.locator("[data-project-row]", { hasText: /^repo/ }) });
     await openOtherCheckouts(project);
     const row = project.locator(`[data-checkout][aria-label^="${BRANCH}"]`);
-    await expect(row).toHaveAttribute("data-checkout-kind", "pull_request", { timeout: 30_000 });
+    await expect(row).toHaveAttribute("data-checkout-kind", "pull_request", { timeout: 30_000 }); // wait-ok: the first pull request read through the fake gh marks the worktree's row
     const card = page.locator('[data-checkout-card="pull_request"]');
     await row.hover();
     await expect(card).toBeVisible();
