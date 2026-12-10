@@ -692,6 +692,11 @@ test("the phone caches group and row status words in the desktop language", asyn
         subject_mission_attention_worker_ended: "일꾼이 일을 남기고 끝남",
         subject_mission_decision: "판단",
         subject_plan_review: "작업 단계 검토 · {{count}}단계",
+        subject_screen_another_account: "다른 계정 세션이라 멈췄어요",
+        subject_screen_folder_trust: "이 폴더를 믿을지 묻고 있어요",
+        subject_screen_refused_send: "보낸 말이 거부됐어요",
+        subject_screen_sign_in: "로그인을 기다려요",
+        subject_screen_usage_limit: "사용 한도에 닿았어요",
       });
     await page.locator("[data-interface-language]").click();
     await page.locator('[data-language-option="system"]').click();
