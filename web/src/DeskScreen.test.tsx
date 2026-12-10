@@ -2408,6 +2408,21 @@ describe("Hide Bot's room", () => {
     expect(lit()).toEqual(["6"]);
   });
 
+  // A line from the turn the first post started names the first post, the page's head, which the held items leave out:
+  // the chip lands on the first reply (live check, mission-143).
+  it("goes from a source chip naming the first post to the first reply", async () => {
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => undefined);
+    const notice: DeskItem = { kind: "notice", id: 2, notice: "started", text: "", at_ms: 0 } as unknown as DeskItem;
+    const answered: DeskItem = { kind: "reply", id: 3, agent: "claude", text: "config/app.json이 올바른 JSON이 아니에요.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    const next: DeskItem = { kind: "user", id: 4, text: "고마워", at_ms: 0, mentions: [] };
+    const last: DeskItem = { kind: "reply", id: 5, agent: "claude", text: "네.", at_ms: 0, state: "done", thought_ms: null, mentions: [], missions: [] };
+    await render(desk(), undefined, thread([notice, answered, next, last]));
+    const lit = () => [...document.body.querySelectorAll<HTMLElement>(`${OPEN} [data-desk-quoted='true']`)].map((one) => one.dataset.scrollAnchor);
+    await act(async () => createActions(() => true).openDeskThread(1, "hide", { item: 1 }));
+    await settle();
+    expect(lit()).toEqual(["3"]);
+  });
+
   it("keeps the earlier replies on a sweep and dims a chip there to a thread the sweep took", async () => {
     let gone = new Set<number>();
     fakeThreads(() => earlierPage([naming]), () => gone);
