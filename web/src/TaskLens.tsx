@@ -52,7 +52,7 @@ import { allAgents as everyPaneAgent, agentsByPane } from "./paneAgents";
 import { rowPulls } from "./prMark";
 import { machineName } from "./screenMachine";
 import { checkoutPathOfPane, sessionTreeLines } from "./sessionTree";
-import { runSessionRowItem, sessionRowItems, type SessionRowMenuId } from "./sessionRowMenu";
+import { revisitOffer, runSessionRowItem, sessionRowItems, type SessionRowMenuId } from "./sessionRowMenu";
 import { sessionOfAgent } from "./sessionWork";
 import { commandLabel } from "./shortcutLabels";
 import { revealRow, sidebarFocusPane } from "./sidebarFocus";
@@ -566,7 +566,7 @@ function TaskRow({ entry, open, selected, number, showProject, disabled, actions
           {rename.renaming && session ? <SessionNameField session={session} name={agent.identity_label} onRename={actions.renameSession} onDone={rename.end} /> : null}
           <AgentPrMark agent={agent} pulls={rowPulls(agent)} disabled={disabled} onOpen={(pull) => actions.openSessionPullRequest({ workspace_id: project?.id ?? null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: agent.pane_id })} onExternal={(pull) => actions.openLink(pull.url, true)} />
           <MissionChip agent={agent} onOpen={(id) => actions.openMission(id, { pane: agent.pane_id })} />
-          <TimeSlot agent={agent} since={waitedSince(entry)} record={record} menu={menu} revisit={{ on: starred(agent), disabled, actions }} />
+          <TimeSlot agent={agent} since={waitedSince(entry)} record={record} menu={menu} revisit={revisitOffer(agent) === "hidden" ? undefined : { on: starred(agent), disabled, actions }} />
         </>}
         detail={lines.detail}
         foot={lines.foot}

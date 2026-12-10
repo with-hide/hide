@@ -243,8 +243,8 @@ it("draws a Conductor a bot's thread handed off with the bot's face and opens th
 });
 
 // Operator decision 2026-12-10: a session a bot's thread started stands on the board as a delegated child's would, wearing
-// its thread's bot's face in its logo's place (`bot_work`, the core's), and a press opens the session itself, as any row does.
-it("draws a bot thread's session with the bot's face and opens the session when pressed", async () => {
+// its thread's bot's face in its logo's place (`bot_work`, the core's), with no ☆, and a press opens the session itself.
+it("draws a bot thread's session with the bot's face and no star and opens the session when pressed", async () => {
   const session = row("session", { bot_work: { bot: "planner", thread: 7 } } as Partial<AgentRow>);
   const { container, sent } = await render(snapshot([session], [card("session", "working", "hide-main")]), [session]);
   const planner = { id: "planner", name: "Planner", default: false, look: { animal: "owl", color: "teal" }, photo: null };
@@ -252,6 +252,8 @@ it("draws a bot thread's session with the bot's face and opens the session when 
   const before = useUiStore.getState().deskRoom;
   const task = container.querySelector('[data-task-row="session"]')!;
   expect(task.querySelector("[data-agent-mark-thread-bot] [data-bot-face]")).not.toBeNull();
+  // Its thread's line calls the operator, so it takes no ☆ of its own, as a delegated child does not.
+  expect(task.querySelector("[data-task-revisit]")).toBeNull();
   sent.length = 0;
   await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
   expect(sent.map((event) => event.kind)).toEqual(["focus_pane"]);

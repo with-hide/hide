@@ -65,10 +65,18 @@ pub struct Revisit {
 /// 2026-11-23, replacing D-12's block), on a root that is not working or
 /// resolved (해결 puts it away, D-14), and not the one 다 봤음 put away. The
 /// ask is known by its `ask_stamp`.
+///
+/// A Hide Bot thread's session has neither: its thread answers what it asks
+/// and calls the operator through its own one line, so the session is never
+/// in 다시 볼 것, as a delegated child is not (operator decision 2026-12-10),
+/// and a ★ it held while it was the operator's waits until it is again.
 pub(crate) fn revisit_of(
     agent: &SidebarAgentSnapshot,
     mark: Option<&RevisitMark>,
 ) -> Option<Revisit> {
+    if agent.bot_thread.is_some() {
+        return None;
+    }
     let read_ask =
         read_open_ask(agent) && mark.and_then(|m| m.dismissed_ask_since) != ask_stamp(agent);
     let starred_at = mark.and_then(|m| m.starred_at_unix_ms);
@@ -84,13 +92,10 @@ pub(crate) fn revisit_of(
 }
 
 /// A read, unanswered question, approval or block at rest on a root,
-/// whether or not 치우기 put it away. A Hide Bot thread's session asks its
-/// thread, which answers it, so the operator reading its pane leaves it no
-/// ask of theirs (PRD Hide Bot 2 D-22). A blocked pane holds
-/// Needs You until it is answered, so it is never one.
+/// whether or not 치우기 put it away. A blocked pane holds Needs You until
+/// it is answered, so it is never one.
 fn read_open_ask(agent: &SidebarAgentSnapshot) -> bool {
     agent.lineage_parent_pane_id.is_none()
-        && agent.bot_thread.is_none()
         && super::axes::demand_of(agent) != super::axes::AgentDemand::None
         && agent.group != "needs_you"
         && !agent.blocked
