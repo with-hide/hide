@@ -3035,7 +3035,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
       ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
-      if (ui().screen?.kind !== "desk") this.openDesk();
+      // The Overview may stand over the room itself (a press inside it): it closes, as it does over another screen.
+      if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
     },
 
     /**

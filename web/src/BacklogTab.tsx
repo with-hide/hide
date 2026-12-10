@@ -296,7 +296,7 @@ export function BacklogItemPanel({ panel, projects, actions }: { panel: Extract<
               : origin.thread ? (
                 // A Hide Bot thread's line names its thread by the chip its missed line wore (PRD bot-thread-analysis B11).
                 <div className="flex w-full min-w-0 flex-col items-start gap-xxs px-xs py-xs" data-item-origin-thread={origin.thread.number}>
-                  <ThreadSourceChip source={origin.thread} title={origin.session_title} actions={{ openDeskThread: (thread, bot, options) => { actions.closeOverview(); actions.openDeskThread(thread, bot, options); } }} />
+                  <ThreadSourceChip source={origin.thread} title={origin.session_title} actions={actions} />
                   {origin.flow_name ? <span className="text-subtle-foreground">{origin.flow_name}</span> : null}
                   {origin.missed_text ? <span className="flex items-start gap-xxs text-missed"><FlagIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" />{origin.missed_text}</span> : null}
                 </div>
