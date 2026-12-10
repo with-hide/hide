@@ -4,9 +4,9 @@
 //! goes away twice, once with its Hide stopped and once with every process
 //! of it stopped as in a sleep (`fault_run`). While the connection the
 //! pairing keeps is down, the guest's core starts no attempt of its own, so
-//! the host's device reads not connected and never connecting, as the
-//! operator's screen draws it; each time the connection is back, the core
-//! dials the host at once and its device is ready again.
+//! the host's device reads not connected and never connecting in the
+//! guest's snapshot; each time the connection is back, the core dials the
+//! host at once and its device is ready again.
 //!
 //! Before this rule the core tried such a machine again every minute, each
 //! try reading connecting for ten seconds and ending as a failure, which a
@@ -31,9 +31,9 @@ const HOST: &str = "away-host";
 /// How long the host stays away once the guest reads it not connected: the
 /// core's own retries wait 2 seconds, doubling, so a core that still retried
 /// would try several times and show connecting meanwhile.
-const AWAY_FOR: Duration = Duration::from_secs(45);
+const AWAY_FOR: Duration = Duration::from_secs(30);
 
-/// The host's device as the guest's screen draws it: its link's state.
+/// The state of the host's device link in the guest's snapshot.
 fn host_state(guest: &Machine) -> Option<String> {
     let snapshot = guest.screen().snapshot().ok()?;
     snapshot

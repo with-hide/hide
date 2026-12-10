@@ -37,6 +37,18 @@ path = "junit.xml"
 filter = 'binary_id(hided::it) & test(/^remote_delivery::/)'
 slow-timeout = { period = "60s", terminate-after = 4 }
 
+# A paired machine that goes away (hided/tests/it/pairing/away.rs) is waited
+# for through two absences, and the second, a sleep, first waits out the
+# peer connection's idle timeout before its window starts. With 45 s windows
+# it ran 211 s on an M-series Mac, a 25 s pause for a local screen capture
+# included, and on the Linux runner it was still in its second absence when
+# the default guard ended it at 120 s (2026-12-10).
+# With 30 s windows it is ended at 240 s, and two hung attempts still end
+# inside its step's 20-minute limit.
+[[profile.ci.overrides]]
+filter = 'binary_id(hided::it) & test(/^pairing::away::/)'
+slow-timeout = { period = "60s", terminate-after = 4 }
+
 # A Windows core's ssh walks (hided/tests/it/windows_ssh_device.rs) send
 # this build's programs over the runner's loopback ssh, uncompressed through
 # `ssh.exe`'s input, at 4 to 10 MiB/s (300 MiB for the Linux walk). In their
