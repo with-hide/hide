@@ -49,7 +49,7 @@ export function GlanceNowLine({ parts, onOpen }: { parts: readonly NowPart[]; on
   const words = useNowWords(parts);
   if (parts.length === 0) return null;
   return (
-    <RowButton className="gap-sm rounded-sm bg-secondary px-sm py-xs text-body hover:fill-hovered" aria-label={`${words}, ${t("desk.now.open")}`} data-desk-glance-now={parts.map((part) => `${part.group}:${part.count}`).join(" ")} onClick={onOpen}>
+    <RowButton className="gap-sm rounded-sm bg-secondary px-sm py-xs text-body hover:bg-secondary hover:fill-hovered" aria-label={`${words}, ${t("desk.now.open")}`} data-desk-glance-now={parts.map((part) => `${part.group}:${part.count}`).join(" ")} onClick={onOpen}>
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-sm gap-y-xxs">
         {parts.map((part, at) => (
           <Fragment key={part.group}>
