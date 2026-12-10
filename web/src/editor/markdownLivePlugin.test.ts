@@ -336,3 +336,35 @@ describe("markdown live code blocks", () => {
     expect(row.querySelector("[data-copy-words]")).toBeNull();
   });
 });
+
+describe("markdown live page parts", () => {
+  const lineOf = (view: EditorView, text: string) => Array.from(view.contentDOM.querySelectorAll<HTMLElement>(".cm-line")).find((line) => line.textContent?.includes(text))!;
+
+  it("draws a `---` between blocks as a rule line with its marks hidden, and shows them under the caret", () => {
+    const doc = "above\n\n---\n\nbelow";
+    const view = open(doc);
+    const rule = view.contentDOM.querySelector(".cm-line.cm-md-rule");
+    expect(rule?.textContent).toBe("");
+    view.dispatch({ selection: { anchor: doc.indexOf("---") } });
+    expect(view.contentDOM.querySelector(".cm-md-rule")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("---");
+  });
+
+  it("draws each item's mark in one box, keeps the lead of the item under the caret as text in that box, and marks a done task", () => {
+    const doc = "intro\n\n- one\n  - two\n- [x] done\n- [ ] open";
+    const view = open(doc);
+    expect(Array.from(view.contentDOM.querySelectorAll(".cm-md-list-mark")).map((mark) => mark.textContent)).toEqual(["•", "◦", "", ""]);
+    expect(lineOf(view, "done").className).toContain("cm-md-task-done");
+    expect(lineOf(view, "open").className).toMatch(/cm-md-task(?!-done)/);
+    expect(lineOf(view, "open").className).not.toContain("cm-md-task-done");
+    view.dispatch({ selection: { anchor: doc.indexOf("one") } });
+    const touched = lineOf(view, "one");
+    expect(touched.className).toContain("cm-md-list");
+    expect(touched.querySelector(".cm-md-list-mark")?.textContent).toBe("- ");
+  });
+
+  it("names each blank line between two blocks by the room it stands for, in a read-only text too", () => {
+    const view = open("# Title\n\nwords\n\n## Part\n\nend", { reveal: false });
+    expect(Array.from(view.contentDOM.querySelectorAll(".cm-md-gap")).map((line) => line.className.match(/cm-md-gap-(\w+)/)?.[1])).toEqual(["tight", "major", "tight"]);
+  });
+});

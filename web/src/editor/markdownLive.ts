@@ -15,13 +15,30 @@
 // source. A top-level fenced block whose language is `mermaid` is drawn as its
 // diagram the same way (`mermaid`), and is revealed like an HTML block; so is
 // a top-level GFM table (`table`), which the plugin draws with the renderer
-// the phone uses.
+// the phone uses. A `---` line between blocks draws as a rule (`rule`).
+//
+// The blank lines that part two top-level blocks carry the room between them
+// (`gap`), named by what stands around them; a file document draws each step
+// at its own height, as a page sets the space between its paragraphs, its
+// headings and its lists, and a read-only text leaves its blank lines as they are.
 
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { Text } from "@codemirror/state";
 import { isMermaidInfo } from "../markdownMermaid";
 
-export type LiveKind = "hide" | "autolinkMark" | "bullet" | "listItem" | "checkbox" | "heading" | "codeHead" | "codeBlock" | "fenceLine" | "quote" | "link" | "plain" | "codeInline" | "html" | "image" | "mermaid" | "table";
+export type LiveKind = "hide" | "autolinkMark" | "bullet" | "listItem" | "checkbox" | "heading" | "codeHead" | "codeBlock" | "fenceLine" | "quote" | "link" | "plain" | "codeInline" | "html" | "image" | "mermaid" | "table" | "rule" | "gap";
+
+/**
+ * The room a blank line between two top-level blocks stands for, smallest first: under a heading (`tight`), between
+ * two blocks of words and on each side of a rule, whose own line adds the rest (`flow`), above a fourth to sixth level
+ * heading (`minor`), after a list or a table and above a third level heading (`break`), above a second level heading
+ * (`major`) and above a first (`title`).
+ */
+export const GAP_STEPS = ["tight", "flow", "minor", "break", "major", "title"] as const;
+export type GapStep = (typeof GAP_STEPS)[number];
+
+/** A list item's mark at each depth, as a page draws nested lists: a disc, a circle, then a square. */
+export const LIST_BULLETS = ["•", "◦", "▪"] as const;
 
 export type LiveRange = {
   from: number;
@@ -31,8 +48,12 @@ export type LiveRange = {
   level?: number;
   /** `listItem`: how many lists hold the item's list (0 for a top-level item). */
   depth?: number;
-  /** Task checkbox state. */
+  /** Task checkbox state; on a `listItem`, the state of the task it holds, absent when it holds none. */
   checked?: boolean;
+  /** `listItem`: the selection touches the item's line, so the editor keeps its lead as text the caret goes into. */
+  shown?: boolean;
+  /** `gap`: the room the blank line stands for. */
+  gap?: GapStep;
   /** `html`: the source to draw, and whether it takes whole lines (an HTML block) or sits in a line (a tag). */
   html?: string;
   block?: boolean;
@@ -40,7 +61,7 @@ export type LiveRange = {
   src?: string;
   alt?: string;
   title?: string;
-  /** `mermaid`: the diagram's source, the text between the fences; `table`: the table's source; `codeHead`: the block's code as it is copied; `listItem`: the mark it draws (`•`, or an ordered item's number). */
+  /** `mermaid`: the diagram's source, the text between the fences; `table`: the table's source; `codeHead`: the block's code as it is copied; `listItem`: the mark it draws (a bullet of `LIST_BULLETS`, an ordered item's number, or nothing for a task, whose checkbox stands there). */
   source?: string;
   /** `codeHead`: the language the fence names, null when it names none. */
   language?: string | null;
@@ -116,24 +137,28 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
       }
 
       if (name === "ListMark") {
-        // A bullet list draws one bullet in place of `-`, `*` or `+`; an
-        // ordered list keeps its number. The list is the grandparent: a
-        // ListItem holds the mark and its own list holds the item.
+        // An item's lead, from the line's start through the mark and the
+        // spaces after it, draws as one mark of one width so the item's
+        // wrapped lines hang under its words: a bullet in place of `-`, `*` or
+        // `+`, an ordered list's number, and nothing for a task, whose
+        // checkbox stands there. The list is the grandparent: a ListItem holds
+        // the mark and its own list holds the item. An item opened after a
+        // quote's `>` has no lead of its own, and draws only its bullet.
         const list = node.parent?.parent?.name;
-        if (list === "BulletList" && !lineTouched(node.from)) {
-          ranges.push({ from: node.from, to: node.to, kind: "bullet" });
-        }
-        // The item's lead, from the line's start through the mark and the
-        // spaces after it, for a text that hangs an item's wrapped lines under
-        // its words (a read-only text); an item opened after a quote's `>` has none.
         const line = doc.lineAt(node.from);
-        if (doc.sliceString(line.from, node.from).trim() === "" && !lineTouched(node.from)) {
-          let to = node.to;
-          while (to < line.to && to - node.to < 4 && doc.sliceString(to, to + 1) === " ") to += 1;
-          let depth = -1;
-          for (let up: SyntaxNode | null = node.parent; up; up = up.parent) if (up.name === "BulletList" || up.name === "OrderedList") depth += 1;
-          ranges.push({ from: line.from, to, kind: "listItem", depth, source: list === "BulletList" ? "•" : doc.sliceString(node.from, node.to) });
+        const touched = lineTouched(node.from);
+        if (doc.sliceString(line.from, node.from).trim() !== "") {
+          if (list === "BulletList" && !touched) ranges.push({ from: node.from, to: node.to, kind: "bullet" });
+          return;
         }
+        let to = node.to;
+        while (to < line.to && to - node.to < 4 && doc.sliceString(to, to + 1) === " ") to += 1;
+        let depth = -1;
+        for (let up: SyntaxNode | null = node.parent; up; up = up.parent) if (up.name === "BulletList" || up.name === "OrderedList") depth += 1;
+        const marker = node.parent?.getChild("Task")?.getChild("TaskMarker");
+        const checked = marker ? doc.sliceString(marker.from, marker.to).toLowerCase().includes("x") : undefined;
+        const source = marker ? "" : list === "BulletList" ? LIST_BULLETS[Math.min(depth, LIST_BULLETS.length - 1)] : doc.sliceString(node.from, node.to);
+        ranges.push({ from: line.from, to, kind: "listItem", depth, source, shown: touched, ...(checked === undefined ? {} : { checked }) });
         return;
       }
 
@@ -154,6 +179,16 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
             ranges.push({ from: first.from, to: last.to, kind: "mermaid", source: diagram });
             return false;
           }
+        }
+        return;
+      }
+
+      if (name === "HorizontalRule") {
+        // A rule between blocks draws as a line; inside a quote or a list it
+        // shares its line with that container's marks, and stays as written.
+        if (parent === "Document") {
+          const line = doc.lineAt(node.from);
+          if (!lineTouched(node.from)) ranges.push({ from: line.from, to: line.to, kind: "rule" });
         }
         return;
       }
@@ -304,8 +339,46 @@ export function markdownLivePlan(tree: Tree, doc: Text, selection: { from: numbe
     else ranges.push({ from: node.from, to: node.to, kind: "plain" });
   }
 
+  ranges.push(...blockGaps(tree, doc));
   ranges.sort((left, right) => left.from - right.from || left.to - right.to);
   return ranges;
+}
+
+const WIDER_BREAK = new Set(["BulletList", "OrderedList", "Table"]);
+const HEADING_GAPS: Record<number, GapStep> = { 1: "title", 2: "major", 3: "break", 4: "minor", 5: "minor", 6: "minor" };
+
+/** What the blank lines between `before` and `after` stand for: a heading keeps what follows close, else the wider of the two blocks' rooms. */
+function gapBetween(before: SyntaxNode, after: SyntaxNode): GapStep {
+  if (HEADINGS[before.name] !== undefined) return "tight";
+  const below: GapStep = WIDER_BREAK.has(before.name) ? "break" : "flow";
+  const level = HEADINGS[after.name];
+  const above: GapStep = level !== undefined ? HEADING_GAPS[level]! : "flow";
+  return GAP_STEPS.indexOf(below) >= GAP_STEPS.indexOf(above) ? below : above;
+}
+
+/**
+ * The blank lines that part each two top-level blocks: the first stands for the room between them, and each further
+ * one, which Markdown reads as the same break, for the room between two blocks of words.
+ */
+function blockGaps(tree: Tree, doc: Text): LiveRange[] {
+  const gaps: LiveRange[] = [];
+  let before: SyntaxNode | null = null;
+  for (let block = tree.topNode.firstChild; block; block = block.nextSibling) {
+    if (before) {
+      // A block that ends with its line break ends on the line before.
+      const end = doc.lineAt(before.to);
+      const last = end.from === before.to && before.to > before.from ? end.number - 1 : end.number;
+      const first = doc.lineAt(block.from).number;
+      const step = gapBetween(before, block);
+      for (let number = last + 1; number < first; number += 1) {
+        const line = doc.line(number);
+        if (line.text.trim() !== "") continue;
+        gaps.push({ from: line.from, to: line.from, kind: "gap", gap: number === last + 1 ? step : "flow" });
+      }
+    }
+    before = block;
+  }
+  return gaps;
 }
 
 function enclosing(node: SyntaxNode, name: string): { from: number; to: number } | null {
