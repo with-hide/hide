@@ -3,7 +3,7 @@
   "versions": [
     {
       "version": "1.4.2",
-      "date": "2026-12-10",
+      "date": "2026-12-11",
       "highlights": [],
       "changes": [
         {
@@ -18,7 +18,7 @@
         {
           "kind": "change",
           "text": {
-            "en": "A paired computer that runs an older Hide shows an amber dot and its version on its tile, and ? on its screen updates it from here.",
+            "en": "A paired computer that runs an older Hide shows an amber dot and its version on its tile, and the ? button on its screen updates it from here.",
             "ko": "옛 버전 Hide를 쓰는 연결한 컴퓨터는 기기 칸에 주황 점과 버전이 보이고, 그 화면의 ?를 누르면 여기서 바로 업데이트해요.",
             "zh-CN": "运行旧版 Hide 的配对电脑会在它的格子上显示橙色圆点和版本号，在它的画面中按 ? 就能从这里更新它。",
             "ja": "古い Hide を使っているつないだコンピューターは、その枠にオレンジの点とバージョンが表示され、その画面の ? を押すとここから更新できます。"
@@ -157,6 +157,24 @@
             "ko": "끝난 에이전트가 남긴 세션을 다른 에이전트가 hide agent adopt로 넘겨받아 끝낼 수 있어요.",
             "zh-CN": "智能体可以用 hide agent adopt 接管已结束的智能体留下的会话，从而仍能结束它们。",
             "ja": "終了したエージェントが残したセッションを、別のエージェントが hide agent adopt で引き継いで終了できます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A bot room's head shows in one line how many threads need your turn, are unread and are working, and pressing it opens the bot's overview at Now with all of them.",
+            "ko": "봇 방 머리에 내 차례, 읽을 것, 작업 중인 스레드 수가 한 줄로 보여요. 누르면 봇 개요의 지금에서 그 스레드들을 한꺼번에 볼 수 있어요.",
+            "zh-CN": "机器人房间的顶部用一行显示有多少线程轮到你、待读和工作中，点一下就会在机器人概览的“现在”里一次看到它们。",
+            "ja": "ボットのルームの上部に、自分の番、未読、作業中のスレッドの数が1行で表示されます。押すとボットの概要の「今」でそれらをまとめて見られます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "When a parent agent rests without answering its child's question, its line says so, and pressing it opens the parent so you can have it answer.",
+            "ko": "부모 에이전트가 자식의 질문에 답하지 않고 쉬면 그 줄에 그렇게 보여요. 누르면 부모를 열어 답하게 할 수 있어요.",
+            "zh-CN": "父代理没有回答子代理的问题就停下时，它的那一行会注明这一点，点一下即可打开父代理让它回答。",
+            "ja": "親エージェントが子の質問に答えずに休むと、その行にそう表示されます。押すと親を開いて答えさせられます。"
           }
         },
         {
@@ -355,6 +373,15 @@
             "ko": "설정 목록의 키보드 포커스 테두리가 잘리지 않아요.",
             "zh-CN": "设置列表中的键盘焦点框会完整显示。",
             "ja": "設定の一覧のキーボードフォーカスの枠が欠けずに表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A letter from the agent a child waits on reaches it at once and counts as the answer, so the child goes on working and its question leaves Needs You.",
+            "ko": "자식 에이전트가 기다리던 상대의 편지는 바로 전해지고 답으로 처리돼요. 자식은 곧바로 일을 이어 가고, 그 질문도 내 차례에서 사라져요.",
+            "zh-CN": "子代理正在等待的那个代理发来的信会立即送达并算作回答，子代理随即继续工作，它的问题也会从“轮到你”中消失。",
+            "ja": "子エージェントが待っている相手からの手紙はすぐに届いて返事として扱われ、子はそのまま作業を続け、その質問も自分の番から消えます。"
           }
         }
       ]
