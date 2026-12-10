@@ -51,12 +51,12 @@ type SessionTools = {
  * one row (`PaneHeadBar`), so a session reads alike in its pane and beside a
  * Hide Bot thread. On the left the session as the pane head draws it, its
  * status, its agent, its ancestors (each opening that session beside Desk)
- * and its work name as the sidebar row names it; then what is to know of it,
- * the machine when it is another device (this machine is never named) and a
- * device that is not connected; then `Conductor` and the mission's chip when
- * it conducts one, the chip of the mission it works a node of, or its plan
- * chip; then what it made in the pane head's order (`MadeParts`), its
- * `뷰 N개` (`views`), its work, its PR mark (`pr`). On the right its tools
+ * and its work name as the sidebar row names it, `Conductor` after it when it
+ * conducts a mission; then what is to know of it, the machine when it is
+ * another device (this machine is never named) and a device that is not
+ * connected; then what it made in the pane head's order (`MadeParts`): its
+ * `뷰 N개` (`views`), its work (the chip of the mission it conducts or works a
+ * node of, and its plan chip), its PR mark (`pr`). On the right its tools
  * (`SessionHeadTools`); `‹ 한눈에` above it closes it, so it has no `✕` of
  * its own. Short of room the mission's chip folds first, below the narrow
  * pane head, since the thread's list at the left names it too; `뷰 N개` and
@@ -89,14 +89,9 @@ export function SessionHead({ job, row, machine, disconnected, ended = null, vie
   const agentId = job?.agent_id ?? null;
   const works = useMemo(() => (row && !conducts ? missionWorkedIn(rest, row, agentId) : null), [rest, row, conducts, agentId]);
   const lead = job ? <JobLead job={job} /> : row ? <><StatusMark mark={row.mark} /><AgentMark kind={row.agent_kind} /></> : null;
-  // The mission's chip on the pane head's own chip, its hover card the Conductor pane's, as a thread's replies draw a
-  // mission their session leads; a Conductor's is led by the word alone, as the thread's list names a Conductor's line.
-  const work = conducts ? (
-    <>
-      <span className="shrink-0 text-foreground" data-desk-session-conductor="true">{t("mission.conductor")}</span>
-      <PaneMissionChip paneId={paneId} mission={conducts} actions={deskActions} />
-    </>
-  ) : (
+  // The mission's chip is the pane head's own chip, its hover card the Conductor pane's, as a thread's replies draw a
+  // mission their session leads.
+  const work = conducts ? <PaneMissionChip paneId={paneId} mission={conducts} actions={deskActions} /> : (
     <>
       {works ? <PaneMissionChip paneId={works.mission.conductor.pane_id} mission={works.mission} actions={deskActions} /> : null}
       {sleeping ? null : <PanePlanChip paneId={paneId} actions={deskActions} />}
@@ -112,6 +107,9 @@ export function SessionHead({ job, row, machine, disconnected, ended = null, vie
         <Hint label={title} reveals>
           <span className="min-w-0 truncate text-foreground" aria-current="page" data-desk-session-title="true">{title}</span>
         </Hint>
+        {/* A Conductor's session says so in the word alone, as the thread's list names a Conductor's line, one grey step
+            under the title so the two never read as one name. */}
+        {conducts ? <span className="shrink-0 text-subtle-foreground" data-desk-session-conductor="true">{t("mission.conductor")}</span> : null}
         {ended ? <span className="shrink-0" data-desk-session-ended="true">{t("desk.job.done")}</span> : null}
         {machine ? <DeviceChip label={machine} variant="inline" className="shrink-0" /> : null}
         {disconnected ? <span className="shrink-0 text-warning" data-desk-session-disconnected="true">{t("desk.room.disconnected")}</span> : null}

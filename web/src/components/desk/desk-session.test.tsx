@@ -88,8 +88,8 @@ describe("the session panel's head (Doop H 다, operator decision 2026-11-25)", 
     useShellStore.setState({ rest: { missions: { items: [mission] } } as unknown as SnapshotRest, agents: [{ pane_id: "w1:p2", device_id: "mac" } as AgentRow] });
     try {
       const container = await head(null);
+      expect(container.querySelector("header [data-desk-session-title] ~ [data-desk-session-conductor]")?.textContent).toBe("Conductor");
       const work = container.querySelector('header [data-desk-session-mission="mission-101"]')!;
-      expect(work.querySelector("[data-desk-session-conductor]")?.textContent).toBe("Conductor");
       const chip = work.querySelector<HTMLElement>('[data-pane-mission-chip="mission-101"]')!;
       expect(chip.textContent).toContain("M101");
       expect(document.body.querySelector("[data-pane-mission]")).toBeNull();
