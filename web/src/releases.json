@@ -2,6 +2,395 @@
   "schema": 1,
   "versions": [
     {
+      "version": "1.4.2",
+      "date": "2026-12-10",
+      "highlights": [
+        {
+          "drawing": "hide-bots",
+          "chapter": null,
+          "settings": null,
+          "links": [],
+          "text": {
+            "en": {
+              "title": "Follow a bot's work from its thread",
+              "line": "The conversation stays at the right, and the thread lists the sessions, missions, pull requests and files it opened at the left. Answer a mission's question right in the thread."
+            },
+            "ko": {
+              "title": "봇에게 맡긴 일은 스레드 한 곳에서 따라가세요",
+              "line": "대화는 오른쪽에 그대로 두고, 스레드가 연 세션, 미션, PR, 파일을 왼쪽 목록에서 열어 봐요. 미션의 질문도 스레드 안에서 바로 답해요."
+            },
+            "zh-CN": {
+              "title": "在线程里跟进交给机器人的工作",
+              "line": "对话留在右侧，线程打开的会话、任务、拉取请求和文件列在左侧随时打开。任务的问题也能直接在线程里回答。"
+            },
+            "ja": {
+              "title": "ボットに任せた仕事はスレッドひとつで追いかけましょう",
+              "line": "会話は右側にそのまま残り、スレッドが開いたセッション、ミッション、プルリクエスト、ファイルを左の一覧から開けます。ミッションの質問もスレッドの中で答えられます。"
+            }
+          }
+        },
+        {
+          "drawing": "devices",
+          "chapter": null,
+          "settings": null,
+          "links": [],
+          "text": {
+            "en": {
+              "title": "Update an older paired computer from this one",
+              "line": "A paired computer that runs an older Hide shows an amber dot and its version on its tile. Open its screen, press ?, and update it from here."
+            },
+            "ko": {
+              "title": "연결한 다른 컴퓨터가 옛 버전이면 여기서 업데이트하세요",
+              "line": "옛 버전 Hide를 쓰는 컴퓨터는 기기 칸에 주황 점과 버전이 보여요. 그 화면을 열고 ?를 누르면 여기서 바로 업데이트해요."
+            },
+            "zh-CN": {
+              "title": "配对的电脑版本较旧时，直接在这台电脑上更新它",
+              "line": "运行旧版 Hide 的配对电脑会在它的格子上显示橙色圆点和版本号。打开它的画面，按 ?，就能在这里更新它。"
+            },
+            "ja": {
+              "title": "つないだ別のコンピューターが古ければ、ここから更新しましょう",
+              "line": "古い Hide を使っているコンピューターは、その枠にオレンジの点とバージョンが表示されます。その画面を開いて ? を押せば、ここから更新できます。"
+            }
+          }
+        }
+      ],
+      "changes": [
+        {
+          "kind": "change",
+          "text": {
+            "en": "Sessions a bot thread starts show in Working and Idle like any other delegated session; their questions still reach Needs You only as the thread's one line.",
+            "ko": "봇 스레드가 시작한 세션도 다른 위임 세션처럼 작업 중과 쉬는 중에 보여요. 그 세션의 질문은 지금처럼 스레드 한 줄로만 내 차례에 떠요.",
+            "zh-CN": "机器人线程启动的会话现在会像其他委派会话一样显示在“工作中”和“空闲”里；它们的问题仍只以该线程的一行出现在“轮到你”中。",
+            "ja": "ボットのスレッドが始めたセッションも、ほかの委任セッションと同じく作業中とアイドルに表示されます。その質問は今までどおりスレッドの1行として自分の番に出ます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "In a bot room, a thread's reply bar shows its sessions and mission while they work, and the pull requests they opened.",
+            "ko": "봇 방의 답글줄에 그 스레드의 세션과 미션이 일하는 모습과 그들이 연 PR이 보여요.",
+            "zh-CN": "在机器人房间里，线程的回复栏会显示其会话和任务的工作状态，以及它们打开的拉取请求。",
+            "ja": "ボットのルームでは、スレッドの返信欄にそのセッションとミッションの作業状況と、開いたプルリクエストが表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Hide AI reads a bot thread as it reads a session: a short title, a line for what its turn is doing, and missed work and suggestions.",
+            "ko": "Hide AI가 봇 스레드도 세션처럼 읽어서 짧은 제목, 지금 하는 일 한 줄, 빠뜨린 일과 제안을 보여 줘요.",
+            "zh-CN": "Hide AI 会像读会话一样读机器人线程：给出简短标题、说明当前回合在做什么的一行，以及遗漏的工作和建议。",
+            "ja": "Hide AI がボットのスレッドもセッションと同じように読み、短いタイトル、今の作業を示す1行、やり残しと提案を表示します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Drag the edge of a thread's list to make it wider or narrower, or fold it to a rail of icons.",
+            "ko": "스레드 왼쪽 목록의 가장자리를 끌어 폭을 바꾸거나 아이콘 줄로 접을 수 있어요.",
+            "zh-CN": "拖动线程列表的边缘可以调宽或调窄，也可以折叠成一列图标。",
+            "ja": "スレッドの一覧の端をドラッグして幅を変えたり、アイコンの列に折りたたんだりできます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A session opened beside a thread has a one-row head, so its terminal gets more room.",
+            "ko": "스레드 옆에 연 세션의 머리가 한 줄로 줄어 터미널이 더 넓어졌어요.",
+            "zh-CN": "在线程旁打开的会话，标题栏缩为一行，终端空间更大。",
+            "ja": "スレッドの横で開いたセッションのヘッダーが1行になり、ターミナルが広くなりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A mission Conductor that a bot thread started wears the bot's face in your lists, and pressing it opens that thread.",
+            "ko": "봇 스레드가 시작한 미션의 Conductor 줄에 봇 얼굴이 붙고, 누르면 그 스레드가 열려요.",
+            "zh-CN": "由机器人线程启动的任务 Conductor 在列表中会显示该机器人的头像，点按即可打开那个线程。",
+            "ja": "ボットのスレッドが始めたミッションの Conductor の行にはボットの顔が付き、押すとそのスレッドが開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "In a bot room, a finished reply you have not read stands on a faint green and a question on a faint yellow, in place of the new-posts line.",
+            "ko": "봇 방에서 안 읽은 답은 옅은 초록, 질문은 옅은 노랑 배경으로 보여요. 새 글 줄은 없어졌어요.",
+            "zh-CN": "在机器人房间里，未读的完成回复显示为淡绿色底，提问显示为淡黄色底，取代了原来的新帖子那一行。",
+            "ja": "ボットのルームでは、未読の完了した返信は薄い緑、質問は薄い黄色の背景で表示され、新着の行はなくなりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Deleting a bot thread lets you end its sessions too, and names the sessions that would keep running.",
+            "ko": "봇 스레드를 지울 때 세션도 끝낼 수 있고, 계속 돌 세션의 이름이 보여요.",
+            "zh-CN": "删除机器人线程时可以同时结束它的会话，并会列出将继续运行的会话名称。",
+            "ja": "ボットのスレッドを削除するときにセッションも終了でき、動き続けるセッションの名前が表示されます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "A session's bar and a bot thread's bar name the model the default ran, such as Default · Opus 5.5, on the desktop and the phone.",
+            "ko": "세션과 봇 스레드의 막대에 기본 모델이 실제로 무엇이었는지 기본 · Opus 5.5처럼 보여요. 폰에서도 같아요.",
+            "zh-CN": "会话栏和机器人线程栏会写出默认实际使用的模型，例如 默认 · Opus 5.5，桌面和手机都一样。",
+            "ja": "セッションのバーとボットのスレッドのバーに、既定で実際に動いたモデルが 既定 · Opus 5.5 のように表示されます。スマホでも同じです。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "While you are in a bot thread, Ctrl+Tab moves only between that thread's conversation, sessions and files.",
+            "ko": "봇 스레드 안에서는 Ctrl+Tab이 그 스레드의 대화, 세션, 파일 사이만 오가요.",
+            "zh-CN": "在机器人线程中，Ctrl+Tab 只在该线程的对话、会话和文件之间切换。",
+            "ja": "ボットのスレッドの中では、Ctrl+Tab がそのスレッドの会話、セッション、ファイルの間だけを移動します。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "The first run ends by letting you choose how to start: work in terminals or hand work to a bot.",
+            "ko": "첫 실행 끝에서 터미널에서 일할지 봇에게 맡길지, 시작할 방식을 고를 수 있어요.",
+            "zh-CN": "首次运行的最后可以选择开始方式：在终端里工作，或把工作交给机器人。",
+            "ja": "初回起動の最後に、ターミナルで作業するかボットに任せるか、始め方を選べます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "An image, PDF or text file that an agent on a paired computer opened outside its projects shows on this computer's screen of it.",
+            "ko": "연결한 다른 컴퓨터의 에이전트가 프로젝트 밖에서 연 이미지, PDF, 텍스트 파일도 이 컴퓨터에서 그 기기 화면으로 볼 수 있어요.",
+            "zh-CN": "配对电脑上的智能体在项目之外打开的图片、PDF 或文本文件，现在也能在这台电脑上查看该设备的画面时显示。",
+            "ja": "つないだ別のコンピューターのエージェントがプロジェクト外で開いた画像、PDF、テキストファイルも、このコンピューターからその画面で見られます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "Files outside your projects that agents open are no longer refused after 32 tabs: past 64, the tab you have not looked at longest sleeps and opens again when shown.",
+            "ko": "에이전트가 연 프로젝트 밖 파일이 32개를 넘어도 거절되지 않아요. 64개를 넘으면 가장 오래 안 본 탭부터 잠들고, 누르면 다시 열려요.",
+            "zh-CN": "智能体打开的项目外文件超过 32 个标签页后不再被拒绝；超过 64 个时，最久没看的标签页会休眠，再次显示时重新打开。",
+            "ja": "エージェントが開いたプロジェクト外のファイルは、32タブを超えても拒否されなくなりました。64を超えると最も長く見ていないタブから休止し、表示すると再び開きます。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "In a conversation, letters and session lines between answers are dimmer, and a selected row's fill is lighter everywhere.",
+            "ko": "대화에서 답 사이의 편지와 세션 줄이 한 단계 흐려졌고, 선택한 줄의 배경도 어디서나 옅어졌어요.",
+            "zh-CN": "对话中，回答之间的信件和会话行变暗了一些，各处选中行的底色也更浅了。",
+            "ja": "会話では、回答の間にある手紙とセッションの行が少し薄くなり、選んだ行の背景もどこでも淡くなりました。"
+          }
+        },
+        {
+          "kind": "change",
+          "text": {
+            "en": "An agent can take over the sessions an ended agent left behind with hide agent adopt, so they can still be ended.",
+            "ko": "끝난 에이전트가 남긴 세션을 다른 에이전트가 hide agent adopt로 넘겨받아 끝낼 수 있어요.",
+            "zh-CN": "智能体可以用 hide agent adopt 接管已结束的智能体留下的会话，从而仍能结束它们。",
+            "ja": "終了したエージェントが残したセッションを、別のエージェントが hide agent adopt で引き継いで終了できます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot thread shows the answer its agent gives on its own after background work ends, not only Background command ended.",
+            "ko": "백그라운드 작업이 끝난 뒤 봇이 스스로 한 답이 스레드에 보여요.",
+            "zh-CN": "后台工作结束后，机器人自己给出的回答会显示在线程里，而不只是 Background command ended。",
+            "ja": "バックグラウンドの作業が終わった後にボットが自分から返した答えが、スレッドに表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot reads its own Memory cards rather than the project's card of the same number, and the cards it was given are recorded, so they no longer go stale.",
+            "ko": "봇이 번호가 같은 프로젝트 카드 대신 자기 Memory 카드를 읽고, 받은 카드가 기록돼서 오래됨으로 밀려나지 않아요.",
+            "zh-CN": "机器人会读取自己的 Memory 卡片，而不是编号相同的项目卡片；给过它的卡片也会被记录，不会再变成过时。",
+            "ja": "ボットは番号が同じプロジェクトのカードではなく自分の Memory カードを読み、渡されたカードが記録されるので古い扱いになりません。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "An automation run whose agent has finished and waits only for a letter's reply now ends, so later scheduled runs are no longer skipped.",
+            "ko": "에이전트가 답을 마치고 편지 답장만 기다리는 자동화 실행이 끝나서, 다음 예약 실행이 건너뛰어지지 않아요.",
+            "zh-CN": "智能体已经完成、只在等待信件回复的自动化运行现在会结束，之后按时间的运行不再被跳过。",
+            "ja": "エージェントが答え終わり、手紙の返事を待っているだけの自動化の実行が終わるようになり、次の予定の実行が飛ばされなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A branch's PR card in the sidebar stays open when the pointer reaches the button inside it.",
+            "ko": "사이드바 브랜치 줄의 PR 카드가 안의 버튼으로 마우스를 옮겨도 닫히지 않아요.",
+            "zh-CN": "侧栏中分支的拉取请求卡片在指针移到其中的按钮上时不再关闭。",
+            "ja": "サイドバーのブランチの PR カードが、中のボタンにポインターを移しても閉じなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "When a bot thread's dot asks for you, what it asks shows over its box, and pressing it goes to the reply that holds the matter.",
+            "ko": "봇 스레드의 점이 나를 부르면 묻는 내용이 입력칸 위에 보이고, 누르면 그 내용이 담긴 답으로 가요.",
+            "zh-CN": "机器人线程的圆点在叫你时，它问的内容会显示在输入框上方，点按会跳到包含正文的那条回复。",
+            "ja": "ボットのスレッドの点があなたを呼ぶと、聞いている内容が入力欄の上に表示され、押すとその内容を含む返信に移ります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A bot thread's dot has the same colour in the sidebar, the bot room and Unread.",
+            "ko": "봇 스레드의 점 색이 사이드바, 봇 방, 읽을 것 어디서나 같아요.",
+            "zh-CN": "机器人线程的圆点在侧栏、机器人房间和待读中颜色一致。",
+            "ja": "ボットのスレッドの点の色が、サイドバー、ボットのルーム、未読のどこでも同じになりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Finished sessions in a thread's list show as ended rather than failed, their conversation can be read, and their terminals scroll.",
+            "ko": "스레드 목록의 끝난 세션이 실패 대신 끝남으로 보이고, 대화를 읽고 터미널을 스크롤할 수 있어요.",
+            "zh-CN": "线程列表中已结束的会话显示为已结束而不是失败，可以阅读其对话，终端也能滚动。",
+            "ja": "スレッドの一覧で終わったセッションが失敗ではなく終了と表示され、会話を読めて、ターミナルもスクロールできます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A turn you stop before the bot writes anything says so under your message.",
+            "ko": "봇이 답하기 전에 멈춘 턴도 내 메시지 아래에 중단됐다고 보여요.",
+            "zh-CN": "在机器人写出任何内容之前停止的回合，也会在你的消息下方注明已中断。",
+            "ja": "ボットが何か書く前に止めたターンも、あなたのメッセージの下に中断と表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Messages you send while a bot answers stay in view instead of slipping below the box.",
+            "ko": "봇이 답하는 동안 보낸 메시지가 입력칸 아래로 숨지 않고 보여요.",
+            "zh-CN": "在机器人回答时发送的消息会保持可见，不再滑到输入框下方。",
+            "ja": "ボットが答えている間に送ったメッセージが、入力欄の下に隠れずに見えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Switching between Korean and English input no longer sends the line typed so far to the agent again.",
+            "ko": "한글과 영어 입력을 오가도 지금까지 친 줄이 에이전트에 다시 보내지지 않아요.",
+            "zh-CN": "在韩文和英文输入法之间切换时，不会再把已输入的整行重新发给智能体。",
+            "ja": "韓国語と英語の入力を切り替えても、それまで打った行がエージェントにもう一度送られなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Bold text right next to Korean, Chinese or Japanese words shows as bold in agent replies, without leftover stars.",
+            "ko": "에이전트 답에서 한글, 중국어, 일본어 바로 옆의 굵은 글씨가 별표 없이 제대로 보여요.",
+            "zh-CN": "智能体回复中紧挨着中文、日文或韩文的粗体会正确显示为粗体，不再留下星号。",
+            "ja": "エージェントの返信で、日本語、中国語、韓国語のすぐ隣の太字が、星印を残さず正しく表示されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "In a message box, the up arrow on a wrapped line moves the caret instead of bringing back an earlier message.",
+            "ko": "메시지 입력칸에서 줄바꿈된 긴 줄 위에서 ↑를 누르면 이전 메시지 대신 커서가 올라가요.",
+            "zh-CN": "在消息输入框中，在自动换行的长行上按上方向键会移动光标，而不是调出之前的消息。",
+            "ja": "メッセージ入力欄で折り返した長い行の上で ↑ を押すと、前のメッセージではなくカーソルが上に動きます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On the phone, a reply longer than one line uses the box's whole width.",
+            "ko": "폰에서 한 줄이 넘는 답장이 입력칸 너비를 다 써요.",
+            "zh-CN": "在手机上，超过一行的回复会占满输入框的整个宽度。",
+            "ja": "スマホで1行を超える返信が、入力欄の幅をすべて使います。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Hide uses less CPU in the background when you have many projects and pull requests.",
+            "ko": "프로젝트와 PR이 많을 때 Hide가 백그라운드에서 쓰는 CPU가 줄었어요.",
+            "zh-CN": "项目和拉取请求很多时，Hide 在后台占用的 CPU 更少了。",
+            "ja": "プロジェクトとプルリクエストが多いとき、Hide がバックグラウンドで使う CPU が減りました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Windows, a terminal window no longer flashes up while Hide checks Antigravity in the background.",
+            "ko": "Windows에서 Hide가 백그라운드로 Antigravity를 확인할 때 터미널 창이 번쩍 뜨지 않아요.",
+            "zh-CN": "在 Windows 上，Hide 在后台检查 Antigravity 时不会再闪出终端窗口。",
+            "ja": "Windows で、Hide がバックグラウンドで Antigravity を確認するときにターミナルの窓が一瞬開かなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On Windows, the tab of a new agent that never got a terminal can be closed and moved, and such a start now fails at once.",
+            "ko": "Windows에서 터미널이 생기지 않은 새 에이전트 탭을 닫거나 옮길 수 있고, 그런 시작은 바로 실패로 끝나요.",
+            "zh-CN": "在 Windows 上，没有生成终端的新智能体标签页可以关闭和移动，这样的启动现在会立即失败。",
+            "ja": "Windows で、ターミナルができなかった新しいエージェントのタブを閉じたり動かしたりでき、そのような開始はすぐに失敗として終わります。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Saving a file in a View works on network drives such as NFS that cannot swap two files.",
+            "ko": "파일 두 개를 맞바꾸지 못하는 NFS 같은 네트워크 드라이브에서도 보기에서 파일을 저장할 수 있어요.",
+            "zh-CN": "在无法交换两个文件的 NFS 等网络驱动器上，也能在视图中保存文件。",
+            "ja": "2つのファイルを入れ替えられない NFS などのネットワークドライブでも、ビューでファイルを保存できます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "On a paired computer, agents start in its plain-folder projects, its agent list follows its own Settings, and work handed out there is confirmed.",
+            "ko": "연결한 다른 컴퓨터의 일반 폴더 프로젝트에서도 에이전트를 시작할 수 있고, 그 컴퓨터 설정의 에이전트 목록이 그대로 반영되고, 거기서 맡긴 일도 확인돼요.",
+            "zh-CN": "在配对电脑上，智能体可以在它的普通文件夹项目中启动，智能体列表会跟随它自己的设置，在那里交出的工作也会得到确认。",
+            "ja": "つないだ別のコンピューターでは、普通のフォルダーのプロジェクトでもエージェントを始められ、エージェント一覧がそのコンピューターの設定どおりになり、そこで任せた仕事も確認されます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Antigravity's feedback survey shows as the agent asking you, so a letter to it no longer waits unseen.",
+            "ko": "Antigravity의 피드백 설문이 나를 부르는 질문으로 보여서, 그 에이전트에 보낸 편지가 보이지 않게 멈춰 있지 않아요.",
+            "zh-CN": "Antigravity 的反馈问卷会显示为智能体在询问你，发给它的信件不会再无声地卡住。",
+            "ja": "Antigravity のフィードバックアンケートがあなたへの質問として表示されるので、そのエージェントへの手紙が見えないまま止まらなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "A Codex CLI menu that opens right after a turn reads as a question, so typed words and letters no longer go into it.",
+            "ko": "턴 직후 열린 Codex CLI 메뉴를 질문으로 읽어서, 입력한 말이나 편지가 그 메뉴로 들어가지 않아요.",
+            "zh-CN": "回合刚结束时打开的 Codex CLI 菜单会被当作提问，输入的内容和信件不会再落进菜单里。",
+            "ja": "ターン直後に開いた Codex CLI のメニューを質問として読むので、入力した言葉や手紙がそのメニューに入らなくなりました。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "Ending an omp, Pi or Grok child agent really ends it, and a pane whose shell exits while it is not shown leaves the list.",
+            "ko": "omp, Pi, Grok 자식 에이전트를 끝내면 실제로 끝나고, 화면에 없던 pane의 셸이 끝나면 목록에서도 사라져요.",
+            "zh-CN": "结束 omp、Pi 或 Grok 子智能体时会真正结束它；未显示的窗格在其 shell 退出后也会从列表中消失。",
+            "ja": "omp、Pi、Grok の子エージェントを終了すると本当に終わり、表示されていないペインのシェルが終わると一覧からも消えます。"
+          }
+        },
+        {
+          "kind": "fix",
+          "text": {
+            "en": "The keyboard focus ring in the Settings list is drawn whole.",
+            "ko": "설정 목록의 키보드 포커스 테두리가 잘리지 않아요.",
+            "zh-CN": "设置列表中的键盘焦点框会完整显示。",
+            "ja": "設定の一覧のキーボードフォーカスの枠が欠けずに表示されます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "1.4.1",
       "date": "2026-12-07",
       "highlights": [],
