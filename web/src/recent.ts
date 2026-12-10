@@ -61,11 +61,11 @@ export function tabSurface(checkout: Checkout, tabId: string, deviceId: string):
 }
 
 export function displaySurface(checkout: Checkout, display: ViewDisplaySnapshot, deviceId: string): Surface {
-  return { key: `display\u0000${checkout.id}\u0000${display.id}`, kind: display.kind, deviceId, workspaceId: checkout.workspace_id, checkoutId: checkout.id, id: display.id, label: displayLabel(display) };
+  return { key: `display\u0000${checkout.id}\u0000${display.id}`, kind: display.kind, deviceId, workspaceId: checkout.workspace_id, checkoutId: checkout.id, id: display.id, label: displayTitle(display) };
 }
 
-/** A display's name as its tab says it: a card's title, else its label. */
-export function displayLabel(display: ViewDisplaySnapshot): string {
+/** A display's own name, as its tab says it: a card's title, else the label the core gave it (never one made from its place). */
+export function displayTitle(display: ViewDisplaySnapshot): string {
   return display.kind === "card" ? cardTitle(useShellStore.getState(), translate, display.card ?? null) : display.label;
 }
 

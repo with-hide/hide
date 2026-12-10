@@ -13,7 +13,7 @@ import { DESK_SCREEN, deskViewOf } from "./deskDesk";
 import { rightSide, type DeskRoomWindow } from "./deskRoom";
 import { threadRow } from "./deskThreads";
 import { translate } from "./i18n/client";
-import { displayLabel, displaySurface, observeThreadItem, panelItem, paneItem, paneKey, paneOfKey, placeItem, placeKey, recentEntries, recentPlaces, recentThreadItems, tabSurface, threadItemKey, threadViewKey, type CycleItem, type Surface } from "./recent";
+import { displayTitle, displaySurface, observeThreadItem, panelItem, paneItem, paneKey, paneOfKey, placeItem, placeKey, recentEntries, recentPlaces, recentThreadItems, tabSurface, threadItemKey, threadViewKey, type CycleItem, type Surface } from "./recent";
 import { frontCheckout, type RecentPlace, type SnapshotRest } from "./snapshot";
 import { focusedPaneOf, useShellStore } from "./store";
 import { listKey } from "./threadList";
@@ -232,7 +232,7 @@ export function threadItems(rest: SnapshotRest | null, scope: ThreadScope): Map<
   const view = deskViewOf(rest, scope.thread);
   for (const display of view ? areasOf(view.layout.root).flatMap((area) => area.displays) : []) {
     const key = threadViewKey(view!.path, display.id);
-    items.set(key, { key, title: displayLabel(display), detail: { kind: "view", surface: display.kind }, kind: display.kind, chip: null, agent: null, target: { kind: "thread", item: { kind: "view", displayId: display.id } } });
+    items.set(key, { key, title: displayTitle(display), detail: { kind: "view", surface: display.kind }, kind: display.kind, chip: null, agent: null, target: { kind: "thread", item: { kind: "view", displayId: display.id } } });
   }
   return items;
 }
