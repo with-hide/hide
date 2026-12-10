@@ -30,11 +30,11 @@ import { groupFolds, groupLines, ownRunKey, type GatheredRow, type KindRows } fr
 import { OwnRows } from "./OwnRows";
 import { hostLink } from "./hosts";
 import { humanTurnText } from "../humanTurn";
-import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts } from "./parts";
+import { AgentLead, AgentTitle, DeviceTag, PhoneChip, PhoneHumanTurn, PlaceParts, useConductorBot } from "./parts";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../components/ui/sheet";
 import { TreeChipFace } from "../components/tree-chip";
 import { agentSince, agentWorking, keyTag, type AgentGroup, type GroupRow, type PhoneAgent, type PhoneSleepingSession } from "./protocol";
-import { foldKey, openFold, setChildrenOpen, usePhone } from "./store";
+import { foldKey, openFold, openThread, setChildrenOpen, usePhone } from "./store";
 
 /**
  * A group's rows: the first few, then the folded ones once "더 보기" opened them (B7), with this computer's own lines (`own`) stood
@@ -273,6 +273,7 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
     ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`),
   ];
   const label = [words, agent.title, ...marks, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
+  const conductor = useConductorBot(agent);
   return (
     <div className="relative">
       <RowOverlayButton
@@ -280,8 +281,9 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
         hover={false}
         data-phone-agent={`${agent.device_id}|${agent.pane_id}`}
         className="active:bg-accent"
-        // A `look` row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11).
-        onClick={() => openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation")}
+        // A `look` row opens on 볼 것; a question, an approval or any other row on the conversation as before (B11); a
+        // Conductor a bot's thread handed off, that thread (operator 2026-12-10).
+        onClick={() => (conductor && agent.bot_conductor ? openThread(conductor.id, agent.bot_conductor.thread) : openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation"))}
       />
       <div className="pointer-events-none relative flex">
         <AgentRowBody
@@ -305,11 +307,11 @@ function AgentRow({ agent, nested, chip }: { agent: PhoneAgent; nested: boolean;
 }
 
 /** The phone's agent row on `SessionRowBody`: the marks and the first line, which the list's and the gathered view's rows share. */
-function AgentRowBody({ agent, links, elapsed, detail, foot, children }: { agent: PhoneAgent; links: AgentLinks; elapsed: string | null; detail: ReactNode; foot: ReactNode; children?: ReactNode }) {
+function AgentRowBody({ agent, here = true, links, elapsed, detail, foot, children }: { agent: PhoneAgent; here?: boolean; links: AgentLinks; elapsed: string | null; detail: ReactNode; foot: ReactNode; children?: ReactNode }) {
   return (
     <SessionRowBody
       size="phone"
-      mark={<AgentLead agent={agent} />}
+      mark={<AgentLead agent={agent} here={here} />}
       head={<>
         <span className="flex min-w-0 flex-1 items-center gap-xs"><AgentTitle agent={agent} /></span>
         <RowMarks links={links} />
@@ -428,8 +430,10 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
   const links = otherLinks ?? own;
   const marks = [...links.prs.map((pr) => pullLabel(pr)), ...links.missions.map(({ mission }) => `${t("mobile.tab.missions")} ${mission.title}`)];
   const label = [words, agent.title, ...marks, item.host.name, agentProductName(agent.agent_kind), agent.tool, agent.place, agent.device_label, elapsed].filter(Boolean).join(", ");
+  const conductor = useConductorBot(agent, item.here);
   const open = () => {
-    if (item.here) openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation");
+    if (item.here && conductor && agent.bot_conductor) openThread(conductor.id, agent.bot_conductor.thread);
+    else if (item.here) openDetail({ device_id: agent.device_id, pane_id: agent.pane_id }, agent.mark === "look" ? "looks" : "conversation");
     else openAddress(hostLink(item.host, keyTag(agent)));
   };
   return (
@@ -439,7 +443,7 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
       className={cn("rounded-none px-none py-none hover:bg-transparent active:bg-accent", rowDimmed(agent) && "opacity-(--opacity-dimmed)")}
       onClick={open}
     >
-      <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} turn={turn} computer={computer} />
+      <GatheredAgentFace agent={agent} links={links} elapsed={elapsed} turn={turn} computer={computer} here={item.here} />
     </RowButton>
   );
 }
@@ -449,11 +453,12 @@ function GatheredAgentRow({ agent, item, computer }: { agent: PhoneAgent; item: 
  * letters before its project. The gathered list draws it inside its press; a scene that shows the phone (What's new) draws it
  * with no links and no press.
  */
-export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, turn, computer }: { agent: PhoneAgent; links?: AgentLinks; elapsed: string | null; turn: string | null; computer: string | undefined }) {
+export function GatheredAgentFace({ agent, links = NO_LINKS, elapsed, turn, computer, here = true }: { agent: PhoneAgent; links?: AgentLinks; elapsed: string | null; turn: string | null; computer: string | undefined; /** The open computer's row, whose bot a Conductor's face is read from. */ here?: boolean }) {
   const { t } = useInterfaceTranslation();
   return (
     <AgentRowBody
       agent={agent}
+      here={here}
       links={links}
       elapsed={elapsed}
       detail={
