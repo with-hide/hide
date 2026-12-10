@@ -236,7 +236,7 @@ pub(super) fn asks_of(
     for node in view
         .nodes
         .iter()
-        .filter(|node| open && node.status == NodeStatus::Working)
+        .filter(|node| open && node.status.asks_for_its_worker())
     {
         let Some(raised) = worker(node) else {
             continue;

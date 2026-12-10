@@ -2254,6 +2254,25 @@ pub enum AskSubject {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<String>,
     },
+    /// The agent rests without answering the question a child it delegated
+    /// waits on, the child's title (`escalation::lay_unanswered`): who did
+    /// not do what. With its own question leading, the operator opens the
+    /// agent to have it answer; `answer_here` says the ask is the child's
+    /// raised question, which opens the child, where the operator answers.
+    ChildUnanswered {
+        child: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer_here: bool,
+    },
+}
+
+impl AskSubject {
+    /// Whether the core laid this as a question of its own on the row. Only
+    /// `ChildUnanswered` is not: it words the agent's own question, which
+    /// stays the row's demand wherever a surface reads the demand itself.
+    pub fn is_laid(&self) -> bool {
+        !matches!(self, Self::ChildUnanswered { .. })
+    }
 }
 
 /// The questions a row's session put to the operator that still wait, as
@@ -10417,6 +10436,10 @@ mod wire_enum_tests {
                 line: "line".into(),
                 quote: None,
             },
+            AskSubject::ChildUnanswered {
+                child: "verifier".into(),
+                answer_here: false,
+            },
         ];
         for variant in &subjects {
             match variant {
@@ -10425,7 +10448,8 @@ mod wire_enum_tests {
                 | AskSubject::MissionAttention { .. }
                 | AskSubject::InputUnconfirmed { .. }
                 | AskSubject::HumanTurn { .. }
-                | AskSubject::OpenAsk { .. } => {}
+                | AskSubject::OpenAsk { .. }
+                | AskSubject::ChildUnanswered { .. } => {}
             }
         }
         let causes = subjects

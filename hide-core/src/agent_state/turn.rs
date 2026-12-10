@@ -235,7 +235,7 @@ fn own_ask_since(agent: &SidebarAgentSnapshot) -> Option<u64> {
 /// Whether a root's lead raised descendant waited longer than the row's own
 /// ask, so the row leads with it (needs-you-cleanup D-13). Without its own
 /// ask the raise leads; an undated one never outranks a dated own ask.
-fn raised_leads(agent: &SidebarAgentSnapshot) -> bool {
+pub(crate) fn raised_leads(agent: &SidebarAgentSnapshot) -> bool {
     let Some(lead) = agent.raised.first() else {
         return false;
     };
@@ -425,6 +425,18 @@ pub(crate) fn row_state(agent: &SidebarAgentSnapshot) -> RowState {
         });
     if let Some(subject) = agent.ask_subject.clone().filter(|_| asking) {
         // The core's own question: the shell words it (hide-plan B14).
+        line = Some(RowLine {
+            subject: Some(subject),
+            ..RowLine::new("", "request", chip_tone)
+        });
+    }
+    // Whoever's question leads, the ask's own wording is the line too, so the
+    // desktop's ask and the phone's line say the one selected value.
+    if let Some(subject) = ask
+        .as_ref()
+        .and_then(|ask| ask.subject.clone())
+        .filter(|subject| matches!(subject, crate::model::AskSubject::ChildUnanswered { .. }))
+    {
         line = Some(RowLine {
             subject: Some(subject),
             ..RowLine::new("", "request", chip_tone)
@@ -1162,7 +1174,8 @@ pub(crate) fn derive_from_axes(agent: &mut SidebarAgentSnapshot) {
             crate::model::AskSubject::HumanTurn { place, .. } => first_line_cut(place),
             crate::model::AskSubject::OpenAsk { line, .. } => first_line_cut(line),
             crate::model::AskSubject::PlanReview { .. }
-            | crate::model::AskSubject::InputUnconfirmed { .. } => None,
+            | crate::model::AskSubject::InputUnconfirmed { .. }
+            | crate::model::AskSubject::ChildUnanswered { .. } => None,
         };
         (true, line)
     } else {

@@ -296,6 +296,7 @@ impl Runtime {
                     crate::model::AskSubject::InputUnconfirmed { .. } => "input_unconfirmed",
                     crate::model::AskSubject::HumanTurn { .. } => "human_turn",
                     crate::model::AskSubject::OpenAsk { .. } => "open_ask",
+                    crate::model::AskSubject::ChildUnanswered { .. } => "child_unanswered",
                 }),
             }));
         }
@@ -606,6 +607,7 @@ impl Runtime {
                 .find(|letter| letter.id == id)
                 .and_then(|letter| crate::display_text::one_line(letter.body.lines().next()?, 80))
         });
+        escalation::lay_unanswered(&mut rows, ledger.map(AsRef::as_ref));
         let mut stale_revisits = Vec::new();
         let mut adopted_revisits = Vec::new();
         for row in &mut rows {

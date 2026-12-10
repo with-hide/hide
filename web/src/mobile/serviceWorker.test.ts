@@ -94,6 +94,19 @@ it("words a mission node raised to the operator as 확인 필요, its title and 
   expect(phone.shown.map(({ body }) => body)).toEqual(["확인 필요 · device-row-simple · 일꾼 끝남, 일 남음 · project", "질문 · device-row-simple · project"]);
 });
 
+it("words a parent that rests without answering its child's question by the child's title, in the words the page posted", async () => {
+  const phone = phoneWorker();
+  const subject = { cause: "child_unanswered", child: "m5-removal-verify" };
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문", subject_child_unanswered: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject, place: "project" });
+  // Words cached by a page from before the cause keep the row's own sentence.
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject, place: "project" });
+  await phone.words({ needs_you: "내 차례", done: "읽을 것", status_question: "질문", subject_child_unanswered: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하게 하기", subject_child_unanswered_here: "답하지 않고 멈춤 · {{child}} 질문 · 열어서 답하기" });
+  await phone.push({ title: "task", state: "needs_you", status_code: "question", detail: "검증 2라운드와 병합이 아직 남았습니다", subject: { ...subject, answer_here: true }, place: "project" });
+  expect(phone.shown.map(({ body }) => body)).toEqual(["질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하게 하기 · project", "질문 · 검증 2라운드와 병합이 아직 남았습니다 · project", "질문 · 답하지 않고 멈춤 · m5-removal-verify 질문 · 열어서 답하기 · project"]);
+});
+
 it("words an unconfirmed brief by which input it was and whether its composer held it", async () => {
   const phone = phoneWorker();
   await phone.words({ needs_you: "내 차례", done: "읽을 것", status_idle: "대기", subject_input_unconfirmed_brief: "브리프 확인 안 됨", subject_input_unconfirmed_letter: "편지 확인 안 됨", subject_input_unconfirmed_brief_held: "브리프 못 받음", subject_input_unconfirmed_letter_held: "편지 못 받음" });
