@@ -165,6 +165,8 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
   // The face wears its agent's logo at its corner, whose overhang the bar's words start after (`BotFaceWithDot`).
   const agent = showReplyDetails || turn ? row.agent : null;
   const shownPulls = pulls?.of(row) ?? NO_PULLS;
+  // Something leads the PR mark (the replies and their time, or the working line), so a dot stands between them.
+  const led = turn !== null || row.replies > 0;
   return (
     <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 flex-col rounded-sm px-xs text-caption text-muted-foreground", size === "phone" && "min-h-(--size-touch-target)")} data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
@@ -178,6 +180,16 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
             {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
           </RowOverlayPress>
         ) : null}
+        {pulls && shownPulls.length > 0 ? (
+          // The pull requests of its sessions and their descendants as every row's one mark draws them, right after the
+          // reply's time or the working line, one dot apart as the time is from `답글 n`, never cut for the line after it
+          // (operator 2026-12-10).
+          // The mark's own press pads it by `xxs`, so the dot stands `xxs` from the time and from the mark alike.
+          <span className={cn("pointer-events-auto relative flex shrink-0 items-center", led && "-ml-xxs")} data-desk-thread-pr={row.number}>
+            {led ? <span aria-hidden="true" className="pointer-events-none">·</span> : null}
+            <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={pulls.onOpen} />
+          </span>
+        ) : null}
         {waiting && !turn ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
@@ -186,12 +198,6 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
         ) : null}
         {cancelFailed ? <span className="shrink-0 text-warning" data-desk-thread-cancel-failed={row.number}>{t("desk.list.cancelFailed")}</span> : null}
         {places.projects.length > 0 ? <RowProjects places={places} onFilter={onFilter} /> : null}
-        {pulls && shownPulls.length > 0 ? (
-          // The pull requests of its sessions and their descendants as every row's one mark draws them (child-working-10).
-          <span className="pointer-events-auto relative flex shrink-0" data-desk-thread-pr={row.number}>
-            <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={pulls.onOpen} />
-          </span>
-        ) : null}
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 opacity-0 group-hover/bar:opacity-100" />
       </span>
       {work && child ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={agent !== null} onThread={onOpen} actions={child} /> : null}

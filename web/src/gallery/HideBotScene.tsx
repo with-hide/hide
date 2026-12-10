@@ -484,7 +484,7 @@ function childWorkCase(now: number): { rows: DeskThreadRow[]; missions: Mission[
       post(64, "설정 화면 고치고 테스트까지", { state: "asking", mark: "turn", child_work: { sessions: [child("p6", "설정 화면 구현", "claude", { ask: "approval" }), child("p7", "테스트 보강", "codex")] } }),
       post(65, "봇 아이콘 시안 세 개 뽑아 줘", { state: "asking", mark: "turn", asking_missions: [asking.id], missions: [asking.id], child_work: { missions: [asking.id] } }),
       post(66, "스레드 목록 정리 미션", { replies: 4, ...made(pull(3871, "mergeable", "스레드 목록 정리")), child_work: { missions: [merging.id] } }),
-      post(67, "세션 결과 읽고 다음 할 일 정해 줘", { state: "thinking", mark: "going", child_work: { sessions: [child("p8", "화면 구현", "claude"), child("p9", "리뷰", "codex")] } }),
+      post(67, "세션 결과 읽고 다음 할 일 정해 줘", { state: "thinking", mark: "going", ...made(pull(3884, "pending", "다음 할 일")), child_work: { sessions: [child("p8", "화면 구현", "claude"), child("p9", "리뷰", "codex")] } }),
       post(69, "릴리스 노트 마무리", { replies: 4, unread: true, mark: "done", ...made(pull(3866, "merged", "릴리스 노트")), preview: { kind: "text", text: "릴리스 노트 PR 머지 완료" }, summary: "릴리스 노트 PR 머지 완료" }),
     ],
   };
