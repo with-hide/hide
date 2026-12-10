@@ -2382,7 +2382,10 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         show(&runtime, ops, "b1:m2"),
         Err("memory_card_not_found".to_owned())
     );
-    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["b1:m1".to_owned(), "m1".to_owned()]));
+    assert_eq!(
+        search(&runtime, ops, "merge"),
+        Ok(vec!["b1:m1".to_owned(), "m1".to_owned()])
+    );
     assert_eq!(search(&runtime, ops, "nextest"), Ok(vec!["m1".to_owned()]));
     let found = run(
         &runtime,
@@ -2402,7 +2405,10 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         show(&runtime, plain, "hide:m1"),
         Ok((json!("hide:m1"), json!("Answer in Korean after a merge")))
     );
-    assert_eq!(search(&runtime, plain, "merge"), Ok(vec!["hide:m1".to_owned()]));
+    assert_eq!(
+        search(&runtime, plain, "merge"),
+        Ok(vec!["hide:m1".to_owned()])
+    );
     assert_eq!(
         show(&runtime, plain, "m1"),
         Err("desk_project_unresolved".to_owned())
@@ -2413,7 +2419,10 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         show(&runtime, plain, "hide:m1"),
         Err("desk_bot_memory_off".to_owned())
     );
-    assert_eq!(search(&runtime, plain, "merge"), Err("desk_bot_memory_off".to_owned()));
+    assert_eq!(
+        search(&runtime, plain, "merge"),
+        Err("desk_bot_memory_off".to_owned())
+    );
     // A seat changes no card, its own bot's or its project's.
     assert_eq!(
         run(
@@ -2440,5 +2449,8 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         ),
         Err(crate::access::NEEDS_AGENT.to_owned())
     );
-    assert_eq!(show(&runtime, u64::MAX, "m1"), Err("desk_not_running".to_owned()));
+    assert_eq!(
+        show(&runtime, u64::MAX, "m1"),
+        Err("desk_not_running".to_owned())
+    );
 }

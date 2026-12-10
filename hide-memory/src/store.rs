@@ -9613,11 +9613,23 @@ PRAGMA user_version=14;"#,
     fn an_owned_card_name_reads_back_as_its_card_and_no_other_text_does() {
         for (owner, number) in [(None, 12), (Some("b3"), 12), (Some("hide"), 1)] {
             let name = owned_card_name(owner, number);
-            assert_eq!(parse_owned_card_name(&name), Some((owner, number)), "{name}");
+            assert_eq!(
+                parse_owned_card_name(&name),
+                Some((owner, number)),
+                "{name}"
+            );
         }
         assert_eq!(parse_owned_card_name("12"), Some((None, 12)));
         assert_eq!(parse_owned_card_name("b3:12"), Some((Some("b3"), 12)));
-        for refused in ["b3:", ":m12", "b3:m0", "b-3:m12", "b3: m12", "b3:m12:m1", "b3:x12"] {
+        for refused in [
+            "b3:",
+            ":m12",
+            "b3:m0",
+            "b-3:m12",
+            "b3: m12",
+            "b3:m12:m1",
+            "b3:x12",
+        ] {
             assert_eq!(parse_owned_card_name(refused), None, "{refused}");
         }
     }

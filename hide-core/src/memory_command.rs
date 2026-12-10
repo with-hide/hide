@@ -722,8 +722,13 @@ impl PreparedMemory {
                         0 => ADD_SESSION.to_owned(),
                         n => format!("{ADD_SESSION}-{n}"),
                     };
-                    let source =
-                        self.add_source(place.checkout()?, &identity.id, &root, &session_id, deadline);
+                    let source = self.add_source(
+                        place.checkout()?,
+                        &identity.id,
+                        &root,
+                        &session_id,
+                        deadline,
+                    );
                     let (_, batch_id) = batch_identity(&source, &serialized);
                     if !store
                         .has_batch(&batch_id)
@@ -748,7 +753,13 @@ impl PreparedMemory {
                     place.sessions_node.as_ref(),
                     &router,
                     self.language,
-                    &self.add_source(place.checkout()?, &identity.id, &root, &session_id, deadline),
+                    &self.add_source(
+                        place.checkout()?,
+                        &identity.id,
+                        &root,
+                        &session_id,
+                        deadline,
+                    ),
                     &group,
                     &CancelToken::new(),
                     &mut |store| admit_call(store),
@@ -1399,7 +1410,13 @@ mod tests {
             "waiting"
         );
         let card = fixture
-            .run(MemoryCommand::Show { number: 1, bot: None }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
         assert_eq!(card["verifying"], true);
         // Asked again while waiting, it stays as it is.
@@ -1433,7 +1450,13 @@ mod tests {
         assert_eq!(held["card"], "m1");
         assert_eq!(held["outcome"], "held");
         let shown = fixture
-            .run(MemoryCommand::Show { number: 1, bot: None }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
         let reason = shown["hold"]["reason"].as_str().unwrap();
         assert!(reason.starts_with("The operator now says"));
@@ -1459,7 +1482,13 @@ mod tests {
         );
         assert_eq!(
             fixture
-                .run(MemoryCommand::Show { number: 1, bot: None }, false)
+                .run(
+                    MemoryCommand::Show {
+                        number: 1,
+                        bot: None
+                    },
+                    false
+                )
                 .unwrap()["hold"],
             Value::Null
         );
@@ -1671,7 +1700,13 @@ mod tests {
             hide_memory::PromotionState::Outdated
         );
         let card = fixture
-            .run(MemoryCommand::Show { number: 1, bot: None }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
         assert_eq!(card["verifying"], true);
         assert!(
@@ -1840,7 +1875,13 @@ mod tests {
         let fixture = Fixture::new();
 
         let card = fixture
-            .run(MemoryCommand::Show { number: 1, bot: None }, false)
+            .run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
+                false,
+            )
             .unwrap();
 
         assert_eq!(card["card"], "m1");
@@ -1862,7 +1903,13 @@ mod tests {
         assert_eq!((item.pull_count, item.provided_session_count), (1, 1));
 
         assert_eq!(
-            fixture.run(MemoryCommand::Show { number: 9, bot: None }, false),
+            fixture.run(
+                MemoryCommand::Show {
+                    number: 9,
+                    bot: None
+                },
+                false
+            ),
             Err("memory_card_not_found".to_owned())
         );
         // A bot's own card is read only in its seat, never as the pane's
@@ -1880,7 +1927,13 @@ mod tests {
         let id = item.id;
         fixture.store().forget(&fixture.project_id, &id).unwrap();
         assert_eq!(
-            fixture.run(MemoryCommand::Show { number: 1, bot: None }, false),
+            fixture.run(
+                MemoryCommand::Show {
+                    number: 1,
+                    bot: None
+                },
+                false
+            ),
             Err("memory_card_forgotten".to_owned())
         );
     }
@@ -1985,7 +2038,11 @@ mod tests {
             json!({"card": "m1", "outcome": "restored"})
         );
         assert_eq!(
-            run(MemoryCommand::Show { number: 1, bot: None }).unwrap()["card"],
+            run(MemoryCommand::Show {
+                number: 1,
+                bot: None
+            })
+            .unwrap()["card"],
             "m1"
         );
         assert_eq!(
@@ -2086,7 +2143,10 @@ mod tests {
             .set_enabled(&fixture.project_id, false, true)
             .unwrap();
         for command in [
-            MemoryCommand::Show { number: 1, bot: None },
+            MemoryCommand::Show {
+                number: 1,
+                bot: None,
+            },
             MemoryCommand::Search {
                 words: "nextest".to_owned(),
             },
@@ -2113,7 +2173,13 @@ mod tests {
             }
             .valid()
         );
-        assert!(!MemoryCommand::Show { number: 0, bot: None }.valid());
+        assert!(
+            !MemoryCommand::Show {
+                number: 0,
+                bot: None
+            }
+            .valid()
+        );
         assert!(
             !MemoryCommand::Show {
                 number: 1,

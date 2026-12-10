@@ -1099,54 +1099,55 @@ fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comman
         words.pop();
     }
     let rest = words.join(" ");
-    let command =
-        match (verb, words.as_slice()) {
-            (Some("show"), [card]) => hide_core::memory_command::CardId::parse(card)
-                .map(|card| MemoryCommand::Show {
-                    number: card.number,
-                    bot: card.bot,
-                }),
-            (Some("forget"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Forget { number }),
-            (Some("undo"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Undo { number }),
-            (Some("release"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Release { number }),
-            (Some("recheck"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Recheck { number }),
-            (Some("placed"), [card, path]) => {
-                hide_core::memory_command::parse_card(card).map(|number| MemoryCommand::Placed {
-                    number,
-                    path: (*path).to_owned(),
-                })
-            }
-            (Some("building"), [card, branch, path]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Building {
-                    number,
-                    branch: (*branch).to_owned(),
-                    path: (*path).to_owned(),
-                }),
-            (Some(verb @ ("outdated" | "skipped" | "unbuilt" | "stale")), [card, reason @ ..])
-                if !reason.is_empty() =>
-            {
-                hide_core::memory_command::parse_card(card).map(|number| {
-                    let reason = reason.join(" ");
-                    match verb {
-                        "skipped" => MemoryCommand::Skipped { number, reason },
-                        "unbuilt" => MemoryCommand::Unbuilt { number, reason },
-                        "stale" => MemoryCommand::Stale { number, reason },
-                        _ => MemoryCommand::Outdated { number, reason },
-                    }
-                })
-            }
-            (Some("search"), [_, ..]) if !rest.trim().is_empty() => {
-                Some(MemoryCommand::Search { words: rest })
-            }
-            (Some("add"), [_, ..]) if !rest.trim().is_empty() => {
-                Some(MemoryCommand::Add { text: rest })
-            }
-            _ => None,
-        };
+    let command = match (verb, words.as_slice()) {
+        (Some("show"), [card]) => {
+            hide_core::memory_command::CardId::parse(card).map(|card| MemoryCommand::Show {
+                number: card.number,
+                bot: card.bot,
+            })
+        }
+        (Some("forget"), [card]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Forget { number }),
+        (Some("undo"), [card]) => {
+            hide_core::memory_command::parse_card(card).map(|number| MemoryCommand::Undo { number })
+        }
+        (Some("release"), [card]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Release { number }),
+        (Some("recheck"), [card]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Recheck { number }),
+        (Some("placed"), [card, path]) => {
+            hide_core::memory_command::parse_card(card).map(|number| MemoryCommand::Placed {
+                number,
+                path: (*path).to_owned(),
+            })
+        }
+        (Some("building"), [card, branch, path]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Building {
+                number,
+                branch: (*branch).to_owned(),
+                path: (*path).to_owned(),
+            }),
+        (Some(verb @ ("outdated" | "skipped" | "unbuilt" | "stale")), [card, reason @ ..])
+            if !reason.is_empty() =>
+        {
+            hide_core::memory_command::parse_card(card).map(|number| {
+                let reason = reason.join(" ");
+                match verb {
+                    "skipped" => MemoryCommand::Skipped { number, reason },
+                    "unbuilt" => MemoryCommand::Unbuilt { number, reason },
+                    "stale" => MemoryCommand::Stale { number, reason },
+                    _ => MemoryCommand::Outdated { number, reason },
+                }
+            })
+        }
+        (Some("search"), [_, ..]) if !rest.trim().is_empty() => {
+            Some(MemoryCommand::Search { words: rest })
+        }
+        (Some("add"), [_, ..]) if !rest.trim().is_empty() => {
+            Some(MemoryCommand::Add { text: rest })
+        }
+        _ => None,
+    };
     command
         .map(|command| CommandKind::Memory { command, json })
         .ok_or_else(|| MEMORY_USAGE.to_owned())
@@ -5059,7 +5060,10 @@ mod tests {
         assert_eq!(
             parse(&["hide", "memory", "show", "m3"]),
             Ok(CommandKind::Memory {
-                command: MemoryCommand::Show { number: 3, bot: None },
+                command: MemoryCommand::Show {
+                    number: 3,
+                    bot: None
+                },
                 json: false
             })
         );
@@ -5207,7 +5211,10 @@ mod tests {
     fn memory_answers_read_as_text_with_the_files_a_card_cites() {
         use hide_core::memory_command::MemoryCommand;
         let shown = memory_text(
-            &MemoryCommand::Show { number: 3, bot: None },
+            &MemoryCommand::Show {
+                number: 3,
+                bot: None,
+            },
             &serde_json::json!({
                 "card": "m3", "title": "Tests run with nextest", "kind": "rule",
                 "state": "active", "body": "Run tests with nextest.",
@@ -5220,7 +5227,10 @@ mod tests {
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
         );
         let compared = memory_text(
-            &MemoryCommand::Show { number: 9, bot: None },
+            &MemoryCommand::Show {
+                number: 9,
+                bot: None,
+            },
             &serde_json::json!({
                 "card": "m9", "title": "Backlog follows one source", "kind": "decision",
                 "state": "active", "body": "Missed work offers 백로그로.",
@@ -5318,7 +5328,10 @@ mod tests {
             "a person at an outside terminal learns where a release gives the report back"
         );
         let shown = memory_text(
-            &MemoryCommand::Show { number: 5, bot: None },
+            &MemoryCommand::Show {
+                number: 5,
+                bot: None,
+            },
             &serde_json::json!({
                 "card": "m5", "kind": "rule", "state": "active", "sources": 1,
                 "operator_sources": 1, "title": "Commits", "body": "Write commits in Korean",

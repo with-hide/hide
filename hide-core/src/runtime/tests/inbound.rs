@@ -662,7 +662,10 @@ fn a_dialed_helper_without_a_memory_reader_refuses_and_keeps_closed_sessions() {
                 "studio",
                 "w1:p1",
                 &context,
-                crate::memory_command::MemoryCommand::Show { number: 1, bot: None }
+                crate::memory_command::MemoryCommand::Show {
+                    number: 1,
+                    bot: None
+                }
             )
             .err()
             .as_deref(),
@@ -986,7 +989,10 @@ fn a_node_pane_s_hide_memory_reads_for_the_node_s_session() {
                 NODE,
                 &pane,
                 &context,
-                crate::memory_command::MemoryCommand::Show { number: 1, bot: None },
+                crate::memory_command::MemoryCommand::Show {
+                    number: 1,
+                    bot: None,
+                },
             )
             .expect("a caller on any linked device");
         assert_eq!(
@@ -996,7 +1002,13 @@ fn a_node_pane_s_hide_memory_reads_for_the_node_s_session() {
                 "node-session".to_owned()
             )))
         );
-        assert_eq!(prepared.checkout_path, path);
+        assert!(
+            matches!(&prepared.project, Some(place) if matches!(
+                &place.memory,
+                crate::memory_command::PlaceMemory::Checkout(checkout) if *checkout == path
+            )),
+            "the caller's checkout"
+        );
         assert_eq!(prepared.database, runtime.memory_database_path());
     }
     drop(runtime);

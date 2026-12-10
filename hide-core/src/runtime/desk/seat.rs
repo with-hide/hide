@@ -3329,7 +3329,11 @@ pub(super) mod tests {
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .find(|request| request["method"] == "session/prompt")
-            .and_then(|request| request["params"]["prompt"][0]["text"].as_str().map(str::to_owned))
+            .and_then(|request| {
+                request["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
             .expect("the first message");
         assert!(first.contains("\nb1:m1 "), "{first}");
         assert!(first.contains("items=\"m1@"), "{first}");

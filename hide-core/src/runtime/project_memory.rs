@@ -150,9 +150,7 @@ impl Runtime {
             crate::memory_command::MemoryPlace {
                 node,
                 sessions_node,
-                memory: crate::memory_command::PlaceMemory::Checkout(
-                    context.checkout_path.clone(),
-                ),
+                memory: crate::memory_command::PlaceMemory::Checkout(context.checkout_path.clone()),
             }
         };
         let (context, project, bot) = match crate::workspace_control::Caller::parse(caller) {
