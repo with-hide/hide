@@ -1,19 +1,21 @@
 import { MailIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AttentionChoices } from "./components/mission-attention";
 import { useElapsed } from "./components/elapsed";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { MissionPrMark } from "./components/mission-pr";
+import { HeldRowMenu, NetHandBack } from "./components/safety-net-choices";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
+import { cn } from "./lib/utils";
 import { DecisionBanner } from "./MissionDecision";
-import { attentionReasonText, awaitsOperator, heldLettersText, mergePull, pullsByNumber, safetyNetLine, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
+import { attentionReasonText, awaitsOperator, heldLettersText, heldRowChoices, type HeldRowChoice, mergePull, pullsByNumber, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
 import { useMissionListed } from "./notices";
-import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./snapshot";
+import type { Mission, MissionHeldNode, MissionNode, MissionOperatorAction, MissionSafetyNet } from "./snapshot";
 
 // What only the operator can do in a mission now, above its map (PRD
 // mission-map-git-criteria D-03, D-18, B18, B20, B25; PRD mission-node-simple
@@ -87,7 +89,8 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
       return <HumanTurnItem node={item.node} actions={actions} onSelect={onSelect} />;
     case "takeover":
     case "safety_net":
-      return item.net ? <SafetyNetCard mission={mission} net={item.net} actions={actions} onSelect={onSelect} /> : null;
+      // A new card from the core is a new card: a press on the one before leaves nothing off on it.
+      return item.net ? <SafetyNetCard key={safetyNetKey(item.net)} mission={mission} net={item.net} actions={actions} onSelect={onSelect} /> : null;
     case "attention": {
       // Only a raise the operator settles first comes here: the Conductor's own failure, or a gate reached with no Conductor, which says what to look at (PRD mission-human-gate D-23).
       const what = item.attention.reason === "human_gate" && item.node.gate ? item.node.gate.look : attentionReasonText(item.attention.reason, item.attention.pr, t, item.attention.unmet_nodes, pullsByNumber(mission.nodes));
@@ -122,39 +125,52 @@ export function MissionTurnItem({ item, mission, device, actions, onSelect }: { 
  * The mission's one card for the raises its Conductor has not settled (the
  * principle of 2026-11-11, hide-private docs/missions.md): how many stand
  * and since when, with no Conductor that it has none, a row per held node
- * with its own raise's reason and age, and the one way out, the Conductor's
- * pane or 지휘 다시 열기. It stands for the Conductor row while no Conductor
- * holds the mission, so the screen says that once.
+ * with its own raise's reason and age, and the one way out (mission-144 E1,
+ * E6, `safetyNetWayOut`): `Conductor에게 다시 맡기기`, the Conductor's pane
+ * from an older core that lists no choice, or 지휘 다시 열기. A held row's
+ * `⋯` offers what the core lists for it (E2). A press sends one
+ * `mission_attention` event and leaves every choice off until the core's
+ * next card. It stands for the Conductor row while no Conductor holds the
+ * mission, so the screen says that once.
  */
 function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; net: MissionSafetyNet; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   // While the mission's device does not answer, nothing is counted on.
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
+  const [sent, setSent] = useState(false);
   const count = net.nodes.length;
   const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
+  const way = safetyNetWayOut(net);
+  const off = sent || mission.stale === true;
+  const settle = (node: string, action: MissionOperatorAction, since: number) => {
+    setSent(true);
+    actions.settleMissionNode(mission.id, node, action, since);
+  };
   return (
     <div className="tone-hold flex min-w-0 flex-col gap-xs rounded-md border border-mission-hold/30 bg-mission-hold/8 px-sm py-xs [&>:not(:first-child)]:ml-[calc(var(--size-agent-mark)+var(--spacing-sm))]" data-mission-turn-item="safety_net" data-mission-safety-net={net.conductor_present ? "present" : "absent"}>
       <div className="flex min-w-0 items-center gap-sm">
         <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold" title={head} data-mission-safety-net-head="true">{head}</span>
-          {net.conductor_present && age ? <span className="truncate text-caption text-muted-foreground" data-mission-safety-net-untold={net.notice_held ?? undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
+          {net.conductor_present && age ? <span className={cn("break-keep text-caption", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-mission-safety-net-untold={net.notice_held ?? undefined} data-mission-safety-net-parent={net.parent_told ? (net.parent_told.thread ?? net.parent_told.name) : undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
         </span>
-        {net.conductor_present ? (
-          <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">{t("mission.toTerminal")}</Button>
-        ) : (
+        {way === "takeover" ? (
           <MissionTakeOver mission={mission} actions={actions} disabled={mission.stale} />
+        ) : way === "hand_back" ? (
+          <NetHandBack disabled={off} onPress={() => settle("", "hand_back", net.since_unix_ms)} />
+        ) : (
+          <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">{t("mission.toTerminal")}</Button>
         )}
       </div>
       <ul className="flex min-w-0 flex-col gap-xxs" data-mission-safety-net-nodes={count}>
-        {net.nodes.map((held) => <HeldRow key={held.key} mission={mission} held={held} onSelect={onSelect} />)}
+        {net.nodes.map((held) => <HeldRow key={held.key} mission={mission} held={held} disabled={off} onChoose={(choice) => settle(held.key, choice, held.since_unix_ms)} onSelect={onSelect} />)}
       </ul>
     </div>
   );
 }
 
-/** One node the safety net holds: the node, its raise's reason, and how long that raise stood. */
-function HeldRow({ mission, held, onSelect }: { mission: Mission; held: MissionHeldNode; onSelect: (key: string) => void }) {
+/** One node the safety net holds: the node, its raise's reason, how long that raise stood, and its `⋯` with the choices the core lists for it. */
+function HeldRow({ mission, held, disabled, onChoose, onSelect }: { mission: Mission; held: MissionHeldNode; disabled: boolean; onChoose: (choice: HeldRowChoice) => void; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   const age = useElapsed(mission.stale ? null : held.since_unix_ms);
   const node = mission.nodes.find((one) => one.key === held.key) ?? null;
@@ -164,6 +180,7 @@ function HeldRow({ mission, held, onSelect }: { mission: Mission; held: MissionH
       {node ? <NodeChip node={node} onSelect={onSelect} /> : <span className="min-w-0 shrink truncate text-caption">{held.title}</span>}
       <span className="min-w-0 flex-1 truncate" title={reason}>{reason}</span>
       {age ? <span className="shrink-0 text-caption text-muted-foreground">{t("mission.net.age", { age })}</span> : null}
+      <HeldRowMenu held={held} choices={heldRowChoices(held)} disabled={disabled} onChoose={onChoose} />
     </li>
   );
 }

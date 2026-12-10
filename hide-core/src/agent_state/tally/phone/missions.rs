@@ -141,6 +141,27 @@ pub struct PhoneSafetyNet {
     /// otherwise and from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_held: Option<String>,
+    /// The Conductor's parent Hide told first, which did not settle it
+    /// either (`SafetyNetView::parent_told`); absent when none was told and
+    /// from a core before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_told: Option<PhoneParentTold>,
+    /// The choices on the card as a whole (`SafetyNetView::choices`),
+    /// `hand_back`, sent as `settle_mission_net` with no node: the phone
+    /// offers only what is listed, so a core before it, which lists none,
+    /// gets none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+}
+
+/// The parent told first of a safety net (`ParentToldView`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PhoneParentTold {
+    pub agent_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    pub told_at_unix_ms: u64,
 }
 
 /// One node the safety net holds (`HeldNodeView`).
@@ -156,6 +177,11 @@ pub struct PhoneHeldNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<crate::code_host::ChangeRequestRef>,
     pub since_unix_ms: u64,
+    /// The choices on this row (`HeldNodeView::choices`), `resume` and
+    /// `drop`, sent as `settle_mission_net` with this node; none from a
+    /// core before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
 }
 
 /// One line the Conductor skipped on its own (`SkippedAloneView`).
@@ -1725,6 +1751,47 @@ mod tests {
                 .is_none()
         );
         assert!(sent["items"][0]["safety_net"].get("notice_held").is_none());
+    }
+
+    /// mission-144 D5, D6: the safety net's card reaches the phone with the
+    /// parent told first and the choices the core takes, the card's and
+    /// each row's; a core before them sends none, so the phone offers none.
+    #[test]
+    fn the_safety_nets_parent_and_choices_reach_the_phone_and_an_older_core_offers_none() {
+        let with = |net: Value| {
+            let mut one = mission("m1", 10, "running", vec![node("a", json!({}))]);
+            one["safety_net"] = net;
+            projected(&rest(vec![one], json!({})))
+        };
+        let now = with(json!({
+            "conductor_present": true, "since_unix_ms": 5,
+            "parent_told": {"agent_id": "agent-9", "name": "#86", "thread": 86, "told_at_unix_ms": 4},
+            "choices": ["hand_back"],
+            "nodes": [{"key": "a", "title": "A", "reason": "warning_stopped", "pr": null,
+                "since_unix_ms": 5, "choices": ["resume", "drop"]}],
+        }));
+        let net = now.items[0].safety_net.as_ref().unwrap();
+        assert_eq!(net.choices, ["hand_back"]);
+        assert_eq!(net.nodes[0].choices, ["resume", "drop"]);
+        let told = net.parent_told.as_ref().unwrap();
+        assert_eq!((told.thread, told.told_at_unix_ms), (Some(86), 4));
+        let sent = serde_json::to_value(&now).unwrap();
+        assert_eq!(sent["items"][0]["safety_net"]["parent_told"]["name"], "#86");
+        assert_eq!(
+            sent["items"][0]["safety_net"]["choices"],
+            json!(["hand_back"])
+        );
+
+        let older = with(
+            json!({"conductor_present": true, "since_unix_ms": 5, "nodes": [
+            {"key": "a", "title": "A", "reason": "warning_stopped", "pr": null, "since_unix_ms": 5}]}),
+        );
+        let net = older.items[0].safety_net.as_ref().unwrap();
+        assert!(net.choices.is_empty() && net.nodes[0].choices.is_empty());
+        assert_eq!(net.parent_told, None);
+        let sent = serde_json::to_value(&older).unwrap();
+        assert!(sent["items"][0]["safety_net"].get("choices").is_none());
+        assert!(sent["items"][0]["safety_net"].get("parent_told").is_none());
     }
 
     #[test]

@@ -48,6 +48,8 @@ Choose responsibility when spawning:
     The child belongs to you, appears below you, and starts an automatic watch.
   Without --parent: hand work off to the operator as an independent root.
     The operator handles its questions and completion; no automatic watch starts.
+    One exception: a handed-off mission Conductor whose raises stand unsettled is reported to you
+    first, with one letter, and reaches the operator 20 minutes later (hide mission help).
 
 Choose where the agent opens:
   Without --beside it opens in a tab of its own.

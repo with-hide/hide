@@ -1624,6 +1624,7 @@ async fn handle(
         "human_turn_done" => Some(human_turn_done(mobile, phone_id, message, projection).await),
         "answer_mission" => Some(answer_mission(mobile, phone_id, message).await),
         "ask_mission_material" => Some(ask_mission_material(mobile, phone_id, message).await),
+        "settle_mission_net" => Some(settle_mission_net(mobile, phone_id, message).await),
         "reopen_mission_view" => Some(reopen_mission_view(mobile, phone_id, message).await),
         "read_pr" | "merge_pr" | "read_pr_feedback" => {
             Some(pr_request(mobile, phone_id, kind, message).await)
@@ -1882,6 +1883,7 @@ fn operator_action(kind: &str) -> bool {
             | "human_turn_done"
             | "answer_mission"
             | "ask_mission_material"
+            | "settle_mission_net"
             | "reopen_mission_view"
             | "merge_pr"
             | "automation"
@@ -2347,6 +2349,81 @@ async fn ask_mission_material(mobile: &Arc<Mobile>, phone_id: &str, message: &Va
                 "scope.refused",
                 Some(phone_id),
                 &format!("mission_material:{reason}"),
+            );
+            return answer(false, Some(reason));
+        }
+    };
+    match dispatch_action(mobile, phone_id, request_id, bytes).await {
+        Ok(()) => answer(true, None),
+        Err(reason) => answer(false, Some(reason)),
+    }
+}
+
+/// What a phone's `settle_mission_net` asks, once it names a listed
+/// mission and a choice its safety net's card offers now: the card's own
+/// (`hand_back`, no node) or a held row's (`resume`, `drop`, with its
+/// node), with the `since_unix_ms` the card or row was drawn with. It is
+/// the one `mission_attention` event the desktop's card sends (mission-144
+/// D4, D6), whose core refuses a card that has since moved. A choice the
+/// projection does not list, as from a core before it, is refused here.
+fn mission_net_event(message: &Value, missions: &PhoneMissions) -> Result<Vec<u8>, &'static str> {
+    let id = message.get("mission").and_then(Value::as_str);
+    let Some(mission) = id.and_then(|id| missions.find(id)) else {
+        return Err("gone");
+    };
+    let Some(net) = mission.safety_net.as_ref() else {
+        return Err("gone");
+    };
+    let (Some(action), Some(since)) = (
+        message.get("action").and_then(Value::as_str),
+        message.get("since_unix_ms").and_then(Value::as_u64),
+    ) else {
+        return Err("invalid_request");
+    };
+    let node = match message.get("node") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(node)) => Some(node.as_str()),
+        Some(_) => return Err("invalid_request"),
+    };
+    let offered = match node {
+        None => net.choices.iter().any(|choice| choice == action),
+        Some(node) => net
+            .nodes
+            .iter()
+            .any(|held| held.key == node && held.choices.iter().any(|choice| choice == action)),
+    };
+    if !offered {
+        return Err("invalid_request");
+    }
+    Ok(json!({
+        "schema_version": hide_core::SCHEMA_VERSION, "kind": "mission_attention",
+        "payload": {"mission": mission.id, "node": node.unwrap_or_default(), "action": action, "since_unix_ms": since},
+    })
+    .to_string()
+    .into_bytes())
+}
+
+/// The operator's choice on a mission's safety-net card, from a phone:
+/// claimed and dispatched as an answer is, so a repeat of the same press
+/// reaches the core once; a card that moved meanwhile is refused by the
+/// core and the mission's next projection shows what stands now.
+async fn settle_mission_net(mobile: &Arc<Mobile>, phone_id: &str, message: &Value) -> Value {
+    let Some(request_id) = request_id_of(message) else {
+        return json!({"type": "mission_result", "ok": false, "reason": "invalid_request"});
+    };
+    let answer = |ok: bool, reason: Option<&str>| {
+        json!({
+            "type": "mission_result", "request_id": request_id,
+            "mission": message.get("mission").and_then(Value::as_str), "ok": ok, "reason": reason,
+        })
+    };
+    let bytes = match mission_net_event(message, &mobile.missions()) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            refusal_logged(
+                "scope.refused",
+                Some(phone_id),
+                &format!("mission_net:{reason}"),
             );
             return answer(false, Some(reason));
         }
@@ -4533,6 +4610,83 @@ mod tests {
             "test-node",
             &super::super::projection::project(&rest, "test-node"),
         )
+    }
+
+    /// mission-144 D4, D6: a phone's choice on the safety net's card is the
+    /// desktop card's one `mission_attention` event, for a choice the card
+    /// or its row lists; a choice it does not list, as from a core before
+    /// the choices, a row it does not hold, and a mission with no card are
+    /// refused before the core.
+    #[test]
+    fn a_phones_safety_net_choice_is_the_cards_one_event_and_only_one_it_lists() {
+        let with = |net: Value| {
+            let rest = json!({
+                "navigator": {"agents": []},
+                "missions": {"items": [{
+                    "id": "mission-1", "title": "Ship it", "device_id": "test-node", "status": "running",
+                    "conductor": {"pane_id": "w1:p1", "name": "Conductor", "agent_kind": "claude", "present": true, "takes_answers": true},
+                    "safety_net": net, "nodes": [], "created_at_unix_ms": 1,
+                }]},
+            });
+            PhoneMissions::project(
+                &rest,
+                "test-node",
+                &super::super::projection::project(&rest, "test-node"),
+            )
+        };
+        let card = with(
+            json!({"conductor_present": true, "since_unix_ms": 50, "choices": ["hand_back"],
+            "nodes": [{"key": "screen", "title": "Screen", "reason": "warning_stopped", "pr": null,
+                "since_unix_ms": 40, "choices": ["resume", "drop"]}]}),
+        );
+        let ask = |missions: &PhoneMissions, body: Value| {
+            let mut message =
+                json!({"type": "settle_mission_net", "request_id": "r", "mission": "mission-1"});
+            message
+                .as_object_mut()
+                .unwrap()
+                .extend(body.as_object().unwrap().clone());
+            mission_net_event(&message, missions)
+                .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+        };
+        let back = ask(&card, json!({"action": "hand_back", "since_unix_ms": 50})).unwrap();
+        assert_eq!(back["kind"], "mission_attention");
+        assert_eq!(
+            back["payload"],
+            json!({"mission": "mission-1", "node": "", "action": "hand_back", "since_unix_ms": 50})
+        );
+        let drop = ask(
+            &card,
+            json!({"node": "screen", "action": "drop", "since_unix_ms": 40}),
+        )
+        .unwrap();
+        assert_eq!(drop["payload"]["node"], "screen");
+        for refused in [
+            json!({"action": "resume", "since_unix_ms": 50}),
+            json!({"node": "screen", "action": "hand_back", "since_unix_ms": 40}),
+            json!({"node": "other", "action": "drop", "since_unix_ms": 40}),
+            json!({"node": "screen", "action": "drop"}),
+        ] {
+            assert_eq!(
+                ask(&card, refused.clone()).unwrap_err(),
+                "invalid_request",
+                "{refused}"
+            );
+        }
+        let older = with(json!({"conductor_present": true, "since_unix_ms": 50,
+            "nodes": [{"key": "screen", "title": "Screen", "reason": "warning_stopped", "pr": null, "since_unix_ms": 40}]}));
+        assert_eq!(
+            ask(&older, json!({"action": "hand_back", "since_unix_ms": 50})).unwrap_err(),
+            "invalid_request"
+        );
+        assert_eq!(
+            ask(
+                &deciding(),
+                json!({"action": "hand_back", "since_unix_ms": 50})
+            )
+            .unwrap_err(),
+            "gone"
+        );
     }
 
     fn mission_message(request_id: &str, body: Value) -> Value {

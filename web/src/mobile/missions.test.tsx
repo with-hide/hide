@@ -441,6 +441,159 @@ it("draws the raises its Conductor has not settled as one safety net card with a
   }
 });
 
+// mission-144 E4, E5: the phone's card draws the held rows with their ⋯, the card's `Conductor에게 다시 맡기기` on its own line under
+// them where 대화 stood, and the parent told first; each press is one `settle_mission_net`, which hided turns into the desktop's one
+// event, and a refusal from hided is told on the card with its choices back. An older core lists no choice and keeps today's card.
+it("settles the safety net from the phone in one press each, says the parent told first, and tells hided's refusal on the card", async () => {
+  const now = Date.now();
+  const held = [
+    { key: "a", title: "Step a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 43 * 60_000, choices: ["resume" as const, "drop" as const] },
+    { key: "b", title: "Step b", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 30 * 60_000, choices: ["resume" as const] },
+  ];
+  const nodes = [node("a", "working"), node("b", "working")];
+  const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const], parent_told: { agent_id: "agent-86", name: "#86", thread: 86, told_at_unix_ms: now - 23 * 60_000 } };
+  const offered = mission("m-net", { nodes, safety_net: net });
+  // An older core lists no choice; its Conductor's row is on the list, so the card offers its conversation as it always did.
+  const conductorRow = { kind: "agent", device_id: "local", pane_id: "w1:c", root_pane_id: "w1:c", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: "Conductor", place: "shop", device_label: null, changed_at_unix_ms: 1_000, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false };
+  const older = mission("m-old", { nodes, conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: { device_id: "local", pane_id: "w1:c" } }, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map((one) => ({ ...one, choices: undefined })) } });
+  const { container, click, serve, socket, unmount } = await connect([offered, older]);
+  await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [conductorRow] }], devices: [], interface_language: "en", color_theme: null } as unknown as ServerFrame);
+  const settles = () => socket.sent.filter((message) => message.type === "settle_mission_net");
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-net"]');
+    const card = () => container.querySelector('[data-phone-safety-net="present"]')!;
+    expect(card().querySelector("[data-phone-safety-net-line]")?.textContent).toBe("Bot thread #86 heard first but it is still stuck");
+    expect(card().querySelector("[data-phone-safety-net-chat]")).toBeNull();
+    // The way out stands under the held rows.
+    const parts = [...card().querySelectorAll<HTMLElement>("[data-phone-held-step], [data-mission-net-choice]")].map((part) => part.dataset.phoneHeldStep ?? part.dataset.missionNetChoice);
+    expect(parts).toEqual(["a", "b", "hand_back"]);
+    const handBack = () => card().querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!;
+    await click('[data-mission-net-choice="hand_back"]');
+    expect(settles()).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-net", action: "hand_back", since_unix_ms: net.since_unix_ms }]);
+    expect(handBack().disabled).toBe(true);
+    // hided refused it: nothing reached the core, the card says why and its choices come back.
+    await serve({ type: "mission_result", request_id: settles()[0]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
+    expect(container.querySelector("[data-phone-safety-net-error]")?.textContent).toBe("This card has already changed.");
+    expect(handBack().disabled).toBe(false);
+    // A row's ⋯ offers what the core lists: b `resume` alone, a both.
+    const open = async (key: string) => {
+      await act(async () => card().querySelector(`[data-mission-held-more="${key}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    expect((await open("b")).map((item) => item.textContent)).toEqual(["Resume"]);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const items = await open("a");
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    // 이 단계 빼기 sends nothing on its first press and turns into its confirm words; closing the menu puts it back.
+    await act(async () => items[1]!.click());
+    expect(settles()).toHaveLength(1);
+    expect(document.querySelector<HTMLElement>('[data-menu-item="drop"]')?.textContent).toBe("Confirm removal");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const again = await open("a");
+    expect(again.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    // The second press sends `drop` with the row's node and since, once.
+    await act(async () => again[1]!.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-menu-item="drop"]')!.click());
+    expect(settles().slice(1)).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-net", action: "drop", since_unix_ms: held[0]!.since_unix_ms, node: "a" }]);
+    expect(container.querySelector("[data-phone-safety-net-error]")).toBeNull();
+    // The same card again (hided answered and the core moved nothing yet): its choices stay off until the next card.
+    expect(handBack().disabled).toBe(true);
+    // The core's next card, with a's row gone, takes a press again: b's `resume` goes with its own node and since.
+    await serve({ type: "missions", items: [{ ...offered, safety_net: { ...net, nodes: [held[1]!] } }, older], failed: false });
+    expect([...card().querySelectorAll<HTMLElement>("[data-phone-held-step]")].map((row) => row.dataset.phoneHeldStep)).toEqual(["b"]);
+    await act(async () => (await open("b"))[0]!.click());
+    expect(settles().slice(2)).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-net", action: "resume", since_unix_ms: held[1]!.since_unix_ms, node: "b" }]);
+    await click('[data-phone-back="missions"]');
+    await click('[data-phone-mission="m-old"]');
+    expect(card().querySelector("[data-mission-net-choice]")).toBeNull();
+    expect(card().querySelector("[data-mission-held-more]")).toBeNull();
+    expect(card().querySelector("[data-phone-safety-net-line]")?.textContent).toBe("The Conductor has not settled them yet");
+    expect(card().querySelector("[data-phone-safety-net-chat]")?.textContent).toBe("Chat");
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-144, verification finding: another press settled the net first, so hided refuses this one and the card leaves; the
+// refusal stays on the mission detail in either order of hided's answer and the frame without the card.
+it("keeps hided's refusal of a safety net press on the mission detail when the card leaves, in either order", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 43 * 60_000, choices: ["resume" as const] }];
+  const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const] };
+  const offered = mission("m-net", { nodes: [node("a", "working")], safety_net: net });
+  const { container, click, serve, socket, unmount } = await connect([offered]);
+  const settles = () => socket.sent.filter((message) => message.type === "settle_mission_net");
+  const refusal = () => container.querySelector("[data-phone-safety-net-error]")?.textContent ?? null;
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-net"]');
+    // The card leaves first, then hided's refusal comes.
+    await click('[data-mission-net-choice="hand_back"]');
+    await serve({ type: "missions", items: [{ ...offered, safety_net: null }], failed: false });
+    expect(container.querySelector("[data-phone-safety-net]")).toBeNull();
+    await serve({ type: "mission_result", request_id: settles()[0]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
+    expect(refusal()).toBe("This card has already changed.");
+    // The card stands again; the refusal comes first, then the card leaves, and the refusal stays.
+    await serve({ type: "missions", items: [offered], failed: false });
+    await click('[data-mission-net-choice="hand_back"]');
+    expect(refusal()).toBeNull();
+    await serve({ type: "mission_result", request_id: settles()[1]!.request_id as string, mission: "m-net", ok: false, reason: "gone" });
+    await serve({ type: "missions", items: [{ ...offered, safety_net: null }], failed: false });
+    expect(container.querySelector("[data-phone-safety-net]")).toBeNull();
+    expect(refusal()).toBe("This card has already changed.");
+  } finally {
+    await unmount();
+  }
+});
+
+// mission-144 E6 with E2: with no Conductor the phone's card says so and offers no way out of its own (지휘 다시 열기 is the Mac's),
+// while each held row still offers what the core lists, sent as one `settle_mission_net` with its node.
+it("offers each held row's listed choices on a card no Conductor holds, with no way out of its own", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const, "drop" as const] }];
+  const gone = mission("m-gone", { nodes: [node("a", "working")], conductor: { present: false, takes_answers: false, name: "Conductor", agent_kind: "claude", agent: null }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held, choices: [] } });
+  const { container, click, socket, unmount } = await connect([gone]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-gone"]');
+    const card = container.querySelector('[data-phone-safety-net="absent"]')!;
+    expect(card.querySelector("[data-phone-safety-net-head]")?.textContent).toBe("No Conductor conducts this mission · 1 stuck");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    expect(card.querySelector("[data-phone-safety-net-chat]")).toBeNull();
+    await act(async () => card.querySelector('[data-mission-held-more="a"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')][0]!.click());
+    expect(socket.sent.filter((message) => message.type === "settle_mission_net")).toEqual([{ type: "settle_mission_net", request_id: expect.any(String), mission: "m-gone", action: "resume", since_unix_ms: held[0]!.since_unix_ms, node: "a" }]);
+  } finally {
+    await unmount();
+  }
+});
+
+// The Conductor's ruling (letter-62255): a press the core refuses because the card moved is answered on the phone by the card's
+// next state, never by a refusal line; hided took it (ok), so the next card stands with its choices back and nothing else is said.
+it("answers a press on a moved card with the next card, its choices back and no refusal line", async () => {
+  const now = Date.now();
+  const held = { key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const] };
+  const net = { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: [held], choices: ["hand_back" as const] };
+  const offered = mission("m-net", { nodes: [node("a", "working")], safety_net: net });
+  const { container, click, serve, socket, unmount } = await connect([offered]);
+  const handBack = () => container.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!;
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-net"]');
+    await click('[data-mission-net-choice="hand_back"]');
+    const sent = socket.sent.filter((message) => message.type === "settle_mission_net");
+    await serve({ type: "mission_result", request_id: sent[0]!.request_id as string, mission: "m-net", ok: true, reason: null });
+    expect(handBack().disabled).toBe(true);
+    // The core refused it (the row moved on) and goes on: its next card has a new row since.
+    await serve({ type: "missions", items: [{ ...offered, safety_net: { ...net, nodes: [{ ...held, since_unix_ms: now - 2 * 60_000 }] } }], failed: false });
+    expect(handBack().disabled).toBe(false);
+    expect(container.querySelector("[data-phone-safety-net-error]")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
 it("answers a decision with one request once a marked choice is sent with 답하기, and the same answer again reuses that request id (PRD mission-human-gate B19)", async () => {
   const { container, click, answers, connection, unmount } = await connect([deciding()]);
   try {

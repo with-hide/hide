@@ -744,8 +744,13 @@ pub enum OperatorAction {
     /// Conductor에게 맡기기, or 그대로 두기 with no Conductor: settles the
     /// raise and leaves the rest to the Conductor.
     Leave,
-    /// 다시 진행: the node works again.
+    /// 다시 진행: the node works again; on a node the safety net holds by a
+    /// cell, the cell is lifted (`Runtime::mission_attention_act`).
     Resume,
+    /// Conductor에게 다시 맡기기, on the safety net's card as a whole
+    /// (mission-144 D4): every raise stays, the Conductor is told the held
+    /// nodes are its own again, and the net's 20 minutes start again.
+    HandBack,
 }
 
 impl OperatorAction {
@@ -756,6 +761,7 @@ impl OperatorAction {
             Self::Attach => "attach",
             Self::Leave => "leave",
             Self::Resume => "resume",
+            Self::HandBack => "hand_back",
         }
     }
 }
@@ -944,6 +950,21 @@ pub struct PendingWake {
     /// What a person still owes on the node a `ready` round is about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed: Vec<Owed>,
+    /// What a `resolved` wake of the operator's `hand_back` hands the
+    /// Conductor (mission-144 D4): every node the net held, and the parent
+    /// told first. A build before it cannot read the wake's `hand_back`
+    /// action, so it cannot read a book that holds one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_back: Option<HandedBack>,
+}
+
+/// The nodes the operator handed back to the Conductor from the safety
+/// net's card, and the parent Hide told first in that episode, by name.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HandedBack {
+    pub nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 impl PendingWake {
@@ -1981,6 +2002,43 @@ pub enum OriginReport {
     Refused { reason: String },
 }
 
+/// The Conductor's parent Hide told that the mission's safety net stands
+/// (`runtime/mission_net.rs`, mission-144 D1-D3): who, when, and what became
+/// of the letter. The letter's intent names `told_at_unix_ms`, so the same
+/// notice sent again after a restart is the same letter.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NetParent {
+    /// The registration told: a pane agent's, or a Hide Bot thread's.
+    pub agent_id: String,
+    /// The name the card says it by, taken when the notice was owed: a pane
+    /// agent's row title, else its registration name; a thread's `#<n>`.
+    pub name: String,
+    /// The Hide Bot thread it is, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
+    pub told_at_unix_ms: u64,
+    /// The letter's words as they were written when the notice was owed,
+    /// sent as they are, so a resend converges on the first letter.
+    pub body: String,
+    pub letter: NetLetter,
+}
+
+/// What became of the letter that tells a Conductor's parent of the safety
+/// net.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NetLetter {
+    /// Not kept yet: it is sent, or sent again after a restart. It never
+    /// counts as told; one still owed 20 minutes after it was owed counts
+    /// as refused.
+    Owed,
+    /// Kept as letter `letter` at `at_unix_ms`, which the operator's 20
+    /// minutes count from.
+    Sent { letter: String, at_unix_ms: u64 },
+    /// No letter was kept, and why: the operator is asked at once.
+    Refused { reason: String },
+}
+
 /// A mission: one run of a workflow blueprint (ADR 0067). It keeps its
 /// context (id, project, machine), its copy of the blueprint, its state and
 /// each node's run state, in the blueprint's node order. The file holds it
@@ -2057,6 +2115,12 @@ pub struct Mission {
     /// machine that asked for the mission; none for a mission that owes
     /// none. A build from before it ignores and drops it.
     pub origin_report: Option<OriginReport>,
+    /// The Conductor's parent Hide told of the safety net in its episode
+    /// now (`runtime/mission_net.rs`, mission-144 D1-D3): kept until no
+    /// node is held, so the parent is told once per episode, across a
+    /// restart too, and the operator's card counts its 20 minutes from it.
+    /// A build from before it ignores and drops it.
+    pub net_parent: Option<NetParent>,
     pub created_at_unix_ms: u64,
     pub updated_at_unix_ms: u64,
     pub started_at_unix_ms: Option<u64>,
@@ -5147,6 +5211,7 @@ pub(crate) mod tests {
             report: None,
             folder_line: None,
             origin_report: None,
+            net_parent: None,
             created_at_unix_ms: 1,
             updated_at_unix_ms: 1,
             started_at_unix_ms: None,

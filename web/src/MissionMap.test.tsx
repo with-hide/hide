@@ -1335,6 +1335,89 @@ it("draws the cells its Conductor has not resolved as one safety net card in 내
   } finally { await gone.unmount(); }
 });
 
+// mission-144 E1, E2, E5: the card's one way out is `Conductor에게 다시 맡기기` once the core lists it, each held row's `⋯` offers what
+// the core lists for it, `이 단계 빼기` only on a second press, and every press is the one `mission_attention` event the core takes.
+it("settles the safety net in one press: the card hands it back, a row's ⋯ resumes or drops it on a second press, each one event", async () => {
+  const now = Date.now();
+  const held = [
+    { key: "a", title: "Node a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 43 * 60_000, choices: ["resume" as const, "drop" as const] },
+    { key: "b", title: "Node b", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 30 * 60_000, choices: ["resume" as const] },
+    { key: "c", title: "Node c", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 },
+  ];
+  const nodes = held.map((one) => node(one.key, { status: "working" }));
+  const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const], parent_told: { agent_id: "agent-86", name: "#86", thread: 86, told_at_unix_ms: now - 23 * 60_000 } };
+  const map = await mount({ items: [mission({ nodes, safety_net: net })] });
+  try {
+    const card = map.q('[data-mission-turn-item="safety_net"]')!;
+    // The Conductor's parent got it first, so the lower line names it rather than the Conductor; no terminal is offered.
+    expect(card.querySelector("[data-mission-safety-net-parent]")?.textContent).toBe("Bot thread #86 heard first but it is still stuck");
+    expect(card.querySelector("[data-mission-conversation]")).toBeNull();
+    // Each row draws only what the core lists: a and b a ⋯, c none.
+    expect([...card.querySelectorAll<HTMLElement>("[data-mission-held-more]")].map((more) => more.dataset.missionHeldMore)).toEqual(["a", "b"]);
+    const open = async (key: string) => {
+      await act(async () => card.querySelector(`[data-mission-held-more="${key}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    expect((await open("b")).map((item) => item.textContent)).toEqual(["Resume"]);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const items = await open("a");
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    // The first press on 이 단계 빼기 sends nothing and turns it into its confirm words, the menu still open.
+    await act(async () => items[1]!.click());
+    expect(map.events.filter((event) => event.kind === "mission_attention")).toEqual([]);
+    const confirm = document.querySelector<HTMLElement>('[data-menu-item="drop"]')!;
+    expect(confirm.textContent).toBe("Confirm removal");
+    expect(confirm.dataset.menuConfirm).toBe("true");
+    // Closing the menu puts it back: opened again, the first press asks again.
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const again = await open("a");
+    expect(again.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    await act(async () => again[1]!.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-menu-item="drop"]')!.click());
+    expect(map.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "a", action: "drop", since_unix_ms: held[0]!.since_unix_ms }]);
+    // One press is one event: every choice on the card is off until the core's next card.
+    const handBack = card.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!;
+    expect(handBack.textContent).toBe("Hand back to the Conductor");
+    expect(handBack.disabled).toBe(true);
+  } finally { await map.unmount(); }
+  // The card's own choice is `hand_back` with no node and the card's since.
+  const fresh = await mount({ items: [mission({ nodes, safety_net: { ...net, parent_told: null } })] });
+  try {
+    const card = fresh.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.textContent).toContain("The Conductor has not settled them yet");
+    await act(async () => card.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!.click());
+    await act(async () => card.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!.click());
+    expect(fresh.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "", action: "hand_back", since_unix_ms: net.since_unix_ms }]);
+  } finally { await fresh.unmount(); }
+  // An agent told first is named by its name; an older core lists no choice and keeps today's card, the Conductor's terminal and no ⋯.
+  const older = await mount({ items: [mission({ nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map((one) => ({ ...one, choices: undefined })), parent_told: { agent_id: "agent-lead", name: "release-lead", told_at_unix_ms: now } } })] });
+  try {
+    const card = older.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.querySelector("[data-mission-safety-net-parent]")?.textContent).toBe("release-lead heard first but it is still stuck");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    expect(card.querySelector("[data-mission-held-more]")).toBeNull();
+    expect(card.querySelector("[data-mission-conversation]")?.textContent).toBe("Go to terminal");
+  } finally { await older.unmount(); }
+});
+
+// mission-144 E6 with E2 (the Conductor's ruling on the verifier's letter-62247): with no Conductor the card's primary stays 지휘 다시
+// 열기, and each held row still offers the choices the core lists, whose press is the one `mission_attention` event.
+it("keeps 지휘 다시 열기 with no Conductor and still offers each held row's listed choices", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Node a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const, "drop" as const] }];
+  const gone = await mount({ items: [mission({ nodes: [node("a", { status: "working" })], conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held, choices: [] } })] });
+  try {
+    const card = gone.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.querySelector("[data-mission-takeover]")?.textContent).toBe("Resume command");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    await act(async () => card.querySelector('[data-mission-held-more="a"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    await act(async () => items[0]!.click());
+    expect(gone.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "a", action: "resume", since_unix_ms: held[0]!.since_unix_ms }]);
+  } finally { await gone.unmount(); }
+});
+
 it("lists beside the map what the Conductor decided on its own: each skipped line with its node, why, who and when, open or closed", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-11T00:00:00Z"));
