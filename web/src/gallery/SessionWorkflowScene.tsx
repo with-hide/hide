@@ -35,7 +35,7 @@ const EXAMPLES: Example[] = [
   { title: "PR 체크 기다리기", group: "working", line: null, wait: "checks", pull: 1846 },
   // A delegated reviewer whose start screen took its brief, raised to the operator once its parent could not clear it.
   { title: "리뷰어 시작", group: "needs_you", line: null, ask: { verb: "answer", what: null, more: 0, subject: { cause: "input_unconfirmed", input: "brief", spent: false, held: false } } },
-  // Sessions stopped on a screen only a person ends, said by what stopped them (with-hide/hide#3841).
+  // Sessions stopped on a screen only a person ends, said by what stopped them (with-hide/hide issue 3841).
   { title: "Doop AI 기록 구현", group: "needs_you", line: null, ask: { verb: "approval", what: null, more: 0, subject: { cause: "screen", asks: "another_account" } } },
   { title: "검토 노드", group: "needs_you", line: null, ask: { verb: "approval", what: null, more: 0, subject: { cause: "screen", asks: "usage_limit" } } },
 ];
