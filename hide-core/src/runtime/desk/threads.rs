@@ -1092,21 +1092,26 @@ fn reads_as_finished(row: &DeskThreadRow, ask: Option<&(DeskThreadAsk, Option<u6
     ask.is_none() && matches!(row.mark, RowMark::Done | RowMark::Unread)
 }
 
-/// The head's counts: asking, and thinking, waiting and working together.
+/// The one place threads are counted (operator decision 2026-12-10, thread
+/// #85): how many of the section's 내 차례 (`asking`), 읽을 것 (`reads`)
+/// and 작업 중 (`active`) threads `counted` takes, every thread for the
+/// section's head and one bot's for its own. Each thread stands in one of the
+/// lists, so it counts once.
 pub(super) fn desk_thread_counts(
-    states: impl Iterator<Item = DeskThreadState>,
+    asking: &[u64],
+    reads: &[u64],
+    active: &[u64],
+    counted: impl Fn(u64) -> bool,
 ) -> DeskThreadCounts {
-    let mut counts = DeskThreadCounts::default();
-    for state in states {
-        match state {
-            DeskThreadState::Asking => counts.asking += 1,
-            DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working => {
-                counts.active += 1;
-            }
-            DeskThreadState::Stopped | DeskThreadState::Done => {}
-        }
+    let count = |numbers: &[u64]| {
+        let taken = numbers.iter().filter(|number| counted(**number)).count();
+        u32::try_from(taken).unwrap_or(u32::MAX)
+    };
+    DeskThreadCounts {
+        asking: count(asking),
+        reads: count(reads),
+        active: count(active),
     }
-    counts
 }
 
 impl Runtime {
@@ -1764,6 +1769,7 @@ impl Runtime {
         let mut asks = Vec::new();
         let mut resting = Vec::new();
         let mut reads = Vec::new();
+        let mut active = Vec::new();
         let calls = self.desk_threads_call();
         for (at, line) in shown.iter().copied().enumerate() {
             let facts = fact(line.number);
@@ -1772,11 +1778,22 @@ impl Runtime {
             states.push((line.number, row.state));
             // Off, its ask and its unread reply stand on no list.
             let ask = ask.filter(|_| calls);
-            if calls && reads_as_finished(&row, ask.as_ref()) {
-                reads.push((
-                    row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms),
-                    row.number,
-                ));
+            // A thread stands in the sidebar's groups as a session's row
+            // does, in one alone (operator decision 2026-12-10, thread #85):
+            // its 내 차례 line (`asks`) and its line to read come before its
+            // work, an asking thread's state being none of the working ones.
+            if reads_as_finished(&row, ask.as_ref()) {
+                if calls {
+                    reads.push((
+                        row.last_reply_at_unix_ms.unwrap_or(row.last_at_unix_ms),
+                        row.number,
+                    ));
+                }
+            } else if matches!(
+                row.state,
+                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+            ) {
+                active.push(row.number);
             }
             match ask {
                 Some((ask, None)) => asks.push(ask),
@@ -1809,16 +1826,10 @@ impl Runtime {
             self.desk.thread_states = by_number;
             self.desk.thread_states_rev += 1;
         }
-        let counts = desk_thread_counts(states.iter().map(|(_, state)| *state));
-        let asking_threads: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
-        let bots = self.desk_bot_threads(&states, &asking_threads, calls, newest);
-        let pick = |wanted: &dyn Fn(DeskThreadState) -> bool| -> Vec<u64> {
-            states
-                .iter()
-                .filter(|(_, state)| wanted(*state))
-                .map(|(number, _)| *number)
-                .collect()
-        };
+        let asking: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
+        let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
+        let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
+        let bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
         // Said once each time live rows start to be left out.
         let cut_before = self
             .snapshot
@@ -1842,16 +1853,11 @@ impl Runtime {
             live_more,
             sweep_rev: threads.sweep_rev(),
             counts,
-            asking: pick(&|state| state == DeskThreadState::Asking),
-            active: pick(&|state| {
-                matches!(
-                    state,
-                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-                )
-            }),
+            asking,
+            active,
             asks,
             resting,
-            reads: reads.into_iter().map(|(_, number)| number).collect(),
+            reads,
             unreadable: threads.unreadable(),
             bots,
         };
@@ -3084,7 +3090,7 @@ mod tests {
     }
 
     #[test]
-    fn a_state_is_the_first_that_holds_and_the_counts_follow_it() {
+    fn a_state_is_the_first_that_holds() {
         let quiet = Facts::default();
         let mut thread = line(1);
         assert_eq!(desk_thread_state(&thread, &quiet), DeskThreadState::Done);
@@ -3124,19 +3130,6 @@ mod tests {
         // Its 내 차례 line's pick (`Facts::asks`) comes before everything.
         let asks = Facts { asks: true, ..turn };
         assert_eq!(desk_thread_state(&thread, &asks), DeskThreadState::Asking);
-
-        let counts = desk_thread_counts(
-            [
-                DeskThreadState::Asking,
-                DeskThreadState::Thinking,
-                DeskThreadState::Waiting,
-                DeskThreadState::Working,
-                DeskThreadState::Stopped,
-                DeskThreadState::Done,
-            ]
-            .into_iter(),
-        );
-        assert_eq!((counts.asking, counts.active), (1, 3));
     }
 
     /// Review round 1: a thread whose only fact is the question it holds

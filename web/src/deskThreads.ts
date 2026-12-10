@@ -2,8 +2,8 @@
 // B9, B13, B46, B52): the rules the room, the center list and the thread
 // panel share, each over values the core sent. The core decides a thread's
 // state, its counts and what is unread; these only say how a state reads,
-// which thread a count press opens next, which rows the center list draws
-// and what the replies tab's chip line gathers.
+// which rows the center list draws and what the replies tab's chip line
+// gathers.
 
 import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
 import { markdownPlainText } from "./markdownPlain";
@@ -36,17 +36,6 @@ export function threadWash(row: Pick<DeskThreadRow, "mark" | "mark_read">): "was
 export function threadStateWord(state: DeskThreadState, wait: number | null, t: (key: MessageKey, values?: Record<string, unknown>) => string): string {
   if (state === "waiting" && wait === null) return t("desk.threadState.waitingUnplaced");
   return t(THREAD_STATE[state].word, { place: wait });
-}
-
-/**
- * The thread a press on a head count opens (B9): the oldest of `list` after
- * the one open now, and the oldest again past the newest, so each press walks
- * them one by one; none when the list is empty.
- */
-export function nextThread(list: readonly number[], open: number | null): number | null {
-  if (list.length === 0) return null;
-  const after = open === null ? undefined : list.find((number) => number > open);
-  return after ?? list[0]!;
 }
 
 /**

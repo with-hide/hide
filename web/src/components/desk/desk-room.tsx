@@ -11,7 +11,8 @@ import { Hint } from "../ui/tooltip";
 import type { ComposerTray } from "../../deskComposer";
 import { BotFace, HideBotFace } from "../bot-mark";
 import type { DeskBot } from "../../snapshot";
-import { StatusMark } from "../status-mark";
+import type { NowPart } from "../../deskNow";
+import { NowButton } from "./glance-now";
 import { FileDropZone } from "./file-drop";
 import { ESCAPE_PLACE } from "../../escapeStops";
 
@@ -19,21 +20,22 @@ import { ESCAPE_PLACE } from "../../escapeStops";
 const EDGE_STEP = 32;
 
 /**
- * The room's head (PRD hide-bot-threads B4, B9; Hide Bot 2 B7, B11; drawing ⑪ ①): the bot's face and name, the project
- * the room is filtered to as a chip whose `✕` shows every thread again, and at the right the threads at work and the
- * threads that ask, each a press that opens the next of them oldest first (a count of zero is not drawn). The bot's
- * settings are `⚙` in 개요's head (mission-134 decision 7), and with 개요 folded the sidebar tile's `봇 설정`. The agent a
- * new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at the end while it is folded and nothing is open at the right. Leaving is
- * the bot's tile in the sidebar and the recent-tab chord (operator decision 2026-11-27).
+ * The room's head (PRD hide-bot-threads B4; Hide Bot 2 B7, B11; drawing ⑪ ①; operator decision 2026-12-10, thread #85):
+ * the bot's face and name, the project the room is filtered to as a chip whose `✕` shows every thread again, and at the
+ * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press stands `개요 › 지금` at
+ * the right. The bot's settings are `⚙` in 개요's head (mission-134 decision 7), and with 개요 folded the sidebar tile's
+ * `봇 설정`. The agent a new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at
+ * the end while it is folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the
+ * recent-tab chord (operator decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, counts = { asking: 0, active: 0 }, picked = null, onActive, onAsking, onGlance = null }: {
+export function DeskChatHead({ bot = null, now = [], picked = null, onNow, onGlance = null }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
-  counts?: { asking: number; active: number };
+  /** The groups that hold a thread of the bot, as the core counted them (`nowParts`). */
+  now?: readonly NowPart[];
   /** The room's project filter (B11): the name it shows, and the press that lifts it; null while every thread shows. */
   picked?: { label: string; gone: boolean; onClear: () => void } | null;
-  onActive?: () => void;
-  onAsking?: () => void;
+  onNow?: () => void;
   /** 개요 is folded with nothing at the right: this unfolds it. */
   onGlance?: (() => void) | null;
 }) {
@@ -52,20 +54,7 @@ export function DeskChatHead({ bot = null, counts = { asking: 0, active: 0 }, pi
           </span>
         ) : null}
       </span>
-      {counts.active > 0 ? (
-        <Hint label={`${t("desk.head.active", { count: counts.active })} · ${t("desk.head.activeHint")}`}>
-          <Button variant="ghost" size="sm" aria-label={t("desk.head.active", { count: counts.active })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-active={counts.active} onClick={onActive}>
-            <StatusMark mark="going" />{counts.active}
-          </Button>
-        </Hint>
-      ) : null}
-      {counts.asking > 0 ? (
-        <Hint label={`${t("desk.head.asking", { count: counts.asking })} · ${t("desk.head.askingHint")}`}>
-          <Button variant="ghost" size="sm" aria-label={t("desk.head.asking", { count: counts.asking })} className="h-(--size-control-compact) gap-xs px-xs font-mono text-caption tabular-nums text-subtle-foreground" data-desk-head-asking={counts.asking} onClick={onAsking}>
-            <StatusMark mark="turn" />{counts.asking}
-          </Button>
-        </Hint>
-      ) : null}
+      <NowButton parts={now} onOpen={onNow} />
       {onGlance ? (
         <Hint label={t("desk.glance.unfold")}>
           <Button variant="ghost" size="icon-sm" className="text-subtle-foreground" aria-label={t("desk.glance.unfold")} data-desk-glance-unfold="true" onClick={onGlance}><PanelRightIcon /></Button>

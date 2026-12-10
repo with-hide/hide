@@ -27,7 +27,7 @@ use crate::latest_file::{After, Written};
 use crate::model::{
     DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_VALUE_BYTES, DESK_BOT_WORDS_BYTES,
     DESK_BOTS_MAX, DeskAgentState, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved,
-    DeskBotSnapshot, DeskBotThreads, DeskSelection, DeskThreadState,
+    DeskBotSnapshot, DeskBotThreads, DeskSelection,
 };
 
 /// The bots as the runtime holds them.
@@ -1234,16 +1234,17 @@ impl Runtime {
             .collect()
     }
 
-    /// Each live bot's threads for `desk_threads.bots`, from every line's
-    /// state (`states`, in the lines' order), the threads that stand in
-    /// Needs You, whether the threads call the operator (`calls`, off they
-    /// call no one and a tile carries no dot) and the rows' window: lines
-    /// before `newest` are older than the section's rows; its room's 개요
-    /// parts read every line of it (`overview.rs`).
+    /// Each live bot's threads for `desk_threads.bots`, from the section's
+    /// 내 차례, 읽을 것 and 작업 중 threads (`asking`, `reads`, `active`),
+    /// whether the threads call the operator (`calls`, off they call no one
+    /// and a tile carries no dot) and the rows' window: lines before
+    /// `newest` are older than the section's rows; its room's 개요 parts read
+    /// every line of it (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
-        states: &[(u64, DeskThreadState)],
         asking: &[u64],
+        reads: &[u64],
+        active: &[u64],
         calls: bool,
         newest: usize,
     ) -> Vec<DeskBotThreads> {
@@ -1257,31 +1258,34 @@ impl Runtime {
                 ..DeskBotThreads::default()
             })
             .collect();
-        let mut states_by_bot: Vec<Vec<DeskThreadState>> = vec![Vec::new(); by_bot.len()];
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
-        // The lines `states` was read from: a leaving bot's are not there.
+        // Each thread's bot, by its place in `by_bot`.
+        let mut owners: HashMap<u64, usize> = HashMap::new();
+        // The lines the section's lists were read from: a leaving bot's are not there.
         let shown = self
             .desk
             .threads
             .lines()
             .filter(|line| !self.desk.bots.leaving(line.bot.as_deref()));
-        for (at, (line, (_, state))) in shown.zip(states).enumerate() {
+        for (at, line) in shown.enumerate() {
             let owner = self.desk.bots.owner(line.bot.as_deref());
             let Some(index) = by_bot.iter().position(|entry| entry.bot == owner) else {
                 continue;
             };
+            owners.insert(line.number, index);
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= calls && line.unread();
-            entry.turn |= asking.contains(&line.number);
             entry.more |= at < newest;
-            states_by_bot[index].push(*state);
             parts_by_bot[index].add(line);
         }
         let filters = &self.desk.stored.lane.bot_filters;
-        for ((entry, states), parts) in by_bot.iter_mut().zip(states_by_bot).zip(parts_by_bot) {
-            entry.counts = super::threads::desk_thread_counts(states.into_iter());
+        for (index, (entry, parts)) in by_bot.iter_mut().zip(parts_by_bot).enumerate() {
+            entry.counts = super::threads::desk_thread_counts(asking, reads, active, |number| {
+                owners.get(&number) == Some(&index)
+            });
+            entry.turn = entry.counts.asking > 0;
             let start = self
                 .desk
                 .bots
