@@ -180,8 +180,7 @@ impl Bench {
                 return *record;
             }
             assert!(Instant::now() < deadline, "the record was not written");
-            // wait-ok: the links worker applies the queued updates on its own thread
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50)); // wait-ok: the links worker's queued writes
         }
     }
 }
