@@ -1273,7 +1273,10 @@ pub mod phone {
                     .map(str::to_owned),
                 bot_conductor: agent.get("bot_conductor").and_then(|conductor| {
                     Some(crate::model::BotConductorSnapshot {
-                        bot: conductor.get("bot").and_then(Value::as_str).map(str::to_owned),
+                        bot: conductor
+                            .get("bot")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
                         thread: conductor.get("thread")?.as_u64()?,
                     })
                 }),

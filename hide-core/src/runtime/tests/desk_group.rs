@@ -502,18 +502,32 @@ fn a_conductor_a_thread_handed_off_names_its_thread_and_bot_on_its_row() {
     }
     runtime.lay_bot_work(&mut rows);
     let of = |pane: &str| rows.iter().find(|row| row.pane_id == pane).unwrap();
-    assert_eq!(of("w-order:t2:p").bot_thread, Some(thread), "the thread's own session");
+    assert_eq!(
+        of("w-order:t2:p").bot_thread,
+        Some(thread),
+        "the thread's own session"
+    );
     assert_eq!(of("w-order:t2:p").bot_conductor, None);
-    assert_eq!(of("w-order:t3:p").bot_thread, None, "the Conductor is the operator's");
+    assert_eq!(
+        of("w-order:t3:p").bot_thread,
+        None,
+        "the Conductor is the operator's"
+    );
     assert_eq!(
         of("w-order:t3:p").bot_conductor,
-        Some(crate::model::BotConductorSnapshot { bot: Some("planner".into()), thread })
+        Some(crate::model::BotConductorSnapshot {
+            bot: Some("planner".into()),
+            thread
+        })
     );
 
     runtime.test_desk_stored().settings.enabled = false;
     runtime.lay_bot_work(&mut rows);
     assert_eq!(
-        rows.iter().find(|row| row.pane_id == "w-order:t3:p").unwrap().bot_conductor,
+        rows.iter()
+            .find(|row| row.pane_id == "w-order:t3:p")
+            .unwrap()
+            .bot_conductor,
         None,
         "with Hide Bot off no thread names it"
     );
