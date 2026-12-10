@@ -132,15 +132,14 @@ function Arrow() {
 }
 
 /**
- * The agents' logos laid over one another, the first in front, each ringed in the page's ground to stand apart: drawn
- * last to first, right to left, so the first is painted over the rest.
+ * The agents' logos laid over one another, the first in front: each after it starts under the one before and is cut
+ * where that one stands and a sliver after it (`logo-under`), so the row's ground shows between them.
  */
 function LogoStack({ kinds }: { kinds: readonly string[] }) {
-  const back = [...kinds].reverse();
   return (
-    <span className="flex shrink-0 flex-row-reverse items-center" data-desk-thread-child-logos={kinds.join(" ")}>
-      {back.map((kind, index) => (
-        <span key={index} className={cn("flex rounded-xs bg-background ring-2 ring-background", index < back.length - 1 && "-ml-xs")}>
+    <span className="flex shrink-0 items-center" data-desk-thread-child-logos={kinds.join(" ")}>
+      {kinds.map((kind, index) => (
+        <span key={index} className={cn("flex", index > 0 && "-ml-xs logo-under")}>
           <AgentMark kind={kind} />
         </span>
       ))}
