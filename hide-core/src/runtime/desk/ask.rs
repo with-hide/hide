@@ -40,7 +40,10 @@ impl Runtime {
                 // word, the agent reading English.
                 line: match subject {
                     Some(crate::model::AskSubject::Screen { asks }) => {
-                        format!("it stopped on a screen only a person ends ({})", asks.name())
+                        format!(
+                            "it stopped on a screen only a person ends ({})",
+                            asks.name()
+                        )
                     }
                     _ => line,
                 },

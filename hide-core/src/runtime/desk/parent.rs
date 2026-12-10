@@ -1601,9 +1601,7 @@ fn own_prompt(row: &SidebarAgentSnapshot) -> bool {
 /// The subject of a row or a raise when it is a stop on a screen only a
 /// person ends, the one subject a session's call carries: the others are
 /// said by its line.
-fn screen_subject(
-    subject: Option<&crate::model::AskSubject>,
-) -> Option<crate::model::AskSubject> {
+fn screen_subject(subject: Option<&crate::model::AskSubject>) -> Option<crate::model::AskSubject> {
     subject
         .filter(|subject| matches!(subject, crate::model::AskSubject::Screen { .. }))
         .cloned()
