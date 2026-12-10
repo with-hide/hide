@@ -12,7 +12,8 @@
 //! mission with no Conductor present reach the operator as before.
 //!
 //! The notice is the mission's own record (`Mission::net_parent`), kept for
-//! the net's episode, which runs until no node is held: the parent is told
+//! the net's episode, which runs until no node is held, the mission closes
+//! or the operator puts its row away: the parent is told
 //! once per episode, across a restart too, and its letter's intent names
 //! the notice's time, so a send repeated converges on the first letter
 //! (engineering #11). Because the net itself needs 20 minutes from the
