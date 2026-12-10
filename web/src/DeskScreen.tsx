@@ -52,7 +52,7 @@ import { conversationSleep } from "./sleep";
 import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
-import { OutputShelf, outputTrayViews, type TrayViews } from "./components/desk/output-shelf";
+import { outputTrayViews, SessionPrMark, SessionViews, type TrayViews } from "./components/desk/output-shelf";
 import { botGlance, GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { AutomationForm } from "./AutomationForm";
 import { AutomationDialog, botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
@@ -1771,10 +1771,15 @@ function DeskLivePanel({ paneId, terminalAsked, expanded, identity, asleep, acti
   const findPlace = useMemo(() => ({ session: paneId }), [paneId]);
   const openPull = (pull: SessionPull, external: boolean) => (external ? actions.openLink(pull.url, true) : deskActions.openSessionPullRequest({ workspace_id: null, url: pull.url, number: pull.number, reference: pull.reference }, { pane: paneId }));
   const head = (
-    <>
-    <SessionHead {...tools} job={job} row={row} machine={machine} disconnected={job?.disconnected ?? false} />
-    <OutputShelf outputs={job?.outputs ?? NO_OUTPUTS} more={job?.outputs_more ?? false} pulls={pulls} onOpen={openOutput} onPull={openPull} row={row} />
-    </>
+    <SessionHead
+      {...tools}
+      job={job}
+      row={row}
+      machine={machine}
+      disconnected={job?.disconnected ?? false}
+      views={<SessionViews outputs={job?.outputs ?? NO_OUTPUTS} more={job?.outputs_more ?? false} onOpen={openOutput} />}
+      pr={<SessionPrMark outputs={job?.outputs ?? NO_OUTPUTS} pulls={pulls} row={row} onOpen={openOutput} onPull={openPull} />}
+    />
   );
   return (
     <>

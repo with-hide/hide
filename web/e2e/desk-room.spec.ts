@@ -209,7 +209,8 @@ test("⌘J shows Desk's session's own terminal in place of its conversation, whi
     const terminal = page.locator(`[data-desk-session-terminal-view="${desk.pane}"]`);
     await expect(terminal.locator(".xterm-screen")).toBeVisible();
     await expect(page.locator("[data-workspace-screen]")).toHaveCount(0);
-    await expect(page.locator("[data-desk-session-terminal]")).toHaveAttribute("aria-pressed", "true");
+    // The head's switch is the pane head's conversation toggle, unpressed while the terminal shows.
+    await expect(page.locator("[data-desk-session-terminal]")).toHaveAttribute("aria-pressed", "false");
     await page.keyboard.type("desk terminal keys");
     await expect(terminal.locator(".xterm-rows")).toContainText("desk terminal keys");
     await screenshot(page, "desk-session-terminal");
