@@ -1999,8 +1999,8 @@ pub enum OriginReport {
 pub struct NetParent {
     /// The registration told: a pane agent's, or a Hide Bot thread's.
     pub agent_id: String,
-    /// The name the card says it by: a pane agent's registration name, or
-    /// a thread's title.
+    /// The name the card says it by, taken when the notice was owed: a pane
+    /// agent's row title, else its registration name; a thread's `#<n>`.
     pub name: String,
     /// The Hide Bot thread it is, when it is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

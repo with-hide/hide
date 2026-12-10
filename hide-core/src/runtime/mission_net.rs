@@ -77,8 +77,9 @@ pub(crate) enum NetReach<'a> {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ParentToldView {
     pub agent_id: String,
-    /// A pane agent's registration name; for a thread, `#<n>`, which the
-    /// screen words by `thread`.
+    /// The title the operator's screens give a pane agent when it was told
+    /// (its row's label), else its registration name; for a thread, `#<n>`,
+    /// which the screen words by `thread`.
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<u64>,
@@ -135,12 +136,19 @@ impl Runtime {
         self.delivery_target(&Target::Agent(Box::new(starter.clone())), true)?;
         Some(Seat {
             agent_id: starter.id.clone(),
+            // What the operator's screens call it: a pane agent's row title
+            // (`delivery_title`, the label the task list draws) while its
+            // pane hosts it, else its registration's name; a thread by its
+            // number. Kept with the notice, so every screen, the phone's
+            // included, names it alike.
             name: match thread {
                 Some(thread) => format!("#{thread}"),
-                None => starter
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| starter.actor.name.clone()),
+                None => self.delivery_title(&starter.actor).unwrap_or_else(|| {
+                    starter
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| starter.actor.name.clone())
+                }),
             },
             thread,
         })

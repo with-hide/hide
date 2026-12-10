@@ -24637,3 +24637,41 @@ fn a_raise_row_shares_the_node_panels_rule_after_the_card_left() {
     );
     assert_eq!(wakes(&runtime), before);
 }
+
+/// mission-144 D5 (the card's lower line): the parent is named as the
+/// operator's screens title it, its row's label when the notice is owed,
+/// and by its registration name when it has no label; a thread by `#<n>`.
+#[test]
+fn the_parent_told_is_named_by_its_rows_title_else_its_registration() {
+    for labelled in [true, false] {
+        let fixture = conducting();
+        let mut runtime = fixture.runtime.lock().unwrap();
+        net_standing(&mut runtime, Starter::Parent);
+        if labelled {
+            let payload: SessionSnapshotPayload = serde_json::from_value(json!({"agents": [
+                {"pane_id": "recipient", "workspace_id": "w1", "tab_id": "w1:t2", "terminal_id": "t-recipient",
+                 "revision": 1, "focused": false, "agent_status": "idle", "agent": "codex",
+                 "name": "recipient", "cwd": PROJECT, "state_change_seq": 1},
+            ]}))
+            .unwrap();
+            let mut row = crate::sidebar::project_agents(payload).agents.remove(0);
+            row.identity_label = "Fix the login flow".into();
+            runtime.snapshot.navigator.agents.push(row);
+        }
+        let now = crate::runtime::unix_milliseconds();
+        runtime.drive_safety_net_parents(now);
+        let told = net_parent(&runtime).unwrap();
+        let name = if labelled {
+            "Fix the login flow".to_owned()
+        } else {
+            runtime.delivery_observations["recipient"]
+                .actor
+                .name
+                .clone()
+        };
+        assert_eq!(told.name, name, "labelled: {labelled}");
+        runtime.settle_net_letter("mission-1", now, Ok("letter-9".into()), now);
+        told_minutes_ago(&mut runtime, 21);
+        assert_eq!(net_view(&runtime).unwrap().parent_told.unwrap().name, name);
+    }
+}
