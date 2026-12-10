@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { WorkingPhase } from "../../desk";
 import type { MessageKey } from "../../i18n/catalogs";
 import { useInterfaceTranslation } from "../../i18n/translator";
@@ -30,14 +31,16 @@ const PHASE_WORDS = {
  * (`place`) while it waits for a seat (mission-132). A Hide Bot surface (the
  * room's reply bar, a bot thread's foot) passes `owl={false}`: the bot's face
  * beside it already says who works, and the owl, Hide watching an agent, stays
- * in a pane's conversation (operator 2026-12-06, mission-132 thread-chips).
+ * in a pane's conversation (operator 2026-12-06, mission-132 thread-chips). `beside` stands between the word and the
+ * time, as a room's reply bar puts its thread's PR mark there (`생각 중 · ⑂#12 · 4초`, operator 2026-12-10).
  */
-export function WorkingLine({ phase, since, place, owl = true }: { phase: WorkingPhase; since: number | null; place?: number; owl?: boolean }) {
+export function WorkingLine({ phase, since, place, owl = true, beside = null }: { phase: WorkingPhase; since: number | null; place?: number; owl?: boolean; beside?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   return (
     <p role="status" className="flex h-(--size-control-compact) shrink-0 items-center gap-xxs text-caption text-muted-foreground" data-working-line={phase}>
       {owl ? <WorkingOwl className="mr-xxs" /> : null}
       <span className="working-shimmer">{phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase])}</span>
+      {beside}
       {since !== null ? <><span aria-hidden="true">·</span><Elapsed since={since} /></> : null}
     </p>
   );

@@ -165,31 +165,30 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
   // The face wears its agent's logo at its corner, whose overhang the bar's words start after (`BotFaceWithDot`).
   const agent = showReplyDetails || turn ? row.agent : null;
   const shownPulls = pulls?.of(row) ?? NO_PULLS;
-  // Something leads the PR mark (the replies and their time, or the working line), so a dot stands between them.
-  const led = turn !== null || row.replies > 0;
+  // The pull requests of its sessions and their descendants as every row's one mark draws them, right after `답글 n` or
+  // the working line's word and before the time, never cut, so Hide AI's line after them is what shortens (operator
+  // 2026-12-10). The mark's own press pads it by `xxs`, which `-mx-xxs` takes back, so its dots stand as the time's do.
+  const prMark = pulls && shownPulls.length > 0 ? (
+    <span className="pointer-events-auto relative -mx-xxs flex shrink-0" data-desk-thread-pr={row.number}>
+      <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={pulls.onOpen} />
+    </span>
+  ) : null;
+  const prBeside = prMark ? <><span aria-hidden="true">·</span>{prMark}</> : null;
   return (
     <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 flex-col rounded-sm px-xs text-caption text-muted-foreground", size === "phone" && "min-h-(--size-touch-target)")} data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className={cn("pointer-events-none relative flex min-w-0 items-center gap-xs", size === "phone" ? "flex-1" : "h-(--size-control)")}>
         <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={agent} badge={null} />
-        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} /></span> : row.replies > 0 ? (
-          // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does.
+        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} beside={prBeside} /></span> : row.replies > 0 ? (
+          // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does; the
+          // PR mark's own press keeps its press from reaching them.
           <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>
             <span className="font-semibold text-subtle-foreground" data-desk-thread-replies={row.replies}>{t("desk.list.replies", { count: row.replies })}</span>
+            {prBeside}
             {replyAt != null ? <><span aria-hidden="true">·</span><AgoWords at={replyAt} /></> : null}
           </RowOverlayPress>
-        ) : null}
-        {pulls && shownPulls.length > 0 ? (
-          // The pull requests of its sessions and their descendants as every row's one mark draws them, right after the
-          // reply's time or the working line, one dot apart as the time is from `답글 n`, never cut for the line after it
-          // (operator 2026-12-10).
-          // The mark's own press pads it by `xxs`, so the dot stands `xxs` from the time and from the mark alike.
-          <span className={cn("pointer-events-auto relative flex shrink-0 items-center", led && "-ml-xxs")} data-desk-thread-pr={row.number}>
-            {led ? <span aria-hidden="true" className="pointer-events-none">·</span> : null}
-            <AgentPrMark agent={null} pulls={shownPulls} side="bottom" size={size === "phone" ? "phone" : undefined} onOpen={pulls.onOpen} />
-          </span>
-        ) : null}
+        ) : prMark}
         {waiting && !turn ? <span className="shrink-0" data-desk-thread-preview="state">{threadStateWord("waiting", row.wait, t)}</span> : null}
         {stopped ? <span className={cn("shrink-0 font-medium", THREAD_STATE.stopped.tone)} data-desk-thread-stopped="true">{threadStateWord("stopped", null, t)}</span> : null}
         {preview ? <span className="min-w-0 flex-1 truncate text-subtle-foreground" data-desk-thread-preview={preview.summary ? "summary" : "line"}>{preview.text}</span> : <span className="flex-1" />}
