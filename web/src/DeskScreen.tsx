@@ -443,7 +443,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   // The lines under a post's reply bar press as the same things do inside its thread: a session opens at the left, with
   // the keyboard in its box while it asks, and a mission chip opens the map on Desk's desk (operator 2026-12-10).
   const roomParts = useDeskPartActions(actions, room, null);
-  const childWork = useMemo<ChildWorkActions>(() => ({ onSession: (pane, answer) => room.pane(pane, answer), parts: roomParts }), [room, roomParts]);
+  const childWork = useMemo<ChildWorkActions>(() => ({ onSession: (pane, answer) => room.pane(pane, { answer }), parts: roomParts }), [room, roomParts]);
   const openSessionPane = useUiStore((s) => leftSession(s.deskRoom));
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
