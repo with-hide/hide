@@ -1,6 +1,6 @@
 # Bots, settings and notices
 
-- Code: `web/src/deskBots.ts`, `web/src/components/sidebar-bots.tsx`, `web/src/components/desk/bot-settings.tsx`, `web/src/components/bot-mark.tsx`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/components/desk/thread-tray.ts`, `web/src/components/desk/thread-asks.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `hide-core/src/runtime/desk/ask.rs`
+- Code: `web/src/deskBots.ts`, `web/src/components/sidebar-bots.tsx`, `web/src/components/desk/bot-settings.tsx`, `web/src/components/bot-mark.tsx`, `web/src/components/sidebar-desk-ask-row.tsx`, `web/src/components/desk/thread-tray.ts`, `web/src/components/desk/thread-asks.tsx`, `web/src/ownAsks.ts`, `web/src/agentNotices.ts`, `hide-core/src/runtime/desk/ask.rs`, `web/src/BotWindows.tsx`, `web/src/bots.ts`, `web/src/components/row-time-slot.tsx`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## The name and the face

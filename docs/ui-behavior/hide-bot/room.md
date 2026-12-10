@@ -1,6 +1,6 @@
 # The bot room and finding
 
-- Code: `web/src/DeskScreen.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/glance-panel.tsx`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`
+- Code: `web/src/DeskScreen.tsx`, `web/src/deskThreads.ts`, `web/src/deskRoom.ts`, `web/src/deskSides.ts`, `web/src/components/desk/desk-room.tsx`, `web/src/components/desk/desk-thread-list.tsx`, `web/src/components/desk/glance-panel.tsx`, `web/src/components/desk/post-menu.tsx`, `hide-core/src/runtime/desk/opens.rs`, `hide-core/src/runtime/session_thread/find.rs`, `web/src/components/conversation/rule-line.tsx`, `web/src/sentPictures.ts`, `web/src/escapeStops.ts`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## The room

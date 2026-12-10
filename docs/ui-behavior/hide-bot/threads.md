@@ -1,6 +1,6 @@
 # A bot thread and thread mentions
 
-- Code: `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `web/src/components/desk/thread-row-menu.tsx`, `web/src/components/desk/composer-menus.tsx`, `web/src/mobile/BotThread.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/desk/thread_store.rs`
+- Code: `web/src/deskThreadCall.ts`, `web/src/components/desk/desk-thread-panel.tsx`, `web/src/components/desk/desk-chat.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `web/src/components/desk/thread-row-menu.tsx`, `web/src/components/desk/composer-menus.tsx`, `web/src/mobile/BotThread.tsx`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-desk/src/context.rs`, `web/src/components/desk/context-meter.tsx`, `web/src/escapeStops.ts`
 - Index: [hide-bot.md](../hide-bot.md)
 
 ## A thread at the right

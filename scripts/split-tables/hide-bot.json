@@ -15,11 +15,14 @@
         "web/src/components/desk/thread-asks.tsx",
         "web/src/ownAsks.ts",
         "web/src/agentNotices.ts",
-        "hide-core/src/runtime/desk/ask.rs"
+        "hide-core/src/runtime/desk/ask.rs",
+        "web/src/BotWindows.tsx",
+        "web/src/bots.ts",
+        "web/src/components/row-time-slot.tsx"
       ],
       "sections": [
         "The name and the face",
-        "The sidebar's bots and 내 차례",
+        "The sidebar's bots and \ub0b4 \ucc28\ub840",
         "Settings"
       ]
     },
@@ -36,7 +39,10 @@
         "web/src/components/desk/glance-panel.tsx",
         "web/src/components/desk/post-menu.tsx",
         "hide-core/src/runtime/desk/opens.rs",
-        "hide-core/src/runtime/session_thread/find.rs"
+        "hide-core/src/runtime/session_thread/find.rs",
+        "web/src/components/conversation/rule-line.tsx",
+        "web/src/sentPictures.ts",
+        "web/src/escapeStops.ts"
       ],
       "sections": [
         "The room",
@@ -57,7 +63,11 @@
         "hide-core/src/runtime/desk/threads.rs",
         "hide-core/src/runtime/desk/thread_call.rs",
         "hide-core/src/runtime/desk/thread_end.rs",
-        "hide-core/src/desk/thread_store.rs"
+        "hide-core/src/desk/thread_store.rs",
+        "hide-core/src/runtime/desk/parent.rs",
+        "hide-desk/src/context.rs",
+        "web/src/components/desk/context-meter.tsx",
+        "web/src/escapeStops.ts"
       ],
       "sections": [
         "A thread at the right",
