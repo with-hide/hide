@@ -1750,9 +1750,10 @@ function DeskLivePanel({ paneId, terminalAsked, expanded, identity, asleep, acti
   // Most agents sleep in their own pane, which stays (PRD agent-sleep) and wakes there; an agent whose sleep closes
   // its pane (Pi's) is found among the sleeping sessions (`asleep`) and wakes in a new one (B43). `conversationSleep` decides.
   const sleeping = conversationSleep(paneId, { row, job, session: asleep }, actions) !== null;
-  // `터미널 ⌘J`: the pane's terminal in place of the conversation, as the head offers it, while the session is awake; a
-  // session that falls asleep shows its conversation again (a pane that goes takes this panel with it).
-  const terminal = terminalAsked && !sleeping;
+  // `터미널 ⌘J`: the pane's terminal in place of the conversation, as the head offers it, while the session is awake in a
+  // pane that stands; a session that falls asleep, or one opened after its pane went with no record to read in its
+  // place, shows its conversation (a pane that goes while shown takes this panel with it).
+  const terminal = terminalAsked && !sleeping && (row !== null || pane !== null);
   useEffect(() => {
     if (terminalAsked && !terminal) useUiStore.getState().setDeskRoom(endTerminal);
   }, [terminalAsked, terminal]);

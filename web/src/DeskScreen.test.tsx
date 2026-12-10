@@ -1257,7 +1257,12 @@ describe("Hide Bot's room", () => {
     // (operator decision 2026-12-10, thread #80).
     await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p6'] [data-slot='row-overlay-button']");
     expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p6", terminal: true } } });
+    expect(document.body.querySelector("[data-desk-session-terminal-panel='w1:p6']")).not.toBeNull();
     expect(focused()).toHaveLength(before);
+    // An ended one has no pane to show the terminal of: its conversation stands, never an empty terminal.
+    await press("[data-desk-tool-column='list'] [data-thread-list-session='w1:p7'] [data-slot='row-overlay-button']");
+    expect(document.body.querySelector("[data-desk-session-terminal-panel]")).toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 1, left: { session: { pane: "w1:p7", terminal: false } } });
   });
 
   // The activity lines, option B (operator 2026-12-04): a session the bot started, its letter and its end stand as one
