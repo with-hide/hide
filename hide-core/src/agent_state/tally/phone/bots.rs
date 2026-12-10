@@ -105,7 +105,16 @@ pub struct PhoneThreadRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
+    /// The desktop row's title: Hide AI's short title once it named the
+    /// thread (PRD bot-thread-analysis D-05, B22).
     pub title: String,
+    /// The words a room's list draws for the post (B5): its first line, the
+    /// title it had before Hide AI named it ([`post_title`]), so no more of
+    /// the post reaches the phone than its title did; a phone that predates
+    /// it draws `title`.
+    ///
+    /// [`post_title`]: crate::desk::thread_store::post_title
+    pub text: String,
     /// The automation that posted it, by its name then (PRD bot-automation
     /// B9, B20), which the row names as the post's author; none for the
     /// operator's post.
@@ -414,6 +423,7 @@ impl PhoneThreadRow {
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
+            text: crate::desk::thread_store::post_title(&row.opener, &row.text),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
                 crate::model::DeskThreadOpener::Operator
@@ -569,7 +579,7 @@ mod tests {
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
-            text: "secret first post past its title".into(),
+            text: "첫 줄\nsecret first post past its title".into(),
             text_cut: false,
             working_line: None,
             files: 1,
@@ -730,8 +740,8 @@ mod tests {
 
     /// B36, B37: the bots with their dots and counts, every listed row
     /// once, oldest first, and the 내 차례 lines, as the core decided them;
-    /// no path, project, words, first post or session pane reaches the
-    /// phone.
+    /// no path, project, words, first post past its first line or session
+    /// pane reaches the phone.
     #[test]
     fn the_phone_gets_the_bots_rows_and_asks_and_nothing_private() {
         let threads = DeskThreadsSection {
@@ -796,6 +806,9 @@ mod tests {
                 line: "서명 키를 새로 만들까요?".into(),
             }
         );
+        // The list draws the post's first line, which Hide AI's title does
+        // not replace (PRD bot-thread-analysis B5, B22).
+        assert_eq!(bots.row(5).unwrap().text, "첫 줄");
         let wire = serde_json::to_string(&bots).unwrap();
         for private in ["secret", "/desk/", "face.png", "\"menu\""] {
             assert!(!wire.contains(private), "{private} in {wire}");

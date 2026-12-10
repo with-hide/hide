@@ -32,9 +32,6 @@ use crate::model::{
     DeskThreadRow, DeskThreadState, DeskThreadsSection, SidebarAgentSnapshot,
 };
 
-/// The characters of a thread's title (D-05, D-14).
-pub(super) const TITLE_CHARS: usize = 120;
-
 /// New posts that may wait for a seat; the next is refused
 /// `desk_posts_full` and stays in the box (B23).
 pub(super) const POSTS_WAITING_MAX: usize = 8;
@@ -859,27 +856,10 @@ pub(super) fn ask_of(id: &str) -> Option<(u64, u64)> {
     Some((thread.parse().ok()?, item.parse().ok()?))
 }
 
-/// A thread's title (D-05, D-14): the first line of its first post's own
-/// words, after a quote it starts with (`인용해 말하기`), with no control
-/// characters, cut at [`TITLE_CHARS`].
+/// A thread's title before Hide AI named it (D-05, D-14): the first line
+/// of its first post's own words ([`crate::desk::thread_store::post_title`]).
 pub(super) fn thread_title(line: &ThreadLine) -> String {
-    // An automation's post is titled by its name and day (PRD
-    // bot-automation D-16), its body being the task as written.
-    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = &line.opener {
-        return format!("{name} · {day}")
-            .chars()
-            .take(TITLE_CHARS)
-            .collect();
-    }
-    crate::desk::thread_store::quote_words(&line.text)
-        .lines()
-        .map(str::trim)
-        .find(|text| !text.is_empty())
-        .unwrap_or_default()
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(TITLE_CHARS)
-        .collect()
+    crate::desk::thread_store::post_title(&line.opener, &line.text)
 }
 
 /// What the runtime knows of a thread besides its line, read once per
@@ -2831,8 +2811,11 @@ mod tests {
     fn a_title_is_the_first_line_with_words_without_control_characters() {
         assert_eq!(thread_title(&line(1)), "첫 줄이에요");
         let mut long = line(1);
-        long.text = "가".repeat(TITLE_CHARS + 5);
-        assert_eq!(thread_title(&long).chars().count(), TITLE_CHARS);
+        long.text = "가".repeat(crate::desk::thread_store::POST_TITLE_CHARS + 5);
+        assert_eq!(
+            thread_title(&long).chars().count(),
+            crate::desk::thread_store::POST_TITLE_CHARS
+        );
     }
 
     /// A post that quotes another thread's post (`인용해 말하기`) is titled

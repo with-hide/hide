@@ -467,6 +467,33 @@ impl ThreadAsk {
 /// `인용해 말하기` send `> [<head>](#item-<id>)` (or
 /// `#thread-<n>-item-<id>`), `> <line>` and an empty line before the words,
 /// as `quotedText` in `web/src/deskQuote.ts` writes them.
+/// The most characters a post's title keeps.
+pub(crate) const POST_TITLE_CHARS: usize = 120;
+
+/// A post's title (PRD Hide Bot D-05, D-14): the first line of its own
+/// words `text`, after a quote it starts with (`인용해 말하기`), with no
+/// control characters, cut at [`POST_TITLE_CHARS`]; an automation's post is
+/// titled by its name and day (PRD bot-automation D-16), its body being the
+/// task as written. A thread's title until Hide AI names it, and the words a
+/// room's list draws for the post (PRD bot-thread-analysis B3, B5).
+pub(crate) fn post_title(opener: &crate::model::DeskThreadOpener, text: &str) -> String {
+    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = opener {
+        return format!("{name} · {day}")
+            .chars()
+            .take(POST_TITLE_CHARS)
+            .collect();
+    }
+    quote_words(text)
+        .lines()
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(POST_TITLE_CHARS)
+        .collect()
+}
+
 pub(crate) fn quote_words(text: &str) -> &str {
     let mut lines = text.splitn(3, '\n');
     let (Some(head), Some(line), Some(rest)) = (lines.next(), lines.next(), lines.next()) else {
