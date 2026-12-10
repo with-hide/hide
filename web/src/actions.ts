@@ -144,6 +144,7 @@ import {
 import { frontCard, workspaceViewOf, type LaneView, type Tool } from "./workspace";
 import { drawnPair, pairBesideDesk, pairModeOn } from "./pairView";
 import { startRequestId } from "./startAnswer";
+import type { ListColumnChange } from "./listColumn";
 
 /** The `device_id` an event carries: none for the core's own node, which the core takes as the default. */
 function deviceField(device: string, node: string): { device_id?: string } {
@@ -3274,6 +3275,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * from the sidebar); a thread's session tab, 개요 and ⌘K still open a session beside Hide Bot.
      */
     openSidebarRow(paneId: string) {
+      // A mission's Conductor a bot's thread handed off opens that thread, whose face its row wears (operator 2026-12-10).
+      const state = useShellStore.getState();
+      const conductor = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(paneId)?.bot_conductor;
+      if (conductor && deskOn(state.desk)) return this.openDeskThread(conductor.thread, conductor.bot);
       this.openListedAgent(paneId);
     },
 
@@ -3395,6 +3400,16 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     deskLaneWidth(panel: "view_width" | "session_width", width: number) {
       const whole = Math.min(8192, Math.max(1, Math.round(width)));
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { [panel]: whole } });
+    },
+
+    /**
+     * A thread's list column let go after a drag or a double-click on its edge (`listColumn.ts`): its width, whether it
+     * is folded to its rail, or both, as one event, a width in whole CSS pixels from 1 to 8192, which the core keeps
+     * across a restart.
+     */
+    deskListColumn(change: ListColumnChange) {
+      const payload = change.list_width === undefined ? change : { ...change, list_width: Math.min(8192, Math.max(1, Math.round(change.list_width))) };
+      dispatch({ schema_version: 2, kind: "desk_lane", payload });
     },
 
     /** The row whose evidence is open, read again masked (PRD memory-self-improve B7); null when none is. */
@@ -5031,6 +5046,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     keepExternalGrants(live: string[]) {
       dispatch({ schema_version: 2, kind: "external_grants", payload: { live } });
+    },
+
+    /** The files the desktop host forgot past the ones it remembers: their tabs close, and no other. */
+    forgetExternalGrants(grants: string[]) {
+      dispatch({ schema_version: 2, kind: "external_forgotten", payload: { grants } });
     },
 
     /** Explorer "Open in Browser" on an HTML file of this machine's checkout. */

@@ -17,7 +17,7 @@
 // store, so an unrevealed hold renders nothing. Losing the window, a page
 // going hidden, a layer opening or any key pressed during the hold ends it.
 
-import { agentOrigin, areaCycle, focusedCycleScope, focusedSurface, placeCycle, placeOrigin, scopedSurfaces } from "./areaCycle";
+import { agentOrigin, areaCycle, focusedCycleScope, focusedSurface, observeThreadVisit, placeCycle, placeOrigin, scopedSurfaces, threadCycle, threadMembers, threadPage, threadScope, type ThreadScope } from "./areaCycle";
 import type { Actions } from "./actions";
 import { focusBrowserDisplay } from "./browserViews";
 import { advanceHint, clearHint, holdModifiers, idleHint, modifiersOf, NO_MODIFIERS, revealedFamily, type HintState } from "./hints";
@@ -35,7 +35,7 @@ import { adjacentDisplay } from "./areaLayout";
 import { drawnPair, stripDisplays } from "./pairView";
 import { workspaceViewOf } from "./workspace";
 import { adjacentPane } from "./paneNavigation";
-import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
+import { availableEntries, currentEntry, expectPlace, expectSurface, observeEntries, observePlace, observeProject, observeThreadItem, paneKey, panelItem, placeItem, placeOfItem, projectItem, reconcileCycle, recentEntries, recentPlaces, recentProjectOrder, type CycleItem } from "./recent";
 import { remoteContext } from "./remote";
 import { hostChord, isNumberedCommand, isPaneFocusCommand, pageKeepsKeyboard, releaseModifier, matchHost, numberedCommand, REGISTRY, storedBindings, type CommandId, type Digit, type NumberedFamily } from "./shortcuts";
 import { editorFor, listedWorkspaces, type DeskSection, type SnapshotRest, type Workspace } from "./snapshot";
@@ -46,7 +46,8 @@ import { guestPaneRefuses } from "./guestWork";
 import { installWindowFocus } from "./windowFocus";
 import { installDeskRoom } from "./deskSides";
 import { installShownThread } from "./windowThread";
-import { drawnViews, installKeyboardOwner, keyboardCommandOwner, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
+import { drawnViews, installKeyboardOwner, keyboardCommandOwner, moveKeyboardToDeskLeft, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
+import { focusTerminal } from "./terminals";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
 import { escapeStopFor } from "./escapeStops";
@@ -102,7 +103,11 @@ export function observeRecent(rest: SnapshotRest | null, moved: boolean) {
 export function reconcileHeldCycle(cycle: Cycle, rest: SnapshotRest | null): Cycle | null {
   const membership = cycle.scope ? scopedSurfaces(rest, cycle.scope) : null;
   if (cycle.kind === "area" && !membership) return null;
+  // A thread cycle ends with its thread: another thread at the right, or the room left, is no thread it walked.
+  const members = cycle.kind === "thread" && cycle.thread ? threadMembers(rest, cycle.thread) : null;
+  if (cycle.kind === "thread" && !members) return null;
   const alive = cycle.kind === "area" ? new Set(membership!.surfaces.map((surface) => surface.key)) :
+    cycle.kind === "thread" ? members! :
     cycle.kind === "places"
       ? new Set(cycle.items.filter((item) => { const place = placeOfItem(item); return place !== null && placeItem(rest, place) !== null; }).map((item) => item.key))
       : cycle.kind === "projects"
@@ -111,7 +116,7 @@ export function reconcileHeldCycle(cycle: Cycle, rest: SnapshotRest | null): Cyc
   const kept = reconcileCycle(cycle.items, cycle.index, (item) => alive.has(item.key));
   if (!kept) return null;
   // A place cycle whose origin is not, or is no longer, a row may hold one: that row is still somewhere to go.
-  const fewest = cycle.kind === "places" && !kept.items.some((item) => item.key === cycle.originKey) ? 1 : 2;
+  const fewest = (cycle.kind === "places" || cycle.kind === "thread") && !kept.items.some((item) => item.key === cycle.originKey) ? 1 : 2;
   return kept.items.length >= fewest ? { ...cycle, ...kept } : null;
 }
 
@@ -150,6 +155,7 @@ export function commitCycle(cycle: Cycle, actions: Actions): boolean {
   const chosen = cycle.items[cycle.index];
   const atOrigin = cycle.kind === "panels" || cycle.kind === "projects" ? cycle.index === 0 : chosen?.key === cycle.originKey;
   if (!chosen || atOrigin) return false;
+  if (cycle.kind === "thread") return cycle.thread ? commitThreadItem(chosen, cycle.thread, cycle.originKey ?? null, actions) : false;
   if (cycle.scope) {
     const membership = scopedSurfaces(useShellStore.getState().rest, cycle.scope);
     if (chosen.target.kind !== "surface" || !membership?.surfaces.some((surface) => surface.key === chosen.key)) return false;
@@ -157,6 +163,39 @@ export function commitCycle(cycle: Cycle, actions: Actions): boolean {
     return true;
   }
   return goToItem(chosen, actions);
+}
+
+/**
+ * A thread cycle's commit (operator decision 2026-12-10): the thread's own move to the chosen item, in its room, the
+ * keyboard going with it. The conversation is the reply box, as a press on the thread's row in 내 차례 puts it there; a
+ * session opens at the left as its row in the thread's list opens it, on its terminal, or takes the keyboard where it
+ * already stands; a tab comes to the front of the thread's desk as its browser line brings it. The item left and the
+ * item chosen are the two newest of the thread's order. False when the thread or the item is no longer there.
+ */
+function commitThreadItem(chosen: CycleItem, scope: ThreadScope, originKey: string | null, actions: Actions): boolean {
+  const rest = useShellStore.getState().rest;
+  const target = chosen.target;
+  if (target.kind !== "thread" || !threadMembers(rest, scope)?.has(chosen.key)) return false;
+  if (originKey) observeThreadItem(scope.thread, originKey);
+  observeThreadItem(scope.thread, chosen.key);
+  switch (target.item.kind) {
+    case "conversation":
+      actions.openDeskThread(scope.thread, scope.bot, { reply: true });
+      return true;
+    case "session": {
+      const pane = target.item.pane;
+      const shown = useUiStore.getState().deskRoom.left?.session;
+      moveKeyboardToDeskLeft();
+      if (shown?.pane !== pane) actions.openDeskSession(pane, { terminal: true });
+      else if (shown.terminal) focusTerminal(pane);
+      else actions.openDeskSession(pane, { answer: true });
+      return true;
+    }
+    case "view":
+      moveKeyboardToDeskLeft();
+      actions.deskFocusTab(target.item.displayId);
+      return true;
+  }
 }
 
 /**
@@ -234,6 +273,9 @@ function goToItem(chosen: CycleItem, actions: Actions): boolean {
     case "checkout":
       actions.openWorkspace(target.deviceId, target.workspaceId, target.checkoutId);
       return true;
+    case "thread":
+      // A thread's item is committed in its thread's cycle alone (`commitThreadItem`); outside it there is no thread to go into.
+      return false;
   }
 }
 
@@ -286,6 +328,8 @@ export function installKeyboard(actions: Actions): () => void {
     const rest = useShellStore.getState().rest;
     const owner = keyboardCommandOwner();
     if (focusedCycleScope(rest, owner) || agentOrigin(rest, owner)) observeRecent(rest, true);
+    // A page of a thread's desk taking the keyboard is a visit of that tab in the thread's order.
+    observeThreadVisit(rest, owner);
   });
   // The modifier whose release commits the running cycle: ⌥ for the ⌥ family,
   // ⌃ for the desktop app's ⌃Tab.
@@ -347,11 +391,13 @@ export function installKeyboard(actions: Actions): () => void {
         const rest = useShellStore.getState().rest;
         const family = id.endsWith("area_tab") ? "area" : id.endsWith("panel") ? "panels" : "projects";
         const current = ui().cycle;
-        const held = current && (current.kind === "places" ? "area" : current.kind) === family;
+        const held = current && (current.kind === "places" || current.kind === "thread" ? "area" : current.kind) === family;
         if (event && current && !held) return;
         const owner = keyboardCommandOwner();
-        // A View area holding the keyboard is the one place the place cycle steps aside, so at most one of these is a cycle.
-        const fresh = () => family === "area" ? (placeCycle(rest, owner) ?? areaCycle(rest, owner)) : family === "panels" ? panelCycle(rest) : projectCycle(rest);
+        // A View area holding the keyboard is the one place the place cycle steps aside, so at most one of these is a
+        // cycle; in a Hide Bot thread the thread's own items take its place, never widened to the places.
+        const thread = family === "area" ? threadScope() : null;
+        const fresh = () => thread ? threadCycle(rest, thread, owner) : family === "area" ? (placeCycle(rest, owner) ?? areaCycle(rest, owner)) : family === "panels" ? panelCycle(rest) : projectCycle(rest);
         const cycle = event && held ? reconcileHeldCycle(current, rest) : fresh();
         if (!cycle) return;
         const next = advance(cycle, backward);
@@ -712,7 +758,9 @@ export function installKeyboard(actions: Actions): () => void {
     const cycle = ui().cycle;
     const scope = focusedCycleScope(useShellStore.getState().rest);
     const frame = drawnViews();
-    if (!cycle && (!scope || scope.kind !== "view" || !frame || `${frame.workspace.device_id}\u0000${frame.workspace.path}` !== input.workspace || focusedSurface(useShellStore.getState().rest, scope)?.id !== input.id)) {
+    const viewPage = scope?.kind === "view" && frame !== null && `${frame.workspace.device_id}\u0000${frame.workspace.path}` === input.workspace && focusedSurface(useShellStore.getState().rest, scope)?.id === input.id;
+    // A page of the desk of the thread the keyboard is in walks that thread (`threadPage`).
+    if (!cycle && !viewPage && !threadPage(useShellStore.getState().rest, input.workspace, input.id)) {
       if (firstStart) focusBrowserDisplay(input.workspace, input.id);
       endNativeCycle();
       return;

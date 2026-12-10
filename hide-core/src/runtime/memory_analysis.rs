@@ -15,6 +15,9 @@
 //! [`Runtime::take_memory_handoff`] and are recorded on one owned thread by
 //! the same [`record_receipt`] the walk uses, so a session handed from one
 //! reader to the other names each receipt by the same turn and never doubles.
+//! A Hide Bot seat hands the receipt its bot's brief carried to the same
+//! thread once the session holds it, since its first message is the
+//! operator's turn to every reader and never read back as Memory's.
 
 #[cfg(test)]
 use super::memory::project_sessions;
@@ -414,7 +417,14 @@ impl Runtime {
             .collect()
     }
 
-    fn record_memory_receipts(&mut self, device: &str, receipts: Vec<SightedMemoryReceipt>) {
+    /// Queues `receipts` that `device`'s sessions carried for Memory's one
+    /// recording thread, which records each by [`record_receipt`] off the
+    /// lock.
+    pub(super) fn record_memory_receipts(
+        &mut self,
+        device: &str,
+        receipts: Vec<SightedMemoryReceipt>,
+    ) {
         let work = &mut self.memory_work;
         work.receipts_pending.extend(
             receipts

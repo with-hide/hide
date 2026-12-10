@@ -690,6 +690,20 @@ pub(crate) fn is_seen(agent: &SidebarAgentSnapshot) -> bool {
     agent.group == "seen"
 }
 
+/// Whether the row's turn is over and all it still waits on is the reply to
+/// a letter it sent (`AgentWait::Reply`): stopped, asking no one, and nothing
+/// it started runs. The recipient's answer is someone else's work, so an
+/// automation's run reads the turn's answer as the run's
+/// (`Runtime::follow_run`) while its terminal still waits for the reply.
+pub(crate) fn rests_on_a_reply(agent: &SidebarAgentSnapshot) -> bool {
+    agent.wait == Some(crate::model::AgentWait::Reply)
+        && agent.activity == "stopped"
+        && !is_running(agent)
+        && !agent.children_moving
+        && !super::axes::subagents_running(agent)
+        && !is_waiting_for_operator(agent)
+}
+
 pub(crate) fn rest_refusal(
     agent: &SidebarAgentSnapshot,
 ) -> Option<crate::model::AgentActionRefusal> {

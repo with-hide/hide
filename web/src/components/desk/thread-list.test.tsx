@@ -131,12 +131,19 @@ it("draws no empty group", async () => {
   expect([...host.querySelectorAll("[data-thread-list-group]")].map((group) => group.getAttribute("data-thread-list-group"))).toEqual(["pulls"]);
 });
 
-it("puts the 볼 것 dot on the mark's upper-right corner, and the agent's logo after a session's dot (gate d1)", async () => {
+it("puts every line's mark in one left column, the 볼 것 dot of a View not looked at there and no dot on its kind's mark, and the agent's logo after a session's dot (operator 2026-12-10; gate d1)", async () => {
   const { host } = await draw();
-  const unseen = host.querySelector("[data-thread-list-view='report'] [data-corner-dot]");
-  expect(unseen?.querySelector("[data-desk-output-unseen]")).not.toBeNull();
-  expect(host.querySelector("[data-thread-list-view='a'] [data-corner-dot]"), "a looked-at line wears no dot").toBeNull();
+  await act(async () => host.querySelector<HTMLElement>("[data-thread-list-fold='pulls']")!.click());
+  await act(async () => host.querySelector<HTMLElement>("[data-thread-list-fold='browser']")!.click());
+  const lines = [...host.querySelectorAll<HTMLElement>("[data-thread-list-view], [data-thread-list-older], [data-thread-list-mission], [data-thread-list-session], [data-thread-list-pull], [data-thread-list-browser]")];
+  expect(lines.length).toBeGreaterThan(10);
+  for (const line of lines) expect([...line.children].find((part) => part.getAttribute("data-slot") !== "row-overlay-button")?.hasAttribute("data-thread-list-mark"), line.outerHTML.slice(0, 80)).toBe(true);
+  const marks = (selector: string) => [...host.querySelectorAll(selector)].map((line) => line.querySelector("[data-thread-list-mark]")!.getAttribute("data-thread-list-mark"));
+  expect(marks("[data-thread-list-view]")).toEqual(["look", "look", "none", "none", "none"]);
+  expect(marks("[data-thread-list-session]")).toEqual(["going", "going", "turn", "none"]);
+  expect(marks("[data-thread-list-mission], [data-thread-list-pull], [data-thread-list-browser]").every((mark) => mark === "none")).toBe(true);
+  expect(host.querySelector("[data-thread-list] [data-corner-dot]"), "no dot on a kind's mark").toBeNull();
   const row = host.querySelector<HTMLElement>("[data-thread-list-session='mine']")!;
-  const order = [...row.children].map((part) => (part.querySelector("[data-mark]") ? "dot" : part.hasAttribute("data-thread-list-session-agent") ? "agent" : part.textContent));
+  const order = [...row.children].map((part) => (part.hasAttribute("data-thread-list-mark") ? "dot" : part.hasAttribute("data-thread-list-session-agent") ? "agent" : part.textContent));
   expect(order.indexOf("agent")).toBe(order.indexOf("dot") + 1);
 });

@@ -14,7 +14,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type
 import { sameData, useSteady } from "../../steady";
 import { BotFace, BotFaceWithDot, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
-import { StatusMark } from "../status-mark";
+import { ThreadMark } from "./thread-mark";
 import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
@@ -124,8 +124,8 @@ export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO
 
 /**
  * A post's reply bar (Doop ReplyBar): the thread's one status mark at its front, the core's, as a sidebar row draws it
- * (`StatusMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
- * session at work still, a finished reply not read green, the faint ring at rest; operator 2026-12-05 and 2026-12-06,
+ * (`ThreadMark`; its bot at work grey and breathing, the operator's turn orange and a read one dimmed, a wait or a
+ * session at work still, a finished reply not read green, a stopped or cut one not read the white dot, the faint ring at rest; operator 2026-12-05 and 2026-12-06,
  * final.html 3), then the bot's face with the thread's agent's logo at its lower-right corner, at rest and while a turn
  * runs alike (operator 2026-12-07, mission-135), and while its turn runs the conversation's working line beside it (`불러오는 중`,
  * `대기 n번째`, `생각 중`, `명령 실행 중` and the time from the send, `WorkingLine`) in place of what follows (operator
@@ -178,7 +178,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
     <div className={cn("group/bar relative mt-xs -ml-xs flex min-w-0 flex-col rounded-sm px-xs text-caption text-muted-foreground", size === "phone" && "min-h-(--size-touch-target)")} data-desk-thread-bar={row.number}>
       <RowOverlayButton aria-label={row.title || t("deskBots.row.open")} aria-current={selected ? "true" : undefined} hover={false} onClick={onOpen} className="rounded-sm group-hover/bar:bg-accent group-hover/bar:ring-1 group-hover/bar:ring-inset group-hover/bar:ring-border" data-desk-thread-open={row.number} />
       <span className={cn("pointer-events-none relative flex min-w-0 items-center gap-xs", size === "phone" ? "flex-1" : "h-(--size-control)")}>
-        <StatusMark mark={row.mark} read={row.mark_read} data-desk-thread-state={row.state} />
+        <ThreadMark row={row} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={agent} badge={null} />
         {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} beside={prBeside} /></span> : row.replies > 0 ? (
           // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does; the

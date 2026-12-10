@@ -1912,6 +1912,7 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
     };
     stored.lane.view_width = width(stored.lane.view_width);
     stored.lane.session_width = width(stored.lane.session_width);
+    stored.lane.list_width = width(stored.lane.list_width);
     if std::mem::take(&mut stored.lane.shared_glance_folded) {
         stored
             .lane
