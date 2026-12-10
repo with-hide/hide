@@ -12,7 +12,6 @@ import { askWhat } from "./components/agent-tree";
 import { RevisitStar, starred } from "./components/revisit-mark";
 import { KindIcon } from "./components/kind-mark";
 import { MissionAskChoices, MissionAskLine, useMissionAsks, useMissionPlace } from "./components/sidebar-mission-row";
-import { useNetParentName } from "./components/safety-net-choices";
 import { AutomationAskChoices, AutomationAskLine, useAutomationAsks } from "./components/sidebar-automation-row";
 import { AutomationMark } from "./components/automation-mark";
 import { connectionOwnAsks, pressOwnAsk, type ConnectionAsk, automationOwnAsks, deskOwnAsks, missionOwnAsks, ownAskGroup, ownAskKey, standOwnAsks, type AutomationAsk, type DeskAsk, type OwnAsk } from "./ownAsks";
@@ -556,10 +555,9 @@ function ProjectColumn({ deviceId, projectId, model, query, setQuery, hidden, to
 function OverviewMissionAsk({ ask, actions }: { ask: MissionAsk; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const place = useMissionPlace(ask);
-  const parentName = useNetParentName(ask.mission.safety_net);
   // The mission's mark stands where an agent's logo does on the asks under it, and its project where theirs is.
   return <div className="og-ask" data-graph-mission-ask={ask.mission.id}>
-    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.mission.title, t("mission.attention"), missionAskText(ask, t, parentName), place].filter(Boolean).join(", ")} onClick={() => actions.openMission(ask.mission.id)}><KindIcon kind="mission" className="size-(--size-agent-badge-compact)" /><span>{ask.mission.title}</span>{place ? <small>{place}</small> : null}</Button>
+    <Button variant="text" size="inline" className="og-ask-who flex justify-start font-normal" aria-label={[ask.mission.title, t("mission.attention"), missionAskText(ask, t), place].filter(Boolean).join(", ")} onClick={() => actions.openMission(ask.mission.id)}><KindIcon kind="mission" className="size-(--size-agent-badge-compact)" /><span>{ask.mission.title}</span>{place ? <small>{place}</small> : null}</Button>
     <p><MissionAskLine ask={ask} /></p>
     <MissionAskChoices ask={ask} actions={actions} />
   </div>;

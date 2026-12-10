@@ -109,28 +109,6 @@ it("hands the safety net back to its Conductor in one press from the row, which 
   }
 });
 
-// The Conductor's ruling (letter-62365): the agent told first is named by the title its row shows, found by its registration name.
-it("names the agent told first by the title its row shows, and by its registration name while it is not listed", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  await clientI18n.changeLanguage("ko");
-  const { mission, rest } = missionFixture("no-conductor", Date.UTC(2026, 10, 1));
-  const net = { ...mission.safety_net!, conductor_present: true, choices: ["hand_back" as const], parent_told: { agent_id: "agent-1", name: "hide-codex-h1-p2", told_at_unix_ms: 1 } };
-  const present = { ...mission, decision: null, question: null, conductor: { ...mission.conductor, present: true }, safety_net: net };
-  const held = { ...present, asks: fixtureAsks(present) };
-  const [ask] = missionAsks([held], [held.id]);
-  const line = async (agents: unknown[]) => {
-    useShellStore.setState({ rest, connection: "live", agents: agents as never });
-    const container = document.createElement("ul");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => root.render(<TooltipProvider><SidebarMissionRow ask={ask!} inset="0" actions={createActions(() => true)} /></TooltipProvider>));
-    try { return container.querySelector("[data-ask-line]")?.textContent ?? ""; } finally { await act(async () => root.unmount()); }
-  };
-  expect(await line([{ id: "hide-codex-h1-p2", pane_id: "p9", identity_label: "릴리스 정리" }])).toContain("릴리스 정리 에이전트가 먼저 받았지만 풀리지 않았어요");
-  expect(await line([])).toContain("hide-codex-h1-p2 에이전트가 먼저 받았지만 풀리지 않았어요");
-  useShellStore.setState({ agents: [] });
-});
-
 // PRD mission-destination B21, D-22: a ready pull request the plan left to the operator makes the mission its own
 // Needs You item, its line naming the node and the pull request to merge, with 확인하기 opening the mission.
 it("says which node's pull request is the operator's to merge on the mission's own Needs You item", async () => {

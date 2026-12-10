@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { STRENGTHS } from "./conductorSettings";
 import { english } from "./i18n/catalogs";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { heldLettersText, heldNodes, heldRowChoices, netParentName, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
+import { heldLettersText, heldNodes, heldRowChoices, safetyNetKey, safetyNetLine, safetyNetUnsettledText, safetyNetWayOut, missionDelay, missionTurn, nodeWait, missionNumber, nodeWork, nodeWorkWords, nodeSteps, holdReason, attentionPr, attentionWords, missionAsks, cardLine, checkerState, eventWords, hideWords, lineOutrun, nodeResumable, summaryGroups, liveNodes, conductorState, missionResultCounts, reportLine, chipWords, conductedBy, criteriaTally, itemNames, launchSession, runWords, criterionName, missionHeadCells, criterionNote, defectEdges, firstPlans, landingLeft, mainCommit, nodeLanded, missionCells, missionOfPane, missionWorkedIn, missionResults, missionStalled, missionTally, missionTone, missionWorkLine, neighbours, nodeLook, nodeResult, nodeSpans, nodeTook, nodeTone, paneChipWords, missionCounts, nodeLine, nodeMark, nodePace, pacedSteps, workerAsleep, conductorResume, stackWaiting, stageWord, takeOverPrompt, takeOverProvider, turnItems, warningWords, workerEscalation, escalationWhy, attentionReasonText, pullsByNumber, type EscalationCause } from "./missions";
 import { HEAD_FILL, TONE_FILL } from "./components/mission-tone";
 import { kindWord } from "./missionLine";
 import { missionAskMore, missionAskText, missionEntry, missionPillKey, rowActionKey, rowLine, rowLineText, rowMark } from "./missionList";
@@ -738,15 +738,6 @@ describe("a node that waits on someone, and what Hide did (PRD mission-node-simp
     expect(safetyNetUnsettledText(thread, ko)).toBe("봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요");
     expect(safetyNetUnsettledText({ ...net, parent_told: { agent_id: "y", name: "release-lead", told_at_unix_ms: 1 } }, ko)).toBe("release-lead 에이전트가 먼저 받았지만 풀리지 않았어요");
     expect(safetyNetLine(thread, ko)).toBe("걸린 일 1건 · 봇 스레드 #86에서 먼저 받았지만 풀리지 않았어요");
-    // An agent is drawn by the title its row shows, found by its registration name (the row's id); not listed, by that name.
-    const agent = { ...net, parent_told: { agent_id: "agent-1", name: "hide-codex-h1-p2", told_at_unix_ms: 1 } };
-    const rows = [{ id: "other", identity_label: "Other" }, { id: "hide-codex-h1-p2", identity_label: "릴리스 정리" }];
-    expect(netParentName(agent, rows)).toBe("릴리스 정리");
-    expect(safetyNetLine(agent, ko, netParentName(agent, rows))).toBe("걸린 일 1건 · 릴리스 정리 에이전트가 먼저 받았지만 풀리지 않았어요");
-    expect(netParentName(agent, [])).toBeUndefined();
-    expect(safetyNetUnsettledText(agent, ko, netParentName(agent, []))).toBe("hide-codex-h1-p2 에이전트가 먼저 받았지만 풀리지 않았어요");
-    // A thread is named by its number whatever the rows hold.
-    expect(netParentName({ ...thread, parent_told: { ...thread.parent_told, name: "hide-codex-h1-p2" } }, rows)).toBeUndefined();
     // A notice held on the operator says why the Conductor has not heard; it comes before the parent, since the operator lifts it.
     expect(safetyNetUnsettledText({ ...thread, notice_held: "draft" }, ko)).toBe("Conductor가 아직 이 소식을 못 받았어요 · 입력창에 보내지 않은 글");
     // A new card from the core is a new key: a new row or a new since, never the same card again.

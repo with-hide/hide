@@ -5,7 +5,7 @@ import { AttentionChoices } from "./components/mission-attention";
 import { useElapsed } from "./components/elapsed";
 import { HumanTurnDone, HumanTurnLine } from "./components/human-turn";
 import { MissionPrMark } from "./components/mission-pr";
-import { HeldRowMenu, NetHandBack, useNetParentName } from "./components/safety-net-choices";
+import { HeldRowMenu, NetHandBack } from "./components/safety-net-choices";
 import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { useInterfaceTranslation } from "./i18n/client";
@@ -139,8 +139,7 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
   const age = useElapsed(mission.stale ? null : net.since_unix_ms);
   const [sent, setSent] = useState(false);
   const count = net.nodes.length;
-  const parentName = useNetParentName(net);
-  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t, parentName);
+  const head = !net.conductor_present ? t("mission.net.noConductor", { count }) : age ? t("mission.net.title", { count, age }) : safetyNetLine(net, t);
   const way = safetyNetWayOut(net);
   const off = sent || mission.stale === true;
   const settle = (node: string, action: MissionOperatorAction, since: number) => {
@@ -153,7 +152,7 @@ function SafetyNetCard({ mission, net, actions, onSelect }: { mission: Mission; 
         <StatusMark mark="turn" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-body font-semibold" title={head} data-mission-safety-net-head="true">{head}</span>
-          {net.conductor_present && age ? <span className={cn("break-keep text-caption", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-mission-safety-net-untold={net.notice_held ?? undefined} data-mission-safety-net-parent={net.parent_told ? (net.parent_told.thread ?? net.parent_told.name) : undefined}>{safetyNetUnsettledText(net, t, parentName)}</span> : null}
+          {net.conductor_present && age ? <span className={cn("break-keep text-caption", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-mission-safety-net-untold={net.notice_held ?? undefined} data-mission-safety-net-parent={net.parent_told ? (net.parent_told.thread ?? net.parent_told.name) : undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
         </span>
         {way === "takeover" ? (
           <MissionTakeOver mission={mission} actions={actions} disabled={mission.stale} />
