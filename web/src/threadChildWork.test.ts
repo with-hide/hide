@@ -30,7 +30,7 @@ describe("a bot thread's mission line", () => {
   it("holds still on the operator's to-do while it waits on them, the decision's words", () => {
     const asking = mission({ nodes: NODES, decision: "Pick a draft", asks: [{ kind: "decision", since_unix_ms: 1 }] });
     expect(childMissionLine(asking, true, t)).toEqual({ turn: true, moving: false, words: "Pick a draft" });
-    // Not in 내 차례 (put away), it is read as running again.
+    // Not among the row's asking missions, it is read as running.
     expect(childMissionLine(asking, false, t).turn).toBe(false);
   });
 

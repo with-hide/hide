@@ -463,9 +463,9 @@ function deleteScene(state: string, now: number): DeskThreadRow {
 /**
  * The room of `child-work` (operator decision 2026-12-10): one post per case of the lines under a reply bar, each with
  * what the core sends of its missions and sessions (`child_work`), the missions in the store as the core holds them,
- * the one that asks standing in 내 차례.
+ * the one that asks named in its row's `asking_missions`.
  */
-function childWorkCase(now: number): { rows: DeskThreadRow[]; missions: Mission[]; listed: string[] } {
+function childWorkCase(now: number): { rows: DeskThreadRow[]; missions: Mission[] } {
   const child = (pane: string, title: string, agent: string, extra: Partial<DeskThreadChildSession> = {}): DeskThreadChildSession => ({ job: `job-${pane}`, pane_id: `w1:${pane}`, title, agent_kind: agent, mark: extra.ask || extra.limit ? (extra.ask ? "turn" : "quiet") : "going", started_at_unix_ms: now - 5 * MINUTE, ...extra });
   const base = missionFixture("running", now).mission;
   const running: Mission = { ...base, id: "mission-150", title: "봇 답글줄 진행 표시" };
@@ -475,7 +475,6 @@ function childWorkCase(now: number): { rows: DeskThreadRow[]; missions: Mission[
   const post = (number: number, text: string, extra: Partial<DeskThreadRow>) => row(number, now, text, { replies: 3, last_reply_at_unix_ms: now - 4 * MINUTE, ...extra });
   return {
     missions: [running, asking, merging],
-    listed: [asking.id],
     rows: [
       post(61, "세션 셋에 나눠서 화면 고쳐 줘", { state: "working", mark: "waiting", child_work: { sessions: [child("p1", "화면 구현", "claude"), child("p2", "지표 확인", "codex"), child("p3", "문서 정리", "grok")] } }),
       post(62, "답글줄 진행 표시 미션으로 해 줘", { state: "working", mark: "waiting", child_work: { missions: [running.id] } }),
@@ -518,10 +517,9 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
     }
     if (state === "child-work") {
       const shown = childWorkCase(now);
-      const notices = { items: shown.listed.map((id) => ({ place: { kind: "mission", id }, group: "needs_you" })) };
       useShellStore.setState({
         connection: "live", agents: [], desk: DESK, deskThreads: section(shown.rows), deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskLive: null,
-        rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, notices, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [] }, missions: { items: shown.missions } },
+        rest: { ui_state: { interface_language: "ko", agent_logo_mode: "shown" }, navigator: { siblings_shown: 3, devices: [{ id: "local", kind: "local", label: null, machine_name: "studio-mac", agent_scope: { raised: [], desk_asks: [] } }], workspaces: [] }, missions: { items: shown.missions } },
         access: { machine: "gallery", limit: 16, pending: [], invites: [], connections: [] },
         pairing: NOTHING_UNDER_WAY,
       } as never);

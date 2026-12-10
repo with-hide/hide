@@ -10,7 +10,6 @@ import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { missionCells, missionCounts, type CellTone } from "../../missions";
-import { useMissionListed } from "../../notices";
 import { MissionHover } from "../../PaneMissionChip";
 import type { DeskThreadChildSession, DeskThreadChildWork, Mission } from "../../snapshot";
 import { useShellStore } from "../../store";
@@ -36,22 +35,25 @@ const LINE = "pointer-events-none relative flex h-(--size-sidebar-line) min-w-0 
 /** A mission's cells as every chip colours them, the ones at work breathing while it moves. */
 const BREATHING: Record<CellTone, string> = { ...TONE_FILL, working: cn(TONE_FILL.working, "motion-safe:animate-working-pulse") };
 
-/** The lines of a thread's row: its first mission's, then its sessions', each only while it has one. */
-export function ThreadChildWork({ work, onThread, actions }: { work: DeskThreadChildWork; onThread: () => void; actions: ChildWorkActions }) {
+/**
+ * The lines of a thread's row: its first mission's, then its sessions', each only while it has one; `asking` is the
+ * row's missions that ask the operator now (`asking_missions`).
+ */
+export function ThreadChildWork({ work, asking, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; onThread: () => void; actions: ChildWorkActions }) {
   const [mission] = work.missions ?? [];
   const sessions = work.sessions ?? [];
   return (
     <>
-      {mission ? <StoredMissionLine id={mission} onThread={onThread} actions={actions} /> : null}
+      {mission ? <StoredMissionLine id={mission} asks={asking.includes(mission)} onThread={onThread} actions={actions} /> : null}
       {sessions.length > 0 ? <SessionsLine sessions={sessions} onSession={actions.onSession} /> : null}
     </>
   );
 }
 
 /** A mission's line, while the window's store holds the mission: its record draws it, as every chip of it is drawn. */
-function StoredMissionLine({ id, onThread, actions }: { id: string; onThread: () => void; actions: ChildWorkActions }) {
+function StoredMissionLine({ id, asks, onThread, actions }: { id: string; asks: boolean; onThread: () => void; actions: ChildWorkActions }) {
   const mission = useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === id) ?? null);
-  return mission ? <MissionLine mission={mission} onThread={onThread} actions={actions} /> : null;
+  return mission ? <MissionLine mission={mission} asks={asks} onThread={onThread} actions={actions} /> : null;
 }
 
 /**
@@ -60,10 +62,9 @@ function StoredMissionLine({ id, onThread, actions }: { id: string; onThread: ()
  * does now (`childMissionLine`). Waiting on the operator, the chip and its to-do take the warning colour and the to-do
  * opens the thread, where its question card takes the answer.
  */
-function MissionLine({ mission, onThread, actions }: { mission: Mission; onThread: () => void; actions: ChildWorkActions }) {
+function MissionLine({ mission, asks, onThread, actions }: { mission: Mission; asks: boolean; onThread: () => void; actions: ChildWorkActions }) {
   const { t } = useInterfaceTranslation();
-  const listed = useMissionListed(mission.id);
-  const line = childMissionLine(mission, listed, t);
+  const line = childMissionLine(mission, asks, t);
   const { done, total } = missionCounts(mission);
   const cells = missionCells(mission);
   return (

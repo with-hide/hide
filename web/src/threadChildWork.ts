@@ -19,12 +19,14 @@ export type ChildMissionLine = {
 };
 
 /**
- * A mission's line (`listed`: whether the notice list puts it in 내 차례, as every chip reads it): while it waits on the
- * operator, what it asks of them, still; waiting on its merges, `머지 대기`, still; before its first plan, `계획 중`;
- * else the steps at work as the Conductor pane's second line names them, their cells breathing.
+ * A mission's line (`asks`: the thread's row names it among the missions that ask the operator now, `asking_missions`;
+ * a bot thread's mission calls as the thread's own 내 차례 line, never as a line of its own, so the row and not the
+ * notice list says it): while it waits on the operator, what it asks of them, still; waiting on its merges, `머지 대기`,
+ * still; before its first plan, `계획 중`; else the steps at work as the Conductor pane's second line names them, their
+ * cells breathing.
  */
-export function childMissionLine(mission: Mission, listed: boolean, t: TFunction<"translation">): ChildMissionLine {
-  if (missionTurn(mission, listed) !== null) return { turn: true, moving: false, words: missionNow(mission) };
+export function childMissionLine(mission: Mission, asks: boolean, t: TFunction<"translation">): ChildMissionLine {
+  if (missionTurn(mission, asks) !== null) return { turn: true, moving: false, words: missionNow(mission) };
   if (mission.status === "merge_wait") return { turn: false, moving: false, words: t("mission.pane.mergeWait") };
   if (mission.status === "planning" && mission.nodes.length === 0) return { turn: false, moving: false, words: t("mission.pane.planning") };
   return { turn: false, moving: mission.status === "running" && liveNodes(mission).length > 0, words: missionWorkLine(mission, t)?.text ?? null };

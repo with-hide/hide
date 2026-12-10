@@ -181,7 +181,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
         {places.projects.length > 0 ? <RowProjects places={places} onFilter={onFilter} /> : null}
         <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 opacity-0 group-hover/bar:opacity-100" />
       </span>
-      {work && child ? <ThreadChildWork work={work} onThread={onOpen} actions={child} /> : null}
+      {work && child ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={onOpen} actions={child} /> : null}
     </div>
   );
 }
@@ -237,6 +237,8 @@ export type ListSize = "desktop" | "phone";
 type RowNames = { add: boolean; projects: readonly DeskThreadProject[] };
 
 const NO_NAMES: RowNames = { add: false, projects: [] };
+
+const NO_MISSIONS: readonly string[] = [];
 
 /**
  * The projects at the bar's right end (drawing ⑫): `+ herdr-ide` when the thread also worked where its bot works,
