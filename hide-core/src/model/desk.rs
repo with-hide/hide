@@ -955,13 +955,19 @@ pub struct DeskMentionsSnapshot {
 /// The threads the `@` menu lists of each bot (D-14, PRD Hide Bot 2 B15).
 pub const DESK_MENTION_THREADS: usize = 200;
 
-/// A thread in the `@` menu: its number, title and state.
+/// A thread in the `@` menu: its number, title, first post and state
+/// (`deskMentionThread` in `contracts/hided-ws.schema.json`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskMentionThread {
     pub number: u64,
     /// The bot whose room it is in (PRD Hide Bot 2 D-18, B15).
     pub bot: String,
+    /// The title its row shows (`DeskThreadRow::title`).
     pub title: String,
+    /// Its first post as its row holds it (`DeskThreadRow::text`), which the
+    /// menu also matches, so a word only the post has still finds the thread
+    /// once Hide AI named it (PRD bot-thread-analysis D-06, B4).
+    pub text: String,
     pub state: DeskThreadState,
 }
 
@@ -2236,12 +2242,22 @@ pub struct DeskThreadRow {
     /// The agent it runs to its end; none only for the thread moved from an
     /// earlier Desk that named none, until its first reply.
     pub agent: Option<AdapterId>,
-    /// Its first post's first line, at most 120 characters, with no line
-    /// break or control character (`thread_title`).
+    /// Hide AI's short title of the thread, the goal of its conversation
+    /// as a session's title is, renamed when its flow changes (PRD
+    /// bot-thread-analysis D-05, B1); its first post's first line, at most
+    /// 120 characters, with no line break or control character
+    /// (`thread_title`), before Hide AI named it, while Hide AI is off, and
+    /// for an automation's thread, which its name and day title (D-13, B3).
     pub title: String,
-    /// Its first post, cut at 400 bytes; chips read as their names.
+    /// Its first post, cut at 400 bytes; chips read as their names. The
+    /// title's hover shows it and the searches match it (D-06, B2, B4).
     pub text: String,
     pub text_cut: bool,
+    /// Hide AI's line for the turn its bot runs now, its turn start's as a
+    /// session's working line is (D-07, B6); absent before that line came,
+    /// once the turn ended, and with Hide AI off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_line: Option<String>,
     /// The files its first post carried.
     pub files: u32,
     /// The first of them, at most three, which the row draws (D-31); the

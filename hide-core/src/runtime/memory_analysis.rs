@@ -2688,6 +2688,7 @@ fn memory_signals(
         head: None,
         improvement: None,
         said: Some(said),
+        item: None,
     };
     let mut signals = Vec::new();
     if !summary.repeated.is_empty() {
@@ -2833,6 +2834,7 @@ fn send_corrections(
             head: None,
             improvement: None,
             said: None,
+            item: None,
         })
         .collect();
     client.send(crate::suggestions::worker::Command::ObserveProject {

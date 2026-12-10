@@ -43,6 +43,8 @@ For it the END input adds `<tool-use>`, Hide's own count of the turn's tool call
 The START request and the END's tail are unchanged, so a label reads the same turn it read before.
 The fixed instructions consolidate repeated goal, line, stop-state and work-judgment rules; the model effort and request boundaries are unchanged, and the context limit is too but for that head of a long turn at END.
 There is no additional call per turn, and requests from periods with summaries Off or failed judgments are never backfilled by the provider.
+A Hide Bot thread is read as one more conversation of the same requests, START and END, with no request of its own ([ADR 0021, Hide Bot threads](../adr/0021-agent-labels.md#hide-bot-threads)): the turns are the thread's, from the record Hide keeps of it, and the operator's posts are its requests.
+Its END lists, after the conversation's own open items, the questions of the sessions the thread started that its reply was handed, as `child-<n>`, with the reply whole as `<complete-reply>` and one more sentence in the instructions (`RELAY_INSTRUCTION`); a line naming one of them is that child's question relayed and never a line of the thread's own.
 END waits for a known ledger context instead of treating missing parent authority or open work as empty.
 
 The Start dialog of the Overview uses feature id `worktree_name` (`hide-core/src/ai.rs::suggest_worktree_name`): it sends the issue's title and at most 2,000 characters of its body, asks for `{slug}` against a schema, and the core keeps only lowercase ASCII words joined by hyphens, at most 48 characters, behind the issue-number prefix the dialog passed; the deadline is 30 seconds, a failure leaves the dialog's own name in place, and Settings › Issues turns the feature off.

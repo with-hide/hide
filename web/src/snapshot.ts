@@ -6,7 +6,9 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, LinkOpen, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+
+export type { ThreadSource } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -845,6 +847,8 @@ export type BacklogOrigin = {
   flow_name: string | null;
   request: string | null;
   answer: string | null;
+  /** The Hide Bot thread the missed line came from, with its item, named by a thread chip in place of the session (PRD bot-thread-analysis B11). Absent for a session's line and from an older core. */
+  thread?: ThreadSource;
 };
 
 /** One pull request or issue the core found on GitHub for ⌘K's search (`GithubSearchResultSnapshot`). */
@@ -3399,6 +3403,8 @@ export type SuggestionEvidence = {
   excerpt?: string | null;
   /** They could not be read again (`근거 확인 불가`). */
   unreadable?: boolean;
+  /** The Hide Bot thread a session's evidence is, with the item of its words, named by a thread chip in place of the session (PRD bot-thread-analysis D-10, B15). Absent for a session and from an older core. */
+  thread?: ThreadSource;
   /** How an ignored memory had been given to that session, in its start list or in full (memory-self-improve B15). */
   given?: "index" | "body" | null;
 };
@@ -3756,8 +3762,11 @@ export type DeskCommands = { lists: Partial<Record<DeskAgentId, DeskCommand[]>>;
 export type DeskMentions = {
   sessions: { id: string; name: string; agent_kind: string; mark: RowMark; detail: string | null; parent: string | null; project: string; branch: string | null; last_prompt_at_unix_ms: number | null }[];
   projects: { id: string; name: string; sessions: string[] }[];
-  /** Each bot's newest threads, at most 200 a bot, newest first, with their bot (D-14, PRD Hide Bot 2 B15). */
-  threads?: { number: number; bot?: string; title: string; state: DeskThreadState }[];
+  /**
+   * Each bot's newest threads, at most 200 a bot, newest first, with their bot (D-14, PRD Hide Bot 2 B15).
+   * The menu matches `title` and `text`, its first post (PRD bot-thread-analysis B4); `bot` and `text` are absent from a core before them.
+   */
+  threads?: (Omit<DeskMentionThread, "bot" | "text" | "state"> & { bot?: string; text?: string; state: DeskThreadState })[];
 };
 
 /**
@@ -4116,11 +4125,16 @@ export type DeskThreadRow = {
   last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;
-  /** The first line of the first post, 120 characters. */
+  /**
+   * Hide AI's short title, renamed when the conversation's flow changes as a session's is (PRD bot-thread-analysis D-05, B1);
+   * the first line of the first post, 120 characters, before Hide AI named it, with it off, and for an automation's thread (B3).
+   */
   title: string;
-  /** The first post cut at 400 bytes. */
+  /** The first post cut at 400 bytes: the title's hover shows it and the searches match it (D-06, B2, B4). */
   text: string;
   text_cut: boolean;
+  /** Hide AI's line for the turn its bot runs now, its turn start's (D-07, B6); absent before it came, after the turn, and from an older core. */
+  working_line?: string;
   /** Every file the first post carried. */
   files: number;
   /** The first of them, at most three, which the row draws; the rest count as `+n` (D-31). */
@@ -4415,7 +4429,11 @@ export type SessionRecord = {
   /** The session's own plan, kept after it ends (PRD hide-plan B9, B21); its `pane_id` is empty. */
   plan?: PlanView;
 };
-export type SessionWorkSummary = { session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; cwd: string | null; ended_at_unix_ms: number | null; open_missed: number; subtree_open_missed: number; missed: MissedWork[] };
+/**
+ * One conversation's open work in a project. A Hide Bot thread's conversation (`session.agent` `"hide-bot"`, `session_id` its number) carries `thread`,
+ * whose chip names its lines in place of a session's; each line's `turn_offset` is then the thread item the turn answered (PRD bot-thread-analysis D-08, D-09, B9, B10).
+ */
+export type SessionWorkSummary = { session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; cwd: string | null; ended_at_unix_ms: number | null; open_missed: number; subtree_open_missed: number; missed: MissedWork[]; thread?: ThreadSource };
 /** A View a record's session or a descendant opened: one tile of its 결과물 gallery (`RecordViewSnapshot`, PRD session-docs-and-assistant D-40). */
 export type RecordView = {
   device_id: string;

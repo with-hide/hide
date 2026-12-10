@@ -278,6 +278,7 @@ mod tests {
             said: None,
             line: None,
             fresh: true,
+            item: None,
         }
     }
 

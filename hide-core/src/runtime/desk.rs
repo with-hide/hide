@@ -23,6 +23,7 @@ pub(super) mod bots;
 mod connections;
 mod glance;
 pub(super) mod jobs;
+pub(crate) mod labels;
 mod lists;
 mod made;
 mod named;
@@ -196,9 +197,9 @@ pub(super) struct Desk {
     /// The files of posts cancelled while they waited, held for the box
     /// that took them back (B24); never stored.
     kept: std::collections::VecDeque<thread_call::Kept>,
-    /// Replies to ask Hide AI about, one per thread, handed to the label
-    /// analyzer once the lock is let go (`take_desk_verdicts`).
-    verdicts: Vec<VerdictAsk>,
+    /// What the label pipeline reads of the threads and says back
+    /// (`labels.rs`, PRD bot-thread-analysis).
+    labels: labels::DeskLabels,
     /// Accounts that refused Desk for their sign-in since a message turn in
     /// them was last answered or the operator restarted a thread in them
     /// (`desk_signed_in`): an agent and its profile, none for its built-in
@@ -226,15 +227,6 @@ pub(super) struct Desk {
     /// them themselves.
     #[cfg(test)]
     launched: Vec<String>,
-}
-
-/// A finished reply Hide AI is to read for a question (D-11, D-29).
-pub(super) struct VerdictAsk {
-    pub(super) thread: u64,
-    pub(super) reply: u64,
-    pub(super) operator: String,
-    pub(super) text: String,
-    pub(super) questions: Vec<crate::labels::DeskReplyQuestion>,
 }
 
 /// What `모두 지우기` took from Desk's waiting line.
@@ -2231,6 +2223,9 @@ impl Runtime {
             }),
         ));
         self.desk.threads.changed(thread);
+        // Hide AI reads the turn's start as a session's (PRD
+        // bot-thread-analysis D-01, D-03).
+        self.desk_label_turn(thread, true);
         self.compose_desk_live();
     }
 
@@ -2897,7 +2892,7 @@ impl Runtime {
             .map(|line| super::bot_week::BotThread {
                 bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
                 number: line.number,
-                title: threads::thread_title(line),
+                title: threads::shown_title(line, self.agent_summary()),
                 last_at_ms: line.last_at_ms,
                 replies: line.replies,
                 sessions: line
@@ -3134,28 +3129,7 @@ impl Runtime {
             if let Some(ended) = self.desk.ended.back_mut() {
                 ended.reply = Some(id);
             }
-            if answered {
-                let operator = turn
-                    .message
-                    .and_then(|message| {
-                        body.conversation.items.iter().find_map(|item| match item {
-                            DeskItem::User { id, text, .. } if *id == message => Some(text.clone()),
-                            _ => None,
-                        })
-                    })
-                    .unwrap_or_default();
-                // An older judgment with child questions may still convey one in its own reply.
-                self.desk
-                    .verdicts
-                    .retain(|ask| ask.thread != thread || !ask.questions.is_empty());
-                self.desk.verdicts.push(VerdictAsk {
-                    thread,
-                    reply: id,
-                    operator,
-                    text: text.clone(),
-                    questions,
-                });
-            }
+            let relay = answered.then_some((id, questions));
             let mentions = session_chips(&turn.answer);
             let missions = mission_mentions(&turn.answer);
             let automations = automation_mentions(&turn.answer);
@@ -3186,93 +3160,17 @@ impl Runtime {
                 files: turn.files,
             });
             self.desk.threads.changed(thread);
+            // Its sessions' questions it was handed are judged with its
+            // turn's end (PRD bot-thread-analysis D-12).
+            if let Some((reply, questions)) = relay {
+                self.desk_label_relay(thread, reply, questions);
+            }
             // The sessions it names get their cards (D-86).
             self.compose_desk_jobs();
         }
+        // The turn's end is read by Hide AI as a session's (D-01, D-03).
+        self.desk_label_turn(thread, false);
         self.compose_desk_live();
-    }
-
-    /// The replies to ask Hide AI about and the analyzer that asks, taken
-    /// so the asks are handed to it once the lock is let go; none while
-    /// Hide Bot is off or no analyzer runs.
-    pub(super) fn take_desk_verdicts(
-        &mut self,
-    ) -> Option<(
-        Arc<crate::labels::analyzer::LabelAnalyzer>,
-        hide_ai::OutputLanguage,
-        Vec<VerdictAsk>,
-    )> {
-        let asks = std::mem::take(&mut self.desk.verdicts);
-        if asks.is_empty() || !self.desk.stored.settings.enabled {
-            return None;
-        }
-        let analyzer = Arc::clone(&self.label_services.as_ref()?.analyzer);
-        Some((analyzer, self.output_language(), asks))
-    }
-
-    /// Hide AI's read of reply `reply` in thread `thread`: its line is the
-    /// reply's summary on the thread's row while the reply is the last
-    /// (D-30), and a question puts the thread asking until its next turn
-    /// (D-11) and on Needs You until the operator reads it (D-29). A read
-    /// that comes after a newer reply, or with Hide Bot off, is dropped; one
-    /// that comes while a turn runs or a reply of the operator's waits keeps
-    /// its line but asks nothing, since the operator already answered.
-    fn desk_verdict(
-        &mut self,
-        thread: u64,
-        reply: u64,
-        read: Option<crate::labels::DeskReplyRead>,
-    ) -> bool {
-        let Some(read) = read.filter(|_| self.desk.stored.settings.enabled) else {
-            return false;
-        };
-        // A newer reply supersedes the row's summary, but it cannot unsay a question an earlier reply conveyed.
-        let relayed = self.desk.threads.line(thread).is_some()
-            && self.desk_asks_replied(thread, &read.relayed, reply);
-        let Some((summary, question)) = read.verdict else {
-            if relayed {
-                self.desk.threads.moved(thread);
-                self.compose_desk_threads();
-            }
-            return relayed;
-        };
-        let running = self
-            .desk
-            .seats
-            .iter()
-            .any(|(_, seat)| seat.turn.as_ref().is_some_and(|turn| turn.thread == thread));
-        let Some(held) = self
-            .desk
-            .threads
-            .line_mut(thread)
-            .filter(|held| held.last_reply == Some(reply))
-        else {
-            if relayed {
-                self.desk.threads.moved(thread);
-                self.compose_desk_threads();
-            }
-            crate::diagnostic!(json!({
-                "component": "desk",
-                "kind": "desk.verdict_dropped",
-                "thread": thread,
-            }));
-            return relayed;
-        };
-        // A reply the operator already queued answers the question, so a
-        // late verdict never puts the thread back on Needs You (review
-        // round 2, O4).
-        let verdict = crate::desk::thread_store::ThreadVerdict {
-            reply,
-            line: summary,
-            question: question && !running && held.queued == 0,
-        };
-        if held.verdict.as_ref() == Some(&verdict) && !relayed {
-            return false;
-        }
-        held.verdict = Some(verdict);
-        self.desk.threads.line_changed(thread);
-        self.compose_desk_threads();
-        true
     }
 
     /// What the worker learned, applied under the lock; then the one place
@@ -3369,11 +3267,6 @@ impl Runtime {
                     self.push_notice(thread, DeskNotice::Preparing, Some(adapter), None);
                 }
             }
-            Report::Verdict {
-                thread,
-                reply,
-                read,
-            } => return self.desk_verdict(thread, reply, read),
             Report::Unread { adapter, why } => {
                 if self.desk.unread.get(&adapter) == Some(&why) {
                     return false;
@@ -4782,8 +4675,10 @@ impl Desk {
     /// Thread `number`'s title, as its rows show it, from the index, which
     /// keeps every thread and not only the rows' newest; none for a thread
     /// it no longer has, or before it is read.
-    pub(in crate::runtime) fn thread_title(&self, number: u64) -> Option<String> {
-        self.threads.line(number).map(threads::thread_title)
+    pub(in crate::runtime) fn thread_title(&self, number: u64, ai: bool) -> Option<String> {
+        self.threads
+            .line(number)
+            .map(|line| threads::shown_title(line, ai))
     }
 
     /// Where the session started by `intent` stands in the order thread
@@ -5353,11 +5248,20 @@ mod tests {
     /// options as it names them, but a line of `hide` commands, which Hide
     /// allows once itself; the choice holds from the next request.
     /// Hide AI's read of a reply, as the analyzer hands it back.
-    fn read_as(line: &str, question: bool) -> Option<crate::labels::DeskReplyRead> {
-        Some(crate::labels::DeskReplyRead {
+    /// Hide AI's judgment of thread `thread`'s turn that ended in reply
+    /// `reply`, as the label pipeline hands it to the desk.
+    fn verdict(
+        thread: u64,
+        reply: u64,
+        line: &str,
+        question: bool,
+    ) -> Vec<crate::labels::worker::ThreadLabel> {
+        vec![crate::labels::worker::ThreadLabel {
+            number: thread,
+            reply: Some(reply),
             verdict: Some((line.into(), question)),
-            relayed: Vec::new(),
-        })
+            ..Default::default()
+        }]
     }
 
     /// The newest thread's row as the section has it now.
@@ -5437,31 +5341,19 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received, tag) = talking(root.path());
         let (thread, reply) = answered(&mut runtime, tag, "A와 B 중 어느 쪽으로 할까요?");
-        let asks: Vec<_> = runtime
-            .desk
-            .verdicts
-            .iter()
-            .map(|ask| {
-                (
-                    ask.thread,
-                    ask.reply,
-                    ask.operator.as_str(),
-                    ask.text.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            asks,
-            [(
-                thread,
-                reply,
-                "what runs now?",
-                "A와 B 중 어느 쪽으로 할까요?"
-            )]
+        // Its end is told to Hide AI's label pipeline, which reads the
+        // thread as a session (PRD bot-thread-analysis D-01, D-03).
+        let news = runtime.take_thread_news();
+        assert!(
+            news.turns
+                .iter()
+                .any(|(number, turn)| *number == thread && !turn.working),
+            "{news:?}"
         );
-        // No analyzer runs here: the asks are let go, not kept.
-        assert!(runtime.take_desk_verdicts().is_none());
-        assert!(runtime.desk.verdicts.is_empty());
+        assert!(
+            runtime.desk.threads.line(thread).unwrap().last_reply == Some(reply),
+            "the reply Hide AI reads is the thread's last"
+        );
 
         let read = |runtime: &mut Runtime| {
             let row = newest_row(runtime);
@@ -5484,11 +5376,7 @@ mod tests {
             )
         };
         let summary = Some("A와 B 중 고르기".to_owned());
-        assert!(runtime.desk_report(Report::Verdict {
-            thread,
-            reply,
-            read: read_as("A와 B 중 고르기", true),
-        }));
+        assert!(runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
         assert_eq!(
             read(&mut runtime),
             (
@@ -5530,11 +5418,7 @@ mod tests {
                 vec![]
             )
         );
-        assert!(!runtime.desk_report(Report::Verdict {
-            thread,
-            reply,
-            read: read_as("A와 B 중 고르기", true),
-        }));
+        assert!(!runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
         assert_eq!(
             read(&mut runtime),
             (
@@ -5563,11 +5447,7 @@ mod tests {
         );
         let before = newest_row(&mut runtime);
         assert_eq!(before.summary, None);
-        assert!(runtime.desk_report(Report::Verdict {
-            thread,
-            reply,
-            read: read_as("테스트 3개 모두 통과", false),
-        }));
+        assert!(runtime.desk_thread_labels(verdict(thread, reply, "테스트 3개 모두 통과", false)));
         let row = newest_row(&mut runtime);
         assert_eq!(row.summary.as_deref(), Some("테스트 3개 모두 통과"));
         assert_eq!(row.state, crate::model::DeskThreadState::Done);
@@ -5594,16 +5474,8 @@ mod tests {
                 text: "하나 더 돌렸어요".into()
             })
         );
-        assert!(!runtime.desk_report(Report::Verdict {
-            thread,
-            reply,
-            read: read_as("테스트 3개 모두 통과", false),
-        }));
-        assert!(runtime.desk_report(Report::Verdict {
-            thread,
-            reply: newer,
-            read: read_as("하나 더 통과", false),
-        }));
+        assert!(!runtime.desk_thread_labels(verdict(thread, reply, "테스트 3개 모두 통과", false)));
+        assert!(runtime.desk_thread_labels(verdict(thread, newer, "하나 더 통과", false)));
         assert_eq!(
             newest_row(&mut runtime).summary.as_deref(),
             Some("하나 더 통과")
@@ -5616,12 +5488,8 @@ mod tests {
     fn a_failed_read_leaves_no_summary_and_the_first_line_shows() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received, tag) = talking(root.path());
-        let (thread, reply) = answered(&mut runtime, tag, "어느 쪽으로 할까요?");
-        assert!(!runtime.desk_report(Report::Verdict {
-            thread,
-            reply,
-            read: None,
-        }));
+        answered(&mut runtime, tag, "어느 쪽으로 할까요?");
+        assert!(!runtime.desk_thread_labels(Vec::new()));
         let row = newest_row(&mut runtime);
         assert_eq!(row.summary, None);
         assert_eq!(row.state, crate::model::DeskThreadState::Done);
@@ -5746,11 +5614,7 @@ mod tests {
         let next = sent(&received);
         assert_eq!(lines(&mut runtime).0, Vec::<u64>::new());
         let (_, question) = answered(&mut runtime, next.tag, "A와 B 중 어느 쪽으로 할까요?");
-        assert!(runtime.desk_report(Report::Verdict {
-            thread,
-            reply: question,
-            read: read_as("A와 B 중 고르기", true),
-        }));
+        assert!(runtime.desk_thread_labels(verdict(thread, question, "A와 B 중 고르기", true)));
         assert_eq!(
             lines(&mut runtime),
             (vec![], vec![thread], done, needs_you + 1)
@@ -6809,10 +6673,7 @@ mod tests {
             "The session id was `agent-56611`; send to it by name."
         );
         assert_eq!(last, &second);
-        assert_eq!(
-            runtime.desk.verdicts.last().unwrap().text,
-            "편지를 보냈어요. @automation(85hleh 아침 이슈 정리)"
-        );
+        assert_eq!(text, "편지를 보냈어요. @automation(85hleh 아침 이슈 정리)");
         assert!(live(&runtime).is_none(), "no turn is written once it ended");
     }
 
@@ -8956,5 +8817,131 @@ mod tests {
             matches!(&last, Some(DeskItem::User { text, .. }) if text == "/compact"),
             "{last:?}"
         );
+    }
+
+    /// PRD bot-thread-analysis D-01, D-03, D-05, D-07, D-13, B1, B3, B6, B7:
+    /// the desk tells Hide AI's label pipeline when a thread's turn starts
+    /// and ends; the judgment's title names the row and the `@` menu while
+    /// Hide AI is on, the first post staying the row's text, the menu's
+    /// words and its first line the title while Hide AI is off; the working
+    /// line shows while the turn runs and goes with its end, which the
+    /// reply's verdict then takes.
+    #[test]
+    fn a_threads_turns_reach_the_label_pipeline_and_its_judgment_names_the_row() {
+        use crate::labels::worker::ThreadLabel;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, tag) = talking(root.path());
+        runtime.ai_settings = Some(hide_ai::AiSettings {
+            enabled: true,
+            chosen: true,
+            agent_summary: true,
+            ..hide_ai::AiSettings::default()
+        });
+        let thread = runtime.desk.threads.newest().unwrap();
+        let news = runtime.take_thread_news();
+        assert!(
+            news.turns
+                .iter()
+                .any(|(number, turn)| *number == thread && turn.working),
+            "{news:?}"
+        );
+        assert!(runtime.desk_thread_labels(vec![ThreadLabel {
+            number: thread,
+            title: Some("봇 스레드 분석".into()),
+            working_line: Some("시안 두 개 만드는 중".into()),
+            ..ThreadLabel::default()
+        }]));
+        let row = newest_row(&mut runtime);
+        assert_eq!(
+            (row.title.as_str(), row.text.as_str()),
+            ("봇 스레드 분석", "what runs now?")
+        );
+        assert_eq!(row.working_line.as_deref(), Some("시안 두 개 만드는 중"));
+        // Summaries off while the bot works: the line goes with the title,
+        // and comes back with them (B3).
+        runtime.ai_settings.as_mut().unwrap().agent_summary = false;
+        runtime.desk_titles_follow_summaries();
+        let row = newest_row(&mut runtime);
+        assert_eq!(
+            (row.title.as_str(), row.working_line.as_deref()),
+            ("what runs now?", None)
+        );
+        runtime.ai_settings.as_mut().unwrap().agent_summary = true;
+        runtime.desk_titles_follow_summaries();
+        assert_eq!(
+            newest_row(&mut runtime).working_line.as_deref(),
+            Some("시안 두 개 만드는 중")
+        );
+        let mention = runtime
+            .desk_mention_threads()
+            .into_iter()
+            .find(|mention| mention.number == thread)
+            .unwrap();
+        assert_eq!(
+            (mention.title.as_str(), mention.text.as_str()),
+            ("봇 스레드 분석", "what runs now?")
+        );
+
+        let (_, reply) = answered(&mut runtime, tag, "A와 B 중 고를까요?");
+        let news = runtime.take_thread_news();
+        assert!(
+            news.turns
+                .iter()
+                .any(|(number, turn)| *number == thread && !turn.working),
+            "{news:?}"
+        );
+        assert_eq!(
+            newest_row(&mut runtime).working_line,
+            None,
+            "ended with its turn"
+        );
+        // A working line that comes after the turn ended is not shown.
+        assert!(!runtime.desk_thread_labels(vec![ThreadLabel {
+            number: thread,
+            working_line: Some("늦은 줄".into()),
+            ..ThreadLabel::default()
+        }]));
+        assert!(runtime.desk_thread_labels(verdict(thread, reply, "A와 B 중 고르기", true)));
+        let row = newest_row(&mut runtime);
+        assert_eq!(row.summary.as_deref(), Some("A와 B 중 고르기"));
+        assert_eq!(row.title, "봇 스레드 분석", "kept across turns");
+
+        // Hide AI off: the row is titled by its first post again (B3).
+        runtime.ai_settings.as_mut().unwrap().agent_summary = false;
+        runtime.compose_desk_threads();
+        assert_eq!(newest_row(&mut runtime).title, "what runs now?");
+    }
+
+    /// PRD bot-thread-analysis D-13, D-14, B3, B17: an automation's thread
+    /// keeps its name and day whatever Hide AI calls it, and a deleted
+    /// thread leaves the label pipeline as gone.
+    #[test]
+    fn an_automation_thread_keeps_its_name_and_a_deleted_thread_is_told_gone() {
+        use crate::labels::worker::ThreadLabel;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received, _tag) = talking(root.path());
+        runtime.ai_settings = Some(hide_ai::AiSettings {
+            enabled: true,
+            chosen: true,
+            agent_summary: true,
+            ..hide_ai::AiSettings::default()
+        });
+        let thread = runtime.desk.threads.newest().unwrap();
+        runtime.desk.threads.line_mut(thread).unwrap().opener =
+            crate::model::DeskThreadOpener::Automation {
+                id: "a1".into(),
+                name: "아침 이슈 정리".into(),
+                day: "12-10".into(),
+            };
+        assert!(runtime.desk_thread_labels(vec![ThreadLabel {
+            number: thread,
+            title: Some("이슈 정리".into()),
+            ..ThreadLabel::default()
+        }]));
+        assert_eq!(newest_row(&mut runtime).title, "아침 이슈 정리 · 12-10");
+
+        runtime.take_thread_news();
+        runtime.desk_threads_leave(&[thread], seats::Close::ThreadDeleted);
+        assert_eq!(runtime.take_thread_news().gone, [thread]);
     }
 }

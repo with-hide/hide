@@ -2082,14 +2082,14 @@ pub(super) mod tests {
         sent(&received);
         call(&mut runtime, json!({"send": {"thread": 1, "text": "A로"}})).unwrap();
 
-        assert!(runtime.desk_report(Report::Verdict {
-            thread: 1,
-            reply,
-            read: Some(crate::labels::DeskReplyRead {
+        assert!(
+            runtime.desk_thread_labels(vec![crate::labels::worker::ThreadLabel {
+                number: 1,
+                reply: Some(reply),
                 verdict: Some(("A와 B 중 고르기".into(), true)),
-                relayed: Vec::new(),
-            }),
-        }));
+                ..Default::default()
+            }])
+        );
         let row = &page(&mut runtime, 1)["row"];
         assert_eq!(row["state"], "waiting");
         assert_eq!(

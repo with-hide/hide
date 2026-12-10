@@ -602,6 +602,7 @@ mod tests {
                         always: false,
                         improvement: None,
                         said: None,
+                        item: None,
                         line: None,
                         fresh: false,
                     },

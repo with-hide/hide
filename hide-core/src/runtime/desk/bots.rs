@@ -1046,6 +1046,9 @@ impl Runtime {
         for number in numbers {
             self.desk.cleared.remove(number);
         }
+        // Their conversation leaves the label worker and the record's lists
+        // (PRD bot-thread-analysis D-14, B17).
+        self.desk_label_gone(numbers);
         let waits = self.desk.threads.remove_all_written(numbers)?;
         self.drop_left_thread_desks();
         if !self.hide_started.bot_work.is_empty() {
@@ -1290,7 +1293,8 @@ impl Runtime {
                 Some(crate::model::DeskBotFilter::Project { id }) => Some(id.as_str()),
                 Some(crate::model::DeskBotFilter::NoProject) | None => None,
             };
-            (entry.parts, entry.parts_more) = parts.compose(start, picked, &self.desk.projects);
+            (entry.parts, entry.parts_more) =
+                parts.compose(start, picked, &self.desk.projects, self.agent_summary());
         }
         by_bot
     }

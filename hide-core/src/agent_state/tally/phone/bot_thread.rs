@@ -954,7 +954,7 @@ mod tests {
     fn row(number: u64) -> Value {
         json!({
             "number": number, "bot": "b1", "opener": {"kind": "operator"}, "at_unix_ms": 1,
-            "last_at_unix_ms": 2, "agent": "claude", "title": "1.3.1 서명 확인해 줘", "text": "secret post",
+            "last_at_unix_ms": 2, "agent": "claude", "title": "1.3.1 서명 확인해 줘", "text": "1.3.1 서명 확인해 줘\nsecret post",
             "text_cut": false, "files": 1,
             "attachments": [{"name": "a.png", "bytes": 1, "path": "/secret/desk/a.png"}],
             "preview": {"kind": "text", "text": "확인할게요"}, "summary": null, "replies": 3,
