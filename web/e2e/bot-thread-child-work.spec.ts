@@ -96,10 +96,13 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();
     await page.locator("[data-desk-thread-close]").click();
 
-    // Only its merges left: still, saying so.
+    // Only its merges left: still, saying so, its step counted done.
     await mission(agent!, ["mission", "decide", "--clear"]);
+    await mission(agent!, ["mission", "record", "notes", "c1", "--pass", "--evidence", "notes.md", "--summary", "노트 작성"]);
+    await mission(agent!, ["mission", "node", "notes", "--status", "done"]);
     await mission(agent!, ["mission", "close", "--as", "merge_wait"]);
     await expect(missionLine.locator("[data-desk-thread-child-words]")).toHaveText("머지 대기");
+    await expect(missionLine.locator("[data-desk-thread-child-counts]")).toHaveText("1/1");
     await expect(missionLine).not.toHaveAttribute("data-desk-thread-child-moving", "true");
     await expect(missionLine).not.toHaveAttribute("data-desk-thread-child-turn", "true");
     await screenshot(page, "bot-thread-child-merge-wait");
