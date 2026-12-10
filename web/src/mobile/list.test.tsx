@@ -79,10 +79,33 @@ it("draws a Conductor a bot's thread handed off with the bot's face and opens th
   await act(async () => root.render(<App />));
   try {
     const row = (pane: string) => container.querySelector<HTMLElement>(`[data-phone-row="local|${pane}"]`)!;
-    expect(row("conductor").querySelector('[data-phone-conductor-bot="planner"] [data-bot-face]')).not.toBeNull();
-    expect(row("own").querySelector("[data-phone-conductor-bot]")).toBeNull();
+    expect(row("conductor").querySelector('[data-phone-thread-bot="planner"] [data-bot-face]')).not.toBeNull();
+    expect(row("own").querySelector("[data-phone-thread-bot]")).toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>('[data-phone-agent="local|conductor"]')!.click());
     expect([usePhone.getState().botOpen, usePhone.getState().threadOpen]).toEqual(["planner", 7]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+// Operator decision 2026-12-10: a session a bot's thread started wears that bot's face in its logo's place, as the desktop's
+// row does, and a press opens the session itself, as any row's does.
+it("draws a bot thread's session with the bot's face and opens the session when pressed", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const bot = (id: string, over: Partial<PhoneBot> = {}): PhoneBot => ({ id, name: id, default: false, look: null, agent: null, model: null, effort: null, unread: false, turn: false, counts: { asking: 0, active: 0 }, more: false, ...over });
+  patch({ screen: "app", tab: "agents", threadOpen: null, botOpen: null, bots: { bots: [bot("hide", { default: true }), bot("planner")], rows: [] }, groups: [{ group: "working", count: 1, rows: [
+    { kind: "agent" as const, ...agent("session", { group: "working", mark: "going", bot_work: { bot: "planner", thread: 7 } }) },
+  ] }] });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(<App />));
+  try {
+    const row = container.querySelector<HTMLElement>('[data-phone-row="local|session"]')!;
+    expect(row.querySelector('[data-phone-thread-bot="planner"] [data-bot-face]')).not.toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-phone-agent="local|session"]')!.click());
+    expect(usePhone.getState().threadOpen).toBeNull();
+    expect(usePhone.getState().detail?.key).toMatchObject({ device_id: "local", pane_id: "session" });
   } finally {
     await act(async () => root.unmount());
   }
