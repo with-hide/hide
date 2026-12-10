@@ -4167,8 +4167,30 @@ export type DeskThreadRow = {
   missions?: string[];
   /** The operator's last answer to each of those missions, kept by the thread once the mission delivered and forgot it; absent while none. */
   mission_answers?: { mission: string; text: string; at_unix_ms: number }[];
+  /**
+   * What its missions and the sessions it started do now while any works or waits on the operator (`DeskThreadChildWork`,
+   * operator decision 2026-12-10): the lines under its reply bar, whatever its bot does; absent while none does and from
+   * an older core.
+   */
+  child_work?: DeskThreadChildWork;
   rev: number;
 };
+
+/**
+ * A thread's missions and sessions at work (`DeskThreadChildWork`), each list in the order its lines read it: `missions`
+ * the open ones it records, the one that asks the operator first, then the newest, each drawn from the mission's own
+ * record; `sessions` the ones it started that conduct none of them and work, newest started first, after the one its
+ * 내 차례 line calls the operator about, which comes first with its `ask`. A session that asks only its bot is not listed,
+ * so the lines and the row's dot never disagree on whose turn it is.
+ */
+export type DeskThreadChildWork = { missions?: string[]; sessions?: DeskThreadChildSession[] };
+
+/**
+ * One session a thread started at work (`DeskThreadChildSession`): its card's id, the pane a press opens (null while it
+ * waits in Desk's queue or starts), its name, agent and sidebar mark, and `ask`, what it asks the operator, while its
+ * thread's 내 차례 line calls them about it.
+ */
+export type DeskThreadChildSession = { job: string; pane_id: string | null; title: string; agent_kind: string; mark: RowMark | null; ask?: DeskAskKind; started_at_unix_ms: number };
 
 /** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
 export type DeskThreadAsk = {

@@ -29,6 +29,7 @@ import { freshRows, leftLive, listRows, madeView, nextThread, outputKey, threadR
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
+import type { ChildWorkActions, RowPulls } from "./components/desk/thread-child-work";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
 import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
@@ -442,6 +443,12 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   };
 
   const room = useRoomActions(actions);
+  // The lines under a post's reply bar press as the same things do inside its thread: a session opens at the left, with
+  // the keyboard in its box while it asks, and a mission chip opens the map on Desk's desk (operator 2026-12-10).
+  const roomParts = useDeskPartActions(actions, room, null);
+  const childWork = useMemo<ChildWorkActions>(() => ({ onSession: (pane, answer) => room.pane(pane, { answer }), parts: roomParts }), [room, roomParts]);
+  // A post's bar ends in the PR mark of its sessions' pull requests, which opens one as the thread's list does.
+  const rowPulls = useMemo<RowPulls>(() => ({ of: (row) => row.made?.pulls ?? NO_MADE_PULLS, onOpen: (pull) => openPullRequest(actions, pull.url, `#${pull.number}`) }), [actions]);
   const openSessionPane = useUiStore((s) => leftSession(s.deskRoom));
   const chipSource = useSessionChipSource(room.session, openSessionPane);
   const place = useUiStore((s) => s.deskRoom);
@@ -511,6 +518,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
                 found={roomHit && rows.some((row) => row.number === roomHit.thread) ? roomHit : null}
                 bot={bot}
                 working={workingProject?.id ?? null}
+                child={childWork}
+                pulls={rowPulls}
                 onOpen={(thread) => actions.openDeskThread(thread, botId)}
                 onFilter={named ? (project: string) => actions.deskBotFilter(botId, { kind: "project", id: project }) : undefined}
                 onAction={threadMenu.select}

@@ -533,6 +533,16 @@ html[data-view-drag="row-resize"] * {
     right var(--badge-hole-o) bottom var(--badge-hole-f), right var(--badge-hole-f) bottom var(--badge-hole-f);
 }
 
+/*
+ * A logo laid under the one before it in a stack (`LogoStack`, a bot thread's
+ * sessions line): cut where that logo stands, its overlap, and a sliver of air
+ * after it, so whatever ground the row has (a wash, the hover, the selection)
+ * shows between them and no colour is painted, as a badge's cutout does.
+ */
+@utility logo-under {
+  mask-image: linear-gradient(to right, transparent calc(var(--spacing-xxs) * 2), black calc(var(--spacing-xxs) * 2));
+}
+
 /* A filled control's hover: --secondary and --accent both see through, so the
    hover fill is laid over the control's own fill rather than swapped in for it,
    which would make the hovered control fainter than the resting one
