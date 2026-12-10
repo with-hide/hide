@@ -3308,14 +3308,27 @@ pub(super) mod tests {
                 )
                 .unwrap()
         };
+        // Waited for by reading alone: a report polled in a loop is a write
+        // that held the store while the receipt was written, and the
+        // receipt was refused as `database is locked`.
         crate::runtime::tests::wait_for("the session's Memory receipt", || {
-            let mut store = hide_memory::MemoryStore::open(&database).unwrap();
-            matches!(
-                stale(&mut store),
-                hide_memory::StaleOutcome::Refused(hide_memory::StaleRefusal::IndexOnly)
+            let read = rusqlite::Connection::open_with_flags(
+                &database,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
+            .unwrap();
+            read.query_row(
+                "SELECT EXISTS(SELECT 1 FROM injection_receipts WHERE project_id=?1 AND session_id=?2)",
+                rusqlite::params![project.id, session],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap_or(false)
         });
         let mut store = hide_memory::MemoryStore::open(&database).unwrap();
+        assert!(matches!(
+            stale(&mut store),
+            hide_memory::StaleOutcome::Refused(hide_memory::StaleRefusal::IndexOnly)
+        ));
         let aged = store
             .age_cards(&project.id, crate::links::now_ms())
             .unwrap();
