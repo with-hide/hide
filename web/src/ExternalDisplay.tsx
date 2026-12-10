@@ -1,8 +1,10 @@
 // An outside file's tab body (PRD outside-path-in-hide): the file the desktop
 // host granted this window, drawn read-only in the viewer its kind opens in,
 // the same image, PDF and video viewers a checkout file uses, a page for HTML
-// and a read-only text view for everything else. Another window, which holds
-// no grant, draws the file's name and nothing of it (B19), except another
+// and a read-only text view for everything else. Shown, the tab wakes its
+// file if it slept, and says so when the file is gone or changed since
+// (`ExternalFiles.wake` in desktop/src/main/externalFiles.ts). Another
+// window, which holds no grant, draws the file's name and nothing of it (B19), except another
 // machine's screen, which shows a file an agent of that machine opened: an
 // HTML file's page loaded from that machine's route, and an image, a PDF or
 // a text file read whole from that machine by its View, in the same viewers
@@ -22,7 +24,8 @@ import { lineOffset, takeLine } from "./editor/lineRequest";
 import { languageLoader } from "./editor/languages";
 import { editorPhrases } from "./editor/phrases";
 import { baseTheme, scaleTheme } from "./editor/theme";
-import { externalLineKey, outsideFromScreen, useExternalBytes, useExternalGrant, useScreenOutsideBytes, type ExternalBytes } from "./externalFiles";
+import { externalLineKey, outsideFromScreen, useExternalBytes, useExternalGrant, useExternalWake, useScreenOutsideBytes, useShownGrant, type ExternalBytes } from "./externalFiles";
+import type { ExternalWakeFailure } from "./host";
 import { useInterfaceTranslation } from "./i18n/client";
 import type { ViewDisplaySnapshot } from "./snapshot";
 import { useShellStore } from "./store";
@@ -35,6 +38,9 @@ export function ExternalDisplay({ display, workspace, actions }: { display: View
   const file = display.external;
   const screen = outsideFromScreen(file);
   const held = useExternalGrant(file?.grant ?? "", !screen);
+  const mine = Boolean(file && !screen && held);
+  useShownGrant(mine && file ? file.grant : null);
+  const wake = useExternalWake(file?.grant ?? "", display.load ?? 0, mine);
   if (file && screen) {
     if (file.kind !== "html") return <ScreenFile display={display} workspace={workspace} grant={file.grant} kind={file.kind} actions={actions} />;
     // An older app of the screen's own computer draws no page.
@@ -42,9 +48,32 @@ export function ExternalDisplay({ display, workspace, actions }: { display: View
     return <ExternalPage display={display} workspace={workspace} actions={actions} />;
   }
   if (!file || held === undefined) return <AreaEmpty state="external-opening" text={t("documents.view.openingNamed", { label: display.label })} />;
-  if (held === null) return <AreaEmpty state="external-elsewhere" text={t("documents.external.elsewhere", { name: display.label })} />;
+  if (held === null || (wake.status === "failed" && wake.reason === "gone")) return <AreaEmpty state="external-elsewhere" text={t("documents.external.elsewhere", { name: display.label })} />;
+  if (wake.status === "waking") return <AreaEmpty state="external-opening" text={t("documents.view.openingNamed", { label: display.label })} />;
+  if (wake.status === "failed") return <Unavailable display={display} state={`external-${wake.reason}`} text={wakeFailure(wake.reason, display.label, t)} actions={actions} />;
   if (file.kind === "html") return <ExternalPage display={display} workspace={workspace} actions={actions} />;
   return <GrantedFile display={display} grant={file.grant} kind={file.kind} actions={actions} />;
+}
+
+/** What a tab says when its asleep file could not be woken. */
+function wakeFailure(reason: ExternalWakeFailure, label: string, t: ReturnType<typeof useInterfaceTranslation>["t"]): string {
+  if (reason === "missing") return t("documents.external.missing");
+  if (reason === "changed") return t("documents.external.changed");
+  if (reason === "full") return t("documents.external.wakeFull");
+  if (reason === "gone") return t("documents.external.elsewhere", { name: label });
+  return t("documents.view.unavailable", { path: label });
+}
+
+/** A tab whose file cannot be shown: one line of why, and its Close. */
+function Unavailable({ display, state = "view-unavailable", text, actions }: { display: ViewDisplaySnapshot; state?: string; text: string; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <AreaEmpty state={state} text={text}>
+      <Button variant="secondary" data-keyboard-stays="true" onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={() => actions.closeView(display.id)} data-close-unavailable={display.id}>
+        {t("documents.view.closeView")}
+      </Button>
+    </AreaEmpty>
+  );
 }
 
 type FileKind = "text" | "image" | "pdf" | "video";
@@ -63,16 +92,8 @@ function ScreenFile({ display, workspace, grant, kind, actions }: { display: Vie
 
 function ExternalFile({ display, grant, kind, read, actions }: { display: ViewDisplaySnapshot; grant: string; kind: FileKind; read: ExternalBytes; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  if (read.status === "failed") {
-    // The reason is in the host's log (B16); the tab says it cannot open.
-    return (
-      <AreaEmpty state="view-unavailable" text={t("documents.view.unavailable", { path: display.label })}>
-        <Button variant="secondary" data-keyboard-stays="true" onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={() => actions.closeView(display.id)} data-close-unavailable={display.id}>
-          {t("documents.view.closeView")}
-        </Button>
-      </AreaEmpty>
-    );
-  }
+  // The reason is in the host's log (B16); the tab says it cannot open.
+  if (read.status === "failed") return <Unavailable display={display} text={t("documents.view.unavailable", { path: display.label })} actions={actions} />;
   if (read.status === "preview_only") return <ViewerNotice state="external-too-large" reason={t("documents.tooLarge")} />;
   const state = bytesState(read);
   // A name stands for the path the viewers name their file by: its type is in it, and nothing else is.

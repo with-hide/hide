@@ -2,6 +2,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { botStarter } from "../bots";
 import { memo, useRef, type KeyboardEvent } from "react";
 import { AgentRowMark } from "../AgentRowMark";
+import { conductorBotFace } from "../deskBots";
 import { agentClosing, treeCloseProgress } from "../close";
 import { useInterfaceTranslation } from "../i18n/client";
 import { useShellStore } from "../store";
@@ -162,6 +163,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
 }) {
   const { t } = useInterfaceTranslation();
   const main = useRef<HTMLButtonElement>(null);
+  const conductor = useShellStore((s) => conductorBotFace(agent, s.desk));
   // `Rename…` names the row's session in its title's place (docs/ui-behavior/sidebar.md).
   const session = sessionOfAgent(agent);
   const rename = useSessionRename(session, main);
@@ -313,7 +315,7 @@ export const SidebarAgentRow = memo(function SidebarAgentRow({
         mark={<>
           <StatusMark mark={unreachable ? null : agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} data-agent-status-mark={unreachable ? "none" : agent.mark} data-agent-status={agent.status_code} />
           {/* A Hide AI row is never in a tree; the Hide owl stands beside the status mark (PRD agent-mark-quiet D-04). The provider's logo follows the view mode or an ⌥ hold, with the owl as its badge (PRD agent-logo-view-mode D-04, D-09). An automation run's row wears the automation's repeat arrow or clock there instead (operator decisions 2026-11-21, 2026-12-02). */}
-          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} />
+          <AgentRowMark kind={agent.agent_kind} automation={automationBadge(agent)} hideAi={agent.hide_ai && !tree && !automationRun(agent) ? "sidebar" : null} bot={botStarter(agent)} profile={agent.profile} conductor={conductor} />
         </>}
         head={<>
           {/* The row button's name already reads all of this out. */}

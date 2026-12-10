@@ -24,7 +24,7 @@ import { useShellStore } from "./store";
 import { locateDisplay, workspaceKey, type ViewWorkspace } from "./viewLayout";
 import { workspaceViewOf } from "./workspace";
 import { commandLabel } from "./shortcutLabels";
-import { useInterfaceTranslation } from "./i18n/client";
+import { translate, useInterfaceTranslation } from "./i18n/client";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { browserCommentKey, commentsOn, useFeedbackStore, noteBrowserComment } from "./viewFeedback";
 import { OpenerMark, PageNoteLayer, useCommentsTaken, useViewFeedback } from "./ViewComments";
@@ -408,6 +408,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
   const grants = useShellStore((s) => s.rest?.external_grants);
   const receipts = useShellStore((s) => s.rest?.status?.browser_opens);
   const pending = useExternalStore((s) => s.pending);
+  const shown = useExternalStore((s) => s.shown);
   const front = view ? workspaceKey({ device_id: view.device_id, path: view.path }) : null;
   const layout = view?.layout ?? null;
   useEffect(() => {
@@ -426,7 +427,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
     syncBrowserFront(front ? parseWorkspaceKey(front) : null, layout, inventory ?? [], scopes ?? [], syncedGrants(haveRest ? (grants ?? []) : null), haveRest);
     // A display the core no longer keeps takes its device size with it.
     if (inventory) useUiStore.getState().keepBrowserDevices(new Set(inventory.map((row) => hostKey(workspaceKey(row), row.view_id))));
-  }, [front, layout, inventory, scopes, haveRest, grants, pending]);
+  }, [front, layout, inventory, scopes, haveRest, grants, pending, shown]);
   useEffect(() => {
     if (connection !== "live") clearBrowserAttachments();
   }, [connection]);
@@ -449,14 +450,28 @@ export function BrowserHost({ actions }: { actions: Actions }) {
     const bridge = externalBridge();
     if (connection !== "live" || onCore !== true || !bridge) return undefined;
     let live = true;
-    void bridge.live().then((grants) => {
-      // An open on its way was granted after the host answered, and is kept.
-      if (live) latest.current.keepExternalGrants([...new Set([...grants, ...Object.keys(useExternalStore.getState().pending)])]);
-    }, () => undefined);
+    const keep = () =>
+      void bridge.live().then((grants) => {
+        // An open on its way was granted after the host answered, and is kept.
+        if (live) latest.current.keepExternalGrants([...new Set([...grants, ...Object.keys(useExternalStore.getState().pending)])]);
+      }, () => undefined);
+    keep();
+    // Files the host forgot past its cap take their tabs with them, and only
+    // theirs: a list of what it holds would close a tab opened since.
+    const unforgot = bridge.onForgot?.((grants) => latest.current.forgetExternalGrants(grants));
     return () => {
       live = false;
+      unforgot?.();
     };
   }, [connection, onCore]);
+  useEffect(() => {
+    // An agent's open refused because no more outside files can be open is
+    // the operator's to see too, not only the agent's.
+    const unrefused = externalBridge()?.onRefused?.((name) =>
+      useUiStore.getState().showNotice({ level: "important", key: "outside_files_full", text: translate("documents.external.full", { name }), refreshable: false }),
+    );
+    return () => unrefused?.();
+  }, []);
   useEffect(() => {
     const bridge = browserBridge();
     if (!bridge) return undefined;

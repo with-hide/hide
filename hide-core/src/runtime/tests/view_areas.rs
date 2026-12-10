@@ -3259,3 +3259,36 @@ fn a_tab_whose_grant_the_host_lost_goes_when_the_host_says_so() {
     )));
     assert!(external_displays(&mut runtime).is_empty());
 }
+
+/// The desktop host forgot a file past the ones it remembers: only that
+/// grant's tabs go, so a tab whose open reached the core after the host
+/// last listed what it holds stays (with-hide/hide#3835).
+#[test]
+fn only_the_forgotten_grants_tabs_go() {
+    let (mut runtime, _, directory) = views_runtime("external-forgotten");
+    let workspace = serde_json::json!({"device_id": crate::node::TEST_NODE, "path": directory.to_string_lossy()});
+    for (grant, name) in [(GRANT_A, "a.png"), (GRANT_B, "b.png")] {
+        assert!(external_open(
+            &mut runtime,
+            serde_json::json!({"grant": grant, "name": name, "kind": "image", "workspace": workspace}),
+        ));
+    }
+    assert!(
+        !runtime.dispatch_json(&explorer_event(
+            "external_forgotten",
+            serde_json::json!({"grants": ["c".repeat(32)]}),
+        )),
+        "a grant no tab stands on: nothing changes"
+    );
+    assert!(runtime.dispatch_json(&explorer_event(
+        "external_forgotten",
+        serde_json::json!({"grants": [GRANT_A]}),
+    )));
+    assert_eq!(
+        external_displays(&mut runtime)
+            .iter()
+            .map(|display| display.label.as_str())
+            .collect::<Vec<_>>(),
+        vec!["b.png"]
+    );
+}

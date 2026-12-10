@@ -1,5 +1,5 @@
 import { AgentMark, HideMark, ProfileBadge, type BadgeGround } from "./AgentMark";
-import { BotFace } from "./components/bot-mark";
+import { BotFace, type DeskBotFaceOf } from "./components/bot-mark";
 import { AutomationMark, type AutomationBadge } from "./components/automation-mark";
 import { useAgentLogosShown } from "./agentLogoMode";
 
@@ -17,10 +17,12 @@ import { useAgentLogosShown } from "./agentLogoMode";
  * hide-ai-work-home); `profile` for an agent that runs with a profile other
  * than its built-in default; `automation` for a run an automation started,
  * which wears the repeat arrow or the clock where the logo stands, alone while
- * logos are hidden (operator decision 2026-12-02).
+ * logos are hidden (operator decision 2026-12-02). `conductor` is the Hide Bot whose thread handed a mission's
+ * Conductor off: its face stands in the logo's place, logos shown or hidden (operator 2026-12-10).
  */
-export function AgentRowMark({ kind, automation = null, hideAi = null, bot = null, profile = null }: { kind: string | null | undefined; automation?: AutomationBadge | null; hideAi?: BadgeGround | null; bot?: string | null; profile?: string | null }) {
+export function AgentRowMark({ kind, automation = null, hideAi = null, bot = null, profile = null, conductor = null }: { kind: string | null | undefined; automation?: AutomationBadge | null; hideAi?: BadgeGround | null; bot?: string | null; profile?: string | null; conductor?: DeskBotFaceOf | null }) {
   const shown = useAgentLogosShown();
+  if (conductor) return <span className="flex shrink-0" data-agent-mark-conductor=""><BotFace bot={conductor} size="mark" /></span>;
   if (shown) return <AgentMark kind={kind} automation={automation} hideAi={hideAi} bot={bot} profile={profile} />;
   if (automation) return <AutomationMark kind={automation} />;
   if (hideAi) return <HideMark className="size-(--size-agent-badge-compact)" />;

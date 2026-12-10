@@ -266,6 +266,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("disk_watch", Screen),
     ("dismiss_agent_close", Screen),
     ("editor_text_scale", Screen),
+    ("external_forgotten", Local),
     ("external_grants", Local),
     ("external_open", Local),
     ("fetch_look", Screen),

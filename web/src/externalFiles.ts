@@ -14,7 +14,7 @@
 
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { hostBridge, type ExternalBridge, type ExternalGrant, type ExternalKind } from "./host";
+import { hostBridge, type ExternalBridge, type ExternalGrant, type ExternalKind, type ExternalWakeFailure } from "./host";
 import { isRemoteView } from "./remoteView";
 import { windowDeviceId } from "./screenMachine";
 import { requestOutsideBytes } from "./fileBytes";
@@ -57,9 +57,11 @@ type ExternalStore = {
   pending: Record<string, { request: string; at: number }>;
   /** What this window's host says of each grant asked about: its path and kind, or null when it does not hold it. */
   described: Record<string, { path: string; kind: ExternalKind } | null>;
+  /** The grants of the outside files this window draws now, each with how many of its tabs draw it. */
+  shown: Record<string, number>;
 };
 
-export const useExternalStore = create<ExternalStore>(() => ({ pending: {}, described: {} }));
+export const useExternalStore = create<ExternalStore>(() => ({ pending: {}, described: {}, shown: {} }));
 
 /** Notes an open on its way to the core, so no sync lets its grant go first. */
 export function notePendingGrant(grant: string, requestId: string, now = Date.now()): void {
@@ -88,10 +90,65 @@ export function pendingDeadline(): number | null {
   return sent.length === 0 ? null : Math.min(...sent) + PENDING_GRANT_MS;
 }
 
-/** The grants a sync names: the core's tabs' and the opens on their way; null until the shell has the core's tabs. */
-export function syncedGrants(shown: readonly string[] | null): string[] | null {
-  if (shown === null) return null;
-  return [...new Set([...shown, ...Object.keys(useExternalStore.getState().pending)])].sort();
+/**
+ * The grants a sync names: the core's tabs' and the opens on their way, and
+ * the ones this window draws now, which the host never puts to sleep; null
+ * until the shell has the core's tabs.
+ */
+export function syncedGrants(tabs: readonly string[] | null): { grants: string[]; shown: string[] } | null {
+  if (tabs === null) return null;
+  const { pending, shown } = useExternalStore.getState();
+  return { grants: [...new Set([...tabs, ...Object.keys(pending)])].sort(), shown: Object.keys(shown).sort() };
+}
+
+/**
+ * Counts `grant`'s file as drawn in this window while the calling tab body is
+ * mounted, so every sync tells the host it is seen now and never to put it
+ * to sleep; null draws nothing.
+ */
+export function useShownGrant(grant: string | null): void {
+  useEffect(() => {
+    if (grant === null) return undefined;
+    useExternalStore.setState((state) => ({ shown: { ...state.shown, [grant]: (state.shown[grant] ?? 0) + 1 } }));
+    return () =>
+      useExternalStore.setState((state) => {
+        const { [grant]: count = 1, ...rest } = state.shown;
+        return { shown: count > 1 ? { ...rest, [grant]: count - 1 } : rest };
+      });
+  }, [grant]);
+}
+
+/** What showing an outside file's tab found: its file is being woken, is awake, or cannot be shown and why. */
+export type ExternalWakeState = { status: "waking" } | { status: "awake" } | { status: "failed"; reason: ExternalWakeFailure };
+
+/**
+ * Wakes `grant`'s file as its tab is shown, again whenever `load` moves (a
+ * second open), unless `asked` is false; an older host, whose files never
+ * sleep, has every file awake.
+ */
+export function useExternalWake(grant: string, load: number, asked: boolean): ExternalWakeState {
+  const [state, setState] = useState<{ shown: string; wake: ExternalWakeState } | null>(null);
+  const shown = `${grant}:${load}`;
+  useEffect(() => {
+    if (!asked) return undefined;
+    let live = true;
+    const answer = (wake: ExternalWakeState) => {
+      if (live) setState({ shown, wake });
+    };
+    const wake = externalBridge()?.wake;
+    if (!wake) {
+      answer({ status: "awake" });
+      return undefined;
+    }
+    wake(grant).then(
+      (woken) => answer("failure" in woken ? { status: "failed", reason: woken.failure } : { status: "awake" }),
+      () => answer({ status: "failed", reason: "unreadable" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [grant, shown, asked]);
+  return state?.shown === shown ? state.wake : { status: "waking" };
 }
 
 /**

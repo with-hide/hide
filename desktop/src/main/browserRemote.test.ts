@@ -84,7 +84,7 @@ function screen() {
     }),
   });
   const log = { event: vi.fn() };
-  const subject = new BrowserViews(log as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn()), { bound: 1e12, every: 1e12, now: () => Date.now() });
+  const subject = new BrowserViews(log as unknown as HostLog, () => true, vi.fn(), vi.fn(), vi.fn(), () => english, new ExternalFiles(vi.fn(), { read: () => null, write: vi.fn() }, vi.fn()), { bound: 1e12, every: 1e12, now: () => Date.now() });
   const shellSend = vi.fn();
   const shell = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: shellSend, focus: vi.fn(), getZoomFactor: () => 1 });
   const addChildView = vi.fn();
