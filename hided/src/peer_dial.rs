@@ -411,8 +411,9 @@ impl PeerDial for Dialer {
     }
 }
 
-/// A machine reached over the network that is not connected yet: a
-/// connection failure the core tries again, in the same words.
+/// A machine reached over the network that is not connected yet: it is
+/// away, and the core dials it again once its connection is back
+/// (`hide_core`'s `HostPhase::Away`), in the same words.
 fn not_yet(device: &str, away: EstablishError) -> EstablishError {
     match away {
         EstablishError::Stopped(words) => EstablishError::Connect(RemoteError::new(
@@ -487,9 +488,7 @@ async fn connected(
 }
 
 fn not_connected() -> EstablishError {
-    EstablishError::Stopped(
-        "That machine is not connected; it connects by itself when it is reachable".to_owned(),
-    )
+    EstablishError::Stopped(hide_node_link::device::PEER_NOT_CONNECTED.to_owned())
 }
 
 /// The grant `link`'s machine gives this one, once that machine said it. A
@@ -1161,11 +1160,12 @@ mod away_tests {
         assert!(reached.is_err());
     }
 
-    /// A machine that is not connected after a long sleep is tried again by
-    /// the core: before, it stayed stopped although its connection came
-    /// back (the release A fault run, D-34 (2)).
+    /// A machine that is not connected after a long sleep is away, which the
+    /// core dials again once its connection is back: before, it stayed
+    /// stopped although its connection came back (the release A fault run,
+    /// D-34 (2)).
     #[test]
-    fn a_network_machine_not_connected_yet_is_a_failure_the_core_tries_again() {
+    fn a_network_machine_not_connected_yet_is_away_until_its_connection_is_back() {
         let away = EstablishError::Stopped("not connected".to_owned());
         match not_yet("mini", away) {
             EstablishError::Connect(error) => {

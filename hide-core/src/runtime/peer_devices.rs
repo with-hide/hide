@@ -167,6 +167,25 @@ impl Runtime {
         }
     }
 
+    /// Whether `device_id` is a paired machine's device while the connection
+    /// the pairing keeps to that machine is down. That fact alone says the
+    /// machine is away, whatever its system and whatever took it away: a
+    /// sleep, a shutdown, a lost network or its Hide stopped.
+    pub(super) fn peer_away(&self, device_id: &str) -> bool {
+        let Some(key) = self
+            .device_registration(device_id)
+            .and_then(|registration| registration.origin.peer_key())
+        else {
+            return false;
+        };
+        !self
+            .snapshot
+            .navigator
+            .peers
+            .iter()
+            .any(|machine| machine.key == key && machine.connected)
+    }
+
     /// Whether the paired machine under `key` may be opened now.
     pub(super) fn peer_opens(&self, key: &str) -> bool {
         self.snapshot
@@ -332,16 +351,25 @@ impl Runtime {
                 };
                 continue;
             }
-            // Its connection came back: a link that failed while it was
-            // away is dialed now, not at the end of a wait that grew
-            // meanwhile, once per outage as an engine session's return.
+            let device = self.snapshot.ui_state.device_registrations[index]
+                .id
+                .clone();
+            // Its connection is up: a device that waited for it while the
+            // machine was away is dialed now, each time the connection
+            // comes back.
+            if machine.connected && self.device_host_away(&device) {
+                changed |=
+                    self.retry_device_host_now(&device, super::hosts::HostAttempt::Background);
+                continue;
+            }
+            // A link that failed while the connection was still up, and
+            // waits out a retry, is dialed now, not at the end of a wait
+            // that grew meanwhile, once per outage as an engine session's
+            // return.
             let was_connected = before
                 .iter()
                 .any(|earlier| earlier.key == machine.key && earlier.connected);
             if machine.connected && !was_connected {
-                let device = self.snapshot.ui_state.device_registrations[index]
-                    .id
-                    .clone();
                 changed |= self.device_reachable_again(&device);
             }
         }
