@@ -3132,10 +3132,12 @@ describe("Hide Bot's room", () => {
     expect(leftSession(useUiStore.getState().deskRoom)).toBe("w1:p20");
     stubTabStripTokens();
     // `터미널 ⌘J` (operator decision 2026-12-01): the live pane's terminal stands in the panel, Hide Bot staying in front, and
-    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go.
+    // the window tells the core it shows that pane; pressed again, the conversation is back and the pane let go. The head's
+    // switch is the pane head's conversation toggle, drawn pressed while the conversation shows.
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
     await press("[data-desk-session-terminal]");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
-    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("true");
+    expect(document.body.querySelector("[data-desk-session-terminal]")?.getAttribute("aria-pressed")).toBe("false");
     expect(shownTerminals).toEqual(["w1:p20"]);
     expect(sent("pane_viewing").at(-1)).toEqual({ pane_id: "w1:p20", on: true });
     await press("[data-desk-session-terminal]");

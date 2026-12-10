@@ -1,5 +1,5 @@
-import { ChevronDownIcon, ChevronUpIcon, FilesIcon, GlobeIcon, ImageIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { FilesIcon, GlobeIcon, ImageIcon } from "lucide-react";
+import type { ComponentProps, ReactNode } from "react";
 import type { DeskOutput } from "../../desk";
 import { pullNumber } from "../../deskDesk";
 import { fileIcon } from "../../fileIcons";
@@ -9,7 +9,6 @@ import { useMinuteClock } from "../elapsed";
 import { cn } from "../../lib/utils";
 import type { AgentRow, SessionPull } from "../../snapshot";
 import { FileMark } from "../file-mark";
-import { MadeParts } from "../made-parts";
 import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
@@ -19,9 +18,6 @@ import { UnseenMark } from "./desk-job-card";
 import { PreviewPicture, PreviewTile, tileOf, type TileFile } from "./preview-tile";
 
 const ICON = "size-(--size-icon-sm) shrink-0 text-muted-foreground";
-
-/** The `뷰 N` chip on the line under the head of the session at Desk's left. */
-const CHIP = "h-(--size-control-lg) min-w-0 gap-xs px-sm text-body font-normal text-foreground data-[state=open]:bg-secondary";
 
 /**
  * The Views a session opened, split as the list draws them (PRD desk-own-desk
@@ -35,7 +31,7 @@ export function shelfViews(outputs: readonly DeskOutput[]): { toLook: DeskOutput
 
 /**
  * The Views to look at, handed to the tray over the input box (`ThreadAsks`' `views`): the lines not looked at yet of
- * the list the screen's `뷰 N` chip draws, newest first, each opening as that chip's row does.
+ * the list the session head's `뷰 N개` chip draws, newest first, each opening as that chip's row does.
  */
 export type TrayViews = { toLook: readonly ViewLine[] };
 
@@ -45,7 +41,7 @@ export function trayViews(lines: readonly ViewLine[]): TrayViews | null {
   return toLook.length > 0 ? { toLook } : null;
 }
 
-/** What the tray lists as 볼 것 of a session's outputs: the `뷰 N` chip's Views to look at (`shelfViews`), as its rows. */
+/** What the tray lists as 볼 것 of a session's outputs: the `뷰 N개` chip's Views to look at (`shelfViews`), as its rows. */
 export function outputTrayViews(outputs: readonly DeskOutput[], onOpen: (output: DeskOutput) => void): TrayViews | null {
   return trayViews(outputLines(shelfViews(outputs).toLook, onOpen));
 }
@@ -107,107 +103,116 @@ export function ViewMark({ output }: { output: DeskOutput }) {
 }
 
 /**
- * The session's outputs under its head (PRD desk-own-desk D-08, D-17, D-18,
- * B21-B27; shelf 안 1): its `뷰 N` chip and its pull requests (`ShelfChips`).
- * A session that opened nothing has no `뷰` chip, and one with neither has no
- * shelf.
+ * The Views the session at Desk's left opened, as its head's `뷰 N개` chip (`ViewsMenu`, the pane head's chip) lists
+ * them (PRD desk-own-desk D-08, D-18, B21-B25, B27): `볼 것 n` first and `본 것 n` after, each newest first as the
+ * core lists them, the list floating over the conversation, which neither the conversation nor the input box moves
+ * for; a press on a row opens it on Desk's desk and closes the list, as Escape and a press outside do, and a row shows
+ * its preview tile beside it under the pointer. A session that opened no View draws no chip.
  */
-export function OutputShelf({ outputs, more = false, pulls, onOpen, onPull, row = null }: {
+export function SessionViews({ outputs, more = false, onOpen }: {
   /** Newest first, at most 32 (`DeskJob.outputs`). */
   outputs: readonly DeskOutput[];
   /** Older Views were left out of `outputs` (B27). */
   more?: boolean;
-  pulls: readonly SessionPull[];
   onOpen: (output: DeskOutput) => void;
-  /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
-  onPull: (pull: SessionPull, external: boolean) => void;
-  /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
-  row?: AgentRow | null;
 }) {
-  const count = shelfCount(outputs, pulls);
+  const { t } = useInterfaceTranslation();
+  const { toLook, seen } = shelfViews(outputs);
+  const count = toLook.length + seen.length;
   if (count === 0) return null;
+  const lines = { toLook: outputLines(toLook, onOpen), seen: outputLines(seen, onOpen) };
+  const columns = viewColumns([...lines.toLook, ...lines.seen]);
   return (
-    <section className="flex shrink-0 items-center gap-xs overflow-hidden border-b border-border px-md py-xs" data-desk-shelf={count}>
-      <ShelfChips outputs={outputs} more={more} pulls={pulls} row={row} onOpen={onOpen} onPull={onPull} />
-    </section>
-  );
-}
-
-/** How many chips' worth of Views and pull requests the outputs and the pull list make: the Views, plus each pull request once. */
-export function shelfCount(outputs: readonly DeskOutput[], pulls: readonly SessionPull[]): number {
-  const views = shelfViews(outputs);
-  return views.toLook.length + views.seen.length + shelfPulls(outputs, pulls).pulls.length;
-}
-
-/**
- * What a session made, as chips, in the pane head's order (`MadeParts`): one `뷰 N` chip, with the 볼 것 mark while any
- * View is not looked at yet, then the PR mark every row and the pane head draw (`AgentPrMark`), over the session's
- * row's list or, with no row, the pull requests gathered here. The
- * `뷰 N` chip opens its list floating over the conversation, which neither the conversation nor the input box moves
- * for; a press on a row opens it on Desk's desk and closes the list, as Escape and a press outside do. A View row
- * shows its preview tile beside it under the pointer.
- */
-function ShelfChips({ outputs, more = false, pulls, row = null, onOpen, onPull }: {
-  /** Newest first, at most 32 (`DeskJob.outputs`). */
-  outputs: readonly DeskOutput[];
-  /** Older Views were left out of `outputs` (B27). */
-  more?: boolean;
-  pulls: readonly SessionPull[];
-  /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
-  row?: AgentRow | null;
-  onOpen: (output: DeskOutput) => void;
-  /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
-  onPull: (pull: SessionPull, external: boolean) => void;
-}) {
-  const views = shelfViews(outputs);
-  const prs = shelfPulls(outputs, pulls);
-  const count = views.toLook.length + views.seen.length;
-  const openPull = (pull: SessionPull) => {
-    const output = prs.shown.get(pull.url);
-    return output ? onOpen(output) : onPull(pull, false);
-  };
-  return (
-    <MadeParts
-      views={count > 0 ? <ViewsChip toLook={views.toLook} seen={views.seen} more={more} onOpen={onOpen} /> : null}
-      work={null}
-      pr={prs.pulls.length > 0 ? <AgentPrMark agent={row} pulls={prs.pulls} side="bottom" onOpen={openPull} onExternal={(pull) => onPull(pull, true)} /> : null}
+    <ViewsMenu
+      count={count}
+      unseen={toLook.length > 0}
+      hint={t("desk.views.title")}
+      data-desk-views={count}
+      data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}
+      list={
+        <DropdownMenuContent align="start" aria-label={t("desk.views.title")} className={cn("max-h-(--size-desk-shelf-list) w-(--size-pr-popover) overflow-y-auto", columns.grid)} data-desk-views-list={count}>
+          {toLook.length > 0 ? <>
+            <DropdownMenuLabel className="col-span-full" data-desk-views-group="to_look">{t("desk.views.toLook", { count: toLook.length })}</DropdownMenuLabel>
+            {lines.toLook.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
+          </> : null}
+          {toLook.length > 0 && seen.length > 0 ? <DropdownMenuSeparator className="col-span-full" /> : null}
+          {seen.length > 0 ? <>
+            <DropdownMenuLabel className="col-span-full" data-desk-views-group="seen">{t("desk.views.seen", { count: seen.length })}</DropdownMenuLabel>
+            {lines.seen.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
+          </> : null}
+          {more ? <p className="col-span-full px-sm py-xs text-caption text-muted-foreground" data-desk-views-older="true">{t("desk.views.older")}</p> : null}
+        </DropdownMenuContent>
+      }
     />
   );
 }
 
-/** `뷰 N` and its floating list (B21-B25, B27). */
-function ViewsChip({ toLook, seen, more, onOpen }: { toLook: DeskOutput[]; seen: DeskOutput[]; more: boolean; onOpen: (output: DeskOutput) => void }) {
+/**
+ * The PR mark of the session at Desk's left, the mark every row and the pane head draw (`AgentPrMark`): its row's
+ * list, else the pull requests gathered here, and any a View showed that the list does not hold, which opens as that
+ * View (`shelfPulls`). A session with no pull request draws none.
+ */
+export function SessionPrMark({ outputs, pulls, row = null, onOpen, onPull }: {
+  outputs: readonly DeskOutput[];
+  pulls: readonly SessionPull[];
+  /** The session's row, whose PR card a lone pull request shows under the pointer as the pane head's mark does. */
+  row?: AgentRow | null;
+  onOpen: (output: DeskOutput) => void;
+  /** Opens a pull request of the session's list; `external` (⌘-press) opens it on its host, as every PR mark does. */
+  onPull: (pull: SessionPull, external: boolean) => void;
+}) {
+  const prs = shelfPulls(outputs, pulls);
+  if (prs.pulls.length === 0) return null;
+  const openPull = (pull: SessionPull) => {
+    const output = prs.shown.get(pull.url);
+    return output ? onOpen(output) : onPull(pull, false);
+  };
+  return <AgentPrMark agent={row} pulls={prs.pulls} side="bottom" onOpen={openPull} onExternal={(pull) => onPull(pull, true)} />;
+}
+
+/**
+ * `뷰 N개` on a session's head and the list of its Views under it, one chip wherever a session's head is drawn: a
+ * pane's head (`PaneViews`) and the head of the session beside a Hide Bot thread (`SessionViews`). The files icon,
+ * dotted while any View is not looked at (PRD unseen-agent-views B10), and its words, which give way below the narrow
+ * pane head; a press opens `list`, the chip drawn pressed while it is open. Its name says the count and, while one is
+ * not looked at, 볼 것.
+ */
+export function ViewsMenu({ count, unseen, hint, list, className, ...props }: Omit<ComponentProps<typeof Button>, "children"> & {
+  count: number;
+  unseen: boolean;
+  /** What the list is, in the chip's hint. */
+  hint: string;
+  /** The list, a `DropdownMenuContent` of the caller's rows. */
+  list: ReactNode;
+}) {
   const { t } = useInterfaceTranslation();
-  const [open, setOpen] = useState(false);
-  const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
-  const count = toLook.length + seen.length;
-  const lines = { toLook: outputLines(toLook, onOpen), seen: outputLines(seen, onOpen) };
-  const columns = viewColumns([...lines.toLook, ...lines.seen]);
+  const label = t("feedback.views", { count });
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className={cn(CHIP, "shrink-0")} aria-label={toLook.length > 0 ? `${t("desk.views.chip", { count })}, ${t("desk.outputs.unseen")}` : t("desk.views.chip", { count })} data-desk-views={count} data-desk-views-unseen={toLook.length > 0 ? "true" : undefined}>
-          <ViewsChipFace count={count} unseen={toLook.length > 0} />
-          <Chevron aria-hidden="true" className={ICON} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" aria-label={t("desk.views.title")} className={cn("max-h-(--size-desk-shelf-list) w-(--size-pr-popover) overflow-y-auto", columns.grid)} data-desk-views-list={count}>
-        {toLook.length > 0 ? <>
-          <DropdownMenuLabel className="col-span-full" data-desk-views-group="to_look">{t("desk.views.toLook", { count: toLook.length })}</DropdownMenuLabel>
-          {lines.toLook.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
-        </> : null}
-        {toLook.length > 0 && seen.length > 0 ? <DropdownMenuSeparator className="col-span-full" /> : null}
-        {seen.length > 0 ? <>
-          <DropdownMenuLabel className="col-span-full" data-desk-views-group="seen">{t("desk.views.seen", { count: seen.length })}</DropdownMenuLabel>
-          {lines.seen.map((line) => <ViewRow key={line.id} line={line} columns={columns} />)}
-        </> : null}
-        {more ? <p className="col-span-full px-sm py-xs text-caption text-muted-foreground" data-desk-views-older="true">{t("desk.views.older")}</p> : null}
-      </DropdownMenuContent>
+    <DropdownMenu>
+      <Hint label={hint}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="inline"
+            aria-label={unseen ? `${label}, ${t("agents.mark.look")}` : label}
+            className={cn("h-(--size-sidebar-line-detail) gap-xxs px-xs font-normal text-inherit hover:text-inherit data-[state=open]:bg-secondary", className)}
+            {...props}
+          >
+            <span className="relative flex shrink-0">
+              <FilesIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+              {/* Any View still unseen dots the chip's icon: the row's 볼 것 mark already says there is something to look at, the dot says it is in here. */}
+              {unseen ? <span role="img" aria-label={t("agents.mark.look")} className="absolute -right-xxs -top-xxs size-(--size-tab-status-dot) rounded-full bg-warning" /> : null}
+            </span>
+            <span className="pane-head-narrow:hidden">{label}</span>
+          </Button>
+        </DropdownMenuTrigger>
+      </Hint>
+      {list}
     </DropdownMenu>
   );
 }
 
-/** `뷰 N`'s face, with the 볼 것 mark while any View is not looked at: the window's chip, and the phone's thread head's (mission-135). */
+/** `뷰 N`'s face on the phone's thread head (mission-135), with the 볼 것 mark while any View is not looked at. */
 export function ViewsChipFace({ count, unseen, icon = ICON }: { count: number; unseen: boolean; icon?: string }) {
   const { t } = useInterfaceTranslation();
   return (
@@ -221,7 +226,7 @@ export function ViewsChipFace({ count, unseen, icon = ICON }: { count: number; u
 
 /**
  * One View as every list of them draws it: the pane head's `뷰 N` menu (`PaneViews`), the `뷰 N` chip's menu of a
- * session at Desk's left (`ShelfChips`), and the 볼 것 line of the tray over the input box
+ * session at Desk's left (`SessionViews`), and the 볼 것 line of the tray over the input box
  * (`ThreadAsks`). Each screen hands its own Views as these values (`outputLines`, `openedLines`).
  */
 export type ViewLine = {
