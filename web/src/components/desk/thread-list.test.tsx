@@ -79,16 +79,16 @@ it("lists the mission's line, its Conductor and the worker opened here under it,
   expect(calls).toEqual(["mission:mission-141", "session:mine"]);
 });
 
-// Thread #80 (2026-12-10): a mission's Conductor reads `Conductor` in its name's place, the one word its map's row and
-// the phone's mission page give it, with no mark of its own; its name stays in its hint.
-it("names a mission's Conductor Conductor in its name's place, its own name in its hint", async () => {
+// Thread #80 (2026-12-10, operator decision): a mission's Conductor keeps its own name, so two missions' Conductors read
+// apart, and `Conductor` follows it as a second word, as the session's head beside the thread says it.
+it("names a mission's Conductor by its own name with Conductor after it, and the worker under it by its name alone", async () => {
   const { host } = await draw();
   const conductor = host.querySelector<HTMLElement>("[data-thread-list-session='cond']")!;
   expect(conductor.dataset.threadListConductor).toBe("true");
-  expect(conductor.textContent).toBe("ConductorWorking");
-  expect(conductor.title).toBe("hide issues");
-  expect(conductor.querySelector("[data-slot='row-overlay-button']")?.getAttribute("aria-label")).toBe("Conductor · hide issues · Working");
-  expect([...host.querySelectorAll("[data-thread-list-conductor]")].map((row) => row.getAttribute("data-thread-list-session")), "the worker under it keeps its name").toEqual(["cond"]);
+  expect(conductor.textContent).toBe("hide issuesConductorWorking");
+  expect(conductor.querySelector("[data-thread-list-conductor-word]")?.previousElementSibling?.textContent).toBe("hide issues");
+  expect(conductor.querySelector("[data-slot='row-overlay-button']")?.getAttribute("aria-label")).toBe("hide issues · Conductor · Working");
+  expect([...host.querySelectorAll("[data-thread-list-conductor-word]")].map((word) => word.closest("[data-thread-list-session]")?.getAttribute("data-thread-list-session")), "the worker under it keeps its name alone").toEqual(["cond"]);
 });
 
 it("draws each session's own mark and words, gives a running one ⋯ and no close, and an ended one × alone", async () => {

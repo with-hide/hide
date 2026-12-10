@@ -193,19 +193,22 @@ function MissionLines({ entry, picked, actions }: { entry: ListMission; picked: 
 /**
  * A session's row (frame 5): its mark, its agent's logo (operator, mission-141 gate d1) and its name, and its state in the task list's words at the right. A session that
  * runs has no close; `⋯` holds `작업공간에서 크게 보기` and `세션 끝내기…`. An ended one is dimmed, its press opening
- * its record, and `×` clears it from this list. A mission's Conductor reads `Conductor` in its name's place, the word its
- * map's row and the phone's mission page give it, its own name in its hint.
+ * its record, and `×` clears it from this list. A mission's Conductor keeps its name, `Conductor` after it one grey step
+ * under it, as the session's head beside the thread says it, so the Conductors of two missions still read apart.
  */
 function SessionLine({ session, picked, indent = false, conductor = false, actions }: { session: ListSession; picked: boolean; indent?: boolean; conductor?: boolean; actions: ThreadListActions }) {
   const { t } = useInterfaceTranslation();
-  const name = conductor ? t("mission.conductor") : session.name;
+  const name = session.name;
   return (
-    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs", indent ? "pl-xl" : "pl-xs", LINE, picked && PICKED, session.ended && "opacity-(--opacity-dimmed)")} title={conductor ? session.name : undefined} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"} data-thread-list-conductor={conductor ? "true" : undefined}>
-      <RowOverlayButton className="rounded-sm" hover={!picked} aria-label={[conductor ? name : null, session.name, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
+    <div className={cn("group relative flex min-w-0 items-center gap-xs pr-xxs", indent ? "pl-xl" : "pl-xs", LINE, picked && PICKED, session.ended && "opacity-(--opacity-dimmed)")} data-thread-list-session={session.pane} data-thread-list-session-ended={session.ended ? "true" : undefined} data-thread-list-session-mark={session.mark ?? "none"} data-thread-list-conductor={conductor ? "true" : undefined}>
+      <RowOverlayButton className="rounded-sm" hover={!picked} aria-label={[name, conductor ? t("mission.conductor") : null, session.words].filter(Boolean).join(" · ")} aria-current={picked ? "true" : undefined} onClick={() => actions.onSession(session.pane)} />
       <span className="pointer-events-none relative flex w-(--size-icon) shrink-0 justify-center"><StatusMark mark={session.mark} read={session.read} /></span>
       {/* After the state's dot, the agent's mark, as a session reads everywhere in Desk (DESIGN_GUIDE, Desk; operator, mission-141 gate d1). */}
       {session.agent ? <span className="pointer-events-none relative flex shrink-0" data-thread-list-session-agent={session.agent}><AgentMark kind={session.agent} /></span> : null}
-      <span className="pointer-events-none relative min-w-0 flex-1 truncate text-foreground">{name}</span>
+      <span className="pointer-events-none relative flex min-w-0 flex-1 items-baseline gap-xs">
+        <span className="min-w-0 truncate text-foreground">{name}</span>
+        {conductor ? <span className="shrink-0 text-subtle-foreground" data-thread-list-conductor-word="true">{t("mission.conductor")}</span> : null}
+      </span>
       {session.words ? <span className="pointer-events-none relative shrink-0 truncate text-micro text-muted-foreground" data-thread-list-session-words="true">{session.words}</span> : null}
       {session.ended ? (
         <Hint label={t("desk.opened.clear")}>
