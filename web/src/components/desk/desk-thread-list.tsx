@@ -180,7 +180,7 @@ function ReplyBar({ row, places, jobs, bot, selected, cancelFailed, size, child,
       <span className={cn("pointer-events-none relative flex min-w-0 items-center gap-xs", size === "phone" ? "flex-1" : "h-(--size-control)")}>
         <ThreadMark row={row} data-desk-thread-state={row.state} />
         <BotFaceWithDot face={<BotFace bot={bot} size="bar" />} size="reply" agent={agent} badge={null} />
-        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} owl={false} beside={prBeside} /></span> : row.replies > 0 ? (
+        {turn ? <span className="flex min-w-0 items-center" data-desk-thread-working={turn.phase}><WorkingLine phase={turn.phase} since={turn.since} place={turn.place} line={turn.line} owl={false} beside={prBeside} /></span> : row.replies > 0 ? (
           // The reply time's hover title needs the pointer, so the words take it and open the thread as the bar does; the
           // PR mark's own press keeps its press from reaching them.
           <RowOverlayPress className="flex shrink-0 items-center gap-xxs" onClick={onOpen}>

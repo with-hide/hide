@@ -83,7 +83,8 @@ import { useShellStore } from "./store";
 import { deskReturn, deskReturnWords, pressBotTile } from "./keyboard";
 import { GroupMark } from "./components/group-mark";
 import { StatusMark } from "./components/status-mark";
-import { botGroupTurn, isBotGroup, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
+import { botGroupTurn, isBotGroup, threadPost, threadTabMark, threadTabName, useThreadTab } from "./threadTabs";
+import { ThreadPostHint } from "./components/desk/thread-post-hint";
 import { draggedSidebarWidth, sidebarWidthToSend } from "./sidebarWidth";
 import { ColumnEdge } from "./components/column-edge";
 import { tokenPx } from "./tokenPx";
@@ -1678,7 +1679,8 @@ function AsleepThreadsLine({ count, open, inset, onToggle }: { count: number; op
 
 /**
  * A thread tab's own line (operator 2026-12-04): drawn whatever the tab holds, since its sessions do not tell which
- * thread they work for. Its fold chevron, the thread's number muted, its first line, and at the right the thread's mark
+ * thread they work for. Its fold chevron, the thread's number muted, its title (Hide AI's, its first post on hover, PRD
+ * bot-thread-analysis B1, B2), and at the right the thread's mark
  * as Hide Bot draws it (`desk_threads.rows[].mark`), none at rest (`threadTabMark`), the one place a session it started asks the operator from; it
  * wears the selected fill while the row in front is one of its sessions, a press opens the tab, and the chevron folds
  * its sessions under it (mission-132, final.html ⑤).
@@ -1689,9 +1691,9 @@ function ThreadTabLine({ tabId, thread, front, inset, disabled, fold, onOpen }: 
   const label = threadTabName(number, thread.title);
   const Chevron = fold?.open === false ? ChevronRightIcon : ChevronDownIcon;
   return <div data-sidebar-tab-line={tabId} data-sidebar-thread-tab={number} className={cn("group/row relative rounded-sm", front ? "bg-secondary" : "hover:bg-accent")} style={{ height: TAB_LINE }}>
-    <Hint label={label} reveals>
+    <ThreadPostHint post={threadPost(thread.row)} label={label} reveals>
       <RowOverlayButton hover={false} data-sidebar-tab={tabId} disabled={disabled} aria-label={label} aria-current={front ? "true" : undefined} className="rounded-sm" onClick={onOpen} />
-    </Hint>
+    </ThreadPostHint>
     {fold ? <span className="pointer-events-none absolute inset-y-0 flex w-(--size-agent-mark) items-center justify-center" style={{ left: inset }}>
       <Button variant="text" size="inline" className="pointer-events-auto text-muted-foreground" aria-label={t(fold.open ? "groups.fold" : "groups.unfold", { name: label })} aria-expanded={fold.open} data-sidebar-thread-fold={number} onClick={fold.onToggle}><Chevron aria-hidden="true" className="size-(--size-icon-sm)" /></Button>
     </span> : null}
