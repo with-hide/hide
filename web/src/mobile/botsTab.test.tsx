@@ -437,6 +437,32 @@ it("draws a room with the desktop's list: one dot per thread, the core's mark le
   }
 });
 
+// PRD bot-thread-analysis B1, B5, B6, B22: the phone names a thread by Hide AI's title in its head, keeps the post's own
+// words in the room's list, and says Hide AI's turn line on the reply bar and at the conversation's foot while it works.
+it("keeps the post in the room, the AI title in the head, and Hide AI's turn line while the bot answers", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    const working = row(12, { title: "서명 키 점검", text: "Check the 1.3.1 signing and the notarization", state: "thinking", mark: "going", replies: 0, working_line: "서명 키 비교하는 중" });
+    await serve({ ...BOTS, rows: [working], asks: [] });
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    const thread = () => q('[data-desk-thread-row="12"]')!;
+    expect(thread().querySelector("[data-desk-thread-text]")?.textContent).toContain("and the notarization");
+    expect(thread().querySelector("[data-desk-thread-bar] [data-working-line]")?.textContent).toBe("서명 키 비교하는 중");
+    await click('[data-desk-thread-open="12"]');
+    await answer({ ok: true, value: { ...page(), row: working, items: [] } satisfies PhoneThreadPage });
+    expect(q("[data-desk-thread-title]")?.textContent).toBe("#12 서명 키 점검");
+    expect(q('[data-desk-item="working"] [data-working-line]')?.textContent).toBe("서명 키 비교하는 중");
+    // A Mac before the post rode the row sends its first line as the title, which the room shows as the post.
+    // Back goes to the room it was opened from.
+    await click('[data-desk-thread-close="back"]');
+    await serve({ ...BOTS, rows: [row(12, { title: "Check the 1.3.1 signing", rev: 4 })], asks: [] });
+    expect(thread().querySelector("[data-desk-thread-text]")?.textContent).toContain("Check the 1.3.1 signing");
+  } finally {
+    await unmount();
+  }
+});
+
 it("draws a thread's question as one line of 내 차례 that opens the thread at its card, and answers it by a choice", async () => {
   const { q, serve, click, calls, answer, unmount } = await connect();
   try {
@@ -757,6 +783,27 @@ const MADE_MISSION: PhoneMission = {
   conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null }, nodes: [],
 };
 
+// child-working-10 (operator 2026-12-10): a room's reply bar ends in the PR mark of what the thread's sessions made, as its
+// head draws it, those the phone's PR list holds, and a press opens that pull request's page.
+it("ends a room's reply bar in the PR mark of its sessions' pull requests the phone holds, which opens its page", async () => {
+  const { q, serve, click, store, unmount } = await connect();
+  try {
+    await serve({ type: "prs", projects: [project()], items: [pr(3733)], feedback: null });
+    const made = { pulls: [madePull(pr(3733).url, 3733, "Fix login"), madePull("https://github.com/o/r/pull/9", 9, "Not listed")] };
+    await serve({ ...BOTS, rows: [row(11), row(12, { made })] } as ServerFrame);
+    await click('[data-phone-tab="agents"]');
+    await click('[data-phone-bot="deploy"] button');
+    expect(q('[data-desk-thread-pr="11"]')).toBeNull();
+    const mark = q('[data-desk-thread-pr="12"] [data-agent-pr]')!;
+    expect(mark.textContent).toContain("3733");
+    expect(mark.textContent).not.toContain("9");
+    await click('[data-desk-thread-pr="12"] [data-agent-pr]');
+    expect(store.usePhone.getState()).toMatchObject({ prOpen: pr(3733).key });
+  } finally {
+    await unmount();
+  }
+});
+
 // mission-135: a thread's head draws what its sessions made as the core decided it on its row (`made`): `뷰 N` opens the
 // thread's 볼 것, read and opened by the thread alone, and a mission and a pull request the phone holds, in the desktop's chip
 // and PR mark at the phone's size, open their pages; a computer before it sends no `made`, and the head keeps its replies alone.
@@ -841,6 +888,26 @@ it("draws the desktop's tray over a thread's box and opens its View full screen 
     await click("[data-phone-bot-box] [data-tray-views-head]");
     expect(sent().filter((message) => message.type === "look_open").at(-1)).toMatchObject({ thread: 12, view_id: "v1" });
     expect(q("[data-phone-viewing]")!.getAttribute("data-phone-viewing")).toBe("plan.md");
+  } finally {
+    await unmount();
+  }
+});
+
+// with-hide/hide issue 3838: whatever the thread asks stands in its tray, the value its dot reads: a session's call, which opens nothing
+// on the phone (B40), and a mission's question, which opens its mission page, there being no mission card over the phone's box.
+it.each([
+  { ask: { kind: "session" as const, name: "outside-files", line: "Choose which account to continue with" }, words: "outside-files · Choose which account to continue with", opens: null },
+  { ask: { kind: "mission" as const, mission: "m7", title: "Ship 1.3.1", line: "Merge now?" }, words: "Ship 1.3.1 · Merge now?", opens: "m7" },
+])("lists what a thread asks in its tray, its $ask.kind's press opening $opens", async ({ ask, words, opens }) => {
+  const { q, serve, click, answer, store, unmount } = await connect();
+  try {
+    await serve({ type: "missions", items: [MADE_MISSION], failed: false });
+    await serve(BOTS);
+    await click("[data-phone-bot-ask] button");
+    await answer({ ok: true, value: { ...page(), question: { id: "desk:12:9", since_unix_ms: NOW - 30_000, ask } } satisfies PhoneThreadPage });
+    expect(q("[data-phone-bot-box] [data-desk-thread-ask-words]")?.textContent).toBe(words);
+    await click("[data-phone-bot-box] [data-desk-thread-ask]");
+    expect(store.usePhone.getState().missionOpen ?? null).toBe(opens);
   } finally {
     await unmount();
   }
@@ -1111,7 +1178,7 @@ it("names an outside connection's post by the connection in the room and in the 
 // computer as the desktop's select, a thread keeps its agent, and a bot with no agent asks for one before a send, the
 // same judgment and words as the desktop's box. A computer that takes no pick shows the names alone.
 const DESK_AGENTS: DeskAgent[] = [
-  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], efforts: [{ id: "high", label: "High" }], profiles: [] },
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" }, { id: "sonnet", label: "Sonnet 5.5" }], efforts: [{ id: "high", label: "High" }], profiles: [] },
   { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [] },
 ];
 const PICKED = { agent: "claude" as const, model: "opus", effort: "high" };
@@ -1190,6 +1257,27 @@ it("keeps a thread's agent in its box's bar and sends a model pick for that thre
     await press(q(`${bar} [data-desk-bar='model']`)!);
     await act(async () => menuItem("Sonnet 5.5").click());
     expect(selects()).toEqual([{ thread: 12, model: "sonnet" }]);
+  } finally {
+    await unmount();
+  }
+});
+
+// The phone's thread bar is the desktop's, so it shows what the thread's session ran with by the
+// same rule: the computer's page says where each value came from, and a model its records name reads as the entry that
+// runs as it, beside the default, its row marked `Default`.
+it("shows the model a thread's session ran with beside the default, as the desktop's bar does", async () => {
+  const { q, serve, click, answer, unmount } = await connect();
+  try {
+    await serve(PICKING);
+    await click("[data-phone-bot-ask] button");
+    const selection = { agent: "claude" as const, model: null, effort: null, profile: null };
+    await answer({ ok: true, value: { ...page(), selection, choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "high", from: "recorded" } } } satisfies PhoneThreadPage });
+    const bar = '[data-phone-bot-box="thread:12"] [data-desk-agent-bar="true"]';
+    expect(q(`${bar} [data-desk-bar='model']`)?.textContent).toContain("Default · Opus 5.5");
+    expect(q(`${bar} [data-desk-bar='effort']`)?.textContent).toBe("Default");
+    await press(q(`${bar} [data-desk-bar='model']`)!);
+    expect(menuItem("Opus 5.5").querySelector("[data-bar-default]")?.textContent).toBe("Default");
+    expect(menuItem("Sonnet 5.5").querySelector("[data-bar-default]")).toBeNull();
   } finally {
     await unmount();
   }

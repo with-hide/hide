@@ -12,7 +12,7 @@ import type { MessageKey } from "../../i18n/catalogs";
 import { allAgents } from "../../paneAgents";
 import { fileWords, keepSent, mentionAt, pickCommand, pickWords, sessionTrayKey, useComposerTray } from "../../deskComposer";
 import { sessionBarSlots, sessionMentions, sessionWords, switchCommand, useMentionFiles } from "../../sessionInput";
-import { checkoutOfPane, localDeviceId, type DeskAgentId, type SleepingSession } from "../../snapshot";
+import { checkoutOfPane, localDeviceId, type DeskAgentId, type SessionThreadSection, type SleepingSession } from "../../snapshot";
 import { threadRowReference } from "../../agentReference";
 import { conversationSleep } from "../../sleep";
 import { SleepCard } from "../sleep-card";
@@ -39,7 +39,7 @@ import type { SessionBots } from "../conversation/writers";
 import { Button } from "../ui/button";
 import { Hint } from "../ui/tooltip";
 
-const NO_CHOICE: { model?: string; effort?: string } = {};
+const NO_CHOICE: SessionThreadSection["choice"] = {};
 
 /** The refusals a thread's input words itself; any other is an attachment's, worded as a terminal attachment's is. */
 // Refusals the strip over the box says itself, words left in the terminal's input: no notice repeats them.

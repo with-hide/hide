@@ -61,6 +61,7 @@ mod core_letters;
 mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
+mod desk_thread_missions;
 mod desk_thread_projects;
 mod desk_views;
 #[path = "tests/detail.rs"]
@@ -181,7 +182,7 @@ mod project_open;
 mod project_settings;
 #[path = "tests/projects.rs"]
 mod projects;
-mod ps;
+pub(crate) mod ps;
 #[path = "tests/pull_requests.rs"]
 mod pull_requests;
 #[path = "tests/read_on_look.rs"]

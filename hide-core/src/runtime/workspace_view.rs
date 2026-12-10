@@ -439,7 +439,9 @@ impl Runtime {
                     checkout.has_panes = checkout.tabs.iter().any(|tab| !tab.panes.is_empty());
                 }
                 checkout.agent_groups = view.map(|view| {
-                    view.agent_groups_snapshot(&|thread| self.desk.thread_title(thread))
+                    view.agent_groups_snapshot(&|thread| {
+                        self.desk.thread_title(thread, self.agent_summary())
+                    })
                 });
             }
         }
@@ -1216,7 +1218,8 @@ impl Runtime {
         self.sync_agent_selection();
         if let Some(store) = &self.workspace_views {
             let desk = &self.desk;
-            let title = |thread| desk.thread_title(thread);
+            let ai = self.agent_summary();
+            let title = |thread| desk.thread_title(thread, ai);
             for workspace in &mut self.snapshot.navigator.workspaces {
                 for checkout in &mut workspace.checkouts {
                     checkout.agent_groups = store

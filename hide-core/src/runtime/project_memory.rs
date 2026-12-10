@@ -145,21 +145,38 @@ impl Runtime {
         expected: &crate::workspace_control::Context,
         command: crate::memory_command::MemoryCommand,
     ) -> Result<crate::memory_command::PreparedMemory, String> {
-        let (context, (node, sessions_node)) = match crate::workspace_control::Caller::parse(caller)
-        {
-            // A Hide Bot seat reads the Memory of its bot's default project,
-            // the one its hooks are answered for (ADR 0068), and changes no
-            // card: a card's change belongs to a session in the project.
+        let checkout = |(node, sessions_node): super::hosts::LinkedNode,
+                        context: &crate::workspace_control::Context| {
+            crate::memory_command::MemoryPlace {
+                node,
+                sessions_node,
+                memory: crate::memory_command::PlaceMemory::Checkout(context.checkout_path.clone()),
+            }
+        };
+        let (context, project, bot) = match crate::workspace_control::Caller::parse(caller) {
+            // A Hide Bot seat reads its bot's own Memory and the Memory of
+            // its bot's default project, the one its hooks are answered for
+            // (ADR 0068), and changes no card: a card's change belongs to a
+            // session in the project.
             crate::workspace_control::Caller::Desk { grant } => {
                 crate::access::admit_seat(crate::access::memory_need(&command))?;
                 self.desk_authority(device, grant)?;
-                let context = self
-                    .desk_seat_context(grant)
-                    .ok_or("desk_project_unresolved")?;
-                let linked = self
-                    .memory_node(&context.device_id)
-                    .map_err(str::to_owned)?;
-                (context, linked)
+                let (bot, memory) = self.desk_seat_bot(grant).ok_or("desk_not_running")?;
+                let context = self.desk_seat_context(grant);
+                let project = match &context {
+                    Some(context) => Some(checkout(
+                        self.memory_node(&context.device_id)
+                            .map_err(str::to_owned)?,
+                        context,
+                    )),
+                    None => None,
+                };
+                let bot = crate::memory_command::MemoryPlace {
+                    node: self.node.clone(),
+                    sessions_node: self.own_node(),
+                    memory: crate::memory_command::PlaceMemory::Bot { bot, memory },
+                };
+                (context, project, Some(bot))
             }
             caller => {
                 let linked = self.memory_node(device).map_err(str::to_owned)?;
@@ -171,7 +188,8 @@ impl Runtime {
                 if context != *expected {
                     return Err("caller_context_changed".into());
                 }
-                (context, linked)
+                let project = checkout(linked, &context);
+                (Some(context), Some(project), None)
             }
         };
         let caller_agents = match crate::workspace_control::Caller::parse(caller) {
@@ -218,7 +236,9 @@ impl Runtime {
                 crate::memory_command::MemoryCaller::Checkout
             }
         };
-        let repository = self.catalog_project_of(device, &context.checkout_path);
+        let repository = context
+            .as_ref()
+            .and_then(|context| self.catalog_project_of(device, &context.checkout_path));
         // A device's catalog carries no branch list, and an empty one was
         // never read: neither can say a branch is missing.
         let branches = repository
@@ -236,12 +256,11 @@ impl Runtime {
             .unwrap_or_default();
         Ok(crate::memory_command::PreparedMemory {
             command,
-            node,
-            sessions_node,
+            project,
+            bot,
             ai_machines: self.ai_machines(),
             ai_usage: self.ai_usage(),
             database: self.memory_database_path(),
-            checkout_path: context.checkout_path,
             caller: caller_kind,
             settings: self.ai_active().then(|| self.ai_settings.clone()).flatten(),
             language: self.output_language(),

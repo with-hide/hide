@@ -1104,7 +1104,6 @@ impl Runtime {
         crate::model::DeskJobSnapshot,
         Option<&'a SidebarAgentSnapshot>,
     ) {
-        use crate::model::DeskJobReason;
         let mut card = self.desk_blank_card(
             &spawn.intent,
             &spawn.name,
@@ -1148,8 +1147,11 @@ impl Runtime {
             DeskJobState::Starting
         } else if row.is_none() && !card.disconnected {
             if registration.is_none_or(|registration| registration.ended) {
-                card.reason = Some(DeskJobReason::Exited);
-                DeskJobState::Failed
+                // Its session started and ended, most often by its parent's
+                // `hide agent end` once its work was done: an end, not a
+                // failure. A program that ended mid-turn is told by the
+                // thread's session end line.
+                DeskJobState::Ended
             } else {
                 // Its agent registered and its row is not read yet: still
                 // starting for Desk, which says nothing of what it does.
@@ -2753,6 +2755,28 @@ pub(super) mod tests {
         assert!(Arc::ptr_eq(&room, runtime.snapshot.desk.as_ref().unwrap()));
     }
 
+    /// A session Desk started whose agent ended, its parent's `hide agent
+    /// end` once its work was done, and whose pane went with it reads ended,
+    /// not failed: no reason, no failure, and no place held.
+    #[test]
+    fn a_session_whose_agent_ended_with_its_pane_reads_ended_not_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut runtime = desk(root.path(), &["a"]);
+        let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+        for agent in &mut ledger.agents {
+            if agent.actor.pane_id == "p0" {
+                agent.ended = true;
+            }
+        }
+        runtime.delivery_ledger = Ok(Arc::new(ledger));
+        let ended = card(&runtime, "a");
+        assert_eq!(
+            (ended.state, ended.reason, ended.failure),
+            (DeskJobState::Ended, None, None)
+        );
+        assert!(!ended.holds_place());
+    }
+
     #[test]
     fn a_letter_line_reads_read_once_its_recipient_took_the_letter_in() {
         let root = tempfile::tempdir().unwrap();
@@ -3334,9 +3358,9 @@ pub(super) mod tests {
 
     /// Review S2, S3 (D-28): a thread reads the sessions it started by
     /// intent, past the newest cards Desk's section keeps, and its row and
-    /// the counts follow one as it works, asks and comes to rest, the row's
-    /// `rev` moving each time so a window holding the thread reads its tabs
-    /// again, and not when nothing moved.
+    /// the counts follow one as it works and comes to rest, the row's `rev`
+    /// moving each time so a window holding the thread reads its tabs again,
+    /// and not when nothing moved.
     #[test]
     fn a_thread_s_row_follows_a_session_it_started_past_the_cards_cap() {
         use crate::model::DeskThreadState;
@@ -3364,20 +3388,14 @@ pub(super) mod tests {
         );
         let (state, asking, active, working) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Working, 0, 1));
-
-        runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", true, false)];
         runtime.refresh_desk_jobs();
-        let (state, asking, active, asked) = read(&runtime);
-        assert_eq!((state, asking, active), (DeskThreadState::Asking, 1, 0));
-        assert!(asked > working);
-        runtime.refresh_desk_jobs();
-        assert_eq!(read(&runtime).3, asked, "nothing moved");
+        assert_eq!(read(&runtime).3, working, "nothing moved");
 
         runtime.snapshot.navigator.agents = vec![session_row("p0", "s-b0", false, false)];
         runtime.refresh_desk_jobs();
         let (state, asking, active, rested) = read(&runtime);
         assert_eq!((state, asking, active), (DeskThreadState::Done, 0, 0));
-        assert!(rested > asked);
+        assert!(rested > working);
     }
 
     /// Operator 2026-12-04 (review of mission-124 polish, round 3): the
@@ -3548,53 +3566,6 @@ pub(super) mod tests {
         assert_eq!(card.activity, Some(DeskJobActivity::Done));
     }
 
-    /// D-30: a thread whose session asks draws a filled `!` while that ask
-    /// stands in Needs You (a native question stays there after the thread
-    /// is read) and a hollow one once it has left, its row moving each time.
-    #[test]
-    fn a_thread_s_question_is_full_while_its_session_asks_from_needs_you() {
-        use crate::model::DeskThreadState;
-        let root = tempfile::tempdir().unwrap();
-        let mut runtime = desk(root.path(), &["b0"]);
-        runtime.start_test_desk();
-        let thread = runtime.test_thread();
-        runtime.desk_thread_spawned(thread, "intent-b0");
-        let asking = |group: &str| {
-            let mut row = session_row("p0", "s-b0", true, false);
-            row.group = group.into();
-            row
-        };
-        let read = |runtime: &Runtime| {
-            let row = thread_row(runtime, thread);
-            (row.state, row.mark, row.mark_read, row.rev)
-        };
-
-        runtime.snapshot.navigator.agents = vec![asking("needs_you")];
-        runtime.refresh_desk_jobs();
-        let (state, mark, hollow, full) = read(&runtime);
-        assert_eq!(
-            (state, mark, hollow),
-            (
-                DeskThreadState::Asking,
-                crate::agent_state::RowMark::Turn,
-                false
-            )
-        );
-
-        runtime.snapshot.navigator.agents = vec![asking("seen")];
-        runtime.refresh_desk_jobs();
-        let (state, mark, hollow, dim) = read(&runtime);
-        assert_eq!(
-            (state, mark, hollow),
-            (
-                DeskThreadState::Asking,
-                crate::agent_state::RowMark::Turn,
-                true
-            )
-        );
-        assert!(dim > full);
-    }
-
     /// Review round 2, S3 (D-16, D-28): a spawn queued behind a start
     /// makes its thread work at once, a cancel takes it out of the row's
     /// sessions and a requeue puts it back, each with no refresh between;
@@ -3716,10 +3687,10 @@ pub(super) mod tests {
         runtime.delivery_ledger = Ok(Arc::new(Ledger::default()));
         runtime.snapshot.navigator.agents = vec![
             session_row("p0", "s-other", false, false),
-            session_row("p7", "s-a", true, false),
+            session_row("p7", "s-a", false, true),
         ];
         runtime.refresh_desk_jobs();
-        assert_eq!(thread_row(&runtime, thread).state, DeskThreadState::Asking);
+        assert_eq!(thread_row(&runtime, thread).state, DeskThreadState::Working);
         assert_eq!(runtime.desk_pane_thread("p7"), Some(thread));
         assert_eq!(runtime.desk_pane_thread("p0"), None);
         let read = serde_json::from_value(json!({"thread": thread})).unwrap();
@@ -3738,7 +3709,7 @@ pub(super) mod tests {
                 tab["card"]["state"].clone(),
                 tab["card"]["activity"].clone()
             ),
-            (json!("open"), json!("asking"))
+            (json!("open"), json!("working"))
         );
         assert!(tab["card"]["title"].is_string());
         assert_eq!(kept(&runtime), ("p7".to_owned(), "s-a".to_owned()));

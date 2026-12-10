@@ -13104,6 +13104,7 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
             node: None,
             view: view.into(),
             request_id: Some(request.into()),
+            thread: None,
         });
     };
     let shown = |runtime: &Runtime, kind: DisplayKind, address: &str| -> Vec<Display> {
@@ -13243,6 +13244,126 @@ fn a_decisions_closed_view_opens_again_as_its_agents_and_a_press_ends_on_what_op
             .last(),
         Some(&refused("r7"))
     );
+}
+
+/// A View linked to a mission's question, pressed in the Hide Bot thread
+/// (`mission_view_reopen` naming it), opens on that thread's desk, open or
+/// closed, and the checkout in front does not move; the same press outside a
+/// thread still opens it in its checkout (operator decision 2026-12-09).
+#[test]
+fn a_linked_view_pressed_in_a_thread_opens_on_that_threads_desk_open_or_closed() {
+    use crate::view_layout::DisplayKind;
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    runtime.workspace_views =
+        Some(WorkspaceViewStore::open(dir.path().join("views.json"), Default::default()).0);
+    runtime.start_test_desk();
+    let thread = runtime.test_thread();
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "create", "title": "Screens"}),
+    )
+    .unwrap();
+    without_gate(&mut runtime);
+    command(&mut runtime, "sender", plan()).unwrap();
+    command(&mut runtime, "sender", json!({"op": "start"})).unwrap();
+    let key = (crate::node::TEST_NODE.to_owned(), PROJECT.to_owned());
+    let url = "https://example.test/screens";
+    let page = runtime
+        .change_front_layout(&key, |layout, stamp| {
+            let display = layout.new_browser_display(url, 1);
+            let id = display.id.clone();
+            let area = layout.active_area().id.clone();
+            layout.insert(&area, display, stamp)?;
+            Ok((id, true))
+        })
+        .unwrap();
+    let report = project_view(&mut runtime, "/checkouts/fixture/report.html");
+    command(
+        &mut runtime,
+        "sender",
+        json!({"op": "decide", "line": "Merge the screens?", "show": [page, report]}),
+    )
+    .unwrap();
+    let question = runtime.missions.book.missions[0]
+        .question
+        .as_ref()
+        .unwrap()
+        .key;
+    runtime.refresh_missions();
+    let token = |runtime: &Runtime, kind: DisplayKind| {
+        runtime.snapshot.missions.items[0]
+            .decision_views
+            .iter()
+            .find(|row| row.kind == kind)
+            .unwrap()
+            .view
+            .clone()
+    };
+    let (page_view, report_view) = (
+        token(&runtime, DisplayKind::Browser),
+        token(&runtime, DisplayKind::File),
+    );
+    let front = runtime.front_workspace_key();
+    let press = |runtime: &mut Runtime, view: &str, thread: Option<u64>| {
+        runtime.dispatch_json(&explorer_event(
+            "mission_view_reopen",
+            json!({"mission": "mission-1", "key": question, "view": view, "thread": thread}),
+        ));
+    };
+    let desk_pages = |runtime: &Runtime| -> Vec<String> {
+        runtime
+            .desk_views()
+            .map(|layout| {
+                layout
+                    .displays()
+                    .filter_map(|display| display.url.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let checkout_pages = |runtime: &Runtime| {
+        runtime
+            .front_tray_layout(&key)
+            .map(|layout| {
+                layout
+                    .displays()
+                    .filter(|display| display.url.as_deref() == Some(url))
+                    .count()
+            })
+            .unwrap_or_default()
+    };
+    let close = |runtime: &mut Runtime, view: &str| {
+        runtime
+            .change_front_layout(&key, |layout, _| Ok(((), layout.remove(view).is_some())))
+            .unwrap();
+    };
+    let report_page = hide_platform::path::to_file_url("/checkouts/fixture/report.html", "");
+
+    // The open HTML file opens on the thread's desk as its page.
+    press(&mut runtime, &report_view, Some(thread));
+    assert_eq!(
+        runtime.front_desk_key(),
+        runtime.desk_key(crate::desk::DeskSlot::Thread(thread))
+    );
+    assert_eq!(desk_pages(&runtime), std::slice::from_ref(&report_page));
+
+    // The closed page opens there from what its link kept, not in its checkout.
+    close(&mut runtime, &page);
+    press(&mut runtime, &page_view, Some(thread));
+    assert_eq!(desk_pages(&runtime), [report_page.clone(), url.to_owned()]);
+    assert_eq!(checkout_pages(&runtime), 0);
+    // The closed file does too, and pressed again its page is not doubled.
+    close(&mut runtime, &report);
+    press(&mut runtime, &report_view, Some(thread));
+    assert_eq!(desk_pages(&runtime), [report_page, url.to_owned()]);
+    assert_eq!(runtime.front_workspace_key(), front);
+
+    // Outside a thread, the press opens it again in its checkout as before.
+    press(&mut runtime, &page_view, None);
+    assert_eq!(checkout_pages(&runtime), 1);
 }
 
 /// A View is linked to a decision only by what was recorded when it was
@@ -13551,6 +13672,7 @@ fn a_done_nodes_views_list_what_its_worker_opened_and_open_a_closed_one_again() 
             node: node.map(str::to_owned),
             view: page.clone(),
             request_id: None,
+            thread: None,
         })
     };
     let pages = |runtime: &Runtime| {

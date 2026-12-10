@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use super::AgentGroup;
 use super::notice_table::{self, NoticeKind};
+use super::{AgentGroup, RowMark};
 use crate::automations::{AutomationSnapshot, AutomationsSnapshot, RecordSnapshot, Schedule};
 use crate::model::{DeskThreadState, DeskThreadsSection, Snapshot};
 
@@ -134,6 +134,23 @@ pub struct Tile {
     pub device: String,
     pub needs_you: usize,
     pub done: usize,
+}
+
+/// The missions Hide Bot's threads call the operator for, each with its
+/// device: every mission a calling thread's line says asks
+/// (`DeskThreadAsk::missions`, which no row cap drops and which the
+/// missions' own lines read too), in the section's order.
+fn called_missions(snapshot: &Snapshot) -> impl Iterator<Item = (&str, &str)> {
+    snapshot
+        .desk_threads
+        .as_deref()
+        .into_iter()
+        .flat_map(|section| &section.asks)
+        .flat_map(|ask| &ask.missions)
+        .filter_map(|id| {
+            let mission = snapshot.missions.items.iter().find(|one| one.id == *id)?;
+            Some((mission.device_id.as_str(), id.as_str()))
+        })
 }
 
 fn item(kind: NoticeKind, place: NoticePlace, group: AgentGroup) -> Notice {
@@ -252,6 +269,18 @@ impl Memo {
                 };
                 item(kind, place, groups.mission_asks)
             }));
+            // A mission a Hide Bot thread calls for (with-hide/hide#3802):
+            // its thread's line calls; this item keeps it in the Missions
+            // list's and the phone's 미션 tab's 내 차례, counted nowhere.
+            if Some(id) == here.as_ref() {
+                items.extend(called_missions(snapshot).map(|(device, mission)| {
+                    let place = NoticePlace::Mission {
+                        device: device.to_owned(),
+                        id: mission.to_owned(),
+                    };
+                    item(NoticeKind::ThreadMissionAsk, place, AgentGroup::NeedsYou)
+                }));
+            }
             let automation = |automation: &String| NoticePlace::Automation {
                 device: id.clone(),
                 id: automation.clone(),
@@ -416,7 +445,9 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
     });
     // A thread works while it thinks or a session it started works (the
     // second its reply bar draws as the still dot of a parent waiting on its
-    // child); a wait for a seat is not work.
+    // child); a wait for a seat is not work, and a finished reply not read
+    // over a session's work stands to read instead, as a session's turn
+    // over its children does (`thread_mark`, with-hide/hide#3821).
     let working = section
         .rows
         .iter()
@@ -425,7 +456,7 @@ fn thread_items(section: &DeskThreadsSection, device: &str) -> Vec<Notice> {
             matches!(
                 row.state,
                 DeskThreadState::Thinking | DeskThreadState::Working
-            )
+            ) && !matches!(row.mark, RowMark::Done | RowMark::Unread)
         })
         .map(|row| {
             item(

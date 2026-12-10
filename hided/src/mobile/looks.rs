@@ -1053,8 +1053,10 @@ async fn read_outside(
 fn outside_state(reason: &str) -> &'static str {
     match reason {
         "grant_gone" => "grant_expired",
-        "ENOENT" | "ENOTDIR" => "not_found",
-        "not_physical" | "not_a_file" => "file_replaced",
+        // An asleep file the read woke is judged again: `missing` and
+        // `changed` are its reasons (desktop/src/main/externalFiles.ts, `wake`).
+        "ENOENT" | "ENOTDIR" | "missing" => "not_found",
+        "not_physical" | "not_a_file" | "changed" => "file_replaced",
         "outside_file_no_window" => "no_window",
         "too_large" => "too_large",
         _ => "failed",
@@ -2146,6 +2148,9 @@ mod tests {
                 ("e", Some(_)) => WindowRead::Refused("ENOENT"),
                 ("f", None) => WindowRead::Bytes(b"# notes".to_vec(), 7),
                 ("g", None) => WindowRead::Bytes(PNG.to_vec(), IMAGE_CAP + 1),
+                // An asleep file the read woke, judged gone or changed since.
+                ("h", None) => WindowRead::Refused("missing"),
+                ("i", None) => WindowRead::Refused("changed"),
                 _ => WindowRead::Refused("read_failed"),
             }
         });
@@ -2181,6 +2186,8 @@ mod tests {
             ('b', "grant_expired"),
             ('c', "file_replaced"),
             ('d', "not_found"),
+            ('h', "not_found"),
+            ('i', "file_replaced"),
         ] {
             let looked = outside(grant, "notes.txt", ExternalKind::Text);
             assert_eq!(state(&answered(&mobile, looked).await), reason, "{grant}");

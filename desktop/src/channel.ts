@@ -26,12 +26,18 @@ export const OPEN_PATH_CHANNEL = "hide:open-path";
  * Files outside every checkout shown in Hide (PRD outside-path-in-hide): a
  * clicked file granted to this window or handed to the system (invoke), the
  * granted file's bytes for its viewer, what a grant names for its tab's badge,
- * and every grant held, which the core is told when the window attaches.
+ * a shown tab's file woken from its sleep, and every file remembered, which
+ * the core is told when the window attaches; and, main -> renderer, that
+ * files were forgotten, so the core is told again, and the name of a file an
+ * agent's open of was refused, for the window's notice.
  */
 export const EXTERNAL_OPEN_CHANNEL = "hide:external-open";
 export const EXTERNAL_READ_CHANNEL = "hide:external-read";
 export const EXTERNAL_DESCRIBE_CHANNEL = "hide:external-describe";
+export const EXTERNAL_WAKE_CHANNEL = "hide:external-wake";
 export const EXTERNAL_LIVE_CHANNEL = "hide:external-live";
+export const EXTERNAL_FORGOT_CHANNEL = "hide:external-forgot";
+export const EXTERNAL_REFUSED_CHANNEL = "hide:external-refused";
 
 /**
  * System notifications (PRD first-run-onboarding D-10): the shell asks

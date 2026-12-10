@@ -25,17 +25,19 @@
 use super::*;
 use crate::delivery::ledger::Ledger;
 use crate::model::{
-    SessionThreadHistorySnapshot, SessionThreadSnapshot, ThreadFailure, ThreadInputSnapshot,
-    ThreadInputState, ThreadOlder, ThreadPageSnapshot, ThreadPane, ThreadSession, ThreadState,
+    SessionThreadHistorySnapshot, SessionThreadSnapshot, ThreadChoice, ThreadFailure,
+    ThreadInputSnapshot, ThreadInputState, ThreadOlder, ThreadPageSnapshot, ThreadPane,
+    ThreadSession, ThreadState,
 };
 use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
-    HideCall, LetterAnswer, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call,
-    opened_view, recorded_syntax, spawned_agent,
+    Field, HideCall, LetterAnswer, PageChoice, SessionChoice, ThreadCursor, ThreadPage, ThreadRead,
+    ThreadRequest, Unread, hide_call, opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 mod find;
@@ -237,10 +239,14 @@ struct OpenThread {
     next_check_ms: u64,
     retry_at_ms: Option<u64>,
     inputting: bool,
-    /// The model and the effort the session's agent last wrote down, from
-    /// the newest and the forward pages (`ThreadPage::choice`): what the
-    /// thread shows for a field Hide neither started nor changed.
-    recorded: hide_agent_adapter::LaunchChoice,
+    /// The model and the effort the session's records last named, and
+    /// whether a reply ran with each, from the newest and the forward pages
+    /// (`hide_session::thread::SessionChoice`): what the thread shows for a
+    /// field Hide neither started nor changed.
+    recorded: SessionChoice,
+    /// Each field the agent's records left unread, and why, already logged
+    /// for this thread (at most two fields by three reasons).
+    unread: BTreeSet<(Field, Unread)>,
 }
 
 /// What a switch line makes of the session's model and effort once it is
@@ -328,6 +334,7 @@ impl OpenThread {
             retry_at_ms: None,
             inputting: false,
             recorded: Default::default(),
+            unread: BTreeSet::new(),
         }
     }
 }
@@ -530,7 +537,7 @@ impl Runtime {
         } else {
             thread.pane = ThreadPane::Gone;
         }
-        thread.choice = self.session_choice(&payload.pane_id);
+        thread.choice = self.shown_choice(&payload.pane_id);
         thread.queue = self.input_queue_snapshot(&payload.pane_id);
         thread.leftover = self.leftover_snapshot(&payload.pane_id);
         self.snapshot.session_thread = Some(Arc::new(thread));
@@ -548,6 +555,23 @@ impl Runtime {
         self.compose_desk_jobs();
         self.compose_desk_mentions();
         true
+    }
+
+    /// Where the session `pane_id` runs is read: the one its agent reported
+    /// while it runs, else the one its sleep kept, as a thread opened on the
+    /// pane reads it. Desk keeps it for a session its conversation names
+    /// (`desk_named_session`), so the thread is read after the pane is gone.
+    pub(in crate::runtime) fn pane_thread_reference(
+        &self,
+        pane_id: &str,
+    ) -> Option<ThreadReference> {
+        self.delivery_observations
+            .get(pane_id)
+            .and_then(|observation| observation.thread.clone())
+            .or_else(|| {
+                self.sleeping_thread(pane_id)
+                    .map(|(_, reference)| reference)
+            })
     }
 
     /// The machine and session of an agent asleep in `pane_id`, from its
@@ -1009,7 +1033,7 @@ impl Runtime {
             .open
             .as_ref()
             .filter(|open| open.pane_id == payload.pane_id)
-            .map(|open| open.recorded.clone())
+            .map(|open| open.recorded.names())
             .unwrap_or_default();
         let after = Switched {
             kept: switch.after(to, &self.typed_choice(&payload.pane_id)),
@@ -1045,47 +1069,65 @@ impl Runtime {
             .unwrap_or_default()
     }
 
-    /// The model and effort the session in `pane_id` runs with as Hide knows
-    /// them: what Hide gave it ([`Self::typed_choice`]), and for a field Hide
-    /// gave none, what the agent last wrote down while its thread is open
-    /// (`OpenThread::recorded`). What Hide typed stands over the record,
-    /// which names a change only once the agent's next turn runs.
-    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
-        let typed = self.typed_choice(pane_id);
-        let Some(recorded) = self
-            .session_thread
+    /// What the open thread's records say the session in `pane_id` runs
+    /// with, if that thread is open on it.
+    fn recorded_choice(&self, pane_id: &str) -> Option<&SessionChoice> {
+        self.session_thread
             .open
             .as_ref()
             .filter(|open| open.pane_id == pane_id)
             .map(|open| &open.recorded)
-        else {
-            return typed;
-        };
+    }
+
+    /// The model and effort the session in `pane_id` runs with as Hide knows
+    /// them, for a switch line that names them: what Hide gave it
+    /// ([`Self::typed_choice`]), and for a field Hide gave none, the name the
+    /// agent last wrote down while its thread is open, proven or not.
+    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
+        let typed = self.typed_choice(pane_id);
+        let recorded = self
+            .recorded_choice(pane_id)
+            .map(SessionChoice::names)
+            .unwrap_or_default();
         hide_agent_adapter::LaunchChoice {
-            model: typed.model.or_else(|| recorded.model.clone()),
-            effort: typed.effort.or_else(|| recorded.effort.clone()),
+            model: typed.model.or(recorded.model),
+            effort: typed.effort.or(recorded.effort),
         }
     }
 
-    /// Takes what a newest or forward page says the agent wrote down as its
-    /// model and effort, each field the page names replacing the last, and
-    /// shows the session's choice again when that moved it.
-    fn note_recorded_choice(&mut self, choice: &hide_agent_adapter::LaunchChoice) -> bool {
+    /// The model and effort the session's bar shows, each with where it came
+    /// from ([`ThreadChoice::of`]): what Hide gave it over what its records
+    /// say.
+    fn shown_choice(&self, pane_id: &str) -> ThreadChoice {
+        ThreadChoice::of(&self.typed_choice(pane_id), self.recorded_choice(pane_id))
+    }
+
+    /// Takes what a newest or forward page says of the session's model and
+    /// effort, logs once each field its agent's records should name and left
+    /// unread (the bar then shows the default alone), and shows the
+    /// session's choice again when the page moved it.
+    fn note_recorded_choice(&mut self, page: &PageChoice) -> bool {
         let Some(open) = self.session_thread.open.as_mut() else {
             return false;
         };
-        let before = open.recorded.clone();
-        if let Some(model) = &choice.model {
-            open.recorded.model = Some(model.clone());
+        let Some(agent) = open.reference.as_ref().map(|reference| reference.agent) else {
+            return false;
+        };
+        let taken = open.recorded.take(agent, page);
+        for (field, reason) in taken.unread {
+            if open.unread.insert((field, reason)) {
+                crate::diagnostic!(serde_json::json!({
+                    "kind": "session_thread.choice_unread", "agent": agent.as_str(),
+                    "field": field.as_str(), "reason": reason.as_str(),
+                    "pane_id": open.pane_id, "generation": open.generation,
+                }));
+            }
         }
-        if let Some(effort) = &choice.effort {
-            open.recorded.effort = Some(effort.clone());
-        }
-        if open.recorded == before {
+        if !taken.moved {
             return false;
         }
         let pane_id = open.pane_id.clone();
-        let shown = self.session_choice(&pane_id);
+        let shown = self.shown_choice(&pane_id);
         self.set_session_thread(|thread| thread.choice = shown)
     }
 
@@ -1886,9 +1928,9 @@ impl Runtime {
             if let Some(choice) = choice {
                 self.keep_session_choice(&pane_id, &choice.kept);
                 if let Some(open) = self.session_thread.open.as_mut() {
-                    open.recorded = choice.runs.clone();
+                    open.recorded.switched(&choice.runs);
                 }
-                let shown = self.session_choice(&pane_id);
+                let shown = self.shown_choice(&pane_id);
                 self.set_session_thread(|thread| thread.choice = shown);
             }
             self.read_session_thread();
@@ -2065,8 +2107,8 @@ struct ReadPage {
     start: ThreadCursor,
     end: ThreadCursor,
     more: bool,
-    /// What the page says the agent wrote down as its model and effort.
-    choice: hide_agent_adapter::LaunchChoice,
+    /// What the page says of the session's model and effort.
+    choice: PageChoice,
     snapshot: ThreadPageSnapshot,
 }
 
@@ -2109,11 +2151,12 @@ impl ReadPage {
         });
         let at = page.start.position();
         let record = page.start.incarnation().to_owned();
+        let choice = PageChoice::of(&page);
         Self {
             start: page.start,
             end: page.end,
             more: page.more,
-            choice: page.choice,
+            choice,
             snapshot: ThreadPageSnapshot {
                 record,
                 start: at,
@@ -2432,6 +2475,26 @@ pub fn page_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ChoiceFrom, ChoiceValue};
+
+    /// The model a thread's bar shows, whatever its source.
+    fn model_of(choice: &ThreadChoice) -> Option<&str> {
+        choice.model.as_ref().map(|model| model.value.as_str())
+    }
+
+    /// A choice the operator picked in Hide.
+    fn picked(model: Option<&str>, effort: Option<&str>) -> ThreadChoice {
+        let value = |value: Option<&str>| {
+            value.map(|value| ChoiceValue {
+                value: value.to_owned(),
+                from: ChoiceFrom::Picked,
+            })
+        };
+        ThreadChoice {
+            model: value(model),
+            effort: value(effort),
+        }
+    }
     use crate::node_access::{LinkAnswer, LinkError, NodeLink};
     use hide_node_link::sessions::ReaderFeatures;
     use serde_json::json;
@@ -3895,10 +3958,11 @@ mod tests {
         );
     }
 
-    /// Operator request 2026-12-01: a session Hide started without a model
-    /// showed `기본` while its agent wrote down which one it runs. The thread
-    /// shows what the agent wrote for a field Hide gave nothing; what Hide
-    /// typed stands over it, and only what Hide typed is kept for a restart.
+    /// Operator request 2026-12-01 and 2026-12-09 (with-hide/hide#3823): a
+    /// session Hide started without a model shows what its agent wrote down,
+    /// with where it came from: replied once a reply ran with it, recorded
+    /// before then; what Hide typed stands over it as picked, and only what
+    /// Hide typed is kept for a restart.
     #[test]
     fn the_thread_shows_the_model_the_agent_wrote_down_where_hide_gave_none() {
         let node = Arc::new(ScriptedNode::default());
@@ -3907,19 +3971,33 @@ mod tests {
         let fake = crate::engine::fake::FakeEngine::start(|_, _| crate::engine::fake::reply(()));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
-        let written = |start: u64, end: u64, model: &str, effort: &str| {
+        let written = |start: u64, end: u64, choice: Value, replied: Value| {
             let mut page = page(start, end, false, vec![said("끝났어요")]);
-            page["choice"] = json!({"model": model, "effort": effort});
+            page["choice"] = choice;
+            page["replied"] = replied;
             page
         };
-        node.answer(Ok(written(0, 100, "claude-opus-5-5", "xhigh")));
+        node.answer(Ok(written(
+            0,
+            100,
+            json!({"model": "claude-opus-5-5", "effort": "xhigh"}),
+            json!({"model": {"after": true}, "effort": {"after": true}}),
+        )));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
-        let shown = |model: &str, effort: &str| hide_agent_adapter::LaunchChoice {
-            model: Some(model.to_owned()),
-            effort: Some(effort.to_owned()),
+        let value = |value: &str, from: ChoiceFrom| {
+            Some(ChoiceValue {
+                value: value.to_owned(),
+                from,
+            })
         };
-        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "xhigh"));
+        assert_eq!(
+            thread(&runtime).choice,
+            ThreadChoice {
+                model: value("claude-opus-5-5", ChoiceFrom::Replied),
+                effort: value("xhigh", ChoiceFrom::Replied),
+            }
+        );
         // An effort typed from the bar stands over the one the agent wrote,
         // and the model it wrote stays shown beside it.
         node.answer(Ok(page(100, 100, false, Vec::new())));
@@ -3930,23 +4008,99 @@ mod tests {
             model: None,
             effort: Some("high".to_owned()),
         });
-        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "high"));
-        // A later turn the agent wrote moves the model Hide never typed, and
-        // not the effort Hide typed.
-        node.answer(Ok(written(100, 200, "claude-sonnet-5-5", "xhigh")));
+        assert_eq!(
+            thread(&runtime).choice,
+            ThreadChoice {
+                model: value("claude-opus-5-5", ChoiceFrom::Replied),
+                effort: value("high", ChoiceFrom::Picked),
+            }
+        );
+        // A later turn names another model Hide never typed: recorded until
+        // a reply runs with it, which the next page read proves.
+        node.answer(Ok(written(
+            100,
+            200,
+            json!({"model": "claude-sonnet-5-5", "effort": "xhigh"}),
+            json!({}),
+        )));
         observe(&mut runtime, "idle", 2, "t1", true);
-        assert_eq!(thread(&runtime).choice, shown("claude-sonnet-5-5", "high"));
+        assert_eq!(
+            thread(&runtime).choice,
+            ThreadChoice {
+                model: value("claude-sonnet-5-5", ChoiceFrom::Recorded),
+                effort: value("high", ChoiceFrom::Picked),
+            }
+        );
+        node.answer(Ok(written(
+            200,
+            300,
+            json!({}),
+            json!({"model": {"before": true}}),
+        )));
+        observe(&mut runtime, "idle", 3, "t1", true);
+        assert_eq!(
+            thread(&runtime).choice.model,
+            value("claude-sonnet-5-5", ChoiceFrom::Replied)
+        );
         // Only the typed effort is kept: a thread opened again on a record
         // that names nothing shows it alone.
         runtime.close_session_thread();
         node.answer(Ok(page(0, 100, false, Vec::new())));
         open(&mut runtime);
+        assert_eq!(thread(&runtime).choice, picked(None, Some("high")));
+    }
+
+    /// A reply in a session read from its start that no record named a
+    /// model or an effort before is logged once a thread, by agent, field
+    /// and reason, with no words of the session; the bar shows the default.
+    #[test]
+    fn a_reply_no_record_named_a_model_for_is_logged_once() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        let mut answer = page(0, 100, false, vec![said("끝났어요")]);
+        answer["replied"] = json!({"model": {"before": true}, "effort": {"before": true}});
+        node.answer(Ok(answer));
+        let ((), logged) = crate::diagnostics::capture(|| open(&mut runtime));
+        let unread: Vec<_> = logged
+            .iter()
+            .filter(|event| event["kind"] == "session_thread.choice_unread")
+            .collect();
         assert_eq!(
-            thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice {
-                model: None,
-                effort: Some("high".to_owned()),
-            }
+            unread
+                .iter()
+                .map(|event| (&event["agent"], &event["field"], &event["reason"]))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    &json!("claude"),
+                    &json!("model"),
+                    &json!("reply_without_name")
+                ),
+                (
+                    &json!("claude"),
+                    &json!("effort"),
+                    &json!("reply_without_name")
+                ),
+            ]
+        );
+        assert!(
+            unread
+                .iter()
+                .all(|event| !event.to_string().contains("끝났어요")),
+            "no words of the session in the log"
+        );
+        assert_eq!(thread(&runtime).choice, ThreadChoice::default());
+        let mut forward = page(100, 200, false, vec![said("또")]);
+        forward["replied"] = json!({"model": {"before": true}});
+        node.answer(Ok(forward));
+        let ((), again) =
+            crate::diagnostics::capture(|| observe(&mut runtime, "idle", 2, "t1", true));
+        assert!(
+            again
+                .iter()
+                .all(|event| event["kind"] != "session_thread.choice_unread"),
+            "logged once a thread"
         );
     }
 
@@ -3964,10 +4118,7 @@ mod tests {
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
-        assert_eq!(
-            thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice::default()
-        );
+        assert_eq!(thread(&runtime).choice, ThreadChoice::default());
         let switch = |runtime: &mut Runtime, model: Option<&str>, effort: Option<&str>| {
             node.answer(Ok(page(100, 100, false, Vec::new())));
             runtime.switch_session_thread(ThreadSwitchPayload {
@@ -4003,17 +4154,14 @@ mod tests {
         );
         assert_eq!(
             thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice {
-                model: Some("sonnet".to_owned()),
-                effort: Some("high".to_owned()),
-            }
+            picked(Some("sonnet"), Some("high"))
         );
         // A thread opened again shows the choice the session was left with.
         runtime.close_session_thread();
         node.answer(Ok(page(0, 100, false, Vec::new())));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
         // An effort Claude does not name, two changes at once and a model
         // that is no one word type nothing.
         for (model, effort, reason) in [
@@ -4096,10 +4244,7 @@ mod tests {
             assert_eq!(switch(&mut runtime, "sonnet"), refused(reason), "{code}");
         }
         assert_eq!(fake.calls_of("prompt_agent").len(), 2);
-        assert_eq!(
-            thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice::default()
-        );
+        assert_eq!(thread(&runtime).choice, ThreadChoice::default());
 
         // A refused line left nothing behind that reads as a draft: picked
         // again at rest with an empty input, it is typed, as a letter.
@@ -4116,7 +4261,7 @@ mod tests {
             (&sent[2]["text"], &sent[2]["by"]),
             (&json!("/model sonnet"), &json!("Letter"))
         );
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
 
         // Words someone typed in the terminal and did not send: the line
         // would follow them and send them, so nothing is typed.
@@ -4125,7 +4270,7 @@ mod tests {
         assert!(observation.unsent_draft());
         assert_eq!(switch(&mut runtime, "haiku"), refused("draft"));
         assert_eq!(fake.calls_of("prompt_agent").len(), 3);
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
     }
 
     /// A session whose pane keeps a launch record keeps its change there, so
@@ -4164,7 +4309,7 @@ mod tests {
         );
         node.answer(Ok(page(0, 100, false, Vec::new())));
         open(&mut runtime);
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("opus"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("opus"));
         node.answer(Ok(page(100, 100, false, Vec::new())));
         runtime.switch_session_thread(ThreadSwitchPayload {
             generation: thread(&runtime).generation,
@@ -4704,7 +4849,7 @@ mod tests {
             (&sent[1]["target"], &sent[1]["text"], &sent[1]["by"]),
             (&json!("w1:p1"), &json!("/model sonnet"), &json!("Letter"))
         );
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
     }
 
     /// A letter's addressee, a spawn's agent and a received letter's sender

@@ -299,7 +299,7 @@ fn registrations_no_pane_holds_are_listed_and_ended_ones_only_with_all() {
     );
 }
 
-fn mission(
+pub(crate) fn mission(
     id: &str,
     conductor: &str,
     present: bool,

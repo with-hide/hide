@@ -94,6 +94,35 @@
 }
 
 /*
+ * A bot room's post its thread's dot says to read (with-hide/hide issue 3819), on a faint wash of the dot's own colour
+ * (operator 2026-12-10, thread-bg-colors mockup): a finished reply's green (`--wash-done`), a question's yellow
+ * (`--wash-turn`); the class is picked from the dot (`threadWash`).
+ * The washes are see-through fill tokens, written as plain colours that the phone's iOS 15 WebView draws as written, laid as a layer under the
+ * row's content so it sits over the row's hover fill and under its words; the row is its own stacking context.
+ */
+@layer utilities {
+  .wash-done,
+  .wash-turn {
+    isolation: isolate;
+  }
+  /* Flat, never nested under the class: iOS 15 reads no CSS nesting either. */
+  .wash-done::before,
+  .wash-turn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .wash-done::before {
+    background-color: var(--wash-done);
+  }
+  .wash-turn::before {
+    background-color: var(--wash-turn);
+  }
+}
+
+/*
  * A reply's quote pressed (PRD Hide Bot 2 B14), or a tray's question: the message gone to lights with the accent at
  * --opacity-subtle-fill, lighter than a selection since it covers a whole message (operator 2026-12-07), and fades
  * back over --motion-quote-found seconds, once, at the moment it is found (`FoundWash`); at rest it is drawn as any
@@ -502,6 +531,16 @@ html[data-view-drag="row-resize"] * {
   mask-position: 0 0, right var(--badge-hole-o) bottom var(--badge-hole-i), right var(--badge-hole-i) bottom var(--badge-hole-o),
     right var(--badge-hole-o) bottom var(--badge-hole-o), right var(--badge-hole-f) bottom var(--badge-hole-o),
     right var(--badge-hole-o) bottom var(--badge-hole-f), right var(--badge-hole-f) bottom var(--badge-hole-f);
+}
+
+/*
+ * A logo laid under the one before it in a stack (`LogoStack`, a bot thread's
+ * sessions line): cut where that logo stands, its overlap, and a sliver of air
+ * after it, so whatever ground the row has (a wash, the hover, the selection)
+ * shows between them and no colour is painted, as a badge's cutout does.
+ */
+@utility logo-under {
+  mask-image: linear-gradient(to right, transparent calc(var(--spacing-xxs) * 2), black calc(var(--spacing-xxs) * 2));
 }
 
 /* A filled control's hover: --secondary and --accent both see through, so the

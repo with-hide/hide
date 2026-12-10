@@ -17,7 +17,7 @@ import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-update
 import { CHECK_UPDATES_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src/shortcuts";
 import type { MenuCommand } from "./menu";
-import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -55,7 +55,7 @@ import { ChildRunner, executableFile, type ChildResult } from "./spawn";
 import { fallbackScreen, fallbackScript, statusPageFile } from "./statusPage";
 import { MIN_SIZE, readWindowState, restoreBounds, windowStatePath, writeWindowState } from "./windowState";
 import { openRoute, probe, probeRequest } from "./localPath";
-import { ExternalFiles, agentOpen, clickedRoute } from "./externalFiles";
+import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore } from "./externalFiles";
 import { WAKE_TIMEOUT_MS, wakeRequest, type WakeCause } from "./hideAiWake";
 import { inBackground } from "./inBackground";
 import { revealTarget } from "./reveal";
@@ -175,8 +175,12 @@ export class DesktopHost {
   private registry: readonly import("../../../web/src/shortcuts").Command[] = systemRegistry(keySystemOf(process.platform));
   /** The stored set they were resolved from, which another computer's screen in this window runs (`RemoteScreens`). */
   private bindings: Readonly<Record<string, string>> = {};
-  /** Outside files this window's operator clicked open in Hide (PRD outside-path-in-hide). */
-  private readonly externals = new ExternalFiles((event, fields) => this.log.event(event, fields));
+  /**
+   * Outside files open in this window's tabs, awake or asleep, remembered in
+   * this computer's app data (PRD outside-path-in-hide); made in the
+   * constructor, since reading what it remembers logs through `log`.
+   */
+  private readonly externals: ExternalFiles;
   private browserCdp: BrowserCdpGateway | null = null;
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
@@ -209,6 +213,11 @@ export class DesktopHost {
     /** The language the host's own words are drawn in. */
     private readonly language: HostLanguage,
   ) {
+    this.externals = new ExternalFiles(
+      (event, fields) => log.event(event, fields),
+      outsideFilesStore(app.getPath("userData")),
+      (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
+    );
     this.permission = new NotificationPermissionReader(process.platform, path.dirname(process.execPath), log, () => Notification.isSupported());
     this.editor = new Editor(
       log,
@@ -294,6 +303,7 @@ export class DesktopHost {
     this.permission.stop();
     this.editor.stop();
     this.updates?.stop();
+    this.externals.flush();
     // Revoke sockets and debugger leases immediately; hold quit only for
     // the bounded authenticated unregister, never for the operator daemon.
     const close = this.browserCdp?.close() ?? Promise.resolve();
@@ -964,7 +974,17 @@ export class DesktopHost {
         return null;
       }
     });
+    ipcMain.handle(EXTERNAL_WAKE_CHANNEL, (event: IpcMainInvokeEvent, id: unknown) => {
+      if (!this.fromShell(event) || typeof id !== "string") return { failure: "gone" };
+      return this.externals.wake(id);
+    });
     ipcMain.handle(EXTERNAL_LIVE_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? this.externals.live() : []));
+  }
+
+  /** Sends the shell the daemon serves a message of `channel`, while it is loaded. */
+  private toShell(channel: string, ...values: unknown[]): void {
+    const window = this.window;
+    if (window && !window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(channel, ...values);
   }
 
   /**
@@ -980,6 +1000,9 @@ export class DesktopHost {
     }
     const opened = await agentOpen(this.externals, asked, page);
     if ("refused" in opened) this.log.event("external.agent_refused", { reason: opened.refused });
+    // Only the agent hears the others' reasons, which are its own path's; a
+    // full window is the operator's to see, by the file's name alone.
+    if ("refused" in opened && opened.refused === "outside_files_full") this.toShell(EXTERNAL_REFUSED_CHANNEL, path.basename(asked));
     return opened;
   }
 

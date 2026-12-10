@@ -1177,6 +1177,8 @@ pub(super) struct MissionMaterialPayload {
 /// its link's token: an open one takes its area, a closed one opens again
 /// from what the link kept (PRD mission-human-gate D-20). Exactly one of
 /// `key` and `node` names the row's owner; any other press opens nothing.
+/// A press in a Hide Bot thread names `thread`, and the View opens on that
+/// thread's desk instead (operator decision 2026-12-09).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionViewReopenPayload {
@@ -1191,6 +1193,9 @@ pub(super) struct MissionViewReopenPayload {
     /// (`LinkedView::reopen`); the phone's names one, the desktop's none.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// The Hide Bot thread the press was made in, whose desk it opens on.
+    #[serde(default)]
+    pub(super) thread: Option<u64>,
 }
 
 /// `mission_end`: the operator's `미션 종료` from a mission's map: the
@@ -1866,6 +1871,7 @@ pub(super) enum Event {
     BrowserState(BrowserStatePayload),
     ExternalOpen(ExternalOpenPayload),
     ExternalGrants(ExternalGrantsPayload),
+    ExternalForgotten(ExternalForgottenPayload),
     Attachment(AttachmentPayload),
     AttachmentReady(AttachmentCompletionPayload),
     AttachmentAction(AttachmentActionPayload),
@@ -2596,6 +2602,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 .ok_or_else(|| invalid_payload(&kind))
         }
         "external_grants" => decode!(ExternalGrantsPayload, ExternalGrants),
+        "external_forgotten" => decode!(ExternalForgottenPayload, ExternalForgotten),
         _ => Err(EventValidationError {
             kind: "event.unknown_kind",
             message: format!("Unknown event kind: {kind}"),
@@ -2719,6 +2726,7 @@ impl Runtime {
             Event::BrowserState(payload) => self.record_browser_state(payload),
             Event::ExternalOpen(payload) => self.open_external(payload),
             Event::ExternalGrants(payload) => self.keep_external_grants(payload),
+            Event::ExternalForgotten(payload) => self.forget_external_grants(payload),
             Event::SessionsRefresh => self.request_sessions_refresh(),
             Event::LinksOpen(payload) => self.open_links(payload),
             Event::SessionRecordOpen(payload) => self.open_session_record(payload),

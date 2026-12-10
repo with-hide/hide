@@ -27,7 +27,13 @@ import { GlanceConnections } from "../components/desk/glance-connections";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
-import { OutputShelf } from "../components/desk/output-shelf";
+import { SessionPrMark, SessionViews } from "../components/desk/output-shelf";
+import { ThreadHead, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
+import { ThreadList, type ThreadListActions } from "../components/desk/thread-list";
+import { ThreadListRail } from "../components/desk/thread-list-rail";
+import { DeskListColumn } from "../components/desk/list-column";
+import { ThreadViews } from "../components/desk/thread-views";
+import { threadList, type ListSession } from "../threadList";
 import { FileDropZone } from "../components/desk/file-drop";
 import { FilePathChip } from "../components/desk/file-path-chip";
 import { PreviewTileView, type TileFile } from "../components/desk/preview-tile";
@@ -59,12 +65,16 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { AccessConnection, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SnapshotRest, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { AccessConnection, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import { agentAdapter } from "../agentAdapters";
+import type { ModelCatalog } from "../agentPicker";
+import { sessionBarSlots, switchCommand } from "../sessionInput";
 import { missionFixture } from "./MissionScene";
 import {
   AGENTS, AGENTS_PREPARING, AGENTS_PROFILED, AGENTS_LONG_MODEL, cardSceneItems, LONG_CARD, PLAN_EXIT_OPTIONS, WAITING_CARD, CHIP_PROJECT, CHIP_SESSION, CHIP_TEXT, chipItems, chipsScene, endedScene, conductorThread, deskJob, enteredSessions, everyStateJobs, GALLERY_DONE_THREAD, galleryThread, handoffItems, turnLineItems, turnLineLive, MENU_PROJECTS, menuSessions,
   mentionItems, missionItems, missionLayoutScene, OUTPUTS, PICTURES, RECORD_THREAD, SESSION_VIEWS, SESSIONS, stateItems, statusItems, storyJobs, switchedItems, WORKER_THREAD,
 } from "./deskSceneData";
+import { missionScreenMissions } from "./missionScreenSceneData";
 
 /** Each scene, with the proposal-v2 scene it pairs with or the PRD behaviors it adds. */
 export const DESK_SCENES = [
@@ -114,11 +124,14 @@ export const DESK_SCENES = [
   { state: "chat-states", label: "채팅 상태: 승인 답 (항상 허용, 한 줄과 거절), 알림 줄, 생각 중 · 중단 (B5-B8, B11, B13-B15, B47)" },
   { state: "thread-states", label: "스레드 읽기 실패 · 읽는 중 · 빈 · 연결 안 됨 (B23, B27)" },
   { state: "session-bar", label: "세션 입력칸의 모델 메뉴: 목록 · 읽는 중 · 로그인 필요 · 못 읽음" },
+  { state: "session-bar-default", label: "세션 막대의 기본 모델: 답한 뒤 · 첫 답 전 · 답 못 함 · Hide에서 고름 · 좁은 패널" },
+  { state: "bot-bar-default", label: "봇 스레드 입력칸 막대의 기본 모델: 답한 뒤 · 첫 답 전 · 고름 · 목록에 없는 긴 이름 · 좁은 칸 · 메뉴" },
   { state: "mission-layout", label: "답 속 미션: 표 칸·목록 항목은 그 자리의 한 줄 칩, 칩 행 없음 (피드백 1, Q 가)" },
   { state: "chips", label: "답 속 칩 전부 · 흐린 칩 · 칩 상세 카드 (B50, D-86)" },
   { state: "ended", label: "끝난 세션: 기록 칩 · 상세 카드 · 기록 읽기 · 이어서 하기 (frame J, K)" },
   { state: "drop", label: "파일을 Desk 대화 칸 한가운데로 끌어온 순간: 입력칸 테두리만 (피드백 2, L 가)" },
   { state: "drop-session", label: "파일을 옆 세션 패널로 끌어온 순간: 그 입력칸 테두리만 (피드백 2, L 나)" },
+  { state: "thread-left", label: "스레드 머리 한 줄 · 패널 토글(닫힘·열림, 주황·초록 점) · 목록 칸 · 볼 것 전체 그림 카드 (2026-12-09 #66)" },
   { state: "tiles", label: "종류별 미리보기 타일 · 못 만들 때의 타일 (피드백 2, M [1], 라)" },
   { state: "file-chips", label: "답 속 파일 칩: 프로젝트 안 · 밖 · 없는 경로 · 코드 (피드백 2, M [2], 가)" },
   { state: "settings", label: "Settings › 봇 (B4, B19, B21)" },
@@ -247,16 +260,19 @@ function ThreadColumn({ job, updates, parts, reading = false, failure = null, fo
     ? <SessionAskCard ask={{ kind: "permission", turn: `${job.id}:turn`, since_ms: 2 * 60_000, command: job.question, choices: [{ id: "1", label: "Yes" }, { id: "2", label: "Yes, and don't ask again for this command" }, { id: "3", label: "No, and tell Codex what to do differently" }], answerable: true }} disabled={false} waited="2분" picked={null} answer={null} error={null} onPick={noop} onAnswer={noop} onTerminal={noop} onWrite={noop} />
     : null;
   return <>
-    <SessionHead paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.activity === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />
-    <OutputShelf outputs={job.outputs} pulls={scenePulls(job)} onOpen={noop} onPull={noop} />
+    <SessionHead
+      paneId={job.pane_id ?? job.id} title={job.title} job={job} row={null} pane={null} machine={job.machine} disconnected={job.disconnected} sleeping={job.activity === "sleeping"} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop}
+      views={<SessionViews outputs={job.outputs} onOpen={noop} />}
+      pr={<SessionPrMark outputs={job.outputs} pulls={scenePulls(job)} onOpen={noop} onPull={noop} />}
+    />
     <ThreadView
       job={job} running={job.activity === "working"} views={null} lines={lines} reading={reading} failure={failure} bots={bots}
       composer={{ value: text, tray: sceneTray(files), focused, onChange: setText, onSend: noop, bar: (
         // The session's bar (mission-106): the agent fixed, its model and effort menus.
         <SessionAgentBar
           agent={{ kind: job.agent_kind ?? "claude", label: "Claude" }}
-          model={{ value: "opus", label: "Opus 5.5", choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
-          effort={{ value: "high", label: "high", choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+          model={{ value: "opus", label: "Opus 5.5", byDefault: null, choices: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5" }], missing: null, fixed: null }}
+          effort={{ value: "high", label: "high", byDefault: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
           switchHint={{ model: "/model", effort: "/effort" }}
           onModel={noop}
           onEffort={noop}
@@ -301,14 +317,105 @@ function SessionBarStates() {
         <div key={key} className="flex min-w-0 flex-col rounded-xl border border-border px-md py-sm" data-desk-scene-session-bar-state={key}>
           <SessionAgentBar
             agent={{ kind: "agy", label: "Antigravity" }}
-            model={{ value: model, label: AGY_MODELS.find((one) => one.id === model)?.label ?? null, choices: missing ? [] : AGY_MODELS, missing, fixed: null }}
-            effort={{ value: null, label: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
+            model={{ value: model, label: AGY_MODELS.find((one) => one.id === model)?.label ?? null, byDefault: null, choices: missing ? [] : AGY_MODELS, missing, fixed: null }}
+            effort={{ value: null, label: null, byDefault: null, choices: ["low", "medium", "high", "xhigh", "max"].map((id) => ({ id, label: id })), missing: null, fixed: null }}
             switchHint={{ model: "/model", effort: "/effort" }}
             signIn={<SignInCommand agent="antigravity" machine={null} actions={actions} />}
             open="model"
             onModel={noop}
             onEffort={noop}
           />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Claude Code's list as it read on 2026-12-09: each alias, its name, and the model a session started with it records. */
+const CLAUDE_LIST: ModelCatalog = {
+  state: "ready",
+  models: ["opus", "fable", "sonnet", "haiku"],
+  labels: { opus: "Opus 5.5", fable: "Fable 5.2", sonnet: "Sonnet 5.5", haiku: "Haiku 5.5" },
+  runs: { opus: "claude-opus-5-5", fable: "claude-fable-5-2", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" },
+};
+
+/**
+ * A session's bar for each source of its choice, through the bar's own rule
+ * (`sessionBarSlots`): the model and effort a reply ran with beside the default, before any reply, a reply that
+ * failed (only recorded), a model picked in Hide, a long name in a narrow panel, and the menu the default's
+ * model is marked in.
+ */
+function SessionBarDefaults() {
+  const { t } = useInterfaceTranslation();
+  const replied = (value: string) => ({ value, from: "replied" as const });
+  const cases: readonly { key: string; kind: string; choice: SessionThreadSection["choice"]; catalog: ModelCatalog; narrow?: true; open?: "model" }[] = [
+    { key: "replied", kind: "claude", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, catalog: CLAUDE_LIST },
+    { key: "before-reply", kind: "claude", choice: {}, catalog: CLAUDE_LIST },
+    { key: "recorded", kind: "pi", choice: { model: { value: "anthropic/claude-haiku-5-5", from: "recorded" }, effort: { value: "medium", from: "recorded" } }, catalog: { state: "ready", models: ["anthropic/claude-haiku-5-5"] } },
+    { key: "picked", kind: "claude", choice: { model: { value: "sonnet", from: "picked" }, effort: replied("xhigh") }, catalog: CLAUDE_LIST },
+    { key: "narrow", kind: "omp", choice: { model: replied("openrouter/anthropic/claude-haiku-4.5"), effort: replied("high") }, catalog: { state: "ready", models: ["openrouter/anthropic/claude-haiku-4.5"] }, narrow: true },
+    { key: "menu", kind: "claude", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, catalog: CLAUDE_LIST, open: "model" },
+  ];
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-end gap-md p-xl" data-desk-scene-session-bar-default="true">
+      {cases.map(({ key, kind, choice, catalog, narrow, open }) => {
+        const slots = sessionBarSlots(kind, choice, catalog, false, t);
+        const adapter = agentAdapter(kind);
+        return (
+          <div key={key} className={cn("flex min-w-0 flex-col rounded-xl border border-border px-md py-sm", narrow ? "w-(--size-picker-popover)" : "w-full", open ? "mt-(--size-picker-popover)" : null)} data-desk-scene-session-bar-default-case={key}>
+            <SessionAgentBar
+              agent={{ kind, label: adapter?.picker_label ?? kind }}
+              model={slots.model}
+              effort={slots.effort}
+              switchHint={{ model: switchCommand(adapter?.switch?.model), effort: switchCommand(adapter?.switch?.effort) }}
+              open={open ?? null}
+              onModel={noop}
+              onEffort={noop}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Claude Code's models as its bot session offers them, each with the model it runs as from this machine's list. */
+const CLAUDE_BOT: DeskAgent = {
+  id: "claude",
+  label: "Claude Code",
+  state: "ready",
+  detail: null,
+  signed_in: true,
+  login_command: "claude /login",
+  models: [
+    { id: "default", label: "Default (recommended)" },
+    { id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" },
+    { id: "fable", label: "Fable 5.2", runs: "claude-fable-5-2" },
+    { id: "sonnet", label: "Sonnet 5.5", runs: "claude-sonnet-5-5" },
+  ],
+  efforts: [{ id: "high", label: "High" }, { id: "xhigh", label: "Xhigh" }, { id: "max", label: "Max" }],
+};
+
+/**
+ * A Hide Bot thread's box bar for each source of its choice, by the session bar's rule (`shownValue`): what a reply ran
+ * with beside the default, before any reply, a pick, a long name no entry runs as in a narrow box, and the menu the
+ * default's model is marked in.
+ */
+function BotBarDefaults() {
+  const replied = (value: string) => ({ value, from: "replied" as const });
+  const selection = { agent: "claude" as const, model: null, effort: null };
+  const cases: readonly { key: string; choice: ThreadChoice; picked?: string; narrow?: true; open?: "model" }[] = [
+    { key: "replied", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") } },
+    { key: "before-reply", choice: { model: { value: "claude-opus-5-5", from: "recorded" } } },
+    { key: "picked", choice: { model: { value: "sonnet", from: "picked" }, effort: replied("xhigh") }, picked: "sonnet" },
+    { key: "narrow", choice: { model: replied("claude-opus-5-5-20261201-long-context-preview"), effort: replied("max") }, narrow: true },
+    { key: "menu", choice: { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, open: "model" },
+  ];
+  return (
+    <div className="flex min-w-0 flex-1 flex-col items-end gap-md p-xl" data-desk-scene-bot-bar-default="true">
+      {cases.map(({ key, choice, picked, narrow, open }) => (
+        <div key={key} className={cn("flex min-w-0 flex-col rounded-xl border border-border px-md py-sm", narrow ? "w-(--size-picker-popover)" : "w-full", open ? "mt-(--size-picker-popover)" : null)} data-desk-scene-bot-bar-default-case={key}>
+          <DeskAgentBar fixed agents={[CLAUDE_BOT]} selection={{ ...selection, model: picked ?? null }} choice={choice} open={open ?? null} onAgent={noop} onModel={noop} onEffort={noop} />
         </div>
       ))}
     </div>
@@ -354,7 +461,7 @@ const MISSION_DESK = [display("map", { kind: "card", label: "Desk 1차", card: {
 
 /** Desk's room as a scene sets it. */
 function Room({ chat, session = null, glance = false, panel = null }: { chat: ReactNode; session?: ReactNode; glance?: boolean; panel?: ReactNode }) {
-  return <DeskRoom chat={chat} session={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
+  return <DeskRoom chat={chat} side={session} glance={glance} panel={panel} widths={WIDTHS} onDim={noop} onWidth={noop} />;
 }
 
 /**
@@ -617,6 +724,13 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
             <PaneThreadChipView thread={17} name="#17 mention 버튼 정리" face={<HideBotFace className="size-(--size-hide-badge)" />} onOpen={noop} />
             <span className="min-w-0 truncate">@ 버튼을 hover에서만 보이게 바꾸는 중</span>
           </div>
+          {/* PRD bot-thread-analysis D-09, D-14: the same chip where a record line names the thread it came from, the bot's
+              name before `#n`, and dimmed once that thread was deleted. */}
+          <div className="flex h-(--size-pane-header) shrink-0 items-center gap-xs border-b border-border bg-card px-sm text-caption text-muted-foreground" data-desk-scene-thread-source="true">
+            <span className="min-w-0 truncate">앱 tray 동작을 실제 앱에서 확인</span>
+            <PaneThreadChipView thread={75} name="지킬 #75 봇 스레드 대화분석" bot="지킬" face={<HideBotFace className="size-(--size-hide-badge)" />} label="지킬 #75 해당 대목 열기" onOpen={noop} />
+            <PaneThreadChipView thread={72} name="지킬 #72 계속 노란 점 원인" bot="지킬" face={<HideBotFace className="size-(--size-hide-badge)" />} label="지운 스레드 · 지킬 #72" gone onOpen={noop} />
+          </div>
           <pre className="min-h-0 flex-1 overflow-hidden bg-background p-md font-mono text-caption text-subtle-foreground">{"⏺ PaneHeader의 @ 버튼을 hover에서만 보이게 바꿀게요.\n  Edit web/src/PaneHeader.tsx\n  Ran bash scripts/verify-web.sh --filter PaneHeader\n\n❯ 아이콘 크기도 14로 줄여 주세요\n\n⏺ 14로 줄일게요…"}</pre>
         </div>
       );
@@ -652,6 +766,14 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       sidebar = null;
       body = <SessionBarStates />;
       break;
+    case "session-bar-default":
+      sidebar = null;
+      body = <SessionBarDefaults />;
+      break;
+    case "bot-bar-default":
+      sidebar = null;
+      body = <BotBarDefaults />;
+      break;
     case "drop": {
       const items: DeskItem[] = [{ kind: "user", id: 1, text: "Windows 설치가 중간에 멈춰. 로그 붙일게", at_ms: now, mentions: [] }, { kind: "reply", mentions: [], missions: [], agent: "claude", id: 2, text: "로그를 주시면 어느 단계에서 멈췄는지 볼게요.", at_ms: now, state: "done", thought_ms: 8_000 }];
       body = <Room chat={<DeskChatColumn head={<ChatHead />} composer={<ChatComposer selection={CLAUDE} />} tray={sceneTray([])} dragging>{<DeskChat items={items} jobs={jobs} agents={AGENTS} live={null} working={null} queued={[]} {...CHAT_ACTIONS} />}</DeskChatColumn>} />;
@@ -663,6 +785,9 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         session={<FileDropZone tray={sceneTray([])} dragging className="flex min-h-0 min-w-0 flex-1 flex-col"><ThreadColumn job={jobs.gallery!} updates={thread.updates} parts={thread.parts} /></FileDropZone>} />;
       break;
     }
+    case "thread-left":
+      body = <ThreadLeftStates />;
+      break;
     case "tiles":
       body = <TileStates />;
       break;
@@ -805,6 +930,46 @@ function OutputsCriteria() {
         <h3 className="text-caption font-medium text-muted-foreground">{t("desk.outputs.title")}</h3>
         <DeskOutputs outputs={kept} onOpen={noop} />
       </section>
+    </div>
+  );
+}
+
+const LIST_ACTIONS: ThreadListActions = { onView: noop, onViewClose: noop, onViewsAll: noop, onMission: noop, onSession: noop, onClear: noop, onWorkspace: noop, onEnd: noop, onPull: noop, onBrowser: noop, onRevealed: noop };
+
+/**
+ * A Hide Bot thread's head and left (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page rDxwRPDU0I): the
+ * one-row head with the panel toggle closed with the orange dot and open with the green one, the list column with
+ * every group, a mission's line with its Conductor asleep under it (thread #80), each 작업 row state, the picked one
+ * in the sidebar's selection fill (thread #77), the same column folded to its rail, and 볼 것 all as picture cards.
+ */
+function ThreadLeftStates() {
+  const conducted = missionScreenMissions("w1", "/repo", "w2", "/other", Date.now())[0]!;
+  const mission = { ...conducted, conductor: { ...conducted.conductor, pane_id: "w1:cond" } };
+  const sessions: ListSession[] = [
+    { pane: "w1:cond", name: "hide 공개 이슈 6건 정리", mark: "asleep", read: false, words: "잠듦", ended: false, agent: "claude" },
+    { pane: "w1:a", name: "Windows 검사 실패", mark: "turn", read: false, words: "내 차례", ended: false, agent: "codex" },
+    { pane: "w1:b", name: "멈춘 탭", mark: "going", read: false, words: "작업 중", ended: false, agent: "claude" },
+    { pane: "w1:c", name: "원격 파일 보기", mark: "quiet", read: false, words: "쉬는 중", ended: false, agent: "claude" },
+    { pane: "w1:d", name: "입력창 화살표", mark: null, read: false, words: "끝남", ended: true, agent: "codex" },
+  ];
+  const outputs = [OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes, OUTPUTS.light1, OUTPUTS.light2, OUTPUTS.galleryPage];
+  const pulls: SessionPull[] = [1, 2, 3, 4].map((number) => ({ url: `https://github.com/o/r/pull/${3780 + number}`, number: 3780 + number, title: `PR ${number}`, state: number === 1 ? "pending" : "merged", own: true, holders: [], stale: false, last_read_at_unix_ms: null }));
+  const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, displays: [] });
+  const head = (open: boolean, asks: boolean) => (
+    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen onToggle={noop} />} files={null} chips={null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
+  );
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
+      <div className="flex w-(--size-settings-sheet-w) max-w-full flex-col gap-sm">{head(false, true)}{head(true, false)}</div>
+      <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null }} rail={null} onChange={noop}><ThreadList model={model} picked={{ session: "w1:b", views: false }} reveal={null} actions={LIST_ACTIONS} /></DeskListColumn>
+        <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
+      </div>
+      {/* Folded to its rail (operator decision 2026-12-10, thread80 mockup ③): the marks alone, the turn's dot among them. */}
+      <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border" data-desk-scene-thread-rail="true">
+        <DeskListColumn tool="list" lane={{ view_width: null, session_width: null, list_folded: true }} rail={<ThreadListRail model={model} picked={{ session: "w1:b", views: false }} actions={LIST_ACTIONS} />} onChange={noop}>{null}</DeskListColumn>
+        <ThreadViews outputs={outputs} more={false} origin={() => ({ who: "멈춘 탭", at: Date.now() - 180_000 })} onOpen={noop} />
+      </div>
     </div>
   );
 }

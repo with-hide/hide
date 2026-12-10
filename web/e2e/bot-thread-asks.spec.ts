@@ -128,16 +128,19 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
 
 // The bot asks with `hide thread ask` while it answers, so its card is an item inside that reply's lines (every thread
 // the core keeps is written so) and is drawn as one of the reply's rows, not as a row of its own. Pressed, the tray
-// still brings that card to the middle of the conversation and lights it, from far below it.
-test("a bot thread's question asked inside its reply is brought to the middle and lit when its tray row is pressed @platform", async ({ page }) => {
+// brings the first reply after the last operator message to the middle, where the material to review begins.
+// Screen tests can observe the requested item; only a real page can prove that the embedded card stays intact while
+// the body is centered and its highlight fades together with the tray's.
+test("a bot thread's embedded question tray brings the current turn's body to the middle and lights it @platform", async ({ page }) => {
   test.setTimeout(120_000);
-  // The reply that asked holds its card among its lines, with replies over and under it, so the thread opens at its
-  // foot with the card far above the fold and room to bring it to the middle.
-  const replies = (from: number, at: number) => Array.from({ length: 6 }, (_, step) => ({
+  // Long replies over and under the embedded card open the thread at its foot, with room to center the body.
+  const replies = (from: number, at: number, count = 6) => Array.from({ length: count }, (_, step) => ({
     kind: "reply", id: from + step, agent: "claude", text: `${from + step}번 정리: ${"이슈를 다시 읽고 근거를 붙였어요. ".repeat(12)}`, at_ms: at + 1_000 * step, state: "done", thought_ms: null, mentions: [], missions: [],
   }));
   const { engine, daemon } = await seeded(thread(8, 15, [
-    ...replies(2, REPLIED - 10_000),
+    ...replies(2, REPLIED - 20_000, 2),
+    { kind: "user", id: 4, text: "각 이슈의 근거도 확인해 줘.", at_ms: REPLIED - 15_000, mentions: [] },
+    ...replies(5, REPLIED - 10_000, 3),
     { kind: "ask", id: 8, question: QUESTION, choices: CHOICES, at_ms: ASKED },
     { kind: "reply", id: 9, agent: "claude", text: "이슈 네 건을 봤어요.", at_ms: REPLIED, state: "done", thought_ms: null, mentions: [], missions: [], lines: [{ kind: "item", at: 0, id: 8 }] },
     ...replies(10, ASKED + 1_000),
@@ -150,22 +153,25 @@ test("a bot thread's question asked inside its reply is brought to the middle an
     const thread = page.locator('[data-hide-bot-thread="1"]');
     const card = thread.locator('[data-desk-ask-card="waiting"]');
     const scroller = thread.locator("[data-desk-thread-scroll]");
-    const row = scroller.locator("[data-scroll-anchor]").filter({ has: page.locator('[data-desk-ask-card="waiting"]') });
+    const body = scroller.locator('[data-scroll-anchor="5"]');
+    const cardRow = scroller.locator("[data-scroll-anchor]").filter({ has: page.locator('[data-desk-ask-card="waiting"]') });
     await expect(card).toHaveCount(1);
     await expect(card).not.toBeInViewport();
+    await expect(body).not.toBeInViewport();
 
     const pressed = thread.locator("[data-desk-thread-asks] [data-desk-thread-ask-row]");
     await thread.locator("[data-desk-thread-asks] [data-desk-thread-ask]").click();
-    // The card's row lights with the found fill once, and stands in the middle of the conversation; the tray's row
-    // stays lit while it does.
-    await expect(row).toHaveAttribute("data-desk-quoted", "true");
+    // Reply 5 starts this turn's body; replies 2 and 3 belong to the previous turn, and the card is inside reply 9.
+    // The body and the same tray row light together, without highlighting the later question card.
+    await expect(body).toHaveAttribute("data-desk-quoted", "true");
     await expect(pressed).toHaveAttribute("data-lit", "true");
-    await expect(card).toBeInViewport();
-    await page.screenshot({ path: test.info().outputPath("bot-question-lit.png") });
-    const [box, shown] = [(await scroller.boundingBox())!, (await row.boundingBox())!];
+    await expect(body).toBeInViewport();
+    await expect(cardRow).not.toHaveAttribute("data-desk-quoted", /.*/);
+    await page.screenshot({ path: test.info().outputPath("bot-question-body-lit.png") });
+    const [box, shown] = [(await scroller.boundingBox())!, (await body.boundingBox())!];
     expect(Math.abs(shown.y + shown.height / 2 - (box.y + box.height / 2))).toBeLessThan(box.height / 4);
     // The fill fades back and leaves both rows as any other.
-    await expect(row).not.toHaveAttribute("data-desk-quoted", /.*/);
+    await expect(body).not.toHaveAttribute("data-desk-quoted", /.*/);
     await expect(pressed).not.toHaveAttribute("data-lit", /.*/);
   } finally {
     daemon.stop();

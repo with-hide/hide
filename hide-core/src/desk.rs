@@ -1123,7 +1123,9 @@ impl Conversation {
         for item in self.items.iter().rev() {
             let line = match item {
                 DeskItem::User { text, .. } => format!("Operator: {text}"),
-                DeskItem::Reply { agent, text, .. } => format!("{}: {text}", agent.label()),
+                DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
+                    format!("{}: {text}", agent.label())
+                }
                 _ => continue,
             };
             if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
@@ -1528,12 +1530,16 @@ impl Stored {
     /// recent end, taking the new session if it changed. Only the newest
     /// [`MAX_NAMED_SESSIONS`] chipped are kept, and past the cap the one named
     /// least recently that no chip names goes, so an entry in use is never
-    /// dropped and the same chips do not churn the store. Whether a session
+    /// dropped and the same chips do not churn the store. Where a session's
+    /// thread is read is the session's own: a pass that cannot see it (its
+    /// agent gone from the engine's listing before its sleep record holds
+    /// it) keeps the one an earlier pass kept for that session, so its
+    /// conversation still reads once its pane is gone. Whether a session
     /// changed, for a save; an order alone saves nothing.
     pub(crate) fn keep_named(&mut self, mut chipped: Vec<NamedSession>) -> bool {
         chipped.truncate(MAX_NAMED_SESSIONS);
         let mut changed = false;
-        for named in chipped.iter().rev() {
+        for mut named in chipped.into_iter().rev() {
             match self
                 .named
                 .iter()
@@ -1541,11 +1547,14 @@ impl Stored {
             {
                 Some(at) => {
                     let kept = self.named.remove(at);
-                    changed |= kept != *named;
+                    if named.thread.is_none() && kept.session == named.session {
+                        named.thread.clone_from(&kept.thread);
+                    }
+                    changed |= kept != named;
                 }
                 None => changed = true,
             }
-            self.named.push(named.clone());
+            self.named.push(named);
         }
         // The chipped, at most the cap, now stand at the recent end, so the
         // oldest past the cap are never ones a chip names.
@@ -1903,6 +1912,7 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
     };
     stored.lane.view_width = width(stored.lane.view_width);
     stored.lane.session_width = width(stored.lane.session_width);
+    stored.lane.list_width = width(stored.lane.list_width);
     if std::mem::take(&mut stored.lane.shared_glance_folded) {
         stored
             .lane
@@ -4119,6 +4129,39 @@ mod restart_tests {
             read.named[0].pane_id, stored.named[1].pane_id,
             "the oldest kept goes"
         );
+    }
+
+    /// Where a session's thread is read stays with the session: a pass that
+    /// names the same session without it (its agent gone from the engine's
+    /// listing before its sleep record holds it) keeps the one kept, and a
+    /// new session in the pane takes none of the old one's.
+    #[test]
+    fn a_pass_that_cannot_see_a_sessions_thread_keeps_the_one_kept_for_it() {
+        let named = |session: &str, thread: bool| NamedSession {
+            pane_id: "p1".into(),
+            session: crate::links::ledger::SessionIdentity {
+                device_id: "node".into(),
+                agent: "claude".into(),
+                session_id: session.into(),
+            },
+            agent_kind: "claude".into(),
+            thread: thread.then(|| {
+                serde_json::from_value(serde_json::json!({
+                    "agent": "claude", "account": "default", "reference_kind": "id",
+                    "reference_value": session, "cwd": "/repo",
+                }))
+                .unwrap()
+            }),
+        };
+        let mut stored = Stored::default();
+        assert!(stored.keep_named(vec![named("s1", true)]));
+        assert!(
+            !stored.keep_named(vec![named("s1", false)]),
+            "nothing changed"
+        );
+        assert_eq!(stored.named, [named("s1", true)]);
+        assert!(stored.keep_named(vec![named("s2", false)]));
+        assert_eq!(stored.named, [named("s2", false)]);
     }
 
     /// A full list makes room by its oldest ended session, not by its

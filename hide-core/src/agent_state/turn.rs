@@ -690,6 +690,20 @@ pub(crate) fn is_seen(agent: &SidebarAgentSnapshot) -> bool {
     agent.group == "seen"
 }
 
+/// Whether the row's turn is over and all it still waits on is the reply to
+/// a letter it sent (`AgentWait::Reply`): stopped, asking no one, and nothing
+/// it started runs. The recipient's answer is someone else's work, so an
+/// automation's run reads the turn's answer as the run's
+/// (`Runtime::follow_run`) while its terminal still waits for the reply.
+pub(crate) fn rests_on_a_reply(agent: &SidebarAgentSnapshot) -> bool {
+    agent.wait == Some(crate::model::AgentWait::Reply)
+        && agent.activity == "stopped"
+        && !is_running(agent)
+        && !agent.children_moving
+        && !super::axes::subagents_running(agent)
+        && !is_waiting_for_operator(agent)
+}
+
 pub(crate) fn rest_refusal(
     agent: &SidebarAgentSnapshot,
 ) -> Option<crate::model::AgentActionRefusal> {
@@ -767,22 +781,19 @@ pub fn agent_group_for(
     waiting: bool,
     look: bool,
 ) -> AgentGroup {
-    if ownership == Ownership::Delegated {
+    if matches!(ownership, Ownership::Delegated | Ownership::Bot) {
         // The row keeps its own mark and status word; only its claim on the
-        // operator's attention is withheld.
+        // operator's attention is withheld. A Hide Bot thread is its
+        // session's parent seat and answers it itself (PRD Hide Bot 2 D-22,
+        // D-33), so a session it keeps groups as a delegated child does,
+        // and what it asks, a person's turn included, calls the operator
+        // only through the thread's own line (B17; operator decision
+        // 2026-12-10).
         return if activity == AgentActivity::Working || waiting {
             AgentGroup::Working
         } else {
             AgentGroup::Seen
         };
-    }
-    if ownership == Ownership::Bot {
-        // A Hide Bot thread is its session's parent seat and answers it
-        // itself (PRD Hide Bot 2 D-22, D-33), so the agent's own question,
-        // approval or block calls no one here, nor does a View it opened,
-        // and not even a person's turn calls from the row: the thread's own
-        // line does (B17).
-        return AgentGroup::Seen;
     }
     // Running work is never the operator's to read yet, whatever it opened:
     // a View to look at waits under the row's chip until the work stops.

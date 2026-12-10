@@ -17,7 +17,7 @@ use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
     DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
-    DeskSelection, DeskThreadAskKind, DeskThreadRow,
+    DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
 };
 use hide_desk::AdapterId;
 
@@ -56,12 +56,22 @@ pub struct PhoneThreadPage {
     /// desktop's agent bar, its agent fixed (D-10, mission-135). An
     /// addition an older phone page reads past.
     pub selection: DeskSelection,
-    /// The thread's question, read or not, until it is answered or folded
+    /// The model and the effort the bar shows, each with where it came from,
+    /// the desktop page's own (`DeskThreadPage::choice`): what was picked,
+    /// else what the thread's session ran with. Absent where neither says,
+    /// so an older phone reads past it.
+    #[serde(skip_serializing_if = "ThreadChoice::is_empty")]
+    pub choice: ThreadChoice,
+    /// What the thread asks, read or not, until it is answered or folded
     /// (`DeskThreadPage::question`): the 확인할 것 of the tray over its box,
     /// as the desktop's tray reads it; the pane of a session it names stays
     /// on the Mac. Absent while none stands, so an older phone reads past it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<PhoneThreadQuestion>,
+    /// The question the thread holds while `question` is another ask before
+    /// it (`DeskThreadPage::held_question`), the tray's second line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_question: Option<PhoneThreadQuestion>,
 }
 
 /// A thread's question as the phone is sent it: its id, since when it
@@ -325,7 +335,11 @@ struct PageIn {
     #[serde(default)]
     profile: Option<String>,
     #[serde(default)]
+    choice: ThreadChoice,
+    #[serde(default)]
     question: Option<QuestionIn>,
+    #[serde(default)]
+    held_question: Option<QuestionIn>,
 }
 
 #[derive(Deserialize)]
@@ -537,7 +551,9 @@ impl PhoneThreadPage {
                 effort: page.effort,
                 profile: page.profile,
             },
+            choice: page.choice,
             question: page.question.map(PhoneThreadQuestion::from),
+            held_question: page.held_question.map(PhoneThreadQuestion::from),
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
@@ -938,7 +954,7 @@ mod tests {
     fn row(number: u64) -> Value {
         json!({
             "number": number, "bot": "b1", "opener": {"kind": "operator"}, "at_unix_ms": 1,
-            "last_at_unix_ms": 2, "agent": "claude", "title": "1.3.1 서명 확인해 줘", "text": "secret post",
+            "last_at_unix_ms": 2, "agent": "claude", "title": "1.3.1 서명 확인해 줘", "text": "1.3.1 서명 확인해 줘\nsecret post",
             "text_cut": false, "files": 1,
             "attachments": [{"name": "a.png", "bytes": 1, "path": "/secret/desk/a.png"}],
             "preview": {"kind": "text", "text": "확인할게요"}, "summary": null, "replies": 3,

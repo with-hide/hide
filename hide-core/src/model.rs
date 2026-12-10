@@ -1168,6 +1168,22 @@ pub struct ConnectionStarter {
     pub name: String,
 }
 
+/// A Hide Bot thread a row came from, whose bot's face the row wears in its
+/// agent logo's place: the thread whose work the row is
+/// (`SidebarAgentSnapshot::bot_work`), or the one that handed a mission's
+/// Conductor off (`bot_conductor`, PRD Hide Bot 2 D-39). Read from the
+/// coordination ledger's record of what the thread started
+/// (`HideStarted::bot_work`, `bot_handoffs`), never judged again from the row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BotThreadSnapshot {
+    /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
+    /// as a thread row leaves it out (`DeskThreadRow::bot`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// The thread's number.
+    pub thread: u64,
+}
+
 /// The home's turn: the operator is to act on the work the agent did
 /// (D-14). The agent's own question, approval or block is the row's demand,
 /// not this.
@@ -2907,9 +2923,20 @@ pub struct SidebarAgentSnapshot {
     /// calls the operator; the thread's own Needs You line does when it
     /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
     /// coordination ledger, so a session read never makes it; absent for
-    /// every other row.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// every other row. The wire carries it with its bot, as `bot_work`.
+    #[serde(skip_serializing)]
     pub bot_thread: Option<u64>,
+    /// `bot_thread` with the thread's bot (`BotThreadSnapshot`), whose face
+    /// the row wears in its agent logo's place on every list it stands in
+    /// (operator decision 2026-12-10); absent for every other row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_work: Option<BotThreadSnapshot>,
+    /// The Hide Bot thread that handed this row's session off as a mission's
+    /// Conductor (`BotThreadSnapshot`), which its row wears the bot's face
+    /// for and opens; absent for every other row, a thread's own work
+    /// (`bot_work`) included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_conductor: Option<BotThreadSnapshot>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home or an
     /// external tool keeps, while it asks nothing of the operator. Written
@@ -6406,6 +6433,11 @@ pub struct BacklogOriginSnapshot {
     /// this device and never sent to GitHub (D-21).
     pub request: Option<String>,
     pub answer: Option<String>,
+    /// The Hide Bot thread the missed line came from, with its item, which
+    /// the item's source chip names in place of a session (PRD
+    /// bot-thread-analysis B11); absent for a session's line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::links::ledger::ThreadSource>,
 }
 
 impl BacklogOriginSnapshot {
@@ -9177,6 +9209,12 @@ pub struct BackgroundAiProviderSnapshot {
     /// B8): a start passes the model and a menu shows this name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    /// The model a session started with a listed model records where it is
+    /// not the model itself (Claude Code's `resolvedModel`: `opus` runs as
+    /// `claude-opus-5-5`), so a session's bar finds the entry its records
+    /// name (with-hide/hide#3823).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -9213,6 +9251,8 @@ pub struct BackgroundAiProfileModels {
     pub models: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -12832,6 +12872,7 @@ mod wire_enum_tests {
                 DeskJobState::Queued,
                 DeskJobState::Starting,
                 DeskJobState::Open,
+                DeskJobState::Ended,
                 DeskJobState::Failed,
                 DeskJobState::Cancelled,
                 DeskJobState::Closed,
@@ -12868,7 +12909,6 @@ mod wire_enum_tests {
             "desk_job_reason",
             &[
                 DeskJobReason::SpawnFailed,
-                DeskJobReason::Exited,
                 DeskJobReason::DeviceDisconnected,
             ],
         );

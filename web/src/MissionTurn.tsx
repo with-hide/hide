@@ -41,12 +41,16 @@ export function MissionTurn({ mission, device, actions, onSelect }: { mission: M
   return (
     <section aria-label={owed > 0 ? t("mission.turn", { count: owed }) : undefined} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
       {owed > 0 ? <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3> : null}
-      {items.map((item, index) => <Item key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
+      {items.map((item, index) => <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
     </section>
   );
 }
 
-function Item({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
+/**
+ * One thing the mission asks, drawn as the map's 내 차례 draws it; a Hide Bot thread's mission card draws the same rows
+ * for what is not its decision (with-hide/hide issue 3802), so a gate, a merge or a held raise is answered alike in both.
+ */
+export function MissionTurnItem({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   const conversation = (
     <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">

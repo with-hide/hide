@@ -146,7 +146,7 @@ export function everyStateJobs(now: number): { label: string; job: DeskJob }[] {
     { label: "나도 참여 중", job: job("c-joined", "mention 버튼 정리", { location: MENTION_BRANCH, joined: true, now: "아이콘 14로 줄이는 중" }) },
     { label: "대기", job: job("c-queued", "로그 정리", { state: "queued", activity: null, queue_position: 2 }) },
     { label: "실패", job: job("c-failed", "릴스 썸네일 3안", { state: "failed", activity: null, reason: "spawn_failed", project: { workspace_id: "creator", label: "creator" }, agent_kind: "codex" }) },
-    { label: "끝까지 못 감", job: job("c-exited", "의존성 올리기", { state: "failed", activity: null, reason: "exited", location: { kind: "worktree", label: "desk/bump-deps" } }) },
+    { label: "끝남 (흐림)", job: job("c-ended", "의존성 올리기", { state: "ended", activity: null, location: { kind: "worktree", label: "desk/bump-deps" } }) },
     { label: "취소됨", job: job("c-cancelled", "아이콘 크기 맞추기", { state: "cancelled", activity: null }) },
     { label: "잠듦", job: job("c-asleep", "문서 정리", { activity: "sleeping", agent_kind: "codex" }) },
     { label: "내 탭으로 옮김 · 작업 중", job: job("c-moved-working", "파리크라상 교육 자료 구성안", { state: "moved_out", now: "Drive에서 입문반 파일 찾는 중" }) },

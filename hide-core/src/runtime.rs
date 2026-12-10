@@ -39,6 +39,7 @@ pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
 pub(crate) use desk::DeskBodyRead;
+pub(crate) use desk::labels::ThreadRead;
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
 pub(crate) use session_thread::{
@@ -198,8 +199,8 @@ pub(crate) use operations::{BesideRefusal, BesideTurn};
 #[cfg(test)]
 pub(crate) use terminal::NoTerminals;
 use view_areas::{
-    BrowserOpenPayload, BrowserStatePayload, ExternalGrantsPayload, ExternalOpenPayload,
-    ViewLayoutPayload,
+    BrowserOpenPayload, BrowserStatePayload, ExternalForgottenPayload, ExternalGrantsPayload,
+    ExternalOpenPayload, ViewLayoutPayload,
 };
 use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 

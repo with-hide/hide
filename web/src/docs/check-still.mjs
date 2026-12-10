@@ -43,6 +43,13 @@ async function twoPictures(browser, part, theme, reducedMotion) {
   await page.waitForFunction(() => [...document.querySelectorAll("[data-dependency-graph]")].every((graph) => graph.getAttribute("data-dependency-layout") === "layered")).catch((cause) => {
     throw new Error(`${part} ${theme} was never drawn: a map in it stayed in plain columns, so its layout was refused or never answered`, { cause });
   });
+  // An editor's language pack arrives by a dynamic import and the page's fonts by their own loads, both in the page's
+  // real time, which the fake clock does not hold either: on a slow runner the first picture was taken before the
+  // highlighting came, and the two pictures differed (view-slot dark, #3860). Wait for both before any picture.
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-editor-codemirror]")].every((editor) => editor.getAttribute("data-editor-language") === "ready")).catch((cause) => {
+    throw new Error(`${part} ${theme} was never drawn: an editor in it never had its language in place`, { cause });
+  });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.clock.runFor(1500);
   const tall = await page.evaluate(() => document.documentElement.scrollHeight);
   if (tall > VIEWPORT.height) throw new Error(`${part} ${theme} is ${tall} px tall, past the ${VIEWPORT.height} px viewport its pictures need`);

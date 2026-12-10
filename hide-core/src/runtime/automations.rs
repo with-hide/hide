@@ -1978,10 +1978,17 @@ impl Runtime {
         if crate::agent_state::is_running(&row) {
             self.automations.worked.insert(key.clone());
         }
+        // A finished turn that waits only for the reply to a letter it sent
+        // is the run's answer: the reply is the recipient's work, and a
+        // recipient that takes long to take it in must not keep the run
+        // going and skip the times after it (with-hide/hide#3854). Its
+        // terminal still waits for the reply (`close_hold`).
         match crate::agent_state::rest_refusal(&row) {
-            Some(_) => return changed,
+            Some(_) if !(row.completed && crate::agent_state::rests_on_a_reply(&row)) => {
+                return changed;
+            }
             None if row.blocked => return changed,
-            None => {}
+            _ => {}
         }
         if let Some(refused) = row.refused.as_ref() {
             return match refused.refusal.kind {

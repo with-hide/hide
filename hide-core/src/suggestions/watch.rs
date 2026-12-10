@@ -320,6 +320,7 @@ mod tests {
                 head: None,
                 improvement: None,
                 said: None,
+                item: None,
             },
         }
     }
@@ -342,6 +343,7 @@ mod tests {
                 head: Some(head.into()),
                 improvement: None,
                 said: None,
+                item: None,
             },
         }
     }

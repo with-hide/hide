@@ -18,8 +18,9 @@ import { BACKLOG_FILTERS, backlogLabels, backlogOf, BACKLOG_SHOWN, filterRows, p
 import { isMemoKey, itemToken, projectOrder } from "./overviewTasks";
 import { issueDate, type BoardProject } from "./projectBoard";
 import { MissedRow } from "./SessionRecord";
+import { ThreadSourceChip } from "./PaneThreadChip";
 import { MISSED_FOLD, openMissedWork, workKey } from "./sessionWork";
-import type { BacklogItem, Workspace } from "./snapshot";
+import type { BacklogItem, SessionWorkSummary, Workspace } from "./snapshot";
 import { useShellStore } from "./store";
 import { IssueLabelDot, IssueLabelView } from "./issueMarks";
 import { useIssueDetail } from "./issueDetails";
@@ -166,7 +167,20 @@ function MissedGroup({ projects, actions }: { projects: readonly BoardProject[];
   };
   const enabled = useShellStore((s) => summariesEnabled(s.rest?.status?.background_ai));
   const links = useShellStore((s) => s.linkSummaries);
-  const missed = useMemo(() => (enabled ? openMissedWork(projects.flatMap((project) => links?.projects[project.workspace.id]?.work ?? [])) : []), [enabled, projects, links]);
+  // Each line with the project whose list holds it, where a Hide Bot thread's goes to the backlog; a thread that worked
+  // in two shown projects lists its line once (PRD bot-thread-analysis D-11, B16).
+  const { missed, homes } = useMemo(() => {
+    const homes = new Map<SessionWorkSummary, Workspace>();
+    if (enabled) for (const project of projects) for (const owner of links?.projects[project.workspace.id]?.work ?? []) homes.set(owner, project.workspace);
+    const seen = new Set<string>();
+    const missed = openMissedWork([...homes.keys()]).filter(({ owner, item }) => {
+      const key = `${workKey(owner.session)}:${item.id}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { missed, homes };
+  }, [enabled, projects, links]);
   if (!missed.length) return null;
   return (
     <section className="col-span-full" aria-label={t("sessionWork.count", { count: missed.length })} data-open-missed="true">
@@ -175,7 +189,7 @@ function MissedGroup({ projects, actions }: { projects: readonly BoardProject[];
         {t("sessionWork.count", { count: missed.length })}
         {open ? <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
       </button>
-      {open ? <ul className="px-xs">{missed.map(({ owner, item }) => <MissedRow key={`${workKey(owner.session)}:${item.id}`} missed={item} record={owner} actions={actions} />)}</ul> : null}
+      {open ? <ul className="px-xs">{missed.map(({ owner, item }) => <MissedRow key={`${workKey(owner.session)}:${item.id}`} missed={item} record={owner} home={homes.get(owner) ?? null} actions={actions} />)}</ul> : null}
     </section>
   );
 }
@@ -274,12 +288,19 @@ export function BacklogItemPanel({ panel, projects, actions }: { panel: Extract<
             {!detail || detail.phase === "reading" ? <p role="status" className="text-muted-foreground">{t("backlogView.reading")}</p> : detail.phase === "failed" ? <p role="status" className="flex flex-wrap items-center gap-xs text-warning"><span>{t("backlogView.readFailed")}</span><Button size="sm" variant="ghost" onClick={() => actions.requestIssueDetail(project.id, task.key)}>{t("common.retry")}</Button></p> : detail.body ? <MarkdownText text={detail.body} /> : <p className="text-muted-foreground">{t("backlogView.noBody")}</p>}
           </section>
           {!local && detail?.phase === "ready" ? <section className="mt-lg border-t border-border pt-md" aria-label={t("backlogView.activity")} data-item-activity="true"><h3 className="mb-md flex flex-wrap items-center gap-sm font-semibold">{t("backlogView.activity")}<span className="font-normal text-micro text-muted-foreground">{t("backlogView.comments", { shown: detail.comments.length, total: detail.comment_count ?? 0 })}</span></h3>{detail.comments.length ? detail.comments.map((comment, index) => <article key={index} className="mb-xl border-b border-border pb-xl"><p className="mb-sm flex flex-wrap items-center gap-sm text-micro text-muted-foreground"><span className="font-medium text-subtle-foreground">{comment.author ?? t("backlogView.unavailable")}</span>{comment.created_at_unix_ms !== null ? <time>{issueDate(comment.created_at_unix_ms, language)}</time> : null}</p><MarkdownText text={comment.body} /></article>) : <p className="text-muted-foreground">{t("backlogView.noComments")}</p>}{detail.failure ? <p role="status" className="my-sm text-warning">{t("backlogView.commentsFailed")}</p> : null}{detail.comments_has_more && detail.comments_cursor ? <Button variant="ghost" size="sm" disabled={detail.comments_loading} data-item-more-comments="true" onClick={() => actions.requestIssueDetail(project.id, task.key, detail.comments_cursor ?? undefined)}>{t(detail.comments_loading ? "backlogView.reading" : "backlogView.moreComments")}</Button> : null}{detail.comments_limited ? <p role="status" className="mt-sm text-micro text-muted-foreground">{t("backlogView.commentLimit")}</p> : null}</section> : null}
-        {origin && (origin.phase !== "ready" || origin.session) ? (
+        {origin && (origin.phase !== "ready" || origin.session || origin.thread) ? (
           <section className="pt-sm" data-item-origin={origin.phase}>
             <h3 className="mb-xs font-medium text-subtle-foreground">{t("backlog.panel.origin")}</h3>
             {origin.phase === "reading" ? <p className="text-muted-foreground">{t("backlog.panel.originReading")}</p>
               : origin.phase === "failed" ? <p className="text-muted-foreground">{t("backlog.panel.originFailed")}</p>
-              : origin.session ? (
+              : origin.thread ? (
+                // A Hide Bot thread's line names its thread by the chip its missed line wore (PRD bot-thread-analysis B11).
+                <div className="flex w-full min-w-0 flex-col items-start gap-xxs px-xs py-xs" data-item-origin-thread={origin.thread.number}>
+                  <ThreadSourceChip source={origin.thread} title={origin.session_title} actions={actions} />
+                  {origin.flow_name ? <span className="text-subtle-foreground">{origin.flow_name}</span> : null}
+                  {origin.missed_text ? <span className="flex items-start gap-xxs text-missed"><FlagIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" />{origin.missed_text}</span> : null}
+                </div>
+              ) : origin.session ? (
                 <button type="button" className="flex w-full min-w-0 flex-col items-start gap-xxs rounded-sm px-xs py-xs text-left outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring" onClick={() => { const session = origin.session!; actions.closeOverview(); actions.openSessionRecord(session); }} data-item-origin-session="true">
                   <span className="font-medium text-foreground">{origin.session_title ?? ""}</span>
                   {origin.flow_name ? <span className="text-subtle-foreground">{origin.flow_name}</span> : null}

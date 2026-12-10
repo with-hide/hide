@@ -13506,7 +13506,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:55f87ca3d8f56e9ce8d2c841f1334ad62406ca1b4f659693ec50269b275031ef",
+    "digest": "sha256:bf2ddcc76a66060d3e6a166859fd9f26ab63e291261bc2ab2f1da3146c296e95",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -13796,7 +13796,7 @@
         "any": "any one word, empty or with line breaks and other control characters; one that starts with -- goes after the command's --",
         "approval": "not blank, at most 256 bytes, no control characters",
         "body": "not blank, at most 16384 bytes",
-        "card": "a Project Memory card: its number above 0, bare or as m12",
+        "card": "a Memory card: its number above 0, bare or as m12; show also takes a Hide Bot bot's own card as <bot>:m12, in that bot's threads",
         "change_request": "a change request's number above 0, bare, with its host's label (# or !) or as its address",
         "commit": "7 to 64 hexadecimal digits",
         "deadline": "whole minutes, hours or days from 1h to 30d, such as 2h or 3d",

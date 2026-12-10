@@ -56,6 +56,28 @@ export function useKeyboardOwner(): KeyboardOwner {
   return useSyncExternalStore(subscribeKeyboardOwner, visibleOwner, visibleOwner);
 }
 export function keyboardCommandOwner(): KeyboardOwner { return commandOwner; }
+
+/**
+ * Where in Hide Bot's room the keyboard was put last: its right side (a thread, 개요, the bot settings), its left (a
+ * session, the desk's tabs, a thread's list), or neither. Recorded as the owner is, so the keyboard falling to the page
+ * when what held it goes away (a session at the left giving way to a file) leaves it where it was.
+ */
+export type DeskKeyboardPlace = "side" | "left" | null;
+let deskPlace: DeskKeyboardPlace = null;
+export function keyboardDeskPlace(): DeskKeyboardPlace { return deskPlace; }
+/**
+ * The shell moved the keyboard into the room's left (a thread cycle's commit on a session or a tab): it leaves the
+ * element that held it, and what the left shows takes it once it stands, a terminal or a page; a session with nothing
+ * to type into (ended, asleep) leaves it on the page, still in the left.
+ */
+export function moveKeyboardToDeskLeft(): void {
+  const held = typeof document === "undefined" ? null : document.activeElement;
+  if (held instanceof HTMLElement && held !== document.body) held.blur();
+  deskPlace = "left";
+}
+function deskPlaceOf(target: Element | null): DeskKeyboardPlace {
+  return target?.closest('[data-desk-tab-panel="left"]') ? "left" : target?.closest('[data-desk-find-scope="side"]') ? "side" : null;
+}
 // The shell element a native page took the keyboard from. To deliver a menu
 // command pressed in a page, the host hands the keyboard back to the shell,
 // and the browser announces focus on that element again; that is not the
@@ -138,7 +160,10 @@ export function installKeyboardOwner(): () => void {
     if (event.type === "pointerdown" && (event as PointerEvent).button !== 0) return;
     if (!returningFocus) inputRevision++;
     handedBack = null;
-    if (!target?.closest('[data-palette], [role="menu"]')) commandOwner = commandOwnerOf(target);
+    if (!target?.closest('[data-palette], [role="menu"]')) {
+      commandOwner = commandOwnerOf(target);
+      deskPlace = deskPlaceOf(target);
+    }
     publishKeyboardOwner(ownerOf(target) ?? owner);
   };
   // Native browser pages are outside the renderer DOM. Their host reports
@@ -163,6 +188,7 @@ export function installKeyboardOwner(): () => void {
     const located = locateDisplay(view.layout.root, event.id);
     if (!located) return;
     inputRevision++;
+    deskPlace = onDesk ? "left" : null;
     noteKeyboardOwner({ kind: "view", workspace: screen, areaId: located.area.id });
     commandOwner = owner;
     handedBack = document.activeElement !== document.body ? document.activeElement : null;
@@ -187,6 +213,7 @@ export function installKeyboardOwner(): () => void {
     window.removeEventListener("blur", browserWindowFocus);
     window.removeEventListener("focus", browserWindowFocus);
     windowActive = true;
+    deskPlace = null;
     noteKeyboardOwner({ kind: "none" });
     commandOwner = owner;
     handedBack = null;

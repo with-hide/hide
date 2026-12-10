@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use super::{AdapterId, Conversation, NamedSession, Stored};
 use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
 use crate::model::{
-    DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskThreadOpener as ThreadOpener,
-    DeskThreadPreview as ThreadPreview,
+    DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskReplyState,
+    DeskThreadOpener as ThreadOpener, DeskThreadPreview as ThreadPreview,
 };
 
 const SCHEMA_VERSION: u32 = 1;
@@ -61,6 +61,10 @@ pub(crate) const MAX_SPAWNED: usize = 64;
 /// writes a diagnostic. A line read with more (written by an uncapped
 /// build) keeps every one and takes a new one only in a gone one's place.
 pub(crate) const MAX_THREAD_PROJECTS: usize = MAX_SPAWNED;
+/// The missions a line records ([`ThreadLine::missions`]): every mission
+/// is led by a session the thread started, and the line remembers as many
+/// of those.
+pub(crate) const MAX_THREAD_MISSIONS: usize = MAX_SPAWNED;
 /// The folds a line keeps ([`ThreadLine::folded`]): a thread holds one
 /// question at a time, so the newest few are every one still standing.
 pub(crate) const FOLDED_ASKS: usize = 8;
@@ -107,6 +111,14 @@ pub(crate) struct ThreadSpawned {
 pub(crate) struct ThreadProject {
     pub id: String,
     pub label: String,
+}
+
+/// The operator's answer to a mission a thread records, as they gave it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadMissionAnswer {
+    pub mission: String,
+    pub text: String,
+    pub at_ms: u64,
 }
 
 /// What recording a project did to a line ([`ThreadLine::record_project`]).
@@ -244,17 +256,44 @@ pub(crate) struct ThreadLine {
     /// thread worked in. It stays once set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub projects_cut: bool,
+    /// The missions a session the thread started conducted, by id, each
+    /// once, oldest first (with-hide/hide#3802): the thread keeps them when
+    /// their Conductor's pane closes, another session takes the mission
+    /// over or Hide starts again, so its head chip, its question and its
+    /// completion card stay the thread's. Past [`MAX_THREAD_MISSIONS`] the
+    /// oldest finished one goes ([`ThreadLine::record_mission`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    /// The operator's last answer to each mission it records
+    /// (with-hide/hide#3802), kept here because a mission forgets its answer
+    /// once it reached the Conductor; at most one a recorded mission.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mission_answers: Vec<ThreadMissionAnswer>,
     /// Hide Bot's last reply, by its item id in the thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<u64>,
     /// The same reply's time, when known in the persisted index.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at_ms: Option<u64>,
+    /// The same reply ended cut short (`DeskReplyState::Stopped`): the
+    /// operator stopped it, its process ended under it or it failed. Not
+    /// read, it is a stop nobody judged finished, the plain dot rather than a
+    /// finished turn's green, as a session's is, over a session it started at
+    /// work too (`thread_mark`, with-hide/hide#3821). False for a line kept
+    /// before it was, which drew every reply as finished.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_reply_cut: bool,
     /// The item the operator read the replies through (D-16).
     #[serde(default)]
     pub seen: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ThreadVerdict>,
+    /// Hide AI's short title of the thread, its conversation's goal, renamed
+    /// as a session's when its flow changes (PRD bot-thread-analysis D-05);
+    /// none before its first analysis, and for a line an older Hide wrote,
+    /// which reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_title: Option<String>,
     /// Since when the thread waits for a seat (the seat line, D-09).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_since_ms: Option<u64>,
@@ -434,6 +473,33 @@ impl ThreadAsk {
 /// `인용해 말하기` send `> [<head>](#item-<id>)` (or
 /// `#thread-<n>-item-<id>`), `> <line>` and an empty line before the words,
 /// as `quotedText` in `web/src/deskQuote.ts` writes them.
+/// The most characters a post's title keeps.
+pub(crate) const POST_TITLE_CHARS: usize = 120;
+
+/// A post's title (PRD Hide Bot D-05, D-14): the first line of its own
+/// words `text`, after a quote it starts with (`인용해 말하기`), with no
+/// control characters, cut at [`POST_TITLE_CHARS`]; an automation's post is
+/// titled by its name and day (PRD bot-automation D-16), its body being the
+/// task as written. A thread's title until Hide AI names it, and the words a
+/// room's list draws for the post (PRD bot-thread-analysis B3, B5).
+pub(crate) fn post_title(opener: &crate::model::DeskThreadOpener, text: &str) -> String {
+    if let crate::model::DeskThreadOpener::Automation { name, day, .. } = opener {
+        return format!("{name} · {day}")
+            .chars()
+            .take(POST_TITLE_CHARS)
+            .collect();
+    }
+    quote_words(text)
+        .lines()
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(POST_TITLE_CHARS)
+        .collect()
+}
+
 pub(crate) fn quote_words(text: &str) -> &str {
     let mut lines = text.splitn(3, '\n');
     let (Some(head), Some(line), Some(rest)) = (lines.next(), lines.next(), lines.next()) else {
@@ -498,10 +564,14 @@ impl ThreadLine {
             spawned: Vec::new(),
             projects: Vec::new(),
             projects_cut: false,
+            missions: Vec::new(),
+            mission_answers: Vec::new(),
             last_reply: None,
             last_reply_at_ms: None,
+            last_reply_cut: false,
             seen: 0,
             verdict: None,
+            ai_title: None,
             line_since_ms: None,
             queued: 0,
             once: 0,
@@ -637,6 +707,49 @@ impl ThreadLine {
         Recorded::Replaced { dropped }
     }
 
+    /// Records that a session the thread started conducts mission `id`;
+    /// whether the line changed. At [`MAX_THREAD_MISSIONS`] the oldest
+    /// mission `finished` says ended (or Hide no longer holds) makes room;
+    /// with none, the new one is left out and `Err` names the cap, which the
+    /// caller logs (engineering #15).
+    pub(crate) fn record_mission(
+        &mut self,
+        id: &str,
+        finished: impl Fn(&str) -> bool,
+    ) -> Result<bool, usize> {
+        if self.missions.iter().any(|known| known == id) {
+            return Ok(false);
+        }
+        if self.missions.len() >= MAX_THREAD_MISSIONS {
+            let at = self
+                .missions
+                .iter()
+                .position(|known| finished(known))
+                .ok_or(MAX_THREAD_MISSIONS)?;
+            self.missions.remove(at);
+        }
+        self.missions.push(id.to_owned());
+        Ok(true)
+    }
+
+    /// Keeps the operator's answer to mission `mission`, in place of the one
+    /// before, when the line records that mission; answers to missions it
+    /// no longer records go. Whether the line changed.
+    pub(crate) fn record_mission_answer(&mut self, mission: &str, text: &str, at_ms: u64) -> bool {
+        if !self.missions.iter().any(|known| known == mission) {
+            return false;
+        }
+        let missions = &self.missions;
+        self.mission_answers
+            .retain(|answer| answer.mission != mission && missions.contains(&answer.mission));
+        self.mission_answers.push(ThreadMissionAnswer {
+            mission: mission.to_owned(),
+            text: text.to_owned(),
+            at_ms,
+        });
+        true
+    }
+
     /// Whether the line already records the project `id`.
     pub(crate) fn holds_project(&self, id: &str) -> bool {
         self.projects.iter().any(|known| known.id == id)
@@ -700,16 +813,27 @@ impl ThreadLine {
             .iter()
             .filter(|item| match item {
                 DeskItem::User { id, .. } => *id != body.head.item,
-                DeskItem::Reply { .. } => true,
+                DeskItem::Reply { .. } => !item.holds_only_its_end(),
                 _ => false,
             })
             .count() as u32;
         let last = items.iter().rev().find_map(|item| match item {
-            DeskItem::Reply { id, at_ms, .. } => Some((*id, *at_ms, item)),
+            DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
+                Some((*id, *at_ms, item))
+            }
             _ => None,
         });
         self.last_reply = last.map(|(id, _, _)| id);
         self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
+        self.last_reply_cut = last.is_some_and(|(_, _, item)| {
+            matches!(
+                item,
+                DeskItem::Reply {
+                    state: DeskReplyState::Stopped,
+                    ..
+                }
+            )
+        });
         self.preview = last.and_then(|(_, _, item)| preview(item, items));
         self.queued = body.queued.len() as u32;
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;

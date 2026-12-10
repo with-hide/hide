@@ -15,7 +15,8 @@ import { Button } from "../components/ui/button";
 import { humanTurnText } from "../humanTurn";
 import { useInterfaceTranslation } from "../i18n/client";
 import { finishHumanTurn } from "./connection";
-import type { PhoneAgent } from "./protocol";
+import type { PhoneAgent, PhoneBot } from "./protocol";
+import { BotFace } from "./BotFace";
 import { usePhone } from "./store";
 import { cn } from "../lib/utils";
 
@@ -47,13 +48,25 @@ export function PhoneChip({ raised = false, className, children, ...data }: { ra
 }
 
 /** What leads an agent's row and its detail's title: the status mark and the agent's logo, as the desktop's row draws them (mission-131). */
-export function AgentLead({ agent }: { agent: PhoneAgent }) {
+export function AgentLead({ agent, here = true }: { agent: PhoneAgent; here?: boolean }) {
+  const threadBot = useThreadBot(agent, here);
   return (
     <>
       <AgentStatusMark agent={agent} />
-      <AgentMark kind={agent.agent_kind} />
+      {threadBot ? <span className="flex shrink-0" data-phone-thread-bot={threadBot.id}><BotFace bot={threadBot} size="mark" /></span> : <AgentMark kind={agent.agent_kind} />}
     </>
   );
+}
+
+/**
+ * The bot whose thread the row came from, as the open computer sent it: the thread whose work the session is (`bot_work`) or
+ * the one that handed a mission's Conductor off (`bot_conductor`), the computer's. Its face stands in the row's logo's place, as
+ * on the desktop (operator 2026-12-10); only a Conductor's press opens that thread. None for any other row, a row of another
+ * computer in the gathered list (`here` false), and a bot the open computer did not send.
+ */
+export function useThreadBot(agent: PhoneAgent, here = true): PhoneBot | null {
+  const thread = here ? (agent.bot_conductor ?? agent.bot_work) : undefined;
+  return usePhone((state) => (thread ? state.bots?.bots.find((bot) => (thread.bot === undefined ? bot.default : bot.id === thread.bot)) ?? null : null));
 }
 
 /** A list row's title, cut to one line, with the ★ small after it anywhere but 다시 볼 것. */

@@ -315,11 +315,11 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "memory show 12",
-        "Ok(Memory { command: Show { number: 12 }, json: false })",
+        "Ok(Memory { command: Show { number: 12, bot: None }, json: false })",
     ),
     (
         "memory show m12",
-        "Ok(Memory { command: Show { number: 12 }, json: false })",
+        "Ok(Memory { command: Show { number: 12, bot: None }, json: false })",
     ),
     (
         "memory forget 3",
@@ -339,7 +339,7 @@ const FORMS: &[(&str, &str)] = &[
     ),
     (
         "memory show m12 --json",
-        "Ok(Memory { command: Show { number: 12 }, json: true })",
+        "Ok(Memory { command: Show { number: 12, bot: None }, json: true })",
     ),
     (
         "memory placed 3 docs/a.md --json",

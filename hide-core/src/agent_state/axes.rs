@@ -92,8 +92,9 @@ pub enum Ownership {
     /// whose `bot_thread` names its thread. The thread is the session's
     /// parent seat and answers it first, so nothing on the row calls the
     /// operator, a person's turn included: the thread's own Needs You line
-    /// does when the thread cannot or did not answer (B17, B19, B45). It is
-    /// Seen, never Working or Done.
+    /// does when the thread cannot or did not answer (B17, B19, B45). It
+    /// groups as a delegated row does, Working or Seen, under the thread as
+    /// its root (operator decision 2026-12-10).
     Bot,
 }
 
@@ -460,9 +461,8 @@ pub(crate) fn subagents_waited_on(agent: &SidebarAgentSnapshot) -> u32 {
 
 /// What a row the lineage found quiet over moving work waits on: its
 /// children, unless its own turn completed, the label read it as finished
-/// and the operator has not read that turn yet, which they do not hide, as background tasks do
-/// not (`background_wait`). Once read, the row waits on them again until they
-/// end. A child finishing turns the root unread through its descendant
+/// and the operator has not read that turn yet (`turn_to_read_over_work_below`).
+/// Once read, the row waits on them again until they end. A child finishing turns the root unread through its descendant
 /// signals, not its own turn (`own_unread`), so it never brings an old result
 /// back. Its own wait, a reply or running checks, still holds whatever the
 /// verdict. Called first by `derive_from_axes`, the one place derived again
@@ -475,14 +475,25 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     if !agent.children_moving && !subagents {
         return;
     }
-    agent.wait =
-        if agent.own_unread && agent.completed && turn_read_finished(agent.row_facts.as_ref()) {
-            agent.own_wait
-        } else if agent.children_moving {
-            Some(AgentWait::Children)
-        } else {
-            Some(AgentWait::Subagents)
-        };
+    let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
+    agent.wait = if turn_to_read_over_work_below(agent.own_unread, finished) {
+        agent.own_wait
+    } else if agent.children_moving {
+        Some(AgentWait::Children)
+    } else {
+        Some(AgentWait::Subagents)
+    };
+}
+
+/// Whether a row's own finished turn that the operator has not read stands
+/// over the work still moving under it, its children or its subagents: it
+/// does, as background tasks do not hide it either (`background_wait`), so the
+/// row is a turn to read (green) until read, and then waits on that work again
+/// until it ends. The one rule a session's row (`settle_wait`) and a Hide Bot
+/// thread's row (`thread_mark`) follow, a thread read as a session whose
+/// children are the sessions it started (with-hide/hide#3821).
+pub(crate) fn turn_to_read_over_work_below(unread: bool, finished: bool) -> bool {
+    unread && finished
 }
 
 /// Whether the label read the turn's end as finished, before any wait is
@@ -776,10 +787,11 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
 }
 
 /// Whether a row's work is kept by someone other than the operator: Hide
-/// AI's home or a Hide Bot thread. A delegated row the thread keeps is
-/// still `Delegated` for its group; this keeps it off the lists too.
+/// AI's home. A Hide Bot thread's work is listed as a delegated child's is,
+/// in Working or Seen, while its thread's one line calls the operator
+/// (operator decision 2026-12-10).
 pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
-    matches!(ownership_of(agent), Ownership::HideAi { .. }) || agent.bot_thread.is_some()
+    matches!(ownership_of(agent), Ownership::HideAi { .. })
 }
 
 /// Whether a row belongs in the lists that enumerate the operator's own work
