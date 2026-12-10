@@ -355,6 +355,21 @@ describe("the recent chord in a Hide Bot thread", () => {
     expect(room().thread).toBe(7);
   });
 
+  it("starts on a tab an agent brought in front, never used yet, and comes back to it after one move away", () => {
+    use("side", null);
+    use("left", session("s1"));
+    // The thread's agent put the preview in front of the desk while the operator read the session, then the file opened.
+    useShellStore.setState({ rest: rest("p1") });
+    useUiStore.setState({ deskRoom: { ...room(), left: LEFT_OPENED } });
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(keys()?.slice(0, 3)).toEqual(["display\u0000hide:desk/thread/7\u0000p1", "pane\u0000s1", "thread\u00007"]);
+    emit("keyup", "Control");
+    expect(room().left?.session?.pane).toBe("s1");
+    emit("keydown", "Tab", { ctrlKey: true });
+    expect(keys()?.slice(0, 2)).toEqual(["pane\u0000s1", "display\u0000hide:desk/thread/7\u0000p1"]);
+    emit("keyup", "Control");
+  });
+
   it("keeps an ended session opened at the left by its record until × clears its line, and stays in the thread with nowhere else to go", () => {
     use("left", session("gone"));
     use("side", { ...session("gone"), session: null });
