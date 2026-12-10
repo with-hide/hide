@@ -256,13 +256,14 @@ impl Runtime {
             })
     }
 
-    /// Lays on each row the thread whose work it is (`bot_thread`), by its
-    /// pane and the session its registration holds, so an agent that took
-    /// the pane later is not the thread's; a start's pane is the thread's
-    /// while the start waits for its agent's session (`BotWork::agent_id`).
-    /// A thread's start it no longer keeps, a mission's Conductor, gets the
-    /// thread and its bot instead (`bot_conductor`), so its listed row wears
-    /// the bot's face and opens that thread.
+    /// Lays on each row the thread whose work it is (`bot_thread`, with its
+    /// bot as `bot_work`, whose face the row wears), by its pane and the
+    /// session its registration holds, so an agent that took the pane later
+    /// is not the thread's; a start's pane is the thread's while the start
+    /// waits for its agent's session (`BotWork::agent_id`). A thread's start
+    /// it no longer keeps, a mission's Conductor, gets the thread and its bot
+    /// instead (`bot_conductor`), so its listed row wears the bot's face and
+    /// opens that thread.
     pub(in crate::runtime) fn lay_bot_work(&self, agents: &mut [SidebarAgentSnapshot]) {
         let kept = self.bot_work_kept();
         let node = self.node.as_str();
@@ -291,6 +292,7 @@ impl Runtime {
                         .find(|(pane, _)| *pane == agent.pane_id)
                         .map(|(_, thread)| *thread)
                 });
+            agent.bot_work = agent.bot_thread.map(|thread| self.bot_thread_of(thread));
             agent.bot_conductor = if agent.bot_thread.is_some() {
                 None
             } else {
@@ -303,15 +305,20 @@ impl Runtime {
                         }
                         None => work.agent_id.is_none() && work.pane(node) == agent.pane_id,
                     })
-                    .map(|work| crate::model::BotConductorSnapshot {
-                        bot: self
-                            .desk
-                            .threads
-                            .line(work.thread)
-                            .and_then(|line| line.bot.clone()),
-                        thread: work.thread,
-                    })
+                    .map(|work| self.bot_thread_of(work.thread))
             };
+        }
+    }
+
+    /// Thread `thread` with its bot, as a row names it (`BotThreadSnapshot`).
+    fn bot_thread_of(&self, thread: u64) -> crate::model::BotThreadSnapshot {
+        crate::model::BotThreadSnapshot {
+            bot: self
+                .desk
+                .threads
+                .line(thread)
+                .and_then(|line| line.bot.clone()),
+            thread,
         }
     }
 

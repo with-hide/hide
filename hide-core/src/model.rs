@@ -1168,13 +1168,14 @@ pub struct ConnectionStarter {
     pub name: String,
 }
 
-/// The Hide Bot thread that handed a mission's Conductor off (PRD Hide Bot 2
-/// D-39): the Conductor stays the operator's and listed, and its row wears
-/// the bot's face and opens that thread. Read from the coordination ledger's
-/// handoffs (`HideStarted::bot_handoffs`), the record that places the
-/// Conductor in its thread's tab, never judged again from the row.
+/// A Hide Bot thread a row came from, whose bot's face the row wears in its
+/// agent logo's place: the thread whose work the row is
+/// (`SidebarAgentSnapshot::bot_work`), or the one that handed a mission's
+/// Conductor off (`bot_conductor`, PRD Hide Bot 2 D-39). Read from the
+/// coordination ledger's record of what the thread started
+/// (`HideStarted::bot_work`, `bot_handoffs`), never judged again from the row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct BotConductorSnapshot {
+pub struct BotThreadSnapshot {
     /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
     /// as a thread row leaves it out (`DeskThreadRow::bot`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2922,15 +2923,20 @@ pub struct SidebarAgentSnapshot {
     /// calls the operator; the thread's own Needs You line does when it
     /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
     /// coordination ledger, so a session read never makes it; absent for
-    /// every other row.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// every other row. The wire carries it with its bot, as `bot_work`.
+    #[serde(skip_serializing)]
     pub bot_thread: Option<u64>,
-    /// The Hide Bot thread that handed this row's session off as a mission's
-    /// Conductor (`BotConductorSnapshot`), which its row wears the bot's face
-    /// for and opens; absent for every other row, a thread's own work
-    /// (`bot_thread`) included.
+    /// `bot_thread` with the thread's bot (`BotThreadSnapshot`), whose face
+    /// the row wears in its agent logo's place on every list it stands in
+    /// (operator decision 2026-12-10); absent for every other row.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_conductor: Option<BotConductorSnapshot>,
+    pub bot_work: Option<BotThreadSnapshot>,
+    /// The Hide Bot thread that handed this row's session off as a mission's
+    /// Conductor (`BotThreadSnapshot`), which its row wears the bot's face
+    /// for and opens; absent for every other row, a thread's own work
+    /// (`bot_work`) included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_conductor: Option<BotThreadSnapshot>,
     /// The operator's own lists leave this row out
     /// (`agent_state::listed_for_operator`): work Hide AI's home or an
     /// external tool keeps, while it asks nothing of the operator. Written
