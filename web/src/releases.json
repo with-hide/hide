@@ -4,57 +4,26 @@
     {
       "version": "1.4.2",
       "date": "2026-12-10",
-      "highlights": [
+      "highlights": [],
+      "changes": [
         {
-          "drawing": "hide-bots",
-          "chapter": null,
-          "settings": null,
-          "links": [],
+          "kind": "change",
           "text": {
-            "en": {
-              "title": "Follow a bot's work from its thread",
-              "line": "The conversation stays at the right, and the thread lists the sessions, missions, pull requests and files it opened at the left. Answer a mission's question right in the thread."
-            },
-            "ko": {
-              "title": "봇에게 맡긴 일은 스레드 한 곳에서 따라가세요",
-              "line": "대화는 오른쪽에 그대로 두고, 스레드가 연 세션, 미션, PR, 파일을 왼쪽 목록에서 열어 봐요. 미션의 질문도 스레드 안에서 바로 답해요."
-            },
-            "zh-CN": {
-              "title": "在线程里跟进交给机器人的工作",
-              "line": "对话留在右侧，线程打开的会话、任务、拉取请求和文件列在左侧随时打开。任务的问题也能直接在线程里回答。"
-            },
-            "ja": {
-              "title": "ボットに任せた仕事はスレッドひとつで追いかけましょう",
-              "line": "会話は右側にそのまま残り、スレッドが開いたセッション、ミッション、プルリクエスト、ファイルを左の一覧から開けます。ミッションの質問もスレッドの中で答えられます。"
-            }
+            "en": "A bot thread keeps the conversation at the right and lists the sessions, missions, pull requests and files it opened at the left, and a mission's question is answered right in the thread.",
+            "ko": "봇 스레드는 대화를 오른쪽에 두고, 스레드가 연 세션, 미션, PR, 파일을 왼쪽 목록에 보여 줘요. 미션의 질문도 스레드 안에서 바로 답해요.",
+            "zh-CN": "机器人线程把对话留在右侧，把它打开的会话、任务、拉取请求和文件列在左侧；任务的问题也能直接在线程里回答。",
+            "ja": "ボットのスレッドは会話を右側に残し、開いたセッション、ミッション、プルリクエスト、ファイルを左の一覧に表示します。ミッションの質問もスレッドの中で答えられます。"
           }
         },
         {
-          "drawing": "devices",
-          "chapter": null,
-          "settings": null,
-          "links": [],
+          "kind": "change",
           "text": {
-            "en": {
-              "title": "Update an older paired computer from this one",
-              "line": "A paired computer that runs an older Hide shows an amber dot and its version on its tile. Open its screen, press ?, and update it from here."
-            },
-            "ko": {
-              "title": "연결한 다른 컴퓨터가 옛 버전이면 여기서 업데이트하세요",
-              "line": "옛 버전 Hide를 쓰는 컴퓨터는 기기 칸에 주황 점과 버전이 보여요. 그 화면을 열고 ?를 누르면 여기서 바로 업데이트해요."
-            },
-            "zh-CN": {
-              "title": "配对的电脑版本较旧时，直接在这台电脑上更新它",
-              "line": "运行旧版 Hide 的配对电脑会在它的格子上显示橙色圆点和版本号。打开它的画面，按 ?，就能在这里更新它。"
-            },
-            "ja": {
-              "title": "つないだ別のコンピューターが古ければ、ここから更新しましょう",
-              "line": "古い Hide を使っているコンピューターは、その枠にオレンジの点とバージョンが表示されます。その画面を開いて ? を押せば、ここから更新できます。"
-            }
+            "en": "A paired computer that runs an older Hide shows an amber dot and its version on its tile, and ? on its screen updates it from here.",
+            "ko": "옛 버전 Hide를 쓰는 연결한 컴퓨터는 기기 칸에 주황 점과 버전이 보이고, 그 화면의 ?를 누르면 여기서 바로 업데이트해요.",
+            "zh-CN": "运行旧版 Hide 的配对电脑会在它的格子上显示橙色圆点和版本号，在它的画面中按 ? 就能从这里更新它。",
+            "ja": "古い Hide を使っているつないだコンピューターは、その枠にオレンジの点とバージョンが表示され、その画面の ? を押すとここから更新できます。"
           }
-        }
-      ],
-      "changes": [
+        },
         {
           "kind": "change",
           "text": {
