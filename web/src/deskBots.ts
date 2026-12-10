@@ -144,17 +144,6 @@ export function roomProjects(parts: readonly DeskBotPart[], lies: readonly ({ id
   return none ? [...rows.values(), none] : [...rows.values()];
 }
 
-/**
- * The threads of `numbers` (the head's asking or active) that are in `bot`'s room, in their order. Every live thread is
- * among the core's rows or live rows, which name its bot; one read in neither is left out rather than guessed.
- */
-export function botNumbers(numbers: readonly number[] | undefined, bot: string, rowOf: (number: number) => DeskThreadRow | null): number[] {
-  return (numbers ?? []).filter((number) => {
-    const row = rowOf(number);
-    return row !== null && rowBot(row) === bot;
-  });
-}
-
 /** What the bot settings hold while the operator edits them (B4, B6, B8, B9). */
 export type BotDraft = {
   name: string;

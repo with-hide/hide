@@ -1,27 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { DeskOutput } from "./desk";
-import { freshRows, leftLive, listRows, nextThread, threadRow, threadStateWord, threadToLook } from "./deskThreads";
+import { freshRows, leftLive, listRows, threadRow, threadStateWord, threadToLook } from "./deskThreads";
 import type { DeskThreadRow } from "./snapshot";
 
 function row(number: number, title = `post ${number}`): DeskThreadRow {
   return { number, opener: { kind: "operator" }, at_unix_ms: number, last_at_unix_ms: number, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1 };
 }
-
-describe("nextThread (B9)", () => {
-  it("walks the asking threads oldest first and starts again past the newest", () => {
-    const asking = [3, 7, 12];
-    expect(nextThread(asking, null)).toBe(3);
-    expect(nextThread(asking, 3)).toBe(7);
-    expect(nextThread(asking, 7)).toBe(12);
-    expect(nextThread(asking, 12)).toBe(3);
-    // A thread open that is not in the list: the next older-to-newer one after it.
-    expect(nextThread(asking, 5)).toBe(7);
-  });
-
-  it("opens nothing when no thread counts", () => {
-    expect(nextThread([], 4)).toBeNull();
-  });
-});
 
 describe("listRows (B46)", () => {
   it("draws the loaded older pages before the newest, with a live row as the section has it now", () => {

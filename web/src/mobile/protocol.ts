@@ -708,7 +708,8 @@ export type PhoneBot = {
   unread: boolean;
   /** A thread of it is in 내 차례: its dot is the warning one. */
   turn: boolean;
-  counts: { asking: number; active: number };
+  /** Its threads in 내 차례 and 작업 중, and from a Mac since 2026-12-10 in 읽을 것, each thread in one (`DeskThreadCounts`); a Mac before it counted a read question and a finished reply over work too. */
+  counts: { asking: number; active: number; reads?: number };
   /** It has threads older than the frame's rows, which `list` reads. */
   more: boolean;
 };

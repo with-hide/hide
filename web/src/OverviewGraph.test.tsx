@@ -152,7 +152,7 @@ it("lists a Hide Bot thread that asks the operator, whose press opens its replie
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   initializeInterfaceI18n("en");
   const rest = { navigator: { devices: [{ id: "local", kind: "local", agent_scope: { ...emptyScope(), desk_asks: [3] } }], workspaces: [], focused_device_id: "local" }, status: { remote: [] }, overview_graph: { available: true, limit: 2000, retained_count: 0, truncated: false, retention_ms: 86400000, letters: [], sessions: [] } } as unknown as SnapshotRest;
-  const deskThreads = { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, active: 0 }, asking: [3], active: [], unread: false, unreadable: false,
+  const deskThreads = { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 1, reads: 0, active: 0 }, asking: [3], active: [], unread: false, unreadable: false,
     asks: [{ id: "desk:3:2", thread: 3, title: "compare the gallery captures", since_unix_ms: 1, ask: { kind: "question", line: "Dark mode too?" } }] };
   useShellStore.setState({ rest, deskThreads, agents: [], focusedPaneId: null, connection: "live", linkSummaries: null } as never);
   useUiStore.getState().setOverview({ projectId: null, panel: null });

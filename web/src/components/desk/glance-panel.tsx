@@ -69,12 +69,15 @@ export function sceneProjects(glance: Pick<BotGlance, "missions">, parts: readon
 /**
  * 개요, a bot room's right side while no thread or session is open there (PRD Hide Bot 2 D-28, D-47, B21, B50, B51;
  * mission-134, drawing `2MhprVVwTe`): its head with `⚙` (the bot's settings) and `▯|`, which folds the whole panel so
- * the room's list takes the room; then the bot's `최근 7일` line, its projects one row each, its automations, its external
+ * the room's list takes the room; then, while a thread of the bot stands in one, its 내 차례, 읽을 것 and 작업 중 line
+ * (`GlanceNowLine`, operator decision 2026-12-10, thread #85), the bot's `최근 7일` line, its projects one row each, its automations, its external
  * connections, its missions with the ended ones behind `› 끝남 n`, and its files, each name after its kind's icon. A part
  * with something to start (`＋`) stands with nothing and says one quiet line; the missions and files, which offer
  * nothing to do while empty, stand only once they list something (operator 2026-12-06).
  */
-export function GlancePanel({ week, projects, start = null, automations, connections = null, glance, threadLabel, settings = null, onMission, onFile, onFold }: {
+export function GlancePanel({ now = null, week, projects, start = null, automations, connections = null, glance, threadLabel, settings = null, onMission, onFile, onFold }: {
+  /** The bot's threads in 내 차례, 읽을 것 and 작업 중 (`GlanceNowLine`), which opens `개요 › 지금`. */
+  now?: ReactNode;
   /** The `최근 7일` line (`BotWeekLine`). */
   week: ReactNode;
   projects: GlanceProjects;
@@ -110,6 +113,7 @@ export function GlancePanel({ week, projects, start = null, automations, connect
         </Hint>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-xl overflow-y-auto p-lg">
+        {now}
         {/* The week line's row lights past its words, which stand on the parts' names. */}
         <div className="-mx-xs">{week}</div>
         <Part head={<PartHead icon={<FolderIcon />} label={projects.rows.length > 0 ? <CountedName phrase={(options) => t("desk.glance.projects", options)} count={projects.rows.length} /> : t("desk.glance.projectsNone")} />} label={projects.rows.length > 0 ? t("desk.glance.projects", { count: projects.rows.length }) : t("desk.glance.projectsNone")} kind="projects">

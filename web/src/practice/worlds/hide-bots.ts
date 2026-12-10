@@ -143,8 +143,8 @@ function sections(model: HideBotsModel): HideBotSections {
   return {
     desk,
     threads: {
-      rows: listed, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, active: thinking.length }, asking: [], active: thinking, unread: false, asks: [], unreadable: false,
-      bots: bots().map((one) => ({ bot: one.id, unread: false, turn: false, counts: { asking: 0, active: one.id === INVEST ? thinking.length : 0 }, more: false, parts: one.id === INVEST ? parts(listed) : [] })),
+      rows: listed, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: thinking.length }, asking: [], active: thinking, unread: false, asks: [], unreadable: false,
+      bots: bots().map((one) => ({ bot: one.id, unread: false, turn: false, counts: { asking: 0, reads: 0, active: one.id === INVEST ? thinking.length : 0 }, more: false, parts: one.id === INVEST ? parts(listed) : [] })),
     },
     jobs: { jobs: card ? [card] : [], workers: [], named: [], records: [], moved: [], glance: { sessions: card ? [SESSION_PANE] : [], files: card ? [file(model)] : [] } },
     mentions: { sessions: [], projects: [{ id: PLACE.project, name: PLACE.label, sessions: [] }], threads: listed.map((one) => ({ number: one.number, bot: INVEST, title: one.title, state: one.state })) },
