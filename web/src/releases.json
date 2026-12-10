@@ -178,6 +178,15 @@
           }
         },
         {
+          "kind": "change",
+          "text": {
+            "en": "When a mission's Conductor leaves work unsettled for 20 minutes, the agent or bot thread that started it hears first and you hear 20 minutes later; your card hands the work back to the Conductor in one press, and each held step can be resumed or dropped.",
+            "ko": "미션의 Conductor가 일을 20분 동안 그대로 두면 먼저 그 Conductor를 시작한 에이전트나 봇 스레드에 알리고, 20분 뒤에 나에게 알려요. 카드에서 Conductor에게 다시 맡기기를 한 번 누르면 되고, 멈춘 단계마다 다시 진행하거나 뺄 수 있어요.",
+            "zh-CN": "任务的 Conductor 把工作搁置 20 分钟后，会先通知启动它的代理或机器人线程，20 分钟后才通知你；你的卡片一键就能把工作交回 Conductor，每个卡住的步骤也可以继续或移除。",
+            "ja": "ミッションの Conductor が作業を20分そのままにすると、まずその Conductor を始めたエージェントかボットのスレッドに知らせ、20分後に自分に知らせます。カードのワンクリックで Conductor に作業を任せ直せ、止まった各ステップは再開するか外せます。"
+          }
+        },
+        {
           "kind": "fix",
           "text": {
             "en": "A bot thread shows the answer its agent gives on its own after background work ends, not only Background command ended.",
