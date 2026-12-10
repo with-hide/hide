@@ -95,21 +95,19 @@
 
 /*
  * A bot room's post its thread's dot says to read (with-hide/hide issue 3819), on a faint wash of the dot's own colour
- * (operator 2026-12-10, thread-bg-colors mockup): a finished reply's green (`--wash-done`), a question's warning
- * (`--wash-turn`), a reply in the foreground colour (`--wash-read`); the class is picked from the dot (`THREAD_WASH`).
+ * (operator 2026-12-10, thread-bg-colors mockup): a finished reply's green (`--wash-done`), a question's yellow
+ * (`--wash-turn`); the class is picked from the dot (`threadWash`).
  * The washes are see-through fill tokens, written as plain colours that the phone's iOS 15 WebView draws as written, laid as a layer under the
  * row's content so it sits over the row's hover fill and under its words; the row is its own stacking context.
  */
 @layer utilities {
   .wash-done,
-  .wash-turn,
-  .wash-read {
+  .wash-turn {
     isolation: isolate;
   }
   /* Flat, never nested under the class: iOS 15 reads no CSS nesting either. */
   .wash-done::before,
-  .wash-turn::before,
-  .wash-read::before {
+  .wash-turn::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -121,9 +119,6 @@
   }
   .wash-turn::before {
     background-color: var(--wash-turn);
-  }
-  .wash-read::before {
-    background-color: var(--wash-read);
   }
 }
 

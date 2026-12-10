@@ -50,9 +50,9 @@ const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: n
  * the one before it, under five minutes on, drops its face and head and shows its time in the face's column on hover.
  * The thread's one mark is the bar's front dot, the core's, read as a sidebar session row's (operator 2026-12-06): my turn
  * orange and dimmed once read, a finished reply unread green, the bot at work grey; an unread reply also bolds the post.
- * My post never dims. A post whose dot says to read, its reply or its question not read, stands on a faint wash of the
- * dot's colour (`threadWash`; with-hide/hide issue 3819, operator 2026-12-10), laid over the pointer's fill, never on
- * the open thread's post, which keeps the selection's fill and edge.
+ * My post never dims. A post whose dot is a finished reply not read stands on a faint green wash, one whose question is
+ * not read on a faint yellow (`threadWash`; with-hide/hide issue 3819, operator 2026-12-10), laid over the pointer's
+ * fill, never on the open thread's post, which keeps the selection's fill and edge.
  */
 export function DeskThreadRowView({ row, selected, jobs, bot = null, places = NO_NAMES, grouped = false, cancelFailed = false, found = null, size = "desktop", onOpen, onCancel, onFilter }: {
   row: DeskThreadRow;

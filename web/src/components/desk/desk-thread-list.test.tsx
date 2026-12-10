@@ -124,10 +124,10 @@ it("groups my posts under five minutes apart, an unread one too, and opens a thr
 });
 
 // with-hide/hide issue 3819 (operator 2026-12-09, Doop IU3tK-WzHi option 1): no `새 글 N` line; a post whose dot, the
-// core's, says to read stands on a wash of the dot's colour (operator 2026-12-10): a finished reply green, a question not
-// read the warning's, a reply in the foreground colour its own; none while the dot says its bot or session is at work or
-// once read, and the open thread's post keeps the selection's fill; the bold words stay with the core's unread.
-it("washes each post its dot says to read in the dot's colour, not one at work, read or open, and draws no new-posts line", async () => {
+// core's, is a finished reply not read stands on a green wash, one whose question is not read on a yellow one (operator
+// 2026-12-10); none for a stopped reply to read, while the dot says its bot or session is at work, or once read, and the
+// open thread's post keeps the selection's fill; the bold words stay with the core's unread.
+it("washes a finished post green and an unread question yellow, not one stopped, at work, read or open, and draws no new-posts line", async () => {
   overflow = 0;
   const rows: DeskThreadRow[] = [
     { ...post("read"), number: 1 },
@@ -142,7 +142,7 @@ it("washes each post its dot says to read in the dot's colour, not one at work, 
   await act(async () => root.render(<TooltipProvider><DeskThreadList rows={rows} more={false} open={8} jobs={{}} empty={null} onMore={() => {}} onOpen={() => {}} /></TooltipProvider>));
   const drawn = [...document.querySelectorAll<HTMLElement>("[data-desk-thread-row]")];
   const washed = drawn.filter((row) => row.dataset.deskThreadWash).map((row) => [row.dataset.deskThreadRow, row.dataset.deskThreadWash]);
-  expect(washed).toEqual([["2", "wash-done"], ["3", "wash-read"], ["4", "wash-turn"]]);
+  expect(washed).toEqual([["2", "wash-done"], ["4", "wash-turn"]]);
   for (const [number, wash] of washed) expect(drawn.find((row) => row.dataset.deskThreadRow === number)!.classList.contains(wash!)).toBe(true);
   expect(drawn.find((row) => row.dataset.deskThreadRow === "8")!.classList.contains("bg-selected")).toBe(true);
   expect(drawn.find((row) => row.dataset.deskThreadRow === "6")!.querySelector("[data-desk-thread-text]")!.className).toContain("font-semibold");

@@ -21,14 +21,13 @@ export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: Message
 };
 
 /**
- * The wash a room's post stands on (with-hide/hide issue 3819, operator 2026-12-10): the colour of its thread's dot,
- * the core's one judgment (`DeskThreadRow.mark`), while that dot says a reply waits to be read, finished (`done`,
- * green) or in the foreground colour (`unread`), or a question not read yet (`turn`, filled); none while that dot says
- * its bot or a session it started is at work, nor once read, so opening the thread takes the wash away as it dims the dot.
+ * The wash a room's post stands on (with-hide/hide issue 3819, operator 2026-12-10): read from its thread's dot, the
+ * core's one judgment (`DeskThreadRow.mark`), green while that dot says a finished reply waits to be read (`done`) and
+ * yellow while it says a question is not read yet (`turn`, filled); none for any other dot, a reply to read in the
+ * foreground colour (`unread`, a stopped or cut one) included, so opening the thread takes the wash away as it dims the dot.
  */
-export function threadWash(row: Pick<DeskThreadRow, "mark" | "mark_read">): "wash-done" | "wash-turn" | "wash-read" | null {
+export function threadWash(row: Pick<DeskThreadRow, "mark" | "mark_read">): "wash-done" | "wash-turn" | null {
   if (row.mark === "done") return "wash-done";
-  if (row.mark === "unread") return "wash-read";
   if (row.mark === "turn" && !row.mark_read) return "wash-turn";
   return null;
 }
