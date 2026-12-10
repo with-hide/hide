@@ -502,8 +502,6 @@ pub enum DeviceFailure {
     Ssh(hide_node_link::device::SshProblem),
     /// The machine is off and the attempt could not start it.
     MachineStopped,
-    /// The connection opened but the helper could not be reached on it.
-    Connect,
     /// Another machine answers the device's address.
     IdentityChanged,
     /// This build cannot serve the device, by why.
@@ -908,7 +906,6 @@ fn device_failure_name(failure: DeviceFailure) -> &'static str {
             SshProblem::Unclassified => "ssh_unclassified",
         },
         DeviceFailure::MachineStopped => "machine_stopped",
-        DeviceFailure::Connect => "connect",
         DeviceFailure::IdentityChanged => "identity_changed",
         DeviceFailure::Unsupported(cause) => {
             use hide_node_link::device::UnsupportedCause;

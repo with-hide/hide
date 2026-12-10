@@ -719,6 +719,7 @@ impl Runtime {
                 hosts::HostPhase::Unavailable(_)
                 | hosts::HostPhase::Unsupported(_)
                 | hosts::HostPhase::IdentityChanged(_)
+                | hosts::HostPhase::Away
                 | hosts::HostPhase::Connecting => host.failure.clone(),
                 _ => None,
             });

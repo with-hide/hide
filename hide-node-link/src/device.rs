@@ -857,8 +857,17 @@ impl EstablishError {
     }
 }
 
+/// What a paired machine's device says while the connection the pairing
+/// keeps to that machine is down, whatever its system: it sleeps, is off or
+/// has no network, and it connects by itself once that connection is back.
+pub const PEER_NOT_CONNECTED: &str =
+    "That machine is not connected; it connects by itself when it is reachable";
+
 #[derive(Debug)]
 pub enum EstablishError {
+    /// A paired machine's connection was not up for the attempt: the
+    /// machine is away ([`PEER_NOT_CONNECTED`]), which is not a failure of
+    /// the attempt.
     Connect(RemoteError),
     /// `ssh` did not connect, for the classified reason.
     Ssh(SshFailure),

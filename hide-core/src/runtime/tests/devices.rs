@@ -1407,6 +1407,106 @@ fn a_paired_machine_whose_link_failed_while_away_is_dialed_when_its_connection_i
     assert_eq!(runtime.device_host_generation("windows-pc"), generation);
 }
 
+/// A paired machine is away while the connection the pairing keeps to it is
+/// down, on whatever system and for whatever reason (asleep with a short
+/// wake every quarter hour, off, its Hide stopped). Nothing of Hide's own
+/// dials it meanwhile, neither a retry, a tick nor a read, so its row reads
+/// not connected and never connecting, and its panes read that the link
+/// comes back by itself. Each return of the connection dials it at once.
+#[test]
+fn a_paired_machine_that_is_away_is_dialed_only_each_time_its_connection_is_back() {
+    use super::hosts::{HostAttempt, HostPhase};
+    use crate::agent_state::header::LinkWait;
+    use hide_node_link::device::{EstablishError, PEER_NOT_CONNECTED, RemoteError, RemoteStage};
+    const MACHINE: &str = "windows-pc";
+    let mut runtime = runtime();
+    let told = |runtime: &mut Runtime, connected: bool| {
+        let event = serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "peer_machines",
+            "payload": { "machines": [{
+                "key": "ab".repeat(32), "device_id": MACHINE, "name": "Windows PC",
+                "opens": "active", "opened_by": null, "connected": connected,
+                "path": connected.then_some("relay"), "reason": null, "update": null,
+            }] }
+        }))
+        .expect("peer machines event");
+        runtime.dispatch_json(&event)
+    };
+    // The answer of a dial that waited for the machine's connection in vain.
+    let found_away = |runtime: &mut Runtime| {
+        let generation = runtime.device_host_generation(MACHINE);
+        runtime.ingest_host_established(
+            MACHINE,
+            generation,
+            Err(EstablishError::Connect(RemoteError::new(
+                "peer-connection",
+                MACHINE,
+                RemoteStage::Reconnect,
+                PEER_NOT_CONNECTED,
+                true,
+                false,
+            ))),
+        );
+    };
+    // Registered while connected; this test's connector reaches no paired
+    // machine, so its link's attempt is started here.
+    told(&mut runtime, true);
+    runtime.start_device_host(MACHINE, HostAttempt::Background);
+    told(&mut runtime, false);
+    found_away(&mut runtime);
+    let away = runtime.device_host_generation(MACHINE);
+    assert!(runtime.device_host_away(MACHINE));
+
+    // Away: a due retry, a read that needs the link and a tick start nothing.
+    runtime.tick_device_hosts(u64::MAX);
+    runtime.start_device_host(MACHINE, HostAttempt::Background);
+    assert!(runtime.node_link(MACHINE).is_err());
+    assert_eq!(runtime.device_host_generation(MACHINE), away);
+    let host = runtime.host_snapshot(MACHINE);
+    assert_eq!(host.state, "unavailable");
+    assert_eq!(host.message.as_deref(), Some(PEER_NOT_CONNECTED));
+    assert_eq!(runtime.helper_link_wait(MACHINE), Some(LinkWait::Returns));
+    assert_eq!(
+        device(&runtime, MACHINE).message.as_deref(),
+        Some(PEER_NOT_CONNECTED)
+    );
+
+    // Each return of its connection dials it, however often it leaves.
+    for _ in 0..3 {
+        let before = runtime.device_host_generation(MACHINE);
+        assert!(told(&mut runtime, true));
+        assert!(
+            runtime.device_host_generation(MACHINE) > before,
+            "dialed as its connection is back"
+        );
+        told(&mut runtime, false);
+        found_away(&mut runtime);
+        assert!(matches!(
+            runtime.device_hosts[MACHINE].phase,
+            HostPhase::Away
+        ));
+    }
+
+    // A link that was up and ended is tried again on the schedule, which
+    // finds the machine away and waits for its connection instead.
+    told(&mut runtime, true);
+    let generation = runtime.device_host_generation(MACHINE);
+    runtime.ingest_host_established(
+        MACHINE,
+        generation,
+        Err(EstablishError::Helper(
+            "the node link did not open".to_owned(),
+        )),
+    );
+    assert!(runtime.device_host_retries[MACHINE].at_unix_ms.is_some());
+    told(&mut runtime, false);
+    runtime.tick_device_hosts(u64::MAX);
+    assert_eq!(runtime.device_host_generation(MACHINE), generation);
+    assert!(runtime.device_host_away(MACHINE));
+    assert!(!runtime.device_host_retries.contains_key(MACHINE));
+}
+
 /// A paired machine whose attempt ended, here on a build with no programs
 /// for it, is not connecting: nothing tries it again by itself. `hide
 /// device` answers it failed, by the reason its row has a word for and in
