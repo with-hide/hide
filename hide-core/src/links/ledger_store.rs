@@ -1630,7 +1630,7 @@ impl LinkStore {
                 bot_name,
                 places,
             } => {
-                if session.thread_number().is_none() {
+                if session.conversation().thread().is_none() {
                     return Err("ledger_thread_invalid".to_owned());
                 }
                 let places = serde_json::to_string(places).map_err(|error| error.to_string())?;
@@ -1642,7 +1642,7 @@ impl LinkStore {
                 .map_err(failed)?;
             }
             LedgerUpdate::ThreadGone { session } => {
-                if session.thread_number().is_none() {
+                if session.conversation().thread().is_none() {
                     return Err("ledger_thread_invalid".to_owned());
                 }
                 // When it went, which the record's retention counts from.
@@ -2432,7 +2432,7 @@ impl LinkStore {
             .all_sessions()?
             .into_iter()
             .filter(|session| {
-                if session.key.agent == THREAD_AGENT {
+                if session.key.conversation().thread().is_some() {
                     thread_inside(session)
                 } else {
                     session.inside(paths)
@@ -2587,7 +2587,7 @@ impl LinkStore {
             lines += missed.len();
             let thread = threads
                 .get(&(identity.device_id.clone(), identity.session_id.clone()))
-                .filter(|_| identity.agent == THREAD_AGENT)
+                .filter(|_| identity.conversation().thread().is_some())
                 .map(|(source, _)| source.clone());
             summaries.push(SessionWorkSummary {
                 fallback_title: crate::sidebar::provider_name(Some(&identity.agent)),
@@ -3269,7 +3269,7 @@ pub(in crate::links) fn thread_source(
     connection: &rusqlite::Connection,
     session: &SessionIdentity,
 ) -> Result<Option<ThreadSource>, String> {
-    let Some(number) = session.thread_number() else {
+    let Some(number) = session.conversation().thread() else {
         return Ok(None);
     };
     connection

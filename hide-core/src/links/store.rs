@@ -1313,7 +1313,7 @@ impl LinkStore {
         for session in &sessions {
             let policy = policy(session);
             let ended = session.ended_at.unwrap_or(0);
-            let keep = if session.key.agent == crate::links::ledger::THREAD_AGENT {
+            let keep = if session.key.conversation().thread().is_some() {
                 threads_gone
                     .get(&(session.key.device.clone(), session.key.id.clone()))
                     .is_none_or(|gone| *gone == 0 || now.saturating_sub(*gone) < 90 * DAY_MS)
@@ -1606,7 +1606,7 @@ impl LinkStore {
                 )
                 .map_err(failed)?;
             }
-            if key.agent == crate::links::ledger::THREAD_AGENT {
+            if key.conversation().thread().is_some() {
                 tx.execute(
                     "DELETE FROM ledger_threads WHERE device=?1 AND id=?2",
                     params![key.device, key.id],
@@ -2763,7 +2763,7 @@ impl LinkStore {
             let mut ids = BTreeSet::from([key.id.clone()]);
             // A Hide Bot thread's conversation is in the projects its record
             // names, not under a cwd (PRD bot-thread-analysis D-11).
-            if key.agent == crate::links::ledger::THREAD_AGENT {
+            if key.conversation().thread().is_some() {
                 let places: Option<String> = self
                     .connection
                     .query_row(
@@ -3634,6 +3634,11 @@ struct SessionKey {
 }
 
 impl SessionKey {
+    /// What this conversation is.
+    pub(in crate::links) fn conversation(&self) -> crate::links::ledger::Conversation<&Self> {
+        crate::links::ledger::Conversation::stored(&self.agent, &self.id, self)
+    }
+
     fn identity(self) -> SessionIdentity {
         SessionIdentity {
             device_id: self.device,

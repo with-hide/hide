@@ -1004,10 +1004,9 @@ impl RuntimeSink {
         session: &crate::suggestions::ledger::SessionRef,
     ) -> crate::links::ledger::SessionIdentity {
         crate::links::ledger::SessionIdentity {
-            device_id: if session.agent == crate::links::ledger::THREAD_AGENT {
-                self.local.clone()
-            } else {
-                node.to_owned()
+            device_id: match session.conversation() {
+                crate::links::ledger::Conversation::Thread(_) => self.local.clone(),
+                crate::links::ledger::Conversation::Session(_) => node.to_owned(),
             },
             agent: session.agent.clone(),
             session_id: session.id.clone(),
@@ -1098,7 +1097,7 @@ impl Sink for RuntimeSink {
     > {
         let threads: Vec<_> = sessions
             .iter()
-            .filter(|session| session.agent == crate::links::ledger::THREAD_AGENT)
+            .filter(|session| session.conversation().thread().is_some())
             .collect();
         if threads.is_empty() {
             return Default::default();
@@ -1325,7 +1324,7 @@ mod tests {
                 }],
             },
             LedgerUpdate::Thread {
-                session: thread,
+                session: thread.clone(),
                 bot: "bot-2".into(),
                 bot_name: "지킬".into(),
                 places: vec![("remote-node".into(), "/work/app".into())],
@@ -1333,7 +1332,6 @@ mod tests {
         ] {
             store.apply_ledger_update(&update).unwrap();
         }
-        drop(store);
         let sink = RuntimeSink {
             runtime: Weak::new(),
             notifier: ChangeNotifier::noop(),
@@ -1352,8 +1350,20 @@ mod tests {
         assert_eq!(sources, [("지킬".to_owned(), 75, false)]);
         assert_eq!(
             sink.kept_sessions("remote-node", &sessions),
-            Some(sessions),
+            Some(sessions.clone()),
             "its record is still there to open"
         );
+
+        // Deleted, the thread is evidence that went (D-14, B17).
+        store
+            .apply_ledger_update(&LedgerUpdate::ThreadGone { session: thread })
+            .unwrap();
+        drop(store);
+        let gone: Vec<_> = sink
+            .thread_sources("remote-node", &sessions)
+            .into_values()
+            .map(|source| (source.number, source.gone))
+            .collect();
+        assert_eq!(gone, [(75, true)]);
     }
 }

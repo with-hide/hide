@@ -22,19 +22,6 @@ use hide_session::label_transcript::{LabelEvent, LabelEventKind};
 
 use crate::model::{DeskItem, DeskReplyState};
 
-const KEY_PREFIX: &str = "thread:";
-
-/// The worker's and `labels.json`'s key of thread `number`'s conversation,
-/// beside the panes' ids, which never take this form.
-pub(crate) fn key(number: u64) -> String {
-    format!("{KEY_PREFIX}{number}")
-}
-
-/// The thread a key names, when it names one.
-pub(crate) fn number_of(key: &str) -> Option<u64> {
-    key.strip_prefix(KEY_PREFIX)?.parse().ok()
-}
-
 /// What the desk says of a thread's turn: whether its bot works on one now,
 /// and a count that moves on every start and end, which a pane's
 /// `state_change_seq` is the equal of.
@@ -280,7 +267,24 @@ mod tests {
         let (events, _, unanswered) = events_after(&wordless, None);
         assert!(unanswered);
         assert_eq!(events.len(), 1);
-        assert_eq!(number_of(&key(81)), Some(81));
-        assert_eq!(number_of("w1:p2"), None);
+    }
+
+    /// D-02: a conversation stored as the thread agent with a number is
+    /// that thread's, and any other is a session's.
+    #[test]
+    fn a_stored_conversation_is_a_threads_only_under_the_thread_agent() {
+        use crate::links::ledger::{Conversation, THREAD_AGENT};
+        assert_eq!(
+            Conversation::stored(THREAD_AGENT, "81", ()),
+            Conversation::Thread(81)
+        );
+        assert_eq!(
+            Conversation::stored("claude", "81", ()),
+            Conversation::Session(())
+        );
+        assert_eq!(
+            Conversation::stored(THREAD_AGENT, "w1:p2", ()),
+            Conversation::Session(())
+        );
     }
 }
