@@ -21,7 +21,7 @@ import type { DispatchFn } from "./ws";
 const LOCAL = "node";
 const rest = { navigator: { devices: [{ id: LOCAL, kind: "local", label: "Mac" }] } } as unknown as SnapshotRest;
 const desk = { settings: { enabled: true }, bots: [{ id: "jekyll", default: false, name: "지킬", look: { animal: "fox", color: "teal" }, photo: null }] } as unknown as DeskSection;
-const home = { id: "/work/herdr-ide", device_id: LOCAL, label: "herdr-ide", path: "/work/herdr-ide", checkouts: [], tasks: { source: { kind: "local" } } } as unknown as Workspace;
+const home = { id: "/work/demo-app", device_id: LOCAL, label: "demo-app", path: "/work/demo-app", checkouts: [], tasks: { source: { kind: "local" } } } as unknown as Workspace;
 
 const line = (over: Partial<MissedWork> = {}): MissedWork => ({ id: "m1", kind: "follow_up", text: "앱 tray 동작을 실제 앱에서 확인", status: "open", at_unix_ms: 1, turn_offset: 12, issue_repository: null, issue_number: null, backlog_key: null, creating: false, ...over });
 const owner = (thread: ThreadSource | undefined): SessionWorkSummary => ({
@@ -76,7 +76,7 @@ it("adds a thread's line to the backlog of the project whose list holds it, and 
   await draw(owner({ bot: "jekyll", bot_name: "지킬", number: 75 }));
   await press("[data-missed-backlog-add]");
   expect(events.filter((event) => event.kind === "backlog_add").map((event) => event.payload)).toEqual([
-    expect.objectContaining({ workspace_id: "/work/herdr-ide", title: "앱 tray 동작을 실제 앱에서 확인", missed: { session: { device_id: LOCAL, agent: "hide-bot", session_id: "75" }, id: "m1" } }),
+    expect.objectContaining({ workspace_id: "/work/demo-app", title: "앱 tray 동작을 실제 앱에서 확인", missed: { session: { device_id: LOCAL, agent: "hide-bot", session_id: "75" }, id: "m1" } }),
   ]);
   const skip = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Skip")!;
   await act(async () => skip.click());
@@ -109,7 +109,7 @@ it("keeps a session's line naming its session, which opens its record", async ()
 // B11: the backlog item a thread's line became names the same chip where a session's item names its session.
 it("names the thread chip as the origin of a backlog item a thread's line became", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
-  const key = "local:/work/herdr-ide#4";
+  const key = "local:/work/demo-app#4";
   const workspace = { ...home, is_git: true, branches: ["main"], default_branch: "main", registered: true, temporary: false, pinned: false, inactive_checkouts: { expanded: false, checkout_ids: [] }, agent_scope: emptyScope(),
     tasks: { source: null, overflow: false, tasks: [{ key, source: "local", id: "L-4", url: null, title: "앱 tray 동작을 실제 앱에서 확인", open: true, labels: [], author: null, assignees: [], created_at_unix_ms: null, updated_at_unix_ms: null }] } } as unknown as Workspace;
   const origin: BacklogOrigin = { workspace_id: workspace.id, device_id: LOCAL, task_key: key, phase: "ready", session: { device_id: LOCAL, agent: "hide-bot", session_id: "75" }, session_title: "봇 스레드 대화분석", missed_text: "앱 tray 동작을 실제 앱에서 확인", flow_name: null, request: null, answer: null, thread: { bot: "jekyll", bot_name: "지킬", number: 75, item: 12 } };
