@@ -3,6 +3,7 @@ import type { WorkingPhase } from "../../desk";
 import type { MessageKey } from "../../i18n/catalogs";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { Elapsed } from "../elapsed";
+import { cn } from "../../lib/utils";
 import { WorkingOwl } from "../../WorkingOwl";
 
 const PHASE_WORDS = {
@@ -34,11 +35,13 @@ const PHASE_WORDS = {
  * beside it already says who works, and the owl, Hide watching an agent, stays
  * in a pane's conversation (operator 2026-12-06, mission-132 thread-chips). `beside` stands between the word and the
  * time, as a room's reply bar puts its thread's PR mark there (`생각 중 · ⑂#12 · 4초`, operator 2026-12-10).
+ * A step's word never gives way; Hide AI's line (`line`) does, cut with `…` so the mark beside it and the time stay
+ * whole in a reply bar too narrow for it.
  */
 export function WorkingLine({ phase, since, place, line, owl = true, beside = null }: { phase: WorkingPhase; since: number | null; place?: number; /** Hide AI's line for the turn, said in place of the word (a Hide Bot thread's, PRD bot-thread-analysis B6). */ line?: string; owl?: boolean; beside?: ReactNode }) {
   const { t } = useInterfaceTranslation();
   return (
-    <p role="status" className="flex h-(--size-control-compact) min-w-0 shrink-0 items-center gap-xxs text-caption text-muted-foreground" data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
+    <p role="status" className={cn("flex h-(--size-control-compact) min-w-0 items-center gap-xxs whitespace-nowrap text-caption text-muted-foreground", !line && "shrink-0")} data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
       {owl ? <WorkingOwl className="mr-xxs" /> : null}
       <span className="working-shimmer min-w-0 truncate">{line ?? (phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase]))}</span>
       {beside}
