@@ -23,7 +23,7 @@ mod journey;
 pub mod scene;
 mod scene_declarations;
 pub mod usage;
-pub use declarations::ADAPTERS;
+pub use declarations::{ADAPTERS, ANTIGRAVITY_UPDATE_OFF};
 pub use journey::{
     JourneyAdapter, JourneyCells, JourneyLetter, JourneyScene, JourneyWake, journey_contract,
 };

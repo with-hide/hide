@@ -47,7 +47,10 @@ fn the_real_agy_loads_hide_s_hook_block() {
         .env("TMP", workspace.path())
         // Nothing on PATH: a signed-out agy finds no browser to open.
         .env("PATH", workspace.path().join("no-programs"))
-        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+        .env(
+            hide_agent_adapter::ANTIGRAVITY_UPDATE_OFF.0,
+            hide_agent_adapter::ANTIGRAVITY_UPDATE_OFF.1,
+        )
         .args(["-p", "/hooks", "--output-format", "json", "--log-file"])
         .arg(&log)
         .current_dir(workspace.path());
