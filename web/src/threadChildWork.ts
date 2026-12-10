@@ -1,0 +1,58 @@
+// The lines under a Hide Bot thread's reply bar (operator decision 2026-12-10, mockup child-working-9 B): while its
+// missions or the sessions it started work or wait on the operator, one line for its missions and one for its sessions,
+// the mission's first. The core says which missions and sessions they are and in what order (`child_work`); this
+// module says what each line reads from them, once, for the line and its test.
+
+import type { TFunction } from "i18next";
+import type { MessageKey } from "./i18n/catalogs";
+import { liveNodes, missionNow, missionTurn, missionWorkLine } from "./missions";
+import type { DeskThreadChildSession, Mission } from "./snapshot";
+
+/** The words after a mission line's counts, and whether they are the operator's to do, which a press takes to the thread. */
+export type ChildMissionLine = {
+  /** It waits on the operator (`missionTurn`): its chip and its to-do in the warning colour, nothing moving. */
+  turn: boolean;
+  /** Its working cells breathe: it runs, a step is at work and it asks nothing. */
+  moving: boolean;
+  /** What it does now: the operator's to-do, `머지 대기`, `계획 중`, or the steps at work (`<first> 외 k`). */
+  words: string | null;
+};
+
+/**
+ * A mission's line (`listed`: whether the notice list puts it in 내 차례, as every chip reads it): while it waits on the
+ * operator, what it asks of them, still; waiting on its merges, `머지 대기`, still; before its first plan, `계획 중`;
+ * else the steps at work as the Conductor pane's second line names them, their cells breathing.
+ */
+export function childMissionLine(mission: Mission, listed: boolean, t: TFunction<"translation">): ChildMissionLine {
+  if (missionTurn(mission, listed) !== null) return { turn: true, moving: false, words: missionNow(mission) };
+  if (mission.status === "merge_wait") return { turn: false, moving: false, words: t("mission.pane.mergeWait") };
+  if (mission.status === "planning" && mission.nodes.length === 0) return { turn: false, moving: false, words: t("mission.pane.planning") };
+  return { turn: false, moving: mission.status === "running" && liveNodes(mission).length > 0, words: missionWorkLine(mission, t)?.text ?? null };
+}
+
+const HOLD: Record<NonNullable<DeskThreadChildSession["ask"]>, MessageKey> = {
+  question: "desk.list.child.hold.question",
+  approval: "desk.list.child.hold.approval",
+  decision: "desk.list.child.hold.decision",
+  plan_review: "desk.list.child.hold.plan_review",
+  blocked: "desk.list.child.hold.blocked",
+};
+
+/** What a session waits on the operator for, in the words after its name (`· 승인 기다림`), or null while it works. */
+export function childHold(session: Pick<DeskThreadChildSession, "ask" | "limit">): MessageKey | null {
+  if (session.ask) return HOLD[session.ask];
+  return session.limit ? "desk.list.child.hold.limit" : null;
+}
+
+/** How many agent logos the sessions line stacks before the name, the named session's first. */
+export const CHILD_LOGOS = 3;
+
+/**
+ * The sessions line, from the core's order (those that wait first, then the newest): the one it names, the logos it
+ * stacks (one per session, the named one's first, at most `CHILD_LOGOS`), and the rest, which `외 n개` lists.
+ */
+export function childSessionsLine(sessions: readonly DeskThreadChildSession[]): { named: DeskThreadChildSession; logos: string[]; rest: DeskThreadChildSession[] } | null {
+  const [named, ...rest] = sessions;
+  if (!named) return null;
+  return { named, logos: sessions.slice(0, CHILD_LOGOS).map((session) => session.agent_kind), rest };
+}

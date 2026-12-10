@@ -593,6 +593,7 @@ mod tests {
             asking_missions: Vec::new(),
             missions: Vec::new(),
             mission_answers: Vec::new(),
+            child_work: Default::default(),
             rev: number,
         }
     }

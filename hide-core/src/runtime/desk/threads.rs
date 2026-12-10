@@ -28,8 +28,9 @@ use crate::desk::thread_store::{
 use crate::model::{
     DESK_LIVE_ROWS, DESK_THREAD_ROWS, DeskAgentState, DeskGlanceFile, DeskHostState,
     DeskJobActivity, DeskJobSnapshot, DeskJobState, DeskThreadAsk, DeskThreadAskKind,
-    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadProject,
-    DeskThreadRow, DeskThreadState, DeskThreadsSection, SidebarAgentSnapshot,
+    DeskThreadBlocked, DeskThreadChildSession, DeskThreadChildWork, DeskThreadCounts,
+    DeskThreadMade, DeskThreadPreview, DeskThreadProject, DeskThreadRow, DeskThreadState,
+    DeskThreadsSection, SidebarAgentSnapshot,
 };
 
 /// The characters of a thread's title (D-05, D-14).
@@ -116,6 +117,10 @@ pub(super) struct Threads {
     /// pass of Desk's cards read it; in memory only, and only threads whose
     /// sessions or bot made something.
     made: BTreeMap<u64, DeskThreadMade>,
+    /// What each thread's missions and sessions do now (`child_work`), as
+    /// the last pass of Desk's cards read it; in memory only, and only
+    /// threads with a mission open or a session that works or asks.
+    child_work: BTreeMap<u64, DeskThreadChildWork>,
     /// The missions each thread records that ask, by the mission and when
     /// it first asked (`Runtime::desk_thread_asking_missions`), as the last
     /// pass read them, so a mission that starts or stops asking composes
@@ -191,6 +196,7 @@ pub(super) struct ThreadSessionsRead {
     /// not record it yet (with-hide/hide#3802).
     led: Vec<(u64, String)>,
     made: BTreeMap<u64, DeskThreadMade>,
+    child_work: BTreeMap<u64, DeskThreadChildWork>,
 }
 
 impl Default for Threads {
@@ -207,6 +213,7 @@ impl Default for Threads {
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
+            child_work: BTreeMap::new(),
             mission_calls: Vec::new(),
             context: HashMap::new(),
             choice: HashMap::new(),
@@ -468,6 +475,22 @@ impl Threads {
             return false;
         }
         self.made = read;
+        true
+    }
+
+    /// What thread `number`'s missions and sessions do now; nothing while
+    /// none of them works or asks.
+    fn child_work(&self, number: u64) -> DeskThreadChildWork {
+        self.child_work.get(&number).cloned().unwrap_or_default()
+    }
+
+    /// Takes a pass's read of what the threads' missions and sessions do
+    /// now; whether it moved, which moves the rows but no thread's page.
+    fn read_child_work(&mut self, read: BTreeMap<u64, DeskThreadChildWork>) -> bool {
+        if read == self.child_work {
+            return false;
+        }
+        self.child_work = read;
         true
     }
 
@@ -933,6 +956,52 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
         || line.open_ask().is_some()
 }
 
+/// Session `spawned` of a thread as its reply bar lists it (`child_work`),
+/// while it works (`working`, the pass's one reading of it) or waits on the
+/// operator: its row asks, or its last turn ended on its account's usage
+/// limit with nothing of it going on. A session that conducts a mission is
+/// its mission's line, never its own; one at rest or ended is not listed.
+fn child_session(
+    spawned: &ThreadSpawned,
+    found: &ThreadCard<'_>,
+    working: bool,
+) -> Option<DeskThreadChildSession> {
+    let card = &found.card;
+    if card.mission.is_some() {
+        return None;
+    }
+    let ask = card.ask;
+    let limit = ask.is_none()
+        && found.row.is_some_and(|row| {
+            crate::agent_state::turn::turn_end(row) == Some(crate::model::SessionEnd::Limit)
+        });
+    if !working && ask.is_none() && !limit {
+        return None;
+    }
+    Some(DeskThreadChildSession {
+        job: card.id.clone(),
+        pane_id: card.pane_id.clone(),
+        title: card.title.clone(),
+        agent_kind: card.agent_kind.clone(),
+        mark: card.mark,
+        ask,
+        limit,
+        started_at_unix_ms: spawned.at_ms,
+    })
+}
+
+/// A thread's listed sessions in the order its reply bar reads them: those
+/// that wait on the operator first, then the newest started first, so the
+/// one it names is what the operator acts on, else the latest work.
+fn children_in_order(mut children: Vec<DeskThreadChildSession>) -> Vec<DeskThreadChildSession> {
+    children.sort_by(|a, b| {
+        b.held()
+            .cmp(&a.held())
+            .then(b.started_at_unix_ms.cmp(&a.started_at_unix_ms))
+    });
+    children
+}
+
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
 /// row in the same state, read as a session whose parent is its bot: the bot
 /// at work is the working dot, the bot at rest while a session it started
@@ -1221,9 +1290,11 @@ impl Runtime {
         let mut seen = Vec::new();
         let mut placed = Vec::new();
         let mut led = Vec::new();
+        let mut child_work: BTreeMap<u64, DeskThreadChildWork> = BTreeMap::new();
         for line in lines() {
             // The missions the line records come first, in the order they
             // were recorded, whether or not their Conductor still stands.
+            let mut open = Vec::new();
             for id in &line.missions {
                 if let Some(mission) = self
                     .snapshot
@@ -1235,8 +1306,12 @@ impl Runtime {
                     made.entry(line.number)
                         .or_default()
                         .mission(id, mission.status.open());
+                    if mission.status.open() {
+                        open.push(id.clone());
+                    }
                 }
             }
+            let mut children = Vec::new();
             for spawned in &line.spawned {
                 let Some(found) = cards.get(&spawned.intent) else {
                     continue;
@@ -1248,6 +1323,10 @@ impl Runtime {
                     && !line.missions.contains(&mission.id)
                 {
                     led.push((line.number, mission.id.clone()));
+                    // Recorded once this pass is taken; its line shows it now.
+                    if mission.status.open() && !open.contains(&mission.id) {
+                        open.push(mission.id.clone());
+                    }
                 }
                 // The registered project its card names once it left the
                 // seat line, recorded once and kept (D-14, B10): a session
@@ -1292,6 +1371,9 @@ impl Runtime {
                     entry.working |= working;
                     entry.cancelled += u32::from(cancelled);
                 }
+                if let Some(child) = child_session(spawned, found, working) {
+                    children.push(child);
+                }
                 // Its identity finds its row; where its record is read is a
                 // chip's, so the index does not carry it a thousand times.
                 if let Some(named) =
@@ -1306,6 +1388,13 @@ impl Runtime {
                 {
                     seen.push((line.number, spawned.intent.clone(), named));
                 }
+            }
+            let work = DeskThreadChildWork {
+                missions: self.desk_thread_open_missions(line, open),
+                sessions: children_in_order(children),
+            };
+            if !work.is_empty() {
+                child_work.insert(line.number, work);
             }
         }
         for file in files {
@@ -1328,7 +1417,31 @@ impl Runtime {
             placed,
             led,
             made,
+            child_work,
         }
+    }
+
+    /// The missions of `open`, those thread `line` records that are still
+    /// open, as its reply bar lists them: those that ask the operator
+    /// first, the one that asked first first (`desk_thread_asking_missions`),
+    /// then the newest.
+    fn desk_thread_open_missions(&self, line: &ThreadLine, open: Vec<String>) -> Vec<String> {
+        if open.is_empty() {
+            return open;
+        }
+        let asking = self.desk_thread_asking_missions(line);
+        let mut ordered: Vec<String> = asking
+            .iter()
+            .map(|(_, id)| *id)
+            .filter(|id| open.iter().any(|one| one == id))
+            .map(str::to_owned)
+            .collect();
+        for id in open.into_iter().rev() {
+            if !ordered.contains(&id) {
+                ordered.push(id);
+            }
+        }
+        ordered
     }
 
     /// Takes a pass's read into the threads: the sessions each runs now are
@@ -1345,7 +1458,8 @@ impl Runtime {
             .sessions_seen(read.seen, read.placed, &self.desk.projects);
         let led = self.desk_record_missions(read.led);
         let made = self.desk.threads.read_made(read.made);
-        if self.desk.threads.read_spawned(read.facts) || placed || led || made {
+        let child_work = self.desk.threads.read_child_work(read.child_work);
+        if self.desk.threads.read_spawned(read.facts) || placed || led || made || child_work {
             self.compose_desk_threads();
         }
     }
@@ -1570,6 +1684,7 @@ impl Runtime {
                 .map(super::made::row_cut)
                 .unwrap_or_default(),
             missions: line.missions.clone(),
+            child_work: self.desk.threads.child_work(line.number),
             mission_answers: line
                 .mission_answers
                 .iter()
@@ -2620,6 +2735,8 @@ fn shown(choice: Option<&SessionChoice>) -> [Option<Ran>; 2] {
     Field::ALL.map(|field| choice.and_then(|choice| choice.get(field)).cloned())
 }
 
+#[cfg(test)]
+mod child_work_tests;
 #[cfg(test)]
 mod mission_record_tests;
 #[cfg(test)]

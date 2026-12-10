@@ -765,7 +765,7 @@ impl DeskJobActivity {
 }
 
 /// What an asking job waits on the operator for (D-75).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeskAskKind {
     Question,
@@ -2315,9 +2315,70 @@ pub struct DeskThreadRow {
     /// forgot it (with-hide/hide#3802).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mission_answers: Vec<DeskThreadMissionAnswer>,
+    /// What its missions and the sessions it started do now while any of
+    /// them works or waits on the operator, which its reply bar's lines
+    /// under it show whatever its bot does (operator decision 2026-12-10,
+    /// child-working-9 B); absent while none does and from a core before it.
+    #[serde(default, skip_serializing_if = "DeskThreadChildWork::is_empty")]
+    pub child_work: DeskThreadChildWork,
     /// Moves on every change of the thread, so a window holding it reads it
     /// again.
     pub rev: u64,
+}
+
+/// What a thread's missions and the sessions it started do now
+/// ([`DeskThreadRow::child_work`]), read by the same pass that reads its
+/// state (`SpawnedFacts`), so its lines and its dot never disagree.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadChildWork {
+    /// The missions its line records that are still open (planning, running
+    /// or waiting on a merge), those that ask the operator first, the one
+    /// that asked first first, then the newest; the screen draws each from
+    /// the mission's own record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    /// The sessions it started that conduct none of those missions and
+    /// work or wait on the operator, those that wait first, then the newest
+    /// started first; at most `MAX_SPAWNED`, a thread's own cap.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<DeskThreadChildSession>,
+}
+
+impl DeskThreadChildWork {
+    pub fn is_empty(&self) -> bool {
+        self.missions.is_empty() && self.sessions.is_empty()
+    }
+}
+
+/// One session a thread started that works or waits on the operator, as
+/// its card names it: what a press opens (`pane_id`, none while it waits in
+/// Desk's queue or starts), its name and agent, and what it waits for.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadChildSession {
+    /// Its card's id, the spawn's intent.
+    pub job: String,
+    pub pane_id: Option<String>,
+    pub title: String,
+    pub agent_kind: String,
+    /// Its sidebar row's mark, as every list draws the session; none while
+    /// it has no row (waiting in Desk's queue, starting).
+    pub mark: Option<crate::agent_state::RowMark>,
+    /// What it asks the operator, while its row asks (`DeskJobActivity::Asking`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<DeskAskKind>,
+    /// Its last turn ended on its account's usage limit and nothing of it
+    /// goes on (`turn::turn_end`), which the operator clears.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit: bool,
+    /// When its thread started it.
+    pub started_at_unix_ms: u64,
+}
+
+impl DeskThreadChildSession {
+    /// It waits on the operator rather than working.
+    pub fn held(&self) -> bool {
+        self.ask.is_some() || self.limit
+    }
 }
 
 /// The most Views a thread's row carries of what its sessions made, those

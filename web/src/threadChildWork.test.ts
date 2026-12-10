@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { initializeInterfaceI18n } from "./i18n/instance";
+import type { DeskThreadChildSession, Mission, MissionNode } from "./snapshot";
+import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
+
+// Operator decision 2026-12-10 (child-working-9 B): what the lines under a bot thread's reply bar read of its missions
+// and sessions at work, and what holds still because it waits on the operator.
+
+const t = initializeInterfaceI18n("en").getFixedT(null, "translation");
+
+function node(key: string, extra: Partial<MissionNode> = {}): MissionNode {
+  return { key, title: key, kind: "change", depends_on: [], status: "planned", blocked: null, delivery: "pr", worker: null, agent_id: null, pane_id: null, machine: null, pr: null, base_pr: null, branch: null, pr_state: null, pr_url: null, stage: null, attempts: 0, line: null, change: null, review: null, criteria: [], criteria_met: 0, criteria_skipped: 0, steps: [], brief_bytes: null, external: null, unread: false, reopened: 0, started_at_unix_ms: null, finished_at_unix_ms: null, commit: null, landing: null, verdict: null, checks: null, attention: null, hide: null, prs: [], ...extra };
+}
+
+function mission(extra: Partial<Mission> = {}): Mission {
+  return { id: "mission-1", title: "Reply bar", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+}
+
+const NODES = [node("spec", { status: "done" }), node("api", { title: "API", status: "working" }), node("ui", { title: "Screen", status: "working" }), node("docs")];
+
+function session(job: string, extra: Partial<DeskThreadChildSession> = {}): DeskThreadChildSession {
+  return { job, pane_id: `w1:${job}`, title: job, agent_kind: "claude", mark: "going", started_at_unix_ms: 1, ...extra };
+}
+
+describe("a bot thread's mission line", () => {
+  it("moves while steps are at work, naming the first and counting the rest", () => {
+    expect(childMissionLine(mission({ nodes: NODES }), false, t)).toEqual({ turn: false, moving: true, words: "API and 1 more" });
+  });
+
+  it("holds still on the operator's to-do while it waits on them, the decision's words", () => {
+    const asking = mission({ nodes: NODES, decision: "Pick a draft", asks: [{ kind: "decision", since_unix_ms: 1 }] });
+    expect(childMissionLine(asking, true, t)).toEqual({ turn: true, moving: false, words: "Pick a draft" });
+    // Not in 내 차례 (put away), it is read as running again.
+    expect(childMissionLine(asking, false, t).turn).toBe(false);
+  });
+
+  it("holds still on 머지 대기 once only its merges wait, and on 계획 중 before its first plan", () => {
+    const merging = mission({ status: "merge_wait", nodes: NODES.map((one) => ({ ...one, status: "done" as const })) });
+    expect(childMissionLine(merging, false, t)).toEqual({ turn: false, moving: false, words: t("mission.pane.mergeWait") });
+    expect(childMissionLine(mission({ status: "planning" }), false, t)).toEqual({ turn: false, moving: false, words: t("mission.pane.planning") });
+  });
+});
+
+describe("a bot thread's sessions line", () => {
+  it("names the core's first session, stacks at most three logos and leaves the rest to 외 n개", () => {
+    const line = childSessionsLine([session("a"), session("b", { agent_kind: "codex" }), session("c", { agent_kind: "grok" }), session("d")]);
+    expect(line?.named.job).toBe("a");
+    expect(line?.logos).toEqual(["claude", "codex", "grok"]);
+    expect(line?.rest.map((one) => one.job)).toEqual(["b", "c", "d"]);
+    expect(childSessionsLine([])).toBeNull();
+  });
+
+  it("says what a session waits on the operator for, and nothing while it works", () => {
+    expect(t(childHold(session("a", { ask: "approval" }))!)).toBe("Waiting for approval");
+    expect(t(childHold(session("a", { limit: true }))!)).toBe("Usage limit");
+    expect(childHold(session("a"))).toBeNull();
+  });
+});
