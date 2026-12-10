@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { DeskThreadChildSession, Mission, MissionNode } from "./snapshot";
-import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
+import { childHold, childMissionLine, childProgress, childSessionsLine } from "./threadChildWork";
 
 // Operator decision 2026-12-10 (child-working-9 B): what the lines under a bot thread's reply bar read of its missions
 // and sessions at work, and what holds still because it waits on the operator.
@@ -23,21 +23,24 @@ function session(job: string, extra: Partial<DeskThreadChildSession> = {}): Desk
 }
 
 describe("a bot thread's mission line", () => {
-  it("moves while steps are at work, naming the first and counting the rest", () => {
-    expect(childMissionLine(mission({ nodes: NODES }), false, t)).toEqual({ turn: false, moving: true, words: "API and 1 more" });
+  it("moves while steps are at work, naming the first and counting the rest, its bar done then at work", () => {
+    const running = mission({ nodes: NODES });
+    expect(childMissionLine(running, false, t)).toEqual({ state: "work", moving: true, words: "API", more: 1 });
+    expect(childProgress(running, "work")).toEqual({ done: 1, working: 2, total: 4 });
   });
 
   it("holds still on the operator's to-do while it waits on them, the decision's words", () => {
     const asking = mission({ nodes: NODES, decision: "Pick a draft", asks: [{ kind: "decision", since_unix_ms: 1 }] });
-    expect(childMissionLine(asking, true, t)).toEqual({ turn: true, moving: false, words: "Pick a draft" });
+    expect(childMissionLine(asking, true, t)).toEqual({ state: "turn", moving: false, words: "Pick a draft", more: 0 });
     // Not among the row's asking missions, it is read as running.
-    expect(childMissionLine(asking, false, t).turn).toBe(false);
+    expect(childMissionLine(asking, false, t).state).toBe("work");
   });
 
-  it("holds still on 머지 대기 once only its merges wait, and on 계획 중 before its first plan", () => {
-    const merging = mission({ status: "merge_wait", nodes: NODES.map((one) => ({ ...one, status: "done" as const })) });
-    expect(childMissionLine(merging, false, t)).toEqual({ turn: false, moving: false, words: t("mission.pane.mergeWait") });
-    expect(childMissionLine(mission({ status: "planning" }), false, t)).toEqual({ turn: false, moving: false, words: t("mission.pane.planning") });
+  it("holds still on 머지 대기 with its bar full once only its merges wait, and on 계획 중 before its first plan", () => {
+    const merging = mission({ status: "merge_wait", nodes: NODES.map((one) => ({ ...one, status: one.key === "docs" ? ("planned" as const) : ("done" as const) })) });
+    expect(childMissionLine(merging, false, t)).toEqual({ state: "merge", moving: false, words: t("mission.pane.mergeWait"), more: 0 });
+    expect(childProgress(merging, "merge")).toEqual({ done: 4, working: 0, total: 4 });
+    expect(childMissionLine(mission({ status: "planning" }), false, t)).toEqual({ state: "plan", moving: false, words: t("mission.pane.planning"), more: 0 });
   });
 });
 

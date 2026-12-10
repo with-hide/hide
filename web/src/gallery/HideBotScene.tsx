@@ -473,17 +473,19 @@ function childWorkCase(now: number): { rows: DeskThreadRow[]; missions: Mission[
   asking.asks = fixtureAsks(asking);
   const merging: Mission = { ...base, id: "mission-152", title: "스레드 목록 정리", status: "merge_wait", nodes: base.nodes.map((node) => ({ ...node, status: "done" as const })) };
   const post = (number: number, text: string, extra: Partial<DeskThreadRow>) => row(number, now, text, { replies: 3, last_reply_at_unix_ms: now - 4 * MINUTE, ...extra });
+  // What the thread's sessions made, as the core gathers their pull requests and their descendants' on its row.
+  const made = (...pulls: SessionPull[]) => ({ made: { pulls: pulls.map((one) => ({ ...one, pane: "w1:p1" })) } });
   return {
     missions: [running, asking, merging],
     rows: [
-      post(61, "세션 셋에 나눠서 화면 고쳐 줘", { state: "working", mark: "waiting", child_work: { sessions: [child("p1", "화면 구현", "claude"), child("p2", "지표 확인", "codex"), child("p3", "문서 정리", "grok")] } }),
+      post(61, "세션 셋에 나눠서 화면 고쳐 줘", { state: "working", mark: "waiting", ...made(pull(3878, "pending", "답글줄 둘째 줄")), child_work: { sessions: [child("p1", "화면 구현", "claude"), child("p2", "지표 확인", "codex"), child("p3", "문서 정리", "grok")] } }),
       post(62, "답글줄 진행 표시 미션으로 해 줘", { state: "working", mark: "waiting", child_work: { missions: [running.id] } }),
-      post(63, "미션 돌리고 지표도 따로 봐 줘", { state: "working", mark: "waiting", child_work: { missions: [running.id], sessions: [child("p4", "지표 확인", "codex"), child("p5", "로그 읽기", "claude")] } }),
+      post(63, "미션 돌리고 지표도 따로 봐 줘", { state: "working", mark: "waiting", ...made(pull(3880, "pending", "지표 화면"), pull(3881, "pending", "지표 API")), child_work: { missions: [running.id], sessions: [child("p4", "지표 확인", "codex"), child("p5", "로그 읽기", "claude")] } }),
       post(64, "설정 화면 고치고 테스트까지", { state: "asking", mark: "turn", child_work: { sessions: [child("p6", "설정 화면 구현", "claude", { ask: "approval" }), child("p7", "테스트 보강", "codex")] } }),
       post(65, "봇 아이콘 시안 세 개 뽑아 줘", { state: "asking", mark: "turn", asking_missions: [asking.id], missions: [asking.id], child_work: { missions: [asking.id] } }),
-      post(66, "스레드 목록 정리 미션", { replies: 4, child_work: { missions: [merging.id] } }),
+      post(66, "스레드 목록 정리 미션", { replies: 4, ...made(pull(3871, "mergeable", "스레드 목록 정리")), child_work: { missions: [merging.id] } }),
       post(67, "세션 결과 읽고 다음 할 일 정해 줘", { state: "thinking", mark: "going", child_work: { sessions: [child("p8", "화면 구현", "claude"), child("p9", "리뷰", "codex")] } }),
-      post(69, "릴리스 노트 마무리", { replies: 4, unread: true, mark: "done", preview: { kind: "text", text: "릴리스 노트 PR 머지 완료" }, summary: "릴리스 노트 PR 머지 완료" }),
+      post(69, "릴리스 노트 마무리", { replies: 4, unread: true, mark: "done", ...made(pull(3866, "merged", "릴리스 노트")), preview: { kind: "text", text: "릴리스 노트 PR 머지 완료" }, summary: "릴리스 노트 PR 머지 완료" }),
     ],
   };
 }

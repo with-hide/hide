@@ -44,6 +44,15 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     await expect(sessions.locator("[data-desk-thread-child-dot]")).toBeVisible();
     await expect(sessions.locator("[data-desk-thread-child-name]")).toHaveClass(/working-shimmer/);
     await expect(sessions.locator("[data-desk-thread-child-more]")).toHaveText("외 1개");
+    // The lines hang on a hairline from the middle of the bot's face, and their words start where `답글 n` does
+    // (child-working-10), as a parent's children do in a tree.
+    const box = async (selector: string) => (await bar(page).locator(selector).first().boundingBox())!;
+    const face = await box("[data-bot-face-with-dot]");
+    const rail = await box("[data-desk-thread-children]");
+    const replies = await box("[data-desk-thread-replies]");
+    const start = await box('[data-desk-thread-child="sessions"] > *');
+    expect(Math.abs(rail.x + 0.5 - (face.x + face.width / 2))).toBeLessThan(1.5);
+    expect(Math.abs(start.x - replies.x)).toBeLessThan(1.5);
     await screenshot(page, "bot-thread-child-sessions");
 
     // `외 1개` lists both; a row opens its session at the left, as its line inside the thread does.
@@ -96,9 +105,9 @@ test("a bot thread's reply bar shows its sessions and mission at work under it, 
     // The mission asks the operator: its chip and its to-do hold still in the warning colour, and the to-do opens the
     // thread, whose question card takes the answer.
     await mission(agent!, ["mission", "decide", "--line", "시안 고르기", "--option", "A안", "--option", "B안"]);
-    await expect(missionLine).toHaveAttribute("data-desk-thread-child-turn", "true");
+    await expect(missionLine).toHaveAttribute("data-desk-thread-child-state", "turn");
     await expect(missionLine).not.toHaveAttribute("data-desk-thread-child-moving", "true");
-    await expect(missionLine.locator("[data-desk-thread-child-todo]")).toHaveText("시안 고르기");
+    await expect(missionLine.locator("[data-desk-thread-child-todo]")).toHaveText("· 시안 고르기");
     await screenshot(page, "bot-thread-child-mission-turn");
     await missionLine.locator("[data-desk-thread-child-todo]").click();
     await expect(page.locator('[data-hide-bot-thread="1"]')).toBeVisible();

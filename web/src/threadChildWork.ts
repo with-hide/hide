@@ -5,31 +5,48 @@
 
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
-import { liveNodes, missionNow, missionTurn, missionWorkLine } from "./missions";
+import { liveNodes, missionCounts, missionNow, missionTurn, missionWorkLine } from "./missions";
 import type { DeskThreadChildSession, Mission } from "./snapshot";
 
-/** The words after a mission line's counts, and whether they are the operator's to do, which a press takes to the thread. */
+/** What a mission's line says after its progress: what state it reads in, the words, and how many more steps work. */
 export type ChildMissionLine = {
-  /** It waits on the operator (`missionTurn`): its chip and its to-do in the warning colour, nothing moving. */
-  turn: boolean;
-  /** Its working cells breathe: it runs, a step is at work and it asks nothing. */
+  /**
+   * `work` its steps at work, moving while one is; `turn` it waits on the operator, its bar and to-do in the warning
+   * colour, still; `merge` only its merges are left, its bar full, still; `plan` before its first plan, still.
+   */
+  state: "work" | "turn" | "merge" | "plan";
+  /** Its working part breathes: it runs, a step is at work and it asks nothing. */
   moving: boolean;
-  /** What it does now: the operator's to-do, `머지 대기`, `계획 중`, or the steps at work (`<first> 외 k`). */
+  /** The step at work, the operator's to-do, `머지 대기` or `계획 중`; null when it names none. */
   words: string | null;
+  /** The other steps at work, `외 n개` after the first. */
+  more: number;
 };
 
 /**
  * A mission's line (`asks`: the thread's row names it among the missions that ask the operator now, `asking_missions`;
  * a bot thread's mission calls as the thread's own 내 차례 line, never as a line of its own, so the row and not the
- * notice list says it): while it waits on the operator, what it asks of them, still; waiting on its merges, `머지 대기`,
- * still; before its first plan, `계획 중`; else the steps at work as the Conductor pane's second line names them, their
- * cells breathing.
+ * notice list says it): while it waits on the operator, what it asks of them; waiting on its merges, `머지 대기`; before
+ * its first plan, `계획 중`; else the first step at work and how many more, as the Conductor pane's second line counts
+ * them, or what that line says while none works.
  */
 export function childMissionLine(mission: Mission, asks: boolean, t: TFunction<"translation">): ChildMissionLine {
-  if (missionTurn(mission, asks) !== null) return { turn: true, moving: false, words: missionNow(mission) };
-  if (mission.status === "merge_wait") return { turn: false, moving: false, words: t("mission.pane.mergeWait") };
-  if (mission.status === "planning" && mission.nodes.length === 0) return { turn: false, moving: false, words: t("mission.pane.planning") };
-  return { turn: false, moving: mission.status === "running" && liveNodes(mission).length > 0, words: missionWorkLine(mission, t)?.text ?? null };
+  if (missionTurn(mission, asks) !== null) return { state: "turn", moving: false, words: missionNow(mission), more: 0 };
+  if (mission.status === "merge_wait") return { state: "merge", moving: false, words: t("mission.pane.mergeWait"), more: 0 };
+  if (mission.status === "planning" && mission.nodes.length === 0) return { state: "plan", moving: false, words: t("mission.pane.planning"), more: 0 };
+  const [first, ...rest] = liveNodes(mission);
+  if (first) return { state: "work", moving: mission.status === "running", words: first.title, more: rest.length };
+  return { state: "work", moving: false, words: missionWorkLine(mission, t)?.text ?? null, more: 0 };
+}
+
+/**
+ * A mission's thin progress bar: the part done, then the part at work, of every step still in its plan (`missionCounts`);
+ * full once only its merges are left.
+ */
+export function childProgress(mission: Mission, state: ChildMissionLine["state"]): { done: number; working: number; total: number } {
+  const { done, total } = missionCounts(mission);
+  if (state === "merge") return { done: total, working: 0, total };
+  return { done, working: Math.min(liveNodes(mission).length, total - done), total };
 }
 
 const HOLD: Record<NonNullable<DeskThreadChildSession["ask"]>, MessageKey> = {

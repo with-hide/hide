@@ -119,8 +119,8 @@ pub(super) struct Threads {
     made: BTreeMap<u64, DeskThreadMade>,
     /// What each thread's missions and sessions do now (`child_work`), as
     /// the last pass of Desk's cards read it; in memory only, and only
-    /// threads with a mission open or a session that works or asks.
-    child_work: BTreeMap<u64, DeskThreadChildWork>,
+    /// threads with a mission open or a live session.
+    child_work: BTreeMap<u64, ChildRead>,
     /// The missions each thread records that ask, by the mission and when
     /// it first asked (`Runtime::desk_thread_asking_missions`), as the last
     /// pass read them, so a mission that starts or stops asking composes
@@ -196,7 +196,23 @@ pub(super) struct ThreadSessionsRead {
     /// not record it yet (with-hide/hide#3802).
     led: Vec<(u64, String)>,
     made: BTreeMap<u64, DeskThreadMade>,
-    child_work: BTreeMap<u64, DeskThreadChildWork>,
+    child_work: BTreeMap<u64, ChildRead>,
+}
+
+/// What one pass read of a thread's missions and sessions for its reply bar
+/// ([`shown_child_work`] makes the row's `child_work` of it): its open
+/// missions in the bar's order, and each live session it started that
+/// conducts none of them, newest started first, with whether it works.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ChildRead {
+    missions: Vec<String>,
+    sessions: Vec<(DeskThreadChildSession, bool)>,
+}
+
+impl ChildRead {
+    fn is_empty(&self) -> bool {
+        self.missions.is_empty() && self.sessions.is_empty()
+    }
 }
 
 impl Default for Threads {
@@ -478,15 +494,15 @@ impl Threads {
         true
     }
 
-    /// What thread `number`'s missions and sessions do now; nothing while
-    /// none of them works or asks.
-    fn child_work(&self, number: u64) -> DeskThreadChildWork {
+    /// What the last pass read of thread `number`'s missions and sessions;
+    /// nothing while it has no mission open and no live session.
+    fn child_work(&self, number: u64) -> ChildRead {
         self.child_work.get(&number).cloned().unwrap_or_default()
     }
 
     /// Takes a pass's read of what the threads' missions and sessions do
     /// now; whether it moved, which moves the rows but no thread's page.
-    fn read_child_work(&mut self, read: BTreeMap<u64, DeskThreadChildWork>) -> bool {
+    fn read_child_work(&mut self, read: BTreeMap<u64, ChildRead>) -> bool {
         if read == self.child_work {
             return false;
         }
@@ -958,20 +974,21 @@ pub(super) fn has_work(line: &ThreadLine, facts: &Facts) -> bool {
 
 /// Session `spawned` of a thread as the pass reads it for its reply bar
 /// (`child_work`): while it works (`working`, the pass's one reading of it)
-/// or its row asks, with what it asks; whether that ask is the operator's
-/// is its thread's 내 차례 line's to say ([`shown_child_work`]). A session
-/// that conducts a mission is its mission's line, never its own; one at
-/// rest or ended is not listed.
+/// or its row stands, at rest or asking, with what it asks, since whether
+/// the operator waits on it is its thread's 내 차례 line's to say
+/// ([`shown_child_work`]), a letter of a resting one too. A session that
+/// conducts a mission is its mission's line, never its own; one ended is
+/// not read.
 fn child_session(
     spawned: &ThreadSpawned,
     found: &ThreadCard<'_>,
     working: bool,
-) -> Option<DeskThreadChildSession> {
+) -> Option<(DeskThreadChildSession, bool)> {
     let card = &found.card;
-    if card.mission.is_some() || (!working && card.ask.is_none()) {
+    if card.mission.is_some() || (!working && found.row.is_none()) {
         return None;
     }
-    Some(DeskThreadChildSession {
+    let session = DeskThreadChildSession {
         job: card.id.clone(),
         pane_id: card.pane_id.clone(),
         title: card.title.clone(),
@@ -979,40 +996,43 @@ fn child_session(
         mark: card.mark,
         ask: card.ask,
         started_at_unix_ms: spawned.at_ms,
-    })
+    };
+    Some((session, working))
 }
 
 /// A thread's sessions newest started first, the order its reply bar reads
 /// the ones at work in.
-fn children_in_order(mut children: Vec<DeskThreadChildSession>) -> Vec<DeskThreadChildSession> {
-    children.sort_by(|a, b| b.started_at_unix_ms.cmp(&a.started_at_unix_ms));
+fn children_in_order(
+    mut children: Vec<(DeskThreadChildSession, bool)>,
+) -> Vec<(DeskThreadChildSession, bool)> {
+    children.sort_by(|(a, _), (b, _)| b.started_at_unix_ms.cmp(&a.started_at_unix_ms));
     children
 }
 
-/// What a thread's row says its sessions do, from the pass's read (`work`)
-/// and the session its 내 차례 line calls the operator about (`called`,
-/// only while the thread asks): that one first, with what it asks (a letter
-/// it waits on read as a question), then those at work; a session that asks
-/// only its bot is left out, since its bot takes it up and the row's dot
-/// says no one called the operator, so the row's two lines never disagree
-/// (operator, 2026-12-10).
-pub(super) fn shown_child_work(
-    mut work: DeskThreadChildWork,
-    called: Option<&str>,
-) -> DeskThreadChildWork {
+/// What a thread's row says its missions and sessions do, from the pass's
+/// read and the session its 내 차례 line calls the operator about
+/// (`called`, only while the thread asks): that one first, with what it asks
+/// (a letter it waits on read as a question), then those at work, each with
+/// no ask; a session that asks only its bot is left out, since its bot takes
+/// it up and the row's dot says no one called the operator, so the row's two
+/// lines never disagree (operator, 2026-12-10).
+pub(super) fn shown_child_work(read: ChildRead, called: Option<&str>) -> DeskThreadChildWork {
+    let mut sessions = Vec::new();
     let mut held = None;
-    work.sessions.retain_mut(|session| {
+    for (mut session, working) in read.sessions {
         if called.is_some() && session.pane_id.as_deref() == called {
             session.ask = Some(session.ask.unwrap_or(DeskAskKind::Question));
-            held = Some(session.clone());
-            return false;
+            held = Some(session);
+        } else if working {
+            session.ask = None;
+            sessions.push(session);
         }
-        session.ask.is_none()
-    });
-    if let Some(held) = held {
-        work.sessions.insert(0, held);
     }
-    work
+    sessions.splice(0..0, held);
+    DeskThreadChildWork {
+        missions: read.missions,
+        sessions,
+    }
 }
 
 /// The status mark a thread's state draws (D-30), the sidebar's for a task
@@ -1303,7 +1323,7 @@ impl Runtime {
         let mut seen = Vec::new();
         let mut placed = Vec::new();
         let mut led = Vec::new();
-        let mut child_work: BTreeMap<u64, DeskThreadChildWork> = BTreeMap::new();
+        let mut child_work: BTreeMap<u64, ChildRead> = BTreeMap::new();
         for line in lines() {
             // The missions the line records come first, in the order they
             // were recorded, whether or not their Conductor still stands.
@@ -1402,7 +1422,7 @@ impl Runtime {
                     seen.push((line.number, spawned.intent.clone(), named));
                 }
             }
-            let work = DeskThreadChildWork {
+            let work = ChildRead {
                 missions: self.desk_thread_open_missions(line, open),
                 sessions: children_in_order(children),
             };

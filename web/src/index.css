@@ -540,7 +540,7 @@ html[data-view-drag="row-resize"] * {
  * shows between them and no colour is painted, as a badge's cutout does.
  */
 @utility logo-under {
-  mask-image: linear-gradient(to right, transparent calc(var(--spacing-xs) + var(--spacing-xxs)), black calc(var(--spacing-xs) + var(--spacing-xxs)));
+  mask-image: linear-gradient(to right, transparent calc(var(--spacing-xxs) * 2), black calc(var(--spacing-xxs) * 2));
 }
 
 /* A filled control's hover: --secondary and --accent both see through, so the

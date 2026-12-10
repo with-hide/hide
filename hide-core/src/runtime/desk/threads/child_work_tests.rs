@@ -133,6 +133,8 @@ fn a_session_waits_on_the_operator_in_its_thread_s_row_only_while_its_thread_cal
         row.set_activity("stopped");
         row.demand = "approval".into();
         row.blocked = true;
+        row.state.asking = true;
+        row.status_code = crate::model::AgentStatusCode::Approval;
     };
     let root = tempfile::tempdir().unwrap();
     let mut bot = Bot::new(root.path());
@@ -147,7 +149,10 @@ fn a_session_waits_on_the_operator_in_its_thread_s_row_only_while_its_thread_cal
     ended(&mut bot.runtime, 0, tag);
     bot.runtime.refresh_desk_jobs();
     let row = thread_row(&bot.runtime, 1);
-    assert_eq!((row.state, row.mark), (DeskThreadState::Asking, RowMark::Turn));
+    assert_eq!(
+        (row.state, row.mark),
+        (DeskThreadState::Asking, RowMark::Turn)
+    );
     let listed: Vec<(Option<&str>, Option<DeskAskKind>)> = row
         .child_work
         .sessions

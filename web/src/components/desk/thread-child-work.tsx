@@ -1,21 +1,21 @@
-// The lines under a Hide Bot thread's reply bar (operator decision 2026-12-10, mockup child-working-9 B): while its
-// missions or the sessions it started work or wait on the operator, `↳` a line for its mission, then one for its
-// sessions, whatever its bot does; nothing at all once none does. Its reply bar's own dot keeps its rule, so what moves
-// is here: a mission's cells at work and the sessions line's dot and name. What waits on the operator stands still in
-// the warning colour, and a reduced-motion setting stills both (`motion-safe`, `.working-shimmer`).
+// The lines under a Hide Bot thread's reply bar (operator decisions 2026-12-10, mockups child-working-9 B and
+// child-working-10): while its missions or the sessions it started work or wait on the operator, a line for its mission,
+// then one for its sessions, whatever its bot does; nothing at all once none does. They hang from the bot's face on a
+// hairline, as a parent's children do in a tree, one text step under the bar and in its muted grey, so the bar stays
+// the post's line. Its own dot keeps its rule, so what moves is here: a mission's part at work and the sessions line's
+// dot and name. What waits on the operator stands still in the warning colour, and a reduced-motion setting stills both
+// (`motion-safe`, `.working-shimmer`).
 
 import { useState } from "react";
 import type { Actions } from "../../actions";
 import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import { missionCells, missionCounts, type CellTone } from "../../missions";
 import { MissionHover } from "../../PaneMissionChip";
-import type { DeskThreadChildSession, DeskThreadChildWork, Mission } from "../../snapshot";
+import type { DeskThreadChildSession, DeskThreadChildWork, DeskThreadRow, Mission, SessionPull } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { childHold, childMissionLine, childSessionsLine } from "../../threadChildWork";
+import { childHold, childMissionLine, childProgress, childSessionsLine, type ChildMissionLine } from "../../threadChildWork";
 import { KindIcon } from "../kind-mark";
-import { ProgressCells, TONE_FILL } from "../mission-tone";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -29,24 +29,37 @@ export type ChildWorkActions = {
   parts: Actions;
 };
 
-/** One line under the bar: the reply bar's caption, starting under its dot. */
-const LINE = "pointer-events-none relative flex h-(--size-sidebar-line) min-w-0 items-center gap-xs";
+/** Where a room's reply bars read their pull requests and what a press on one opens; null where no bar draws them. */
+export type RowPulls = {
+  /** The pull requests of a thread's sessions and their descendants, the core's (`made.pulls`, the phone's as it holds them). */
+  of: (row: DeskThreadRow) => readonly SessionPull[];
+  onOpen: (pull: SessionPull) => void;
+};
 
-/** A mission's cells as every chip colours them, the ones at work breathing while it moves. */
-const BREATHING: Record<CellTone, string> = { ...TONE_FILL, working: cn(TONE_FILL.working, "motion-safe:animate-working-pulse") };
+/**
+ * Where the lines stand, from the reply bar's own parts (child-working-10): their hairline drops from the middle of the
+ * bot's face, which follows the status mark and the bar's gap, and their words start where `답글 n` does, after the face
+ * and, while its agent's logo hangs at its corner, that logo's overhang (`BotFaceWithDot`'s `mr-xs`). The phone's bar
+ * has the same parts, so the same reckoning holds there.
+ */
+const RAIL = "ml-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--size-icon-lg)/2-var(--size-hairline)/2)] border-l border-border";
+const RAIL_WORDS = { faced: "pl-[calc(var(--spacing-xs)*2+var(--size-icon-lg)/2-var(--size-hairline)/2)]", bare: "pl-[calc(var(--spacing-xs)+var(--size-icon-lg)/2-var(--size-hairline)/2)]" } as const;
+
+/** One line under the bar: a step under its words, a little shorter than a sidebar line. */
+const LINE = "pointer-events-none relative flex h-[calc(var(--size-sidebar-line-detail)+var(--spacing-xxs))] min-w-0 items-center gap-xs text-micro text-muted-foreground";
 
 /**
  * The lines of a thread's row: its first mission's, then its sessions', each only while it has one; `asking` is the
- * row's missions that ask the operator now (`asking_missions`).
+ * row's missions that ask the operator now (`asking_missions`), and `faced` says the bar's face wears its agent's logo.
  */
-export function ThreadChildWork({ work, asking, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; onThread: () => void; actions: ChildWorkActions }) {
+export function ThreadChildWork({ work, asking, faced, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; faced: boolean; onThread: () => void; actions: ChildWorkActions }) {
   const [mission] = work.missions ?? [];
   const sessions = work.sessions ?? [];
   return (
-    <>
+    <div className={cn("mt-xxs flex min-w-0 flex-col", RAIL, faced ? RAIL_WORDS.faced : RAIL_WORDS.bare)} data-desk-thread-children="true">
       {mission ? <StoredMissionLine id={mission} asks={asking.includes(mission)} onThread={onThread} actions={actions} /> : null}
       {sessions.length > 0 ? <SessionsLine sessions={sessions} onSession={actions.onSession} /> : null}
-    </>
+    </div>
   );
 }
 
@@ -57,46 +70,63 @@ function StoredMissionLine({ id, asks, onThread, actions }: { id: string; asks: 
 }
 
 /**
- * `↳ [◇ 미션 제목] ▮▮▯▯ 2/6 화면 구현 외 1`: the mission's chip (its kind's mark and its title), which shows its hover
- * card with the steps at work and opens its map as the Conductor pane's chip does; its cells and counts; and what it
- * does now (`childMissionLine`). Waiting on the operator, the chip and its to-do take the warning colour and the to-do
- * opens the thread, where its question card takes the answer.
+ * `◇ 미션 제목 ▬▭▭ 3/9 이슈 수정 외 2개`: the mission's mark and title, which show its hover card with the steps at work and
+ * open its map as the Conductor pane's chip does; its thin bar and counts; and what it does now (`childMissionLine`).
+ * Waiting on the operator, the bar's done part and the to-do take the warning colour and the to-do opens the thread,
+ * whose question card takes the answer; waiting on its merges, the bar is full and it says `· 머지 대기`.
  */
 function MissionLine({ mission, asks, onThread, actions }: { mission: Mission; asks: boolean; onThread: () => void; actions: ChildWorkActions }) {
   const { t } = useInterfaceTranslation();
   const line = childMissionLine(mission, asks, t);
-  const { done, total } = missionCounts(mission);
-  const cells = missionCells(mission);
+  const progress = childProgress(mission, line.state);
   return (
-    <div className={LINE} data-desk-thread-child="mission" data-desk-thread-child-mission={mission.id} data-desk-thread-child-turn={line.turn ? "true" : undefined} data-desk-thread-child-moving={line.moving ? "true" : undefined}>
-      <Arrow />
+    <div className={LINE} data-desk-thread-child="mission" data-desk-thread-child-mission={mission.id} data-desk-thread-child-state={line.state} data-desk-thread-child-moving={line.moving ? "true" : undefined}>
       <MissionHover paneId={mission.conductor.pane_id} mission={mission} actions={actions.parts}>
         {(anchor) => (
-          <Button
-            variant="text"
-            size="inline"
-            {...anchor}
-            className={cn("pointer-events-auto h-(--size-sidebar-line-detail) min-w-0 max-w-(--size-mission-card-min) shrink gap-xxs rounded-sm border px-xs text-caption font-normal hover:fill-hovered", line.turn ? "border-warning text-warning hover:text-warning" : "border-border text-foreground hover:text-foreground")}
-            data-desk-thread-child-chip={mission.id}
-          >
+          <Button variant="text" size="inline" {...anchor} className="pointer-events-auto min-w-0 max-w-(--size-mission-card-min) shrink gap-xxs text-micro font-normal text-subtle-foreground hover:text-foreground" data-desk-thread-child-chip={mission.id}>
             <KindIcon kind="mission" className="size-(--size-icon-sm)" />
             <span className="min-w-0 truncate">{mission.title}</span>
           </Button>
         )}
       </MissionHover>
-      {cells.length > 0 ? <ProgressCells tones={cells} fill={line.moving ? BREATHING : undefined} size="track" /> : null}
-      {total > 0 ? <span className="shrink-0 font-mono tabular-nums text-subtle-foreground" data-desk-thread-child-counts={`${done}/${total}`}>{done}/{total}</span> : null}
-      {line.words === null ? null : line.turn ? (
-        <Button variant="text-link" size="inline" className="pointer-events-auto min-w-0 truncate text-caption text-warning" onClick={onThread} data-desk-thread-child-todo="true">{line.words}</Button>
-      ) : <span className="min-w-0 truncate text-subtle-foreground" data-desk-thread-child-words="true">{line.words}</span>}
+      {progress.total > 0 ? <ChildProgress {...progress} turn={line.state === "turn"} moving={line.moving} /> : null}
+      {progress.total > 0 ? <span className="shrink-0 font-mono tabular-nums" data-desk-thread-child-counts={`${progress.done}/${progress.total}`}>{progress.done}/{progress.total}</span> : null}
+      <MissionWords line={line} onThread={onThread} />
     </div>
   );
 }
 
+/** What the mission does now: the step at work and `외 n개`, or after a dot its to-do, `머지 대기` or `계획 중`. */
+function MissionWords({ line, onThread }: { line: ChildMissionLine; onThread: () => void }) {
+  const { t } = useInterfaceTranslation();
+  if (line.words === null) return null;
+  if (line.state === "turn") {
+    return <Button variant="text-link" size="inline" className="pointer-events-auto min-w-0 truncate text-micro text-warning" onClick={onThread} data-desk-thread-child-todo="true">· {line.words}</Button>;
+  }
+  if (line.state !== "work") return <span className="min-w-0 truncate" data-desk-thread-child-words="true">· {line.words}</span>;
+  return (
+    <>
+      <span className={cn("min-w-0 truncate", line.moving ? "working-shimmer" : "text-subtle-foreground")} data-desk-thread-child-words="true">{line.words}</span>
+      {line.more > 0 ? <span className="shrink-0">{t("desk.running.more", { count: line.more })}</span> : null}
+    </>
+  );
+}
+
+/** The mission's bar: the part done, then the part at work breathing while it moves; done in the warning colour while it asks. */
+function ChildProgress({ done, working, total, turn, moving }: { done: number; working: number; total: number; turn: boolean; moving: boolean }) {
+  const part = (count: number) => `${(count / total) * 100}%`;
+  return (
+    <span aria-hidden="true" className="relative h-(--size-child-progress-h) w-(--size-child-progress) shrink-0 overflow-hidden rounded-full bg-muted" data-desk-thread-child-progress={`${done} ${working} ${total}`}>
+      <span className={cn("absolute inset-y-0 left-0 rounded-full", turn ? "bg-warning" : "bg-subtle-foreground")} style={{ width: part(done) }} />
+      {working > 0 ? <span className={cn("absolute inset-y-0 rounded-full bg-foreground", moving && "motion-safe:animate-working-pulse")} style={{ left: part(done), width: part(working) }} /> : null}
+    </span>
+  );
+}
+
 /**
- * `↳ ● [logos] 화면 구현 외 2개`: the session it names (the one waiting on the operator, else the newest at work), the
- * dot breathing and the name shimmering while it works; waiting, still, with what it waits for in the warning colour
- * (`· 승인 기다림`). A press on its name or logos opens it as its line in the thread does; `외 n개` lists them all.
+ * `● [logos] 화면 구현 외 2개`: the session it names (the one its thread calls the operator about, else the newest at
+ * work), the dot breathing and the name shimmering while it works; called, still, with what it waits for in the warning
+ * colour (`· 승인 기다림`). A press on its name or logos opens it as its line in the thread does; `외 n개` lists them all.
  */
 function SessionsLine({ sessions, onSession }: { sessions: readonly DeskThreadChildSession[]; onSession: ChildWorkActions["onSession"] }) {
   const { t } = useInterfaceTranslation();
@@ -107,14 +137,13 @@ function SessionsLine({ sessions, onSession }: { sessions: readonly DeskThreadCh
   const pane = named.pane_id;
   return (
     <div className={LINE} data-desk-thread-child="sessions" data-desk-thread-child-count={sessions.length} data-desk-thread-child-held={hold ? "true" : undefined}>
-      <Arrow />
       {hold ? null : <StatusMark mark="going" data-desk-thread-child-dot="true" />}
       <Button
         variant="text"
         size="inline"
         disabled={pane === null}
         aria-label={t("desk.list.child.open", { name: named.title })}
-        className="pointer-events-auto h-auto min-w-0 shrink gap-xs text-caption font-normal disabled:opacity-100"
+        className="pointer-events-auto h-auto min-w-0 shrink gap-xs text-micro font-normal disabled:opacity-100"
         onClick={pane === null ? undefined : () => onSession(pane, named.ask !== undefined)}
         data-desk-thread-child-session={pane ?? named.job}
       >
@@ -127,34 +156,30 @@ function SessionsLine({ sessions, onSession }: { sessions: readonly DeskThreadCh
   );
 }
 
-function Arrow() {
-  return <span aria-hidden="true" className="shrink-0 text-muted-foreground">↳</span>;
-}
-
 /**
- * The agents' logos laid over one another, the first in front: each after it starts under the one before and is cut
- * where that one stands and a sliver after it (`logo-under`), so the row's ground shows between them.
+ * The agents' logos at the line's size laid over one another, the first in front: each after it starts under the one
+ * before and is cut where that one stands and a sliver after it (`logo-under`), so the row's ground shows between them.
  */
 function LogoStack({ kinds }: { kinds: readonly string[] }) {
   return (
     <span className="flex shrink-0 items-center" data-desk-thread-child-logos={kinds.join(" ")}>
       {kinds.map((kind, index) => (
-        <span key={index} className={cn("flex", index > 0 && "-ml-xs logo-under")}>
-          <AgentMark kind={kind} />
+        <span key={index} className={cn("flex", index > 0 && "-ml-xxs logo-under")}>
+          <AgentMark kind={kind} className="size-(--size-icon-sm)!" />
         </span>
       ))}
     </span>
   );
 }
 
-/** `외 n개`: the sessions at work in a list, each as the thread's own list draws it, a press opening it. */
+/** `외 n개`: the sessions in a list, each as the thread's own list draws it, a press opening it. */
 function AllSessions({ sessions, more, onSession }: { sessions: readonly DeskThreadChildSession[]; more: number; onSession: ChildWorkActions["onSession"] }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="text-link" size="inline" aria-label={t("desk.list.child.more", { count: more })} className="pointer-events-auto shrink-0 text-caption text-muted-foreground" data-desk-thread-child-more={more}>
+        <Button variant="text-link" size="inline" aria-label={t("desk.list.child.more", { count: more })} className="pointer-events-auto shrink-0 text-micro text-muted-foreground" data-desk-thread-child-more={more}>
           {t("desk.running.more", { count: more })}
         </Button>
       </PopoverTrigger>

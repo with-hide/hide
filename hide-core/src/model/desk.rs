@@ -2381,7 +2381,6 @@ pub struct DeskThreadChildSession {
     pub started_at_unix_ms: u64,
 }
 
-
 /// The most Views a thread's row carries of what its sessions made, those
 /// not looked at first, then the newest; past it `more` says the rest were
 /// left out, and the phone's 볼 것 list of the thread reads them all
