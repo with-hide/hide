@@ -1,5 +1,4 @@
 import { useMemo, type ReactNode } from "react";
-import type { Actions } from "./actions";
 import type { BotFields } from "./automationDraft";
 import { BotFace } from "./components/bot-mark";
 import { DeskAgentBar } from "./components/desk/desk-composer";
@@ -7,6 +6,8 @@ import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { botsOf } from "./deskBots";
+import { keptProfile } from "./desk";
+import { useShellStore } from "./store";
 import { useInterfaceTranslation } from "./i18n/client";
 import { cn } from "./lib/utils";
 import type { DeskAgent, DeskBot, DeskSection, Workspace } from "./snapshot";
@@ -30,17 +31,18 @@ export function deskAgentText(agents: readonly DeskAgent[], agent: string | null
 }
 
 /** The agent a bot's posts take of its own: its own pick, else the room's. */
-function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | null; model: string | null; effort: string | null } {
-  return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort } : desk.selection;
+function ownPick(desk: DeskSection, bot: DeskBot): { agent: DeskAgent["id"] | null; model: string | null; effort: string | null; profile?: string | null } {
+  return bot.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : desk.selection;
 }
 
-export function BotRunnerFields({ desk, bot, folders, change, actions, field }: {
+export function BotRunnerFields({ desk, bot, fixed = false, folders, change, field }: {
   desk: DeskSection;
   bot: BotFields;
+  /** The bot is fixed (a bot's own new-automation dialog), drawn by the form as 실행할 것, so no bot is picked here. */
+  fixed?: boolean;
   /** This machine's projects a post may go to. */
   folders: readonly Workspace[];
   change: (bot: BotFields) => void;
-  actions: Actions;
   /** A refusal's line under its field. */
   field: (name: "bot" | "agent" | "project") => ReactNode;
 }) {
@@ -50,11 +52,12 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
   const own = chosen ? ownPick(desk, chosen) : desk.selection;
   const selection = bot.pick ?? own;
   const ownText = deskAgentText(desk.agents, own.agent, own.model);
+  const usage = useShellStore((s) => s.usage);
   const project = useMemo(() => (bot.project === null ? null : folders.find((one) => one.path === bot.project) ?? null), [bot.project, folders]);
   return (
     <>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_max-content] items-start gap-sm">
-        <div className="flex min-w-0 flex-col gap-xs">
+      <div className={cn("grid min-w-0 items-start gap-sm", fixed ? "grid-cols-[max-content]" : "grid-cols-[minmax(0,1fr)_max-content]")}>
+        {fixed ? null : <div className="flex min-w-0 flex-col gap-xs">
           <span className="text-caption text-muted-foreground">{t("automationScreen.form.bot")}</span>
           <Select value={bot.id ?? ""} onValueChange={(id) => change({ id, pick: null, project: null })}>
             <SelectTrigger aria-label={t("automationScreen.form.bot")} className="w-full min-w-0" data-automation-field="bot">
@@ -69,7 +72,7 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
             </SelectContent>
           </Select>
           {field("bot")}
-        </div>
+        </div>}
         <div className="flex min-w-0 flex-col gap-xs">
           <span className="flex items-center gap-xs text-caption text-muted-foreground">
             {t("automationScreen.form.botAgent")}
@@ -80,10 +83,10 @@ export function BotRunnerFields({ desk, bot, folders, change, actions, field }: 
               <DeskAgentBar
                 agents={desk.agents}
                 selection={selection}
-                onAgent={(agent) => change({ ...bot, pick: { agent, model: null, effort: null } })}
-                onModel={(model) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model, effort: selection.effort } })}
-                onEffort={(effort) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model: selection.model, effort } })}
-                onAgentSettings={() => actions.openSettings("agents")}
+                usage={usage}
+                onAgent={(agent, profile) => change({ ...bot, pick: agent === selection.agent ? { agent, model: selection.model, effort: selection.effort, profile: keptProfile(profile) } : { agent, model: null, effort: null, profile: keptProfile(profile) } })}
+                onModel={(model) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model, effort: selection.effort, profile: selection.profile ?? null } })}
+                onEffort={(effort) => selection.agent && change({ ...bot, pick: { agent: selection.agent, model: selection.model, effort, profile: selection.profile ?? null } })}
               />
             ) : null}
           </div>

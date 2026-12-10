@@ -1067,6 +1067,10 @@ pub enum PaneFindRoute {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NavigatorSnapshot {
     pub agent_scope: crate::agent_state::Scope,
+    /// The one notice list every screen draws and what each device's tile
+    /// counts (`agent_state::notices`, mission-135), built from the scopes
+    /// and the sections above at every publish.
+    pub notices: crate::agent_state::Notices,
     /// How many siblings a tree draws under one parent before its "N more"
     /// (PRD agent-hierarchy-screens B12). The core holds the number once; the
     /// sidebar, its popover and the phone's list all apply it.
@@ -1085,6 +1089,11 @@ pub struct NavigatorSnapshot {
     /// machine runs its own core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<crate::peer_machines::PeerMachine>,
+    /// How this machine's own Hide takes an update and whether it keeps
+    /// itself matched, as hided last told the core (with-hide/hide#3786);
+    /// none before it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_updates: Option<crate::peer_machines::OwnUpdates>,
     /// The panes other machines' work runs in on this machine, by guest, as
     /// hided last told the core (PRD device-connect-iroh D-77 (5), B10).
     /// They are not this core's panes: its engine runs none of them.
@@ -1114,11 +1123,6 @@ pub struct NavigatorSnapshot {
     /// D-09); a row whose root is live again only feeds that root's record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot>,
-    /// One cell per external tool connected at Act, beside the devices
-    /// (PRD hide-external-control D-45, D-47): the work it keeps, which the
-    /// operator's own scopes leave out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<crate::agent_state::ToolCell>,
 }
 
 /// Hide AI started this agent, read from the coordination ledger's record of
@@ -1152,22 +1156,16 @@ pub struct HideAiSnapshot {
     pub once: bool,
 }
 
-/// An external tool's work on a row (PRD hide-external-control D-09, D-15).
+/// The outside connection that started a row's root or a mission, which
+/// names it and keeps none of it: every connection's work is the operator's
+/// (PRD external-connections D-12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ToolWorkSnapshot {
-    /// The tool's connection, by id (`AccessConnectionSnapshot::id`): a new
-    /// connection of the same name is another id, and takes none of this
-    /// work (D-40).
+pub struct ConnectionStarter {
+    /// The connection, by id (`AccessConnectionSnapshot::id`): a new
+    /// connection of the same name is another id (D-40).
     pub connection: String,
-    /// The name the tool connected with, which the pane head writes.
+    /// The name the connection had, which the rows write.
     pub name: String,
-    /// The bot keeps the work now: its connection stands in own mode. A bot
-    /// of the whole Hide works as the operator, so its work is the
-    /// operator's and this names it as the starter only. Read from the
-    /// connection list on every projection, never stored, so all mode, a
-    /// disconnect or a leave hands the work to the operator at once and own
-    /// mode takes it back (D-14, D-40, mission-87).
-    pub owns: bool,
 }
 
 /// The home's turn: the operator is to act on the work the agent did
@@ -1187,8 +1185,8 @@ pub enum HomeTurn {
     BranchReady,
 }
 
-/// A checkout Hide made for an agent Hide AI started, or for one an external
-/// tool started while the tool keeps its work.
+/// A checkout Hide made for an agent Hide AI started, or for one a full
+/// connection started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HideAiCheckoutSnapshot {
     pub device_id: String,
@@ -1500,6 +1498,12 @@ pub struct ProfileSnapshot {
     /// (`ListedProfile::account_variables`); the shell does not see them.
     #[serde(skip)]
     pub account_variables: Vec<(String, String)>,
+    /// Its program starts with words before the agent's arguments on its
+    /// machine (`ListedProfile::program_words`): a bot's agent that takes
+    /// its program as one file cannot run it (mission-132). The shell reads
+    /// the judgment, not this.
+    #[serde(skip)]
+    pub program_words: bool,
 }
 
 /// Where a profile's pieces are (`contracts/snapshot-wire-enums.json`:
@@ -1568,6 +1572,7 @@ impl ProfilesSnapshot {
                     startable: !profile.removing,
                     account_key: profile.account_key.clone(),
                     account_variables: profile.account_variables.clone(),
+                    program_words: profile.program_words,
                 })
                 .collect(),
             defaults: list
@@ -2894,7 +2899,7 @@ pub struct SidebarAgentSnapshot {
     /// for every other agent (`botStarter` in
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<ToolWorkSnapshot>,
+    pub tool: Option<ConnectionStarter>,
     /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
     /// D-33): a session the thread started under itself, or one delegated
     /// below it, unless it or a session above it conducts a mission (D-39).
@@ -3527,6 +3532,9 @@ fn sidebar_tab_naming<S: serde::Serializer>(
 /// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
 /// screen draws whether the agent works, asks, waits or rests, the time a
 /// turn counts from and what it left, from this alone.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.turn`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
@@ -3566,6 +3574,17 @@ pub struct AgentTurnSnapshot {
 
 fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
+}
+
+impl SidebarAgentSnapshot {
+    /// The digest (`engine::tokens::session_digest`) of the conversation the
+    /// engine reports this pane is running — the same form `Actor::session`
+    /// keeps for every agent kind, whether the engine names its session by an
+    /// id or by a file path. `None` when the engine has reported no session
+    /// for this pane yet.
+    pub(crate) fn session_digest(&self) -> Option<&str> {
+        self.lineage_session.as_deref()
+    }
 }
 
 #[cfg(test)]
@@ -3890,6 +3909,18 @@ pub struct SessionRenameSnapshot {
     pub request_id: String,
     /// `succeeded` or `failed`; the reason goes to the diagnostic log.
     pub phase: String,
+}
+
+/// The answer to the shell's last `mission_rename` (with-hide/hide#3465).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MissionRenameSnapshot {
+    pub request_id: String,
+    /// `succeeded` or `failed`.
+    pub phase: String,
+    /// Why it failed, a refusal code the screen words
+    /// (`mission_title_invalid`, `mission_node_unknown`, `mission_unknown`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -4572,6 +4603,20 @@ pub struct FirstRunChoices {
     pub project_device: Option<String>,
     pub project_form: FirstRunProjectForm,
     pub notifications_answered: bool,
+    /// The way of working the last step's picker chose, which only decides
+    /// where the wizard takes the operator first; none until a card is
+    /// pressed, and again after Back to the picker.
+    pub way: Option<FirstRunWay>,
+}
+
+/// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
+/// thread 60): working in agents' terminals, or handing work to a bot in a
+/// thread. Neither turns the other off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstRunWay {
+    Terminal,
+    Bot,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -8730,6 +8775,8 @@ pub struct StatusSnapshot {
     pub server_discovery: ServerDiscoverySnapshot,
     pub tab_rename: Option<TabRenameSnapshot>,
     pub session_rename: Option<SessionRenameSnapshot>,
+    /// The answer to the shell's last `mission_rename`.
+    pub mission_rename: Option<MissionRenameSnapshot>,
     pub engine: ProviderStatusSnapshot,
     /// What this machine's Herdr save offers to import into the core's own
     /// engine (PRD engine-bundle-4-herdr-removal); absent while there is
@@ -8802,6 +8849,21 @@ pub struct AgentDefinitionsSnapshot {
     /// The folder itself could not be listed, so only the built-in agents
     /// are known; the reason in one line.
     pub unreadable: Option<String>,
+    /// The operator's copies of built-in agents (`based_on`), which a screen
+    /// names by their own definitions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopiedDefinitionSnapshot>,
+}
+
+/// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
+/// `agents` frame carry it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CopiedDefinitionSnapshot {
+    pub id: String,
+    pub name: String,
+    /// The built-in agent it copies, whose runtime it speaks: its mark, its
+    /// model switch and its session reader (ADR 0018).
+    pub based_on: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -9115,6 +9177,12 @@ pub struct BackgroundAiProviderSnapshot {
     /// B8): a start passes the model and a menu shows this name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    /// The model a session started with a listed model records where it is
+    /// not the model itself (Claude Code's `resolvedModel`: `opus` runs as
+    /// `claude-opus-5-5`), so a session's bar finds the entry its records
+    /// name (with-hide/hide#3823).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -9151,6 +9219,8 @@ pub struct BackgroundAiProfileModels {
     pub models: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -9473,6 +9543,7 @@ impl Snapshot {
             plans: Default::default(),
             navigator: NavigatorSnapshot {
                 agent_scope: Default::default(),
+                notices: Default::default(),
                 siblings_shown: crate::agent_state::tally::lineage::SIBLINGS_SHOWN,
                 root_path: None,
                 changes_root_path: None,
@@ -9485,6 +9556,7 @@ impl Snapshot {
                     None,
                 )],
                 peers: Vec::new(),
+                own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
                 workspaces: Vec::new(),
@@ -9493,7 +9565,6 @@ impl Snapshot {
                 hide_ai_checkouts: Vec::new(),
                 sleeping_sessions: Vec::new(),
                 archived_sessions: Vec::new(),
-                tools: Vec::new(),
             },
             overlay: OverlaySnapshot {
                 kind: None,
@@ -9568,6 +9639,7 @@ impl Snapshot {
                 start_profiles: BTreeMap::new(),
                 tab_rename: None,
                 session_rename: None,
+                mission_rename: None,
                 // The engine's status until the session sync first answers.
                 engine: ProviderStatusSnapshot {
                     state: "unconfigured".to_owned(),
@@ -12567,6 +12639,7 @@ mod wire_enum_tests {
         let states = [
             DeskAgentState::Checking,
             DeskAgentState::Ready,
+            DeskAgentState::NotFetched,
             DeskAgentState::Preparing,
             DeskAgentState::InstallFailed,
             DeskAgentState::NodeMissing,
@@ -12577,6 +12650,7 @@ mod wire_enum_tests {
             match state {
                 DeskAgentState::Checking
                 | DeskAgentState::Ready
+                | DeskAgentState::NotFetched
                 | DeskAgentState::Preparing
                 | DeskAgentState::InstallFailed
                 | DeskAgentState::NodeMissing
@@ -12586,6 +12660,22 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "desk_agent_state", &states);
         checked.insert("desk_agent_state");
+        let refusals = [
+            crate::model::DeskProfileRefusal::Gone,
+            crate::model::DeskProfileRefusal::Removing,
+            crate::model::DeskProfileRefusal::SignedOut,
+            crate::model::DeskProfileRefusal::Program,
+        ];
+        for refusal in refusals {
+            match refusal {
+                crate::model::DeskProfileRefusal::Gone
+                | crate::model::DeskProfileRefusal::Removing
+                | crate::model::DeskProfileRefusal::SignedOut
+                | crate::model::DeskProfileRefusal::Program => {}
+            }
+        }
+        assert_wire(&contract, "desk_profile_refusal", &refusals);
+        checked.insert("desk_profile_refusal");
         assert_wire(
             &contract,
             "desk_reply_state",
@@ -12650,6 +12740,7 @@ mod wire_enum_tests {
                 DeskNotice::HostStopped,
                 DeskNotice::ResumeFailed,
                 DeskNotice::LoginNeeded,
+                DeskNotice::ProfileLoginNeeded,
                 DeskNotice::InstallFailed,
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
@@ -12749,6 +12840,7 @@ mod wire_enum_tests {
                 DeskJobState::Queued,
                 DeskJobState::Starting,
                 DeskJobState::Open,
+                DeskJobState::Ended,
                 DeskJobState::Failed,
                 DeskJobState::Cancelled,
                 DeskJobState::Closed,
@@ -12785,7 +12877,6 @@ mod wire_enum_tests {
             "desk_job_reason",
             &[
                 DeskJobReason::SpawnFailed,
-                DeskJobReason::Exited,
                 DeskJobReason::DeviceDisconnected,
             ],
         );
@@ -13058,7 +13149,8 @@ mod wire_enum_tests {
 
         {
             use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
+                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerTakes,
+                PeerUpdate,
             };
             let opens = [
                 PeerOpens::Confirming,
@@ -13149,6 +13241,12 @@ mod wire_enum_tests {
                 PeerUpdate::UpdateRolledBack,
                 PeerUpdate::UpdateBusy,
                 PeerUpdate::UpdateFailed,
+                PeerUpdate::UpdateNoneNewer,
+                PeerUpdate::UpdateCheckFailed,
+                PeerUpdate::UpdateDownloadFailed,
+                PeerUpdate::UpdateNotInstalled,
+                PeerUpdate::UpdateInstallFailed,
+                PeerUpdate::UpdateUnconfirmed,
             ];
             for variant in updates {
                 match variant {
@@ -13160,11 +13258,26 @@ mod wire_enum_tests {
                     | PeerUpdate::UpdateNotReached
                     | PeerUpdate::UpdateRolledBack
                     | PeerUpdate::UpdateBusy
-                    | PeerUpdate::UpdateFailed => {}
+                    | PeerUpdate::UpdateFailed
+                    | PeerUpdate::UpdateNoneNewer
+                    | PeerUpdate::UpdateCheckFailed
+                    | PeerUpdate::UpdateDownloadFailed
+                    | PeerUpdate::UpdateNotInstalled
+                    | PeerUpdate::UpdateInstallFailed
+                    | PeerUpdate::UpdateUnconfirmed => {}
                 }
             }
             assert_wire(&contract, "peer_update", &updates);
             checked.insert("peer_update");
+
+            let takes = [PeerTakes::Auto, PeerTakes::Manual, PeerTakes::Source];
+            for variant in takes {
+                match variant {
+                    PeerTakes::Auto | PeerTakes::Manual | PeerTakes::Source => {}
+                }
+            }
+            assert_wire(&contract, "peer_takes", &takes);
+            checked.insert("peer_takes");
         }
 
         {

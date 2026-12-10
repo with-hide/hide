@@ -115,9 +115,31 @@ pub fn may_be_older(ours: &str, theirs: &str) -> bool {
     }
 }
 
+/// Whether `theirs` names an older release than `ours`: its
+/// `MAJOR.MINOR.PATCH` is lower. Two builds of one release are not, and a
+/// version that names no release is never older nor newer.
+pub fn older_release(ours: &str, theirs: &str) -> bool {
+    matches!(
+        (release_numbers(ours), release_numbers(theirs)),
+        (Some(ours), Some(theirs)) if theirs < ours
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_lower_release_is_an_older_one() {
+        assert!(older_release("1.4.1", "1.3.2"));
+        assert!(older_release("1.4.1", "1.3.2-main.abc"));
+        assert!(older_release("1.10.0", "1.9.9"));
+        assert!(!older_release("1.4.1", "1.4.1-rc.1"), "one release");
+        assert!(!older_release("1.4.1-main.a", "1.4.1-main.b"));
+        assert!(!older_release("1.3.2", "1.4.1"));
+        assert!(!older_release("local", "1.3.2"));
+        assert!(!older_release("1.4.1", "local"));
+    }
 
     #[test]
     fn only_a_later_release_or_the_same_version_is_known_not_to_be_older() {

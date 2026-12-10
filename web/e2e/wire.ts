@@ -81,12 +81,13 @@ export async function enterWorkspace(page: Page, project?: string): Promise<void
  * Captures the page once the terminals have painted: xterm draws a written
  * buffer on the next animation frame, so a capture taken straight after a
  * probe read the rows can still show the cleared canvas of a resize.
+ * `clip` keeps one stretch of the page, in page pixels.
  */
-export async function screenshot(page: Page, name: string): Promise<unknown> {
+export async function screenshot(page: Page, name: string, clip?: { x: number; y: number; width: number; height: number }): Promise<unknown> {
   const dir = process.env.HIDE_E2E_SCREENSHOT_DIR;
   if (!dir) return;
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  return page.screenshot({ path: path.join(dir, `${name}.png`) });
+  return page.screenshot({ path: path.join(dir, `${name}.png`), clip });
 }
 
 export type LaneTool = "project" | "memory" | "explorer" | "changes";

@@ -1,14 +1,20 @@
 // `인용해 답글` (PRD Hide Bot 2 D-29, B14): a post of a thread quoted over its reply box, sent as a Markdown quote ahead
-// of the reply's words, and read back from a sent reply's words as the quote block over it.
+// of the reply's words, and read back from a sent reply's words as the quote block over it. `인용해 말하기` (mission-135)
+// quotes a thread the same way over its bot room's new-post box: the new post starts a thread that carries the quote.
 
-import { markedMention, namedMention, type DeskMention } from "./desk";
+import { chipMention, markedMention, namedMention, type DeskMention } from "./desk";
 import { markdownPlainText } from "./markdownPlain";
+import type { DeskThreadPage } from "./snapshot";
 
-/** A post quoted over a thread's reply box: the conversation item it is, who wrote it (null for the operator), when, and its first line. */
-export type DeskQuote = { item: number; who: string | null; at_ms: number; line: string };
+/**
+ * A post quoted over a box: the conversation item it is, who wrote it (null for the operator), when, and its first line;
+ * `thread` is the thread it stands in when the box is another's, a room's new post quoting a thread, since an item's
+ * number counts within its own thread.
+ */
+export type DeskQuote = { item: number; who: string | null; at_ms: number; line: string; thread?: number };
 
-/** A quote read back from a sent reply: its head as the sender wrote it, the item it names, and its line. */
-export type SentQuote = { head: string; item: number; line: string };
+/** A quote read back from a sent post: its head as the sender wrote it, the thread it names (null for its own), the item and its line. */
+export type SentQuote = { head: string; thread: number | null; item: number; line: string };
 
 /** The most of a post's first line a quote carries; longer, it ends in `…`. */
 export const QUOTE_LINE_MAX = 200;
@@ -29,22 +35,39 @@ export function quoteOf(item: number, who: string | null, at_ms: number, text: s
   return { item, who, at_ms, line };
 }
 
+/**
+ * `인용해 말하기`'s quote of thread `thread` from its newest page: its last reply with words, written by `bot`, else its
+ * first post (the operator's, as the thread draws it).
+ */
+export function threadQuote(thread: number, page: Pick<DeskThreadPage, "head" | "items">, bot: string): DeskQuote {
+  for (const item of [...page.items].reverse()) {
+    if (item.kind !== "reply") continue;
+    const quote = quoteOf(item.id, bot, item.at_ms, item.text, item.mentions.map(chipMention));
+    if (quote.line !== "") return { ...quote, thread };
+  }
+  const { head } = page;
+  return { ...quoteOf(head.item, null, head.at_unix_ms, head.text, head.mentions), thread };
+}
+
 /** Brackets and line breaks would end the head's link early, so a head holds neither. */
 const plainHead = (head: string) => head.replace(/[[\]\n]/gu, "").trim();
 
 /**
- * The words a reply sends with its quote: a Markdown quote whose head links the quoted item (`#item-<id>`), so the
- * agent reads what the reply answers and a window drawing the reply finds the post, then the reply's own words.
+ * The words a post sends with its quote: a Markdown quote whose head links the quoted item (`#item-<id>`, or
+ * `#thread-<n>-item-<id>` for another thread's), so the agent reads what the post answers and a window drawing it
+ * finds the post, then the post's own words. `quoteWords` in `hide-core/src/desk/thread_store.rs` reads the same shape.
  */
 export function quotedText(quote: DeskQuote, head: string, words: string): string {
-  return `> [${plainHead(head)}](#item-${quote.item})\n> ${quote.line}\n\n${words}`;
+  const place = quote.thread === undefined ? "" : `thread-${quote.thread}-`;
+  return `> [${plainHead(head)}](#${place}item-${quote.item})\n> ${quote.line}\n\n${words}`;
 }
 
-const SENT_QUOTE = /^> \[([^\]\n]*)\]\(#item-(\d+)\)\n> ([^\n]*)\n\n/u;
+const SENT_QUOTE = /^> \[([^\]\n]*)\]\(#(?:thread-(\d+)-)?item-(\d+)\)\n> ([^\n]*)\n\n/u;
 
-/** A sent reply's quote and the words after it; a reply that starts with no quote of this shape has none. */
+/** A sent post's quote and the words after it; a post that starts with no quote of this shape has none. */
 export function splitQuote(text: string): { quote: SentQuote | null; words: string } {
   const found = SENT_QUOTE.exec(text);
   if (!found) return { quote: null, words: text };
-  return { quote: { head: found[1]!, item: Number(found[2]), line: found[3]! }, words: text.slice(found[0].length) };
+  const thread = found[2] === undefined ? null : Number(found[2]);
+  return { quote: { head: found[1]!, thread, item: Number(found[3]), line: found[4]! }, words: text.slice(found[0].length) };
 }

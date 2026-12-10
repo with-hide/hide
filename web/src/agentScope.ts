@@ -36,8 +36,12 @@ export type ProjectStray = {
 };
 
 /** The group each kind of a scope's own lines, the items with no agent row, stands in. */
-export type OwnGroups = { mission_asks: OwnGroup; automation_asks: OwnGroup; automation_looks: OwnGroup; desk_asks: OwnGroup };
+export type OwnGroups = { mission_asks: OwnGroup; automation_asks: OwnGroup; automation_looks: OwnGroup; desk_asks: OwnGroup; /** Absent from a core before a Hide Bot thread's finished reply was a line to read (mission-132 bot-reads). */ desk_reads?: OwnGroup; /** Absent from a core before a connection request was a Needs You line. */ connection_requests?: OwnGroup; /** Absent from a core before a paired machine's failed update was a Needs You line (issue 3786). */ peer_updates?: OwnGroup };
+/** One connection request that waits for the operator (`ConnectionRequestLine`, PRD external-connections B21): the request an answer names, the line a newer request of the name keeps, who asks and the bot it asks to talk with (absent for a full connection). */
+export type ConnectionRequestLine = { id: string; line: string; name: string; bot?: string; since_unix_ms: number };
 export type OwnGroup = "needs_you" | "done" | "working" | "seen";
+/** An update this computer asked of a paired machine's app that did not happen (`PeerUpdateLine`, issue 3786): the machine by its device id and name, how it ended, and since when. */
+export type PeerUpdateLine = { device_id: string; name: string; update: import("./pairing").PeerUpdateState; since_unix_ms: number };
 
 export type AgentScope = {
   /** Needs You on this scope, agents and, on a device's scope, the missions in `mission_asks`. */
@@ -50,6 +54,12 @@ export type AgentScope = {
   automation_looks?: string[];
   /** On the scope of the machine that runs Hide Bot, the threads that ask the operator, each its own Needs You line (PRD hide-bot-threads D-29, B54), in `desk_threads.asks`' order, which holds each line's words; counted in `overview_needs_you` and `groups.needs_you` as `automation_asks` are, and never on the phone. Absent when there are none. */
   desk_asks?: number[];
+  /** On the scope of the machine that runs Hide Bot, the threads whose finished reply no window has read, each its own line to read as a session's finished turn is (mission-132 bot-reads), in `desk_threads.reads`' order; counted in `groups.done` beside the finished agents, never in Needs You, and never on the phone yet. Absent when there are none. */
+  desk_reads?: number[];
+  /** On the scope of the core's machine, the connection requests that wait for the operator, each its own Needs You line, oldest first; counted in `overview_needs_you` and `groups.needs_you`, and never on the phone (PRD external-connections B21). Absent when there are none. */
+  connection_requests?: ConnectionRequestLine[];
+  /** On the scope of the core's machine, the updates this computer asked of a paired machine that did not happen, each its own Needs You line; counted as `connection_requests` are, never rung and never on the phone (issue 3786). Absent when there are none. */
+  peer_updates?: PeerUpdateLine[];
   /** The group each list above stands in, the core's one decision, which its lines are counted in and drawn in (operator decision 2026-12-03). */
   own_groups: OwnGroups;
   /** How many lines 내 차례 lists: on a device's scope its `needs_you` `raised` rows and the own lines `own_groups` puts there; on the navigator's scope every device's together, the one number the app icon shows (operator decision 2026-12-03). */
@@ -193,35 +203,6 @@ export type ProjectTasksScope = {
   incoming?: IncomingTaskScope[];
   needs_you: number;
   recency: string;
-};
-
-/**
- * An external tool's cell beside the devices (PRD hide-external-control D-45,
- * D-46, D-47): one per tool connected at Act, with only the work it keeps.
- * `turn` is its grey number, what waits on the tool's answer, never counted
- * in the operator's Needs You, badge or notices (B41).
- */
-export type ToolCell = {
-  connection: string;
-  name: string;
-  turn: number;
-  /** The tool's work per device that holds any: its 태스크 cards, the Overview's members and the checkouts its sessions work in. */
-  devices: { device_id: string; tasks: ProjectTasksScope; members: AgentScope["members"]; checkouts?: ToolCheckout[] }[];
-  /** The tool's missions that are their own ask, oldest first. */
-  mission_asks?: string[];
-};
-
-/**
- * A checkout that holds a session an external tool keeps (`ToolCheckout`):
- * the tree of the tool's sessions there, by the rule of a checkout's own
- * `sidebar_tree`, and the marks its row's badge counts. The cell's 프로젝트
- * tab draws these in place of the operator's (operator decision 2026-11-15).
- */
-export type ToolCheckout = {
-  project_id: string;
-  checkout_id: string;
-  sidebar_tree: AgentTreeScope;
-  marks: MarkCounts;
 };
 
 /** Why a pull request stands where it does, as a kind the web words (`Reason`, PRD work-tab-pr-lens D-16). */

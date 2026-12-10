@@ -487,12 +487,7 @@ impl Runtime {
             }
             return Verdict::Drop("pane_gone");
         };
-        if agent
-            .session_id
-            .as_deref()
-            .and_then(crate::engine::tokens::session_digest)
-            != actor.session
-        {
+        if !crate::engine::tokens::session_holds(agent.session_digest(), actor.session.as_deref()) {
             return Verdict::Drop("another_session");
         }
         match crate::agent_sleep::sleep_refusal(agent, machine) {

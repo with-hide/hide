@@ -93,6 +93,10 @@ export const ONBOARDING_STATES = [
   "notifications-unreadable",
   "notifications-no-service",
   "project",
+  "project-terminal",
+  "project-bot",
+  "project-bot-off",
+  "project-bot-no-agent",
   "project-add",
   "start-panel",
   "start-panel-signed-out",
@@ -161,13 +165,20 @@ export function onboardingSceneParams(params: URLSearchParams): OnboardingSceneP
 
 const HOME = "/Users/me";
 
-/** Labs' Desk section: Desk on, with the agents the Desk gallery scene draws. */
+/** Settings › 봇: Desk on, with the agents the Desk gallery scene draws. */
 const SCENE_DESK: DeskSection = {
   selection: { agent: "claude", model: null, effort: null },
   agents: AGENTS,
-  settings: { enabled: true, default_agent: "claude", location: "desk", cap: 8, threads_cap: 8, permission: "allow_all" },
+  settings: { enabled: true, location: "desk", threads_cap: null, permission: "allow_all" },
   lane: { view_width: null, session_width: null },
 };
+
+/** Hide Bot as the last step's bot way finds it: on, switched off, or with no agent it can send to. */
+function sceneDesk(state: OnboardingState): DeskSection {
+  if (state === "project-bot-off") return { ...SCENE_DESK, settings: { ...SCENE_DESK.settings, enabled: false } };
+  if (state === "project-bot-no-agent") return { ...SCENE_DESK, agents: AGENTS.map((agent) => ({ ...agent, state: "cli_missing" as const })) };
+  return SCENE_DESK;
+}
 
 /** No phone paired, no QR asked for, push only while the app is closed: the daemon's `mobile` frame on a fresh Mac. */
 const SCENE_MOBILE: MobileState = {
@@ -357,7 +368,7 @@ function sceneRest(state: OnboardingState, system: OnboardingSystem): SnapshotRe
     ui_state: {
       left_sidebar_visible: true,
       first_run: { version: 1, step },
-      first_run_choices: { devices: state === "devices-partial" ? ["build", "research"] : state === "devices" ? ["ssh:config-ubuntu", "mini"] : state === "devices-signin" ? ["ssh:mini", "ssh:config-ubuntu", "ssh:office", "ssh:lab", "ssh:home-nas"] : state === "devices-ssh-failed" ? ["ssh:office", "ssh:lab", "ssh:home-nas"] : state.startsWith("devices-wsl") ? null : [], project_form: { view: state === "project-add" ? "add" : "" } },
+      first_run_choices: { devices: state === "devices-partial" ? ["build", "research"] : state === "devices" ? ["ssh:config-ubuntu", "mini"] : state === "devices-signin" ? ["ssh:mini", "ssh:config-ubuntu", "ssh:office", "ssh:lab", "ssh:home-nas"] : state === "devices-ssh-failed" ? ["ssh:office", "ssh:lab", "ssh:home-nas"] : state.startsWith("devices-wsl") ? null : [], project_form: { view: state === "project-add" ? "add" : "" }, way: state === "project-terminal" || state === "project-add" ? "terminal" : state.startsWith("project-bot") ? "bot" : null },
       agent_onboarding: state === "agents-refused" ? null : step === "agents" ? "pending" : "done",
       conductor_settings: SCENE_CONDUCTOR,
       desktop_notifications: enabled,
@@ -396,7 +407,7 @@ export function OnboardingScene({ theme, state, system, language, scale, page = 
   // The host and the stores are in place before the first render, since the wizard asks the host which one it is in.
   useMemo(() => {
     window.hideHost = sceneHost(system, permissionOf(state, system), update);
-    useShellStore.setState({ connection: "live", rest: sceneRest(state, system), agents: [], revision: 1, mobile: SCENE_MOBILE, desk: page === "labs" ? SCENE_DESK : null } as never);
+    useShellStore.setState({ connection: "live", rest: sceneRest(state, system), agents: [], revision: 1, mobile: SCENE_MOBILE, desk: page === "bots" || state.startsWith("project") ? sceneDesk(state) : null } as never);
     // The Overview's Work tab is where an empty device, or one on its way, says so (UI_BEHAVIOR, Overview).
     const device = state.startsWith("home-device") ? "window" : undefined;
     useUiStore.setState({ screen: { kind: "main", ...(device ? { deviceId: device } : {}) }, overviewOpen: false, mainView: state === "home-no-agent-work" || device ? "work" : "backlog" } as never);

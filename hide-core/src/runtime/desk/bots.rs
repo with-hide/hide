@@ -336,6 +336,7 @@ impl Runtime {
             changed = true;
         }
         if changed {
+            self.desk_preloads_refit();
             self.compose_desk();
         }
         changed
@@ -410,7 +411,13 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        let Some(bot) = self.desk.bots.list.get(self.desk.bots.owner(named)) else {
+        self.desk_bot_seat_of(self.desk.bots.owner(named))
+    }
+
+    /// What a session of bot `bot` takes from it, a new post's opened ahead
+    /// of its thread too (mission-132).
+    pub(super) fn desk_bot_seat_of(&self, bot: &str) -> super::seat::SeatBot {
+        let Some(bot) = self.desk.bots.list.get(bot) else {
             return super::seat::SeatBot::default();
         };
         let project = bot.project.as_ref().and_then(|project| {
@@ -453,7 +460,13 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        let bot = self.desk.bots.list.get(self.desk.bots.owner(named))?;
+        self.desk_bot_registered_project(self.desk.bots.owner(named))
+    }
+
+    /// Bot `bot`'s default project while it is a registered project of this
+    /// machine.
+    fn desk_bot_registered_project(&self, bot: &str) -> Option<&crate::model::WorkspaceSnapshot> {
+        let bot = self.desk.bots.list.get(bot)?;
         let project = &bot.project.as_ref()?.id;
         let node = self.node.as_str();
         self.catalog_workspaces().find(|workspace| {
@@ -528,6 +541,25 @@ impl Runtime {
 
     /// The id of the live bot of this machine that `key` names, by its id
     /// or its exact name when one bot has it (PRD bot-automation B7).
+    /// Whether bot `bot` is gone from a list read whole: never while the
+    /// list is not read yet or could not be, so no connection ends on a
+    /// list Hide did not see.
+    pub(in crate::runtime) fn desk_bot_gone(&self, bot: &str) -> bool {
+        self.desk.bots.folder.is_some()
+            && self.desk.bots.unreadable.is_none()
+            && !self.desk.bots.list.live().any(|live| live.id == bot)
+    }
+
+    /// The name Hide Bot's rooms list the live bot `id` with.
+    pub(in crate::runtime) fn desk_bot_name(&self, id: &str) -> Option<String> {
+        self.desk
+            .bots
+            .list
+            .live()
+            .find(|bot| bot.id == id)
+            .map(|bot| bot.name.clone())
+    }
+
     pub(in crate::runtime) fn desk_bot_named(&self, key: &str) -> Option<String> {
         let live = || self.desk.bots.list.live();
         live()
@@ -552,7 +584,12 @@ impl Runtime {
         if !self.desk_grant_live(grant) {
             return None;
         }
-        let workspace = self.desk_thread_project(self.desk_grant_thread(grant)?)?;
+        // A bot's box's process opened ahead of a new post has no thread
+        // yet: its hooks are answered for its bot (mission-132).
+        let workspace = match self.desk_grant_thread(grant) {
+            Some(thread) => self.desk_thread_project(thread)?,
+            None => self.desk_bot_registered_project(self.desk_grant_post(grant)?)?,
+        };
         let checkout = workspace
             .checkouts
             .iter()
@@ -625,6 +662,7 @@ impl Runtime {
                 .or(self.desk.stored.selection.agent),
             model: None,
             effort: None,
+            profile: None,
             selection: DeskSelection::default(),
             project: None,
             words: String::new(),
@@ -705,8 +743,8 @@ impl Runtime {
         {
             return Err("desk_bots_large");
         }
-        let own =
-            (bot.agent, &bot.model, &bot.effort) != (before.agent, &before.model, &before.effort);
+        let own = (bot.agent, &bot.model, &bot.effort, &bot.profile)
+            != (before.agent, &before.model, &before.effort, &before.profile);
         // The default bot's agent is copied where an older Hide reads it,
         // once its record is on disk (B8).
         let copy = bot.is_default() && bot.agent != before.agent;
@@ -735,6 +773,9 @@ impl Runtime {
         if edit.name.is_some() {
             self.desk_follow_bots();
         }
+        // A process its box opened ahead of a post was told the bot as it
+        // was (mission-132).
+        self.desk_preloads_refit();
         self.compose_desk();
         Ok(DeskBotSaved { bot: id })
     }
@@ -757,7 +798,7 @@ impl Runtime {
         {
             return Err("desk_bot_words_long");
         }
-        if [&edit.model, &edit.effort]
+        if [&edit.model, &edit.effort, &edit.profile]
             .into_iter()
             .flatten()
             .flatten()
@@ -794,12 +835,26 @@ impl Runtime {
             if edit.effort.is_none() {
                 bot.effort = None;
             }
+            if edit.profile.is_none() {
+                bot.profile = None;
+            }
         }
         if let Some(model) = &edit.model {
             bot.model.clone_from(model);
         }
         if let Some(effort) = &edit.effort {
             bot.effort.clone_from(effort);
+        }
+        if let Some(profile) = &edit.profile {
+            let profile = super::profiles::kept(profile.clone());
+            // A profile a bot cannot take is refused with why (mission-132).
+            if profile != bot.profile
+                && let Some(agent) = bot.agent
+                && let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref())
+            {
+                return Err(refusal.code());
+            }
+            bot.profile = profile;
         }
         if let Some(look) = edit.look {
             bot.look = look;
@@ -893,6 +948,11 @@ impl Runtime {
         // The automations that write to it stop in the same event (PRD
         // bot-automation D-14).
         self.automations_bot_deleted(&delete.id);
+        // Its connections end in the same event (PRD external-connections
+        // D-22, B29).
+        self.access_bot_deleted(&delete.id);
+        // So do the seats its boxes opened ahead of a post (mission-132).
+        self.desk_preloads_leave_bot(&delete.id);
         // Its group dissolves: the sessions it started stay in their tabs
         // as the operator's (D-16).
         self.desk_follow_bots();
@@ -1136,7 +1196,8 @@ impl Runtime {
                 agent: own.agent,
                 model: own.model,
                 effort: own.effort,
-                selection: self.desk_selection(&bot.id).clone(),
+                profile: own.profile,
+                selection: self.desk_box_selection(&bot.id),
                 project: bot.project.as_ref().map(|project| DeskBotProject {
                     id: project.id.clone(),
                     name: project.name.clone(),
@@ -1153,13 +1214,15 @@ impl Runtime {
 
     /// Each live bot's threads for `desk_threads.bots`, from every line's
     /// state (`states`, in the lines' order), the threads that stand in
-    /// Needs You and the rows' window: lines before `newest` are older than
-    /// the section's rows; its room's 개요 parts read every line of it
-    /// (`overview.rs`).
+    /// Needs You, whether the threads call the operator (`calls`, off they
+    /// call no one and a tile carries no dot) and the rows' window: lines
+    /// before `newest` are older than the section's rows; its room's 개요
+    /// parts read every line of it (`overview.rs`).
     pub(super) fn desk_bot_threads(
         &self,
         states: &[(u64, DeskThreadState)],
         asking: &[u64],
+        calls: bool,
         newest: usize,
     ) -> Vec<DeskBotThreads> {
         let mut by_bot: Vec<DeskBotThreads> = self
@@ -1188,7 +1251,7 @@ impl Runtime {
             };
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
-            entry.unread |= line.unread();
+            entry.unread |= calls && line.unread();
             entry.turn |= asking.contains(&line.number);
             entry.more |= at < newest;
             states_by_bot[index].push(*state);

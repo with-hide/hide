@@ -273,6 +273,9 @@ READERS = (
     # hide-core's `model::wire_enum_tests`, and web/src/userTurn.test.ts,
     # prMark.test.ts.
     ("contracts/snapshot-wire-enums.json", {"rust", "checks"}, {"hide-core"}),
+    # hide-core's `agent_state::notice_table` tests, and
+    # web/src/noticeSurfaces.test.ts.
+    ("contracts/notice-surfaces.json", {"rust", "checks"}, {"hide-core"}),
     # hide-agent-adapter's contract test; web/src/agentAdapters.ts imports it
     # into the shell, which plans what a web shell file plans.
     ("contracts/agent-adapters.json", {"rust", "checks", "web-e2e"}, {"hide-agent-adapter"}),

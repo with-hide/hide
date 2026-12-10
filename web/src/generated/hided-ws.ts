@@ -140,11 +140,10 @@ export type SnapshotSections =
   | AccessCall
   | AccessResult
   | AccessSnapshot
-  | AccessApprovePayload
-  | AccessModePayload
   | AccessIdPayload
   | BotStarter
-  | GuestPaneClosePayload;
+  | GuestPaneClosePayload
+  | DeskTypingPayload;
 /**
  * The core's shared explicit interface language. Null follows each client's primary system language, with English for unsupported languages. Invalid stored values publish en with a diagnostic and remain stored until an explicit edit.
  */
@@ -170,14 +169,15 @@ export type LinkOpen = "hide" | "browser";
  */
 export type HtmlForm = "page" | "source";
 /**
- * What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.
+ * A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.
  */
 export type AccessMode =
   | {
-      kind: "all";
+      kind: "bot";
+      bot: string;
     }
   | {
-      kind: "own";
+      kind: "full";
     };
 
 export interface HideWireTypes {
@@ -286,6 +286,10 @@ export interface NodeUsage {
    * What Hide AI's own calls cost in the seven days, kept apart from every task (PRD project-panel-results D-10, B24); absent until a build succeeded.
    */
   hide_ai_week_micro_usd?: number;
+  /**
+   * Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. A thread keeps one session of its own agent, so the calls of a session that could not be loaded and was replaced leave the week unmarked. Amounts are millionths of a dollar.
+   */
+  bots?: BotWeek[];
 }
 export interface AgentUsage {
   agent: string;
@@ -685,6 +689,86 @@ export interface ProjectWeek {
    */
   no_result_unpriced: boolean;
 }
+export interface BotWeek {
+  bot: string;
+  micro_usd: number;
+  /**
+   * New tokens of the seven days' calls: input, output and cache writes.
+   */
+  tokens: number;
+  /**
+   * @maxItems 7
+   */
+  days: {
+    date: string;
+    micro_usd: number;
+  }[];
+  /**
+   * @maxItems 16
+   */
+  models: {
+    agent: string;
+    model: string | null;
+    micro_usd: number;
+  }[];
+  /**
+   * The priced models past the sixteen models names.
+   */
+  models_more: number;
+  /**
+   * The priced projects past the sixteen projects names.
+   */
+  projects_more: number;
+  /**
+   * Each project's priced amount, largest first; workspace_id null is the calls outside every project.
+   *
+   * @maxItems 16
+   */
+  projects: {
+    workspace_id: string | null;
+    micro_usd: number;
+  }[];
+  /**
+   * The costliest threads, at most three.
+   *
+   * @maxItems 3
+   */
+  costly: {
+    number: number;
+    title: string;
+    micro_usd: number;
+    /**
+     * Some of its calls had no price, so its amount is a lower bound.
+     */
+    unpriced: boolean;
+  }[];
+  /**
+   * The bot's threads that moved in the seven days.
+   */
+  threads: number;
+  /**
+   * Those threads' replies.
+   */
+  replies: number;
+  /**
+   * The bot's sessions that made a call in the seven days.
+   */
+  sessions: number;
+  /**
+   * Their working time added up: the gaps between a session's calls up to five minutes.
+   */
+  worked_ms: number;
+  /**
+   * The missions whose Conductor is among those sessions.
+   */
+  missions: number;
+  missions_ended: number;
+  unpriced_agents: string[];
+  partial: boolean;
+  waiting: boolean;
+  stale: boolean;
+  limited: boolean;
+}
 export interface ClientEvent {
   schema_version: 2;
   kind: string;
@@ -883,9 +967,9 @@ export interface AgentNotice {
      */
     state: "needs_you" | "done";
     /**
-     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
+     * What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.
      */
-    kind?: "agent" | "mission" | "bot" | "automation" | "list";
+    kind?: "agent" | "mission" | "bot" | "automation" | "connection" | "list";
     /**
      * How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.
      */
@@ -1022,7 +1106,7 @@ export interface AutomationCall {
   [k: string]: unknown;
 }
 /**
- * Payload of an automation_result frame: the core's answer to the `automation_call` with this `request_id`, its value when it was done (`preview`: {reads_as, next_run_at_unix_ms, zone, own_folder}; `add`: {id, name, folder, next_run_at_unix_ms, run?, paused?}; `edit`: {id, next_run_at_unix_ms}), or the code it was refused with (`schedule_too_often`, `automation_name_taken`, `automation_call_invalid`, `automations_unavailable`, ...), which the window words.
+ * Payload of an automation_result frame: the core's answer to the `automation_call` with this `request_id`, its value when it was done (`preview`: {reads_as, next_run_at_unix_ms, zone, own_folder}; `add`: {id, name, folder for an agent automation or bot, the bot a bot automation writes to (PRD bot-automation B1), next_run_at_unix_ms, run?, paused?}; `edit`: {id, next_run_at_unix_ms}), or the code it was refused with (`schedule_too_often`, `automation_name_taken`, `automation_call_invalid`, `automations_unavailable`, ...), which the window words.
  */
 export interface AutomationResult {
   request_id: string;
@@ -1031,7 +1115,7 @@ export interface AutomationResult {
   code?: string;
 }
 /**
- * A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.
+ * A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a connection of kind `mode` (a bot connection names its bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.
  */
 export interface AccessCall {
   request_id: string;
@@ -1045,7 +1129,7 @@ export interface AccessCall {
   [k: string]: unknown;
 }
 /**
- * Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_call_invalid`, `access_unavailable`), which the window words.
+ * Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_bot_unknown`, `access_bot_off`, `access_call_invalid`, `access_unavailable`), which the window words.
  */
 export interface AccessResult {
   request_id: string;
@@ -1060,7 +1144,7 @@ export interface AccessResult {
   code?: string;
 }
 /**
- * The core's `access` section (PRD hide-external-control B2, B11, B17; mission-87): the requests waiting for the operator, the bots the operator made that wait for a program to join, and the approved bots. Absent until the connection list is restored at start.
+ * The core's `access` section (PRD hide-external-control B2, B11, B17; PRD external-connections B1, B26): the requests waiting for the operator, the connections the operator made that wait for a program to join, and the approved connections. Absent until the connection list is restored at start.
  */
 export interface AccessSnapshot {
   /**
@@ -1076,17 +1160,28 @@ export interface AccessSnapshot {
    */
   pending: AccessPending[];
   /**
-   * Bots the operator made in Settings that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.
+   * Connections the operator made that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.
    */
   invites: AccessInvite[];
   /**
-   * Approved bots, in the order they were approved.
+   * Approved connections, in the order they were approved.
    */
   connections: AccessConnection[];
 }
 export interface AccessPending {
   id: string;
   name: string;
+  /**
+   * A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.
+   */
+  mode:
+    | {
+        kind: "bot";
+        bot: string;
+      }
+    | {
+        kind: "full";
+      };
   /**
    * The program that asked, as the kernel named it; null when the system did not say.
    */
@@ -1105,7 +1200,7 @@ export interface AccessInvite {
    */
   created_ms: number;
   /**
-   * When its code stops joining, ten minutes after it was made or renewed. Before it the bot holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.
+   * When its code stops joining, ten minutes after it was made or renewed. Before it the connection holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.
    */
   expires_ms: number;
 }
@@ -1120,7 +1215,11 @@ export interface AccessConnection {
    */
   last_used_ms: number;
   /**
-   * Live agents this bot started; they stay the bot's work in either mode while it is connected.
+   * The posts and replies its bot's threads took from it (`글 n개`).
+   */
+  post_count: number;
+  /**
+   * Live agents this connection started, which are the operator's work.
    */
   agent_count: number;
   /**
@@ -1129,27 +1228,13 @@ export interface AccessConnection {
   mission_count: number;
 }
 /**
- * Payload of access_approve, taken only from a window's connection: the waiting request `id` becomes a bot in `mode`. A request gone, a full list or a taken name changes nothing.
- */
-export interface AccessApprovePayload {
-  id: string;
-  mode: AccessMode;
-}
-/**
- * Payload of access_mode, taken only from a window's connection: connected bot `id` runs its next command in `mode`, and its work moves on the same event: own to all hands it to the operator, all to own takes it back.
- */
-export interface AccessModePayload {
-  id: string;
-  mode: AccessMode;
-}
-/**
- * Payload of access_refuse (a waiting request `id`), access_revoke (a connected bot `id`, whose work becomes the operator's at once) and access_invite_cancel (a made bot `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
+ * Payload of access_approve (a waiting request `id`, which becomes a connection of the kind it asked for; a request gone, a full list or a taken name changes nothing), access_refuse (a waiting request `id`), access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
  */
 export interface AccessIdPayload {
   id: string;
 }
 /**
- * The bot that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no bot started (mission-87). Set from the coordination ledger for every bot-started root whatever the bot's mode, and shown, not an owner: `owns` is true only while the bot stands in own mode and keeps the work in its own cell; a bot of the whole Hide works as the operator, so its work is the operator's (false), as it is once the bot disconnects.
+ * The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's (PRD external-connections D-12).
  */
 export interface BotStarter {
   /**
@@ -1160,7 +1245,6 @@ export interface BotStarter {
    * The name the bot connected with.
    */
   name: string;
-  owns: boolean;
 }
 /**
  * Payload of the `guest_pane_close` client event, taken from a window, this machine's or the screen another machine shows of it, and never sent to the core: the window ends a pane another machine's work runs in on this computer, named by its address here (`guest:<device>:pane:<pane>`), which that window can already type into. The daemon ends it through that machine's node on this computer whether or not the machine is connected and answers that window alone with a guest_pane_close_result frame under the same `request_id`. A page loaded before its machine updated sends `{pane_id}` alone; the daemon still closes that pane and answers it as before, with nothing, or an error frame naming the refusal. PRD device-connect-iroh B10, D-74.
@@ -1170,4 +1254,12 @@ export interface GuestPaneClosePayload {
   call: {
     pane_id: string;
   };
+}
+/**
+ * Payload of the `desk_typing` client event (mission-132): the operator started writing in a Hide Bot box (`typing` true) or cleared it or left it (false). `thread` names a thread's reply box; without it the box is bot `bot`'s for a new post, none being the default bot `hide`. The daemon keeps each connection's boxes, at most sixteen, the oldest let go past it, and tells the core every box some connection writes in, the sixteen started last; a connection that closes lets go of its boxes. The core opens each box's seat process ahead of its post while the seats leave one empty seat for a post sent meanwhile and no thread waits for a seat; a send from the box hands that seat to its message, and the box let go by every connection, its thread's profile switched, its bot's pick moved or its bot edited (closed and opened again as it would now), its thread or bot deleted, Hide Bot turned off or a failed open closes it; a thread's model or effort switch reaches that process. A box a message was sent from, or whose open failed, opens nothing again until every connection let it go. The daemon refuses a payload naming both `thread` and `bot`, or one of the wrong type, with its reason.
+ */
+export interface DeskTypingPayload {
+  thread?: number;
+  bot?: string;
+  typing: boolean;
 }

@@ -102,7 +102,7 @@ A run the ledger has not read has none, and the ledger reads new calls only whil
 
 ### Bot automations
 
-An automation runs an agent or writes to a Hide Bot bot, never both (PRD bot-automation D-13): `runner` is `agent` with its folder and agent, or `bot` with the bot's id, the agent, model and effort its posts take in place of the bot's own settings when the operator picked them, and the project its posts name.
+An automation runs an agent or writes to a Hide Bot bot, never both (PRD bot-automation D-13): `runner` is `agent` with its folder and agent, or `bot` with the bot's id, the agent with its profile (mission-132; by id, or by name from `hide automation --profile`), model and effort its posts take in place of the bot's own settings when the operator picked them, and the project its posts name.
 A bot automation's run writes its task as a new post in that bot's room at its time (`desk_automation_post`, `hide-core/src/runtime/desk/automation_posts.rs`), opened by the automation (`DeskThreadOpener::Automation`, with its name and day then), so the room and the thread name it as the post's author and never as the operator's.
 The post's key is the run's intent, `automation-<id>-at<due>` for a time that came or was caught up and `automation-<id>-r<n>` for a run by hand, so a post placed before a restart is found again and never written twice (engineering rule 11).
 The run keeps the post's number and the bot whose room took it (`RunPost`), and ends `succeeded` only once both the thread's body and the threads' index are on disk; until then it stays `starting`, and a core that restarts before the save finds the post by its key and waits for it again.

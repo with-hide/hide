@@ -728,6 +728,41 @@ fn gitlab_com_names_and_addresses_round_trip_and_refuse_a_credential() {
         "https://gitlab.com/group/sub/project/-/commit/abc"
     );
     assert_eq!(unit.repository("group/project"), None);
+    assert_eq!(
+        unit.issue_url(&repository, 7),
+        "https://gitlab.com/group/sub/project/-/issues/7"
+    );
+    assert_eq!(unit.issue_label(7), "#7");
+    assert_eq!(
+        unit.issue_at("https://gitlab.com/group/sub/project/-/issues/7#note_1"),
+        Some((repository.clone(), 7))
+    );
+    assert_eq!(
+        unit.issue_at("https://gitlab.example.com/group/project/-/issues/7"),
+        None
+    );
+}
+
+/// An issue's address is read by the host that serves it, and a
+/// self-managed GitLab server, which no registered unit reads, by none.
+#[test]
+fn the_registry_reads_an_issue_address_by_its_host_alone() {
+    let hosts = crate::code_host::CodeHosts::STANDARD;
+    let named = |url: &str| {
+        hosts
+            .issue_at(url)
+            .map(|(host, repository, number)| (host.key(), host.stored_name(&repository), number))
+    };
+    assert_eq!(
+        named("https://gitlab.com/acme/billing/-/issues/7"),
+        Some(("gitlab", "gitlab.com/acme/billing".to_owned(), 7))
+    );
+    assert_eq!(
+        named("https://github.com/acme/app/issues/12"),
+        Some(("github", "acme/app".to_owned(), 12))
+    );
+    assert_eq!(named("https://git.acme.dev/acme/app/-/issues/3"), None);
+    assert_eq!(named("https://github.com/acme/app/pull/12"), None);
 }
 
 /// The registry gives a gitlab.com remote to gitlab.com's unit, never to

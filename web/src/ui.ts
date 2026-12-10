@@ -2,6 +2,7 @@
 // pending close confirmation, and the notices in the window's corner. Everything the core
 // owns (focus, tabs, layout, sidebar visibility) stays in `store.ts`.
 
+import type { RequestPress } from "./externalTools";
 import type { DeskQuote } from "./deskQuote";
 import type { ShownGuestPane } from "./remoteView";
 import type { RemoteScreensBridge, RemoteScreenState } from "./host";
@@ -16,7 +17,7 @@ import type { CycleItem } from "./recent";
 import type { NumberedFamily } from "./shortcuts";
 import type { ViewFocusRequest, ViewWorkspace } from "./viewLayout";
 import type { KeyboardOwner } from "./viewFocus";
-import { DESK_ROOM_CLOSED, leaveRoom, type DeskRoomWindow } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leaveRoom, type DeskFind, type DeskRoomWindow } from "./deskRoom";
 import { keepSessionDraft, NO_SESSION_DRAFTS, sendSessionDraft, sessionDraftsLeft, sessionDraftTakes, settleSessionSend, type SessionDrafts } from "./sessionDrafts";
 import type { DeskAttachment, RemoteStatus } from "./snapshot";
 import type { BrowserDevice } from "./browserDevice";
@@ -30,9 +31,6 @@ import type { AutomationExample } from "./automationDraft";
 import type { SessionThreadSection, SessionThreadHistorySection } from "./snapshot";
 
 /** What a settings copy's follow-up opens on the server: a profile by its agent and name, or an MCP server by its name. */
-/** A Hide Bot box: a bot room's new-post box, or a thread's reply box. */
-export type DeskBox = { kind: "post"; bot: string } | { kind: "thread"; thread: number };
-
 export type FollowUpTarget = { kind: "profile"; agent: string; name: string } | { kind: "mcp"; server: string };
 
 export type ThreadLease = { paneId: string; taken: boolean; acquired: boolean; thread: SessionThreadSection | null; history: SessionThreadHistorySection | null };
@@ -91,16 +89,14 @@ export type PendingViewsClose = {
  */
 /**
  * The center's page. The Overview (`main`) and the mission screen show one
- * scope: a device, the one they name or else the core's front device, or
- * the external tool `tool` names, whose cell is then in front
- * (`frontTool`, PRD hide-external-control D-54, B40).
+ * device, the one they name or else the core's front device.
  */
 /**
  * `guest` is a pane of another machine's work on this computer (PRD
  * device-connect-iroh B10): the window's own page, since that pane is no
  * tab of this core's. It is read, typed into, sized and closed here.
  */
-export type Screen = { kind: "main"; deviceId?: string; tool?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions"; tool?: string } | { kind: "automations" } | { kind: "guest"; paneId: string };
+export type Screen = { kind: "main"; deviceId?: string } | { kind: "workspace" } | { kind: "desk" } | { kind: "missions" } | { kind: "automations" } | { kind: "guest"; paneId: string };
 
 /**
  * The mission screen's page state (PRD mission-screen D-10): the device it
@@ -144,13 +140,11 @@ export type AutomationPlace = {
   arriving: boolean;
   /** The starting point a new automation's form opens on, picked on the empty screen (B2, B4); null opens it blank. */
   example: AutomationExample | null;
-  /** The bot a new automation's form opens on, 실행할 것 = 봇, from that bot's 개요 (PRD bot-automation B6); null opens it on the agent. */
-  bot: string | null;
   /** The done once automations are unfolded under the table (mission-104 S-1); folded each time the screen is entered. */
   doneOpen: boolean;
 };
 
-export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, bot: null, doneOpen: false };
+export const AUTOMATION_ENTRY: AutomationPlace = { selected: null, run: null, form: null, arriving: false, example: null, doneOpen: false };
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
@@ -370,8 +364,6 @@ type UiStore = {
   /** What the operator is writing in each bot room's new-post box, by bot (PRD Hide Bot 2 D-06): a room's words never go to another bot. */
   deskDrafts: Readonly<Record<string, DeskDraft>>;
   setDeskDraft: (bot: string, draft: DeskDraft) => void;
-  /** The Hide Bot box the operator wrote in last, where `대화창에 @로 넣기` puts its chip (PRD Hide Bot 2 B13); null before any. */
-  deskLastBox: DeskBox | null;
   /** The bot whose delete asks once (B28), by id; null while no delete asks. */
   botDelete: string | null;
   setBotDelete: (bot: string | null) => void;
@@ -384,6 +376,9 @@ type UiStore = {
   /** The post each thread's reply box quotes (`인용해 답글`, PRD Hide Bot 2 B14), by thread; kept for as many threads as the drafts. */
   deskQuotes: Readonly<Record<number, DeskQuote>>;
   setDeskQuote: (thread: number, quote: DeskQuote | null) => void;
+  /** The thread each bot room's new-post box quotes (`인용해 말하기`), by bot: a post of that thread, sent with the room's next post. */
+  deskPostQuotes: Readonly<Record<string, DeskQuote>>;
+  setDeskPostQuote: (bot: string, quote: DeskQuote | null) => void;
   /** Files a thread's reply box got back, by thread: a send refused after hided took them, which the box sends again as `kept` paths (B24). */
   deskKept: Readonly<Record<number, readonly DeskAttachment[]>>;
   setDeskKept: (thread: number, files: readonly DeskAttachment[]) => void;
@@ -403,6 +398,8 @@ type UiStore = {
   /** Desk's room in this window: the session open beside Desk and Desk's desk (`deskRoom.ts`); its desk folds each time the room is left (PRD desk-2-ui B26), the session staying (`leaveRoom`). */
   deskRoom: DeskRoomWindow;
   setDeskRoom: (change: (room: DeskRoomWindow) => DeskRoomWindow) => void;
+  /** The conversation the find bar searches on Hide Bot's screen while `overlay` is `find` (`deskFindPlace`). */
+  deskFind: DeskFind | null;
   /** One pane's conversation choice and bounded thread cache, kept only in this window. */
   paneConversation: { paneId: string; session: string } | null;
   threadLease: ThreadLease | null;
@@ -473,6 +470,9 @@ type UiStore = {
   /** Where the mission screen stands (PRD mission-screen D-10). */
   missions: MissionPlace;
   setMissions: (patch: Partial<MissionPlace>) => void;
+  /** The mission's, or with `node` the node's, title that is a field now (issue 3465, `MissionTitleField`): one at a time, never sent. */
+  missionRenaming: { mission: string; node: string | null } | null;
+  setMissionRenaming: (renaming: { mission: string; node: string | null } | null) => void;
   /** Where the automation screen stands (PRD automations D-02). */
   automations: AutomationPlace;
   setAutomations: (patch: Partial<AutomationPlace>) => void;
@@ -631,6 +631,9 @@ type UiStore = {
   setPendingArchiveDelete: (pending: { id: string } | null) => void;
   setCycle: (cycle: Cycle | null) => void;
   showNotice: (notice: Notice) => void;
+  /** The request this window last refused from its 내 차례 row, until the core's `access` section answers it (`pressOutcome`). */
+  refusedRequest: RequestPress | null;
+  setRefusedRequest: (press: RequestPress | null) => void;
   dismissNotice: (id: number) => void;
   /** Dismisses every notice `match` accepts, or every notice. */
   dismissNotices: (match?: (notice: ShownNotice) => boolean) => void;
@@ -680,9 +683,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
     const next = { ...state.deskDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[bot];
     else next[bot] = draft;
-    return { deskDrafts: next, deskLastBox: { kind: "post", bot } };
+    return { deskDrafts: next };
   }),
-  deskLastBox: null,
   botDelete: null,
   setBotDelete: (botDelete) => set({ botDelete }),
   botCreate: false,
@@ -695,11 +697,18 @@ export const useUiStore = create<UiStore>((set, get) => ({
     else delete next[thread];
     return { deskQuotes: capDeskBoxes(next) };
   }),
+  deskPostQuotes: {},
+  setDeskPostQuote: (bot, quote) => set((state) => {
+    const next = { ...state.deskPostQuotes };
+    if (quote) next[bot] = quote;
+    else delete next[bot];
+    return { deskPostQuotes: next };
+  }),
   setDeskThreadDraft: (thread, draft) => set((state) => {
     const next = { ...state.deskThreadDrafts };
     if (draft.text === "" && draft.mentions.length === 0) delete next[thread];
     else next[thread] = draft;
-    return { deskThreadDrafts: capDeskBoxes(next), deskLastBox: { kind: "thread", thread } };
+    return { deskThreadDrafts: capDeskBoxes(next) };
   }),
   deskKept: {},
   setDeskKept: (thread, files) => set((state) => {
@@ -734,6 +743,7 @@ export const useUiStore = create<UiStore>((set, get) => ({
   },
   deskRoom: DESK_ROOM_CLOSED,
   setDeskRoom: (change) => set((state) => ({ deskRoom: change(state.deskRoom) })),
+  deskFind: null,
   paneConversation: null,
   threadLease: null,
   noticeFloor: 0,
@@ -855,8 +865,10 @@ export const useUiStore = create<UiStore>((set, get) => ({
     set({ browserDevices: next });
   },
   setMissions: (patch) => set({ missions: { ...get().missions, ...patch } }),
+  missionRenaming: null,
+  setMissionRenaming: (missionRenaming) => set({ missionRenaming }),
   // Any move but the one that names an answered automation ends its wait, and any but the one that picks an example drops it.
-  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, bot: null, ...patch } }),
+  setAutomations: (patch) => set({ automations: { ...get().automations, arriving: false, example: null, ...patch } }),
   showHideAiTab: (hideAiTab, row) => set(row === undefined ? { hideAiTab } : { hideAiTab, openSuggestion: row }),
   taskTable: { filter: "all", task: null },
   showTaskTable: (filter, task) => set({ taskTable: { filter, task } }),
@@ -904,6 +916,8 @@ export const useUiStore = create<UiStore>((set, get) => ({
   setPendingArchiveDelete: (pendingArchiveDelete) => set({ pendingArchiveDelete }),
   setCycle: (cycle) => set({ cycle }),
   showNotice: (notice) => set((state) => ({ notices: withNotice(state.notices, notice) })),
+  refusedRequest: null,
+  setRefusedRequest: (refusedRequest) => set({ refusedRequest }),
   dismissNotice: (id) => set((state) => ({ notices: state.notices.filter((notice) => notice.id !== id) })),
   dismissNotices: (match) => set((state) => ({ notices: match ? state.notices.filter((notice) => !match(notice)) : [] })),
   setWorkspaceDialog: (workspaceDialog) => set({ workspaceDialog }),

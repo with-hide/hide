@@ -1,6 +1,5 @@
 import { CheckIcon, PauseIcon, WaypointsIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { StoredMissionChip } from "./components/mission-chip";
 import type { Actions } from "./actions";
 import { formatElapsed } from "./components/elapsed";
 import { ProgressCells, TONE_TEXT } from "./components/mission-tone";
@@ -17,6 +16,7 @@ import { heldBy, useDelayWords } from "./components/mission-hold";
 import { liveNodes, missionCells, missionNumber, missionOfPane, missionOpen, missionResults, missionTally, missionTone, nodeMark, paneChipWords, stageWord, TURN_WORDS, type PaneChipState } from "./missions";
 import { PanePlanChip, usePaneChipPopover } from "./PanePlanChip";
 import { machineName } from "./screenMachine";
+import { useMissionListed } from "./notices";
 import type { Mission, MissionNode } from "./snapshot";
 import { useShellStore } from "./store";
 import { pullLabel } from "./codeHost";
@@ -62,7 +62,8 @@ const CHIP_TONE: Record<PaneChipState, string> = {
  */
 export function PaneMissionChip({ paneId, mission, actions }: { paneId: string; mission: Mission; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  const words = paneChipWords(mission);
+  const listed = useMissionListed(mission.id);
+  const words = paneChipWords(mission, listed);
   const number = missionNumber(mission.id);
   const [first] = liveNodes(mission);
   const delay = heldBy(mission);
@@ -71,7 +72,7 @@ export function PaneMissionChip({ paneId, mission, actions }: { paneId: string; 
   const label = t("mission.pane.label", { title: mission.title, state });
   const Mark = words.state === "done" ? CheckIcon : WaypointsIcon;
   // The mark wears the colour every mission chip wears (`missionTone`): the working colour while a node works, the stopped one once none moves, the merge colour while merges wait (operator decision 2026-11-20).
-  const tone = missionTone(mission);
+  const tone = missionTone(mission, listed);
   return (
     <MissionHover paneId={paneId} mission={mission} actions={actions}>
       {(anchor) => (
@@ -148,15 +149,6 @@ export function MissionHover({ paneId, mission, actions, children }: { paneId: s
   );
 }
 
-/** The mission chip of the session that conducts it in Desk's head: the two-line chip with the pane's hover card. */
-export function PaneMissionCard({ paneId, mission, actions }: { paneId: string; mission: Mission; actions: Actions }) {
-  return (
-    <MissionHover paneId={paneId} mission={mission} actions={actions}>
-      {({ ref, ...anchor }) => <StoredMissionChip ref={ref} mission={mission} onOpen={actions.openMission} anchor={anchor} />}
-    </MissionHover>
-  );
-}
-
 /**
  * The popover's body (PRD mission-pane-chip B10, B11), headed as the chip is:
  * the mission's number and title, then one line of its state (the cells and
@@ -171,7 +163,7 @@ export function MissionPopover({ paneId, mission, onOpen, onConversation }: { pa
   const device = useShellStore((s) => (mission.stale ? machineName(s.rest?.navigator?.devices, mission.device_id, t) : null));
   const ended = mission.status === "done" || mission.status === "cancelled";
   return (
-    <div className="flex min-w-0 flex-col [word-break:keep-all]" data-mission-popover={paneId} data-mission-popover-state={ended ? mission.status : "open"}>
+    <div className="flex min-w-0 flex-col break-keep" data-mission-popover={paneId} data-mission-popover-state={ended ? mission.status : "open"}>
       <div className="flex min-w-0 flex-col gap-xs px-sm pb-xs pt-sm">
         <div className="flex min-w-0 items-baseline gap-xs">
           <MissionNumber mission={mission} />
@@ -201,9 +193,10 @@ const HEAD_WORD = {
 /** `진행 중 ●●●○ 8/11` and, under it, the tally; nothing before the first plan, whose line is `계획 중` below (B10). */
 function OpenHead({ mission }: { mission: Mission }) {
   const { t } = useInterfaceTranslation();
+  const listed = useMissionListed(mission.id);
   if (mission.nodes.length === 0) return null;
   // The head reads the mission's own state; the decision has its own line below it.
-  const head = paneChipWords({ ...mission, decision: null });
+  const head = paneChipWords({ ...mission, decision: null }, listed);
   const { done, next } = missionTally(mission);
   return (
     <div className="flex min-w-0 flex-col gap-xs" data-mission-mini-head={head.state}>

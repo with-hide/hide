@@ -27,6 +27,7 @@ pub mod pairing;
 pub mod panes;
 pub mod stream;
 pub mod tap;
+pub mod told;
 
 pub use addr::{Candidate, PathKind, PeerAddr};
 pub use close::CloseCode;

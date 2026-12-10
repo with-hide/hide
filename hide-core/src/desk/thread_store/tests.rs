@@ -8,11 +8,14 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
         at_ms,
         mentions: Vec::new(),
         attachments: Vec::new(),
+        author: Default::default(),
+        intent: None,
     }
 }
 
 fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
     DeskItem::Reply {
+        end: None,
         id,
         agent: AdapterId::CODEX,
         text: text.into(),
@@ -26,6 +29,7 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         mentions: Vec::new(),
         missions: Vec::new(),
         automations: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -38,6 +42,8 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         attachments: Vec::new(),
         once: false,
         to_agent: None,
+        author: Default::default(),
+        intent: None,
     }
 }
 
@@ -50,7 +56,7 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
     let mut stored = Stored::default();
     stored.selection.agent = Some(AdapterId::CLAUDE);
     stored.settings.enabled = true;
-    stored.settings.cap = 3;
+    stored.settings.threads_cap = Some(3);
     for item in [
         user(1, "로그인 폴더 정리해줘", 10),
         reply(
@@ -142,7 +148,7 @@ fn an_earlier_conversation_becomes_thread_1_with_one_owner_only_copy_and_its_mar
 
     // desk.json keeps its settings and loses only what moved.
     assert!(stored.conversation.items.is_empty() && stored.queued.is_empty());
-    assert_eq!(stored.settings.cap, 3);
+    assert_eq!(stored.settings.threads_cap, Some(3));
     let written = super::super::DeskStore::new(file.clone()).restore();
     assert_eq!(written.settings, stored.settings);
     assert!(written.conversation.items.is_empty() && written.sessions.is_empty());
@@ -260,12 +266,23 @@ fn an_older_hide_reads_the_desk_json_this_build_writes() {
         dropped: u64,
         next_id: u64,
     }
+    // Its settings: both caps required, 1..8 (mission-135).
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct OlderSettings {
+        #[serde(default)]
+        enabled: bool,
+        default_agent: Option<AdapterId>,
+        location: crate::model::DeskLocation,
+        cap: u8,
+        threads_cap: u8,
+    }
     #[derive(Deserialize)]
     #[allow(dead_code)]
     struct OlderStored {
         schema_version: u32,
         selection: crate::model::DeskSelection,
-        settings: crate::model::DeskSettings,
+        settings: OlderSettings,
         conversation: OlderConversation,
         sessions: Vec<(AdapterId, String)>,
         choices: Vec<serde_json::Value>,
@@ -275,7 +292,7 @@ fn an_older_hide_reads_the_desk_json_this_build_writes() {
     start(&threads, &file);
     let older: OlderStored = serde_json::from_slice(&std::fs::read(&file).unwrap())
         .expect("an older Hide reads the store and its settings");
-    assert_eq!(older.settings.cap, 3);
+    assert_eq!((older.settings.cap, older.settings.threads_cap), (8, 3));
     assert!(older.settings.enabled);
 }
 
@@ -564,6 +581,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             text: "Merge".into(),
             at_ms: 9,
             message: 99,
+            author: Default::default(),
         }),
         replaced,
     };
@@ -1092,4 +1110,61 @@ fn a_fold_past_the_cap_lets_go_of_a_finished_one_first_then_the_oldest() {
     assert!(line.fold(5, true, every) && !line.folds(5));
     line.unfold(100);
     assert!(!line.folds(100));
+}
+
+/// with-hide/hide#3802: a line records each mission its sessions conduct
+/// once and keeps them in the written index, so a thread still names its
+/// missions after Hide starts again; at [`MAX_THREAD_MISSIONS`] the oldest
+/// finished one makes room, and with none finished a new one is left out.
+#[test]
+fn a_line_keeps_its_missions_across_the_index_and_drops_the_oldest_finished_at_the_cap() {
+    let mut line = full_line(1);
+    let running = |_: &str| false;
+    assert_eq!(line.record_mission("m-1", running), Ok(true));
+    assert_eq!(line.record_mission("m-1", running), Ok(false));
+    assert_eq!(line.record_mission("m-2", running), Ok(true));
+    let read = written(line);
+    assert_eq!(read.missions, ["m-1", "m-2"]);
+
+    let mut full = read;
+    full.missions = (0..MAX_THREAD_MISSIONS).map(|n| format!("m-{n}")).collect();
+    assert_eq!(
+        full.record_mission("m-new", running),
+        Err(MAX_THREAD_MISSIONS),
+        "nothing finished, nothing dropped"
+    );
+    assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
+    let finished = |id: &str| id == "m-4" || id == "m-9";
+    assert_eq!(full.record_mission("m-new", finished), Ok(true));
+    assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
+    assert!(
+        !full.missions.iter().any(|id| id == "m-4"),
+        "the oldest finished goes"
+    );
+    assert!(full.missions.iter().any(|id| id == "m-9"));
+    assert_eq!(full.missions.last().map(String::as_str), Some("m-new"));
+}
+
+/// with-hide/hide#3802, verify round 1 F1: the operator's answer to a
+/// mission the line records is kept with the index, one a mission, and an
+/// answer to a mission it does not record is not.
+#[test]
+fn a_line_keeps_the_operators_last_answer_to_each_of_its_missions() {
+    let mut line = full_line(1);
+    assert_eq!(line.record_mission("m-1", |_| false), Ok(true));
+    assert!(
+        !line.record_mission_answer("m-9", "no", 1),
+        "not one of its missions"
+    );
+    assert!(line.record_mission_answer("m-1", "first", 1));
+    assert!(line.record_mission_answer("m-1", "second", 2));
+    let read = written(line);
+    assert_eq!(
+        read.mission_answers,
+        [ThreadMissionAnswer {
+            mission: "m-1".into(),
+            text: "second".into(),
+            at_ms: 2
+        }]
+    );
 }

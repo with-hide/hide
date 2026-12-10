@@ -39,6 +39,7 @@ private final class Page: NSObject, WKURLSchemeHandler {
 
 final class NavigationPopupTests: XCTestCase {
     func testANewWindowOpensOutsideOnlyForHttps() {
+        WebKitStart.once()
         let opener = Opener()
         let done = Done()
         let configuration = WKWebViewConfiguration()

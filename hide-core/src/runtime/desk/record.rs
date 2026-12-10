@@ -19,8 +19,21 @@
 //! that came after its prompt ([`hide_desk::session::Arrivals`]): an end
 //! written before the newest two turns, such as one a resumed session's
 //! newest page holds, is no turn's.
+//!
+//! The same pages say what model and effort the session ran with
+//! ([`Record::choice`]): each page read is taken into one
+//! [`SessionChoice`], the rule a pane's session bar reads by, and the
+//! thread's bar shows it (`ThreadChoice::of`, with-hide/hide#3823).
+//!
+//! What started and has not ended is what the agent still runs
+//! ([`Record::running`]): a start this process's turns wrote that no end
+//! named since. While that list holds one, the thread reads the record
+//! forward again every [`RUNNING_READ`], so an end written after the turn
+//! closed takes its work off the list; it stops once nothing runs, and ends
+//! with the process, which ends the work with it (mission-135
+//! running-tray-bot).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -28,7 +41,9 @@ use std::time::Duration;
 
 use hide_desk::AdapterId;
 use hide_node_link::protocol::Call;
-use hide_session::thread::{ThreadCursor, ThreadPage, ThreadRead, ThreadRequest};
+use hide_session::thread::{
+    Field, PageChoice, SessionChoice, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, Unread,
+};
 use serde_json::{Value, json};
 
 use super::seat::SeatOrder;
@@ -40,6 +55,18 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Forward pages one read takes at most; past it the rest is read next time,
 /// from where this read ended.
 const MAX_PAGES: usize = 8;
+/// How often the record is read again while work it started has not ended:
+/// the core's interval for reading an agent's own files again
+/// (`crate::labels::worker::FOLLOW_UP_READ`).
+const RUNNING_READ: Duration = Duration::from_secs(3);
+/// The work a record lists as still running at most. Nothing it holds can
+/// be dropped, since none of it has ended, so past it a start is counted
+/// unlisted by its kind ([`Unlisted`]) and logged once
+/// (`desk.record_running_full`); the screen names fewer still and counts the
+/// rest (`seat::MAX_NAMED_RUNNING`).
+const MAX_RUNNING: usize = 1024;
+/// What a start's description keeps, enough for the one line a row shows.
+const MAX_STARTED_WORDS: usize = 512;
 /// The turns a mark may belong to: the running one and the one before it,
 /// whose end a read taken as it closed, or the next turn's read after the
 /// agent rested, may still be bringing in.
@@ -77,12 +104,87 @@ pub(super) struct Record {
     /// A refused read was logged; the next is logged only after one
     /// succeeds.
     refused: bool,
+    /// When this process's first turn's prompt went out: a start written
+    /// before it is an earlier process's, whose work ended with it.
+    opened_ms: Option<u64>,
+    /// The work started and not ended, oldest first ([`Self::running`]).
+    running: Vec<Started>,
+    /// The work started past [`MAX_RUNNING`], counted by kind and listed
+    /// nowhere ([`Self::unlisted`]).
+    unlisted: Unlisted,
+    /// A start past [`MAX_RUNNING`] was logged; the next is logged only
+    /// after the list has room again.
+    full: bool,
+    /// The model and the effort the pages read so far say the session ran
+    /// with ([`Self::choice`]).
+    choice: SessionChoice,
+    /// Each field the agent's records left unread, and why, already logged
+    /// for this record (at most two fields by four reasons).
+    unread: BTreeSet<(Field, Unread)>,
+    /// A page moved [`Self::choice`] since the thread last told it.
+    choice_moved: bool,
+}
+
+/// Work still running that the list holds no room for, by kind: counted, so
+/// the row still counts it and the record is still read until its end,
+/// which an end read forward naming no listed start takes off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Unlisted {
+    pub subagents: u32,
+    pub other: u32,
+}
+
+impl Unlisted {
+    fn is_empty(self) -> bool {
+        self.subagents == 0 && self.other == 0
+    }
+
+    /// The count of `kind`'s work.
+    fn of(&mut self, kind: Option<&str>) -> &mut u32 {
+        if kind == Some("subagent") {
+            &mut self.subagents
+        } else {
+            &mut self.other
+        }
+    }
+
+    /// Takes one of `kind`'s off, or of the other kind when `kind`'s has none
+    /// (an end that does not say its kind).
+    fn ended(&mut self, kind: Option<&str>) {
+        if *self.of(kind) > 0 {
+            *self.of(kind) -= 1;
+        } else if self.subagents > 0 {
+            self.subagents -= 1;
+        } else {
+            self.other = self.other.saturating_sub(1);
+        }
+    }
+}
+
+/// Background work the record says started and has not said ended: its
+/// start's `bg:<task>` id, which its end names, and what the start says.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Started {
+    pub id: String,
+    /// `command`, `subagent` or `monitor`, when the start says.
+    pub kind: Option<String>,
+    /// What the agent called the work, when the record says.
+    pub description: Option<String>,
+    /// The call that started it, whose input names it.
+    pub call: Option<String>,
+    pub at_ms: Option<u64>,
 }
 
 impl Record {
-    /// The record of `adapter`'s session `session_id`, run in `cwd` in the
-    /// operator's own account, when Hide reads its agent's thread.
-    pub(super) fn of(adapter: AdapterId, session_id: &str, cwd: &str) -> Option<Self> {
+    /// The record of `adapter`'s session `session_id`, run in `cwd` in
+    /// `account`, the one the process's profile runs in, when Hide reads its
+    /// agent's thread.
+    pub(super) fn of(
+        adapter: AdapterId,
+        session_id: &str,
+        cwd: &str,
+        account: hide_agent_adapter::AccountKey,
+    ) -> Option<Self> {
         let agent = hide_session::Agent::from_format(adapter.catalog().session?);
         if !hide_session::thread::reads(agent.format()) {
             return None;
@@ -93,18 +195,147 @@ impl Record {
                 reference_kind: "id".into(),
                 reference_value: session_id.to_owned(),
                 cwd: Some(cwd.to_owned()),
-                account: Default::default(),
+                account,
                 read: ThreadRead::Newest,
             },
             cursor: None,
             turns: VecDeque::new(),
             refused: false,
+            opened_ms: None,
+            running: Vec::new(),
+            unlisted: Unlisted::default(),
+            full: false,
+            choice: SessionChoice::default(),
+            unread: BTreeSet::new(),
+            choice_moved: false,
         })
+    }
+
+    /// What the pages read so far say the session ran with.
+    pub(super) fn choice(&self) -> &SessionChoice {
+        &self.choice
+    }
+
+    /// Forgets what the pages read so far said the session ran with, told
+    /// as a move when they had said anything.
+    fn forget_choice(&mut self) {
+        let said = Field::ALL
+            .iter()
+            .any(|field| self.choice.get(*field).is_some());
+        self.choice = SessionChoice::default();
+        self.choice_moved |= said;
+    }
+
+    /// Takes what a newest or forward page says of the session's model and
+    /// effort, and logs once each field the agent's records should name and
+    /// left unread (the bar then shows the default alone).
+    fn take_choice(&mut self, page: &ThreadPage) {
+        let agent = self.request.agent;
+        let taken = self.choice.take(agent, &PageChoice::of(page));
+        self.choice_moved |= taken.moved;
+        for (field, reason) in taken.unread {
+            if self.unread.insert((field, reason)) {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.choice_unread",
+                    "agent": agent.as_str(),
+                    "field": field.as_str(),
+                    "reason": reason.as_str(),
+                    "session": self.request.reference_value,
+                }));
+            }
+        }
     }
 
     /// Turn `tag`'s prompt went out at `since_ms`.
     fn turn(&mut self, tag: u64, since_ms: u64) {
+        self.opened_ms.get_or_insert(since_ms);
         remember_turn(&mut self.turns, tag, since_ms);
+    }
+
+    /// The work this process's agent started and the record has not said
+    /// ended, oldest first.
+    pub(super) fn running(&self) -> &[Started] {
+        &self.running
+    }
+
+    /// The work still running that the list holds no room for, by kind.
+    pub(super) fn unlisted(&self) -> Unlisted {
+        self.unlisted
+    }
+
+    /// Whether anything this process's agent started still runs, listed or
+    /// not.
+    fn runs(&self) -> bool {
+        !self.running.is_empty() || !self.unlisted.is_empty()
+    }
+
+    /// Keeps what mark `line` says of the work still running: a start this
+    /// process wrote joins the list, an end takes its start off. A start
+    /// with no time counts only when read forward, after the last read.
+    fn track(&mut self, line: &Value, forward: bool) {
+        let Some(id) = line.get("toolCallId").and_then(Value::as_str) else {
+            return;
+        };
+        let hide = line.pointer("/_meta/hide");
+        let at_ms = hide
+            .and_then(|hide| hide.get("at_ms"))
+            .and_then(Value::as_u64);
+        let this_process = match (at_ms, self.opened_ms) {
+            (Some(at), Some(opened)) => at >= opened,
+            (Some(_), None) => false,
+            (None, _) => forward,
+        };
+        if let Some(end) = hide.and_then(|hide| hide.get("background_end")) {
+            let listed = self.running.len();
+            self.running.retain(|started| started.id != id);
+            // An end this process wrote that names no listed start is one of
+            // the work counted unlisted, an earlier process's work having
+            // ended with it. Only an end read forward takes one off: a newest
+            // page read again after a refused cursor may hold an end the last
+            // read already took, and a count names no job to tell them apart
+            // (verify round 3). An end first read on such a page leaves its
+            // work counted, the one error left: ended work that still shows
+            // as running until the process ends, never running work that
+            // leaves the row early.
+            if self.running.len() == listed && this_process && forward {
+                self.unlisted.ended(end.get("kind").and_then(Value::as_str));
+            }
+            return;
+        }
+        let Some(start) = hide.and_then(|hide| hide.get("background_start")) else {
+            return;
+        };
+        if !this_process || self.running.iter().any(|started| started.id == id) {
+            return;
+        }
+        if self.running.len() >= MAX_RUNNING {
+            let count = self.unlisted.of(start.get("kind").and_then(Value::as_str));
+            *count = count.saturating_add(1);
+            if !std::mem::replace(&mut self.full, true) {
+                crate::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.record_running_full",
+                    "agent": self.request.agent.as_str(),
+                    "cap": MAX_RUNNING,
+                }));
+            }
+            return;
+        }
+        self.full = false;
+        let word = |key: &str| {
+            start
+                .get(key)
+                .and_then(Value::as_str)
+                .map(|text| crate::desk::cut_text(text, MAX_STARTED_WORDS))
+        };
+        self.running.push(Started {
+            id: id.to_owned(),
+            kind: word("kind"),
+            description: word("description"),
+            call: word("call"),
+            at_ms,
+        });
     }
 
     /// Reads what the record wrote since the last read and answers the
@@ -130,9 +361,14 @@ impl Record {
                             "component": "desk",
                             "kind": "desk.record_unread",
                             "agent": self.request.agent.as_str(),
+                            "session": self.request.reference_value,
                             "error": error.to_string(),
                         }));
                     }
+                    // What the record proved is not known now: the bar shows
+                    // the default until a read proves it again from the
+                    // newest page.
+                    self.forget_choice();
                     // A replaced file refuses the cursor: the next read
                     // starts again from its newest page.
                     if forward {
@@ -142,6 +378,7 @@ impl Record {
                 }
             };
             self.refused = false;
+            self.take_choice(&page);
             let more = page.more;
             self.cursor = Some(page.end.clone());
             let updates = page
@@ -166,6 +403,7 @@ impl Record {
             let Some(line) = crate::desk::kept_mark(&update) else {
                 continue;
             };
+            self.track(&line, forward);
             let owner = match line.pointer("/_meta/hide/at_ms").and_then(Value::as_u64) {
                 Some(at) => self
                     .turns
@@ -215,20 +453,37 @@ fn pending(shared: &Shared) -> MutexGuard<'_, Pending> {
 /// The thread that reads one Desk session's record. Dropping it ends the
 /// thread after the read under way and what was asked behind it, each at
 /// most [`MAX_PAGES`] pages of [`READ_TIMEOUT`] (160 s together); the seat's
-/// runner never waits for it.
+/// runner never waits for it. The seat's runner drops it with the process,
+/// so the reads again while work runs ([`RUNNING_READ`]) end with it too.
 pub(super) struct Follow {
     shared: Shared,
 }
 
 impl Follow {
-    /// Starts the thread over `record`; what it finds goes to the seat's
-    /// runner as [`SeatOrder::Background`].
-    pub(super) fn start(record: Record, orders: Sender<SeatOrder>) -> std::io::Result<Self> {
+    /// Starts the thread over `record`, the record of the process `grant`;
+    /// what it finds goes to the seat's runner as [`SeatOrder::Background`],
+    /// the work still running, each time it changes, as
+    /// [`SeatOrder::Running`], and what the session ran with, each time it
+    /// changes, as [`SeatOrder::Choice`].
+    pub(super) fn start(
+        record: Record,
+        orders: Sender<SeatOrder>,
+        grant: u64,
+    ) -> std::io::Result<Self> {
+        Self::start_every(record, orders, grant, RUNNING_READ)
+    }
+
+    fn start_every(
+        record: Record,
+        orders: Sender<SeatOrder>,
+        grant: u64,
+        every: Duration,
+    ) -> std::io::Result<Self> {
         let shared = Shared::default();
         let thread = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("hide-core-desk-record".into())
-            .spawn(move || follow(record, &thread, &orders))?;
+            .spawn(move || follow(record, &thread, &orders, grant, every))?;
         Ok(Self { shared })
     }
 
@@ -248,29 +503,79 @@ impl Drop for Follow {
 
 /// Reads the record each time something is pending, taking every ask that
 /// waited behind a slow read as one read, since one read takes everything
-/// written until then.
-fn follow(mut record: Record, shared: &Shared, orders: &Sender<SeatOrder>) {
+/// written until then; and, while work the record started has not ended,
+/// listed or counted unlisted,
+/// again every `every` through the node the last ask named, forward from
+/// where the last read ended, until nothing runs or the seat lets it go.
+fn follow(
+    mut record: Record,
+    shared: &Shared,
+    orders: &Sender<SeatOrder>,
+    grant: u64,
+    every: Duration,
+) {
+    let mut node: Option<Arc<dyn NodeLink>> = None;
     loop {
-        let (turns, node) = {
+        let turns = {
             let mut waiting = pending(shared);
-            while waiting.node.is_none() && !waiting.closed {
-                waiting = shared
-                    .1
-                    .wait(waiting)
-                    .unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if waiting.node.is_some() {
+                    break;
+                }
+                if waiting.closed {
+                    return;
+                }
+                if node.is_some() && record.runs() {
+                    let (next, wait) = shared
+                        .1
+                        .wait_timeout(waiting, every)
+                        .unwrap_or_else(PoisonError::into_inner);
+                    waiting = next;
+                    if wait.timed_out() && waiting.node.is_none() && !waiting.closed {
+                        break;
+                    }
+                } else {
+                    waiting = shared
+                        .1
+                        .wait(waiting)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
             }
-            let Some(node) = waiting.node.take() else {
-                return;
-            };
-            (std::mem::take(&mut waiting.turns), node)
+            if let Some(asked) = waiting.node.take() {
+                node = Some(asked);
+            }
+            std::mem::take(&mut waiting.turns)
+        };
+        let Some(link) = node.clone() else {
+            continue;
         };
         for (tag, since_ms) in turns {
             record.turn(tag, since_ms);
         }
-        for mark in record.read(node.as_ref()) {
+        let before = (record.running().to_vec(), record.unlisted());
+        for mark in record.read(link.as_ref()) {
             let sent = orders.send(SeatOrder::Background {
                 tag: mark.tag,
                 line: mark.line,
+            });
+            if sent.is_err() {
+                return;
+            }
+        }
+        if record.running() != before.0.as_slice() || record.unlisted() != before.1 {
+            let sent = orders.send(SeatOrder::Running {
+                grant,
+                work: record.running().to_vec(),
+                unlisted: record.unlisted(),
+            });
+            if sent.is_err() {
+                return;
+            }
+        }
+        if std::mem::take(&mut record.choice_moved) {
+            let sent = orders.send(SeatOrder::Choice {
+                grant,
+                choice: record.choice().clone(),
             });
             if sent.is_err() {
                 return;
@@ -284,7 +589,8 @@ mod tests {
     use super::*;
 
     fn record() -> Record {
-        Record::of(AdapterId::CLAUDE, "s1", "/desk").expect("Claude Code writes its ends")
+        Record::of(AdapterId::CLAUDE, "s1", "/desk", Default::default())
+            .expect("Claude Code writes its ends")
     }
 
     fn call(id: &str) -> Value {
@@ -297,6 +603,194 @@ mod tests {
             hide["at_ms"] = json!(at);
         }
         json!({"sessionUpdate": "tool_call", "toolCallId": format!("bg:{task}"), "title": "", "_meta": {"hide": hide}})
+    }
+
+    fn start(task: &str, at: Option<u64>) -> Value {
+        let mut hide =
+            json!({"background_start": {"kind": "command", "call": format!("toolu_{task}")}});
+        if let Some(at) = at {
+            hide["at_ms"] = json!(at);
+        }
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": format!("bg:{task}"), "_meta": {"hide": hide}})
+    }
+
+    fn running(record: &Record) -> Vec<&str> {
+        record
+            .running()
+            .iter()
+            .map(|started| started.id.as_str())
+            .collect()
+    }
+
+    /// What started and has not ended is what still runs: a start this
+    /// process's turns wrote joins the list with what it says, its end
+    /// takes it off whichever turn wrote it, and a start written before the
+    /// process's first turn, an earlier process's whose work ended with it,
+    /// or one with no time on a newest page read again, never joins.
+    #[test]
+    fn what_started_and_has_not_ended_is_what_still_runs() {
+        let mut record = record();
+        record.turn(7, 100);
+        record.marks(
+            [
+                start("old", Some(90)),
+                start("b1", Some(120)),
+                start("b2", Some(130)),
+            ],
+            false,
+        );
+        assert_eq!(running(&record), ["bg:b1", "bg:b2"]);
+        assert_eq!(
+            record.running()[0],
+            Started {
+                id: "bg:b1".into(),
+                kind: Some("command".into()),
+                description: None,
+                call: Some("toolu_b1".into()),
+                at_ms: Some(120),
+            }
+        );
+        record.turn(8, 200);
+        record.turn(9, 300);
+        record.marks([end("b1", Some(350)), end("old", Some(360))], true);
+        assert_eq!(running(&record), ["bg:b2"]);
+        record.marks([start("b3", None)], false);
+        assert_eq!(running(&record), ["bg:b2"]);
+        record.marks([start("b3", None), start("b2", Some(370))], true);
+        assert_eq!(running(&record), ["bg:b2", "bg:b3"]);
+    }
+
+    /// Nothing it holds has ended, so a full list drops none of it: the
+    /// oldest, whose end has not come, still runs once the others end
+    /// (verify round 1), and a start past [`MAX_RUNNING`] is counted
+    /// unlisted, so it still runs, and the record is still read, until an
+    /// end names it (verify round 2).
+    #[test]
+    fn a_full_list_keeps_every_start_that_has_not_ended_listed_or_counted() {
+        let mut record = record();
+        record.turn(1, 100);
+        let starts: Vec<Value> = (0..=MAX_RUNNING as u64)
+            .map(|at| start(&format!("b{at}"), Some(200 + at)))
+            .collect();
+        record.marks(starts, true);
+        assert_eq!(record.running().len(), MAX_RUNNING);
+        assert_eq!(record.running()[0].id, "bg:b0");
+        assert_eq!(
+            record.unlisted(),
+            Unlisted {
+                subagents: 0,
+                other: 1
+            }
+        );
+        let ends: Vec<Value> = (1..MAX_RUNNING as u64)
+            .map(|at| end(&format!("b{at}"), Some(5_000)))
+            .collect();
+        record.marks(ends, true);
+        assert_eq!(running(&record), ["bg:b0"]);
+        record.marks([end("b0", Some(5_000))], true);
+        assert!(record.running().is_empty());
+        assert!(record.runs(), "the unlisted start has not ended");
+        // An earlier process's end changes nothing of this one's.
+        record.marks([end("old", Some(50))], true);
+        assert_eq!(
+            record.unlisted(),
+            Unlisted {
+                subagents: 0,
+                other: 1
+            }
+        );
+        record.marks([end(&format!("b{MAX_RUNNING}"), Some(6_000))], true);
+        assert!(!record.runs());
+    }
+
+    /// The node a read asks through, telling the test of each read.
+    struct Told {
+        pages: Pages,
+        reads: Sender<()>,
+    }
+
+    impl NodeLink for Told {
+        fn reader_features(&self) -> Option<&hide_node_link::sessions::ReaderFeatures> {
+            self.pages.reader_features()
+        }
+
+        fn call(
+            &self,
+            call: Call,
+            timeout: Duration,
+        ) -> Result<hide_node_link::LinkAnswer, hide_node_link::LinkError> {
+            let answer = self.pages.call(call, timeout);
+            let _ = self.reads.send(());
+            answer
+        }
+    }
+
+    /// The next order the record's thread sends, a list of the work still
+    /// running, after the marks that come before it.
+    fn next_running(received: &std::sync::mpsc::Receiver<SeatOrder>) -> (u64, Vec<String>) {
+        loop {
+            match received.recv_timeout(READ_TIMEOUT).expect("an order") {
+                SeatOrder::Running { grant, work, .. } => {
+                    return (grant, work.into_iter().map(|started| started.id).collect());
+                }
+                SeatOrder::Background { .. } => {}
+                _ => panic!("the record worker sends marks and lists"),
+            }
+        }
+    }
+
+    /// Work started in a turn and ended after the turn closed leaves the
+    /// list at the next read, which the thread takes on its own while
+    /// something runs, forward from where the last read ended; once nothing
+    /// runs it reads no more until asked.
+    #[test]
+    fn an_end_written_after_the_turn_takes_its_work_off_at_the_next_read() {
+        let (reads, read) = std::sync::mpsc::channel();
+        let node = Arc::new(Told {
+            pages: Pages::of([
+                page(1, json!([start("b1", Some(150))]), false),
+                page(2, json!([]), false),
+                page(3, json!([end("b1", Some(400))]), false),
+            ]),
+            reads,
+        });
+        let (orders, received) = std::sync::mpsc::channel();
+        let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
+        follow.read(1, 100, node.clone());
+        assert_eq!(next_running(&received), (7, vec!["bg:b1".to_owned()]));
+        assert_eq!(next_running(&received), (7, Vec::new()));
+        for _ in 0..3 {
+            read.recv_timeout(READ_TIMEOUT).expect("a read");
+        }
+        // Nothing runs: no read comes in a hundred of its intervals.
+        assert!(read.recv_timeout(Duration::from_millis(100)).is_err());
+        let reads = node.pages.reads();
+        assert_eq!(reads[0], ThreadRead::Newest);
+        assert_eq!(
+            reads[1..].iter().map(position).collect::<Vec<_>>(),
+            [Some(1), Some(2)]
+        );
+        drop(follow);
+    }
+
+    /// A read that finds nothing started takes no read of its own after it.
+    #[test]
+    fn with_nothing_running_the_record_is_read_only_when_asked() {
+        let (reads, read) = std::sync::mpsc::channel();
+        let node = Arc::new(Told {
+            pages: Pages::of([page(1, json!([end("b0", Some(150))]), false)]),
+            reads,
+        });
+        let (orders, received) = std::sync::mpsc::channel();
+        let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
+        follow.read(1, 100, node.clone());
+        read.recv_timeout(READ_TIMEOUT).expect("the asked read");
+        assert!(read.recv_timeout(Duration::from_millis(100)).is_err());
+        drop(follow);
+        while let Ok(order) = received.recv_timeout(READ_TIMEOUT) {
+            assert!(matches!(order, SeatOrder::Background { .. }));
+        }
+        assert_eq!(node.pages.reads(), [ThreadRead::Newest]);
     }
 
     /// An end belongs to the turn whose prompt went out last before the
@@ -376,7 +870,7 @@ mod tests {
             false,
         )]));
         let (orders, received) = std::sync::mpsc::channel();
-        let follow = Follow::start(record(), orders).unwrap();
+        let follow = Follow::start(record(), orders, 1).unwrap();
         follow.read(7, 100, blocked);
         reading
             .recv_timeout(READ_TIMEOUT)
@@ -446,6 +940,7 @@ mod tests {
     struct Pages {
         answers: std::sync::Mutex<VecDeque<Result<Value, hide_node_link::LinkError>>>,
         reads: std::sync::Mutex<Vec<ThreadRead>>,
+        accounts: std::sync::Mutex<Vec<hide_agent_adapter::AccountKey>>,
     }
 
     impl Pages {
@@ -453,11 +948,17 @@ mod tests {
             Self {
                 answers: std::sync::Mutex::new(answers.into_iter().collect()),
                 reads: std::sync::Mutex::default(),
+                accounts: std::sync::Mutex::default(),
             }
         }
 
         fn reads(&self) -> Vec<ThreadRead> {
             std::mem::take(&mut *self.reads.lock().unwrap())
+        }
+
+        /// The account each read asked in.
+        fn accounts(&self) -> Vec<hide_agent_adapter::AccountKey> {
+            std::mem::take(&mut *self.accounts.lock().unwrap())
         }
     }
 
@@ -476,6 +977,7 @@ mod tests {
             let Call::SessionThread { request } = call else {
                 panic!("the record read asks only for the session's thread");
             };
+            self.accounts.lock().unwrap().push(request.account.clone());
             self.reads.lock().unwrap().push(request.read);
             let answer = self
                 .answers
@@ -567,6 +1069,182 @@ mod tests {
         );
     }
 
+    /// A newest page read again after a refused cursor holds an end the
+    /// last read already took: it lowers the unlisted count no second time,
+    /// so the start past [`MAX_RUNNING`] whose end has not come still runs
+    /// (verify round 3).
+    #[test]
+    fn verifier_cursor_recovery_does_not_end_a_different_unlisted_job() {
+        let mut record = record();
+        record.turn(7, 100);
+        let starts: Vec<Value> = (0..=MAX_RUNNING as u64)
+            .map(|at| start(&format!("b{at}"), Some(150 + at)))
+            .collect();
+        let ends: Vec<Value> = (1..MAX_RUNNING as u64)
+            .map(|at| end(&format!("b{at}"), Some(6_000)))
+            .collect();
+        let pages = Pages::of([
+            page(1, json!(starts), false),
+            page(2, json!([end("b0", Some(5_000))]), false),
+            refused("thread_cursor_stale"),
+            page(3, json!([end("b0", Some(5_000))]), false),
+            page(4, json!(ends), false),
+        ]);
+        for _ in 0..5 {
+            record.read(&pages);
+        }
+        assert!(record.running().is_empty());
+        assert_eq!(
+            pages.reads().iter().map(position).collect::<Vec<_>>(),
+            [None, Some(1), Some(2), None, Some(3)]
+        );
+        assert_eq!(
+            record.unlisted().other,
+            1,
+            "b{MAX_RUNNING} started and has no end: b0's end read again must not take it off"
+        );
+        assert!(record.runs(), "the unlisted start still runs");
+    }
+
+    /// A start past [`MAX_RUNNING`] counts on whichever page first shows it,
+    /// so running work never goes uncounted, while its end lowers the count
+    /// only when read forward: on a newest page it may be one already taken.
+    #[test]
+    fn an_unlisted_start_counts_on_any_page_and_its_end_only_read_forward() {
+        let mut record = record();
+        record.turn(1, 100);
+        let starts: Vec<Value> = (0..MAX_RUNNING as u64)
+            .map(|at| start(&format!("b{at}"), Some(200 + at)))
+            .collect();
+        record.marks(starts, true);
+        record.marks([start("past", Some(5_000))], false);
+        assert_eq!(record.unlisted().other, 1);
+        record.marks([end("past", Some(6_000))], false);
+        assert_eq!(record.unlisted().other, 1);
+        record.marks([end("past", Some(6_000))], true);
+        assert!(record.unlisted().is_empty());
+    }
+
+    /// A page ending at `at` that says `choice` of the session's model and
+    /// effort, its replies falling as `replied`, with the counts `skipped`.
+    fn named(
+        at: usize,
+        choice: Value,
+        replied: Value,
+        skipped: Value,
+    ) -> Result<Value, hide_node_link::LinkError> {
+        let mut page = page(at, json!([]), false)?;
+        page["choice"] = choice;
+        page["replied"] = replied;
+        page["skipped"] = skipped;
+        Ok(page)
+    }
+
+    /// What the session ran with reaches the seat each time a read moves
+    /// it, by the rule a pane's bar reads by: a name no reply has run with
+    /// yet, then the reply that proves it read forward; a read that moves
+    /// nothing tells nothing, and a read that fails forgets what was proven
+    /// (with-hide/hide#3823).
+    #[test]
+    fn what_the_session_ran_with_reaches_the_seat_each_time_it_moves() {
+        use hide_session::thread::Ran;
+        let (reads, read) = std::sync::mpsc::channel();
+        let node = Arc::new(Told {
+            pages: Pages::of([
+                named(1, json!({"model": "claude-opus-5-5"}), json!({}), json!({})),
+                named(2, json!({}), json!({"model": {"before": true}}), json!({})),
+                named(3, json!({}), json!({"model": {"before": true}}), json!({})),
+                refused("thread_unreadable"),
+            ]),
+            reads,
+        });
+        let (orders, received) = std::sync::mpsc::channel();
+        let follow = Follow::start_every(record(), orders, 7, Duration::from_millis(1)).unwrap();
+        for tag in 1..=4 {
+            follow.read(tag, 100 * tag, node.clone());
+            read.recv_timeout(READ_TIMEOUT).expect("a read");
+        }
+        drop(follow);
+        let told: Vec<(u64, Option<Ran>)> = received
+            .iter()
+            .map(|order| match order {
+                SeatOrder::Choice { grant, choice } => (grant, choice.get(Field::Model).cloned()),
+                _ => panic!("the pages name no background work"),
+            })
+            .collect();
+        let ran = |replied| {
+            Some(Ran {
+                name: "claude-opus-5-5".to_owned(),
+                replied,
+            })
+        };
+        // A read that fails knows nothing of now: the bar goes back to the
+        // default until a read proves it again (review round 1, 2).
+        assert_eq!(told, [(7, ran(false)), (7, ran(true)), (7, None)]);
+    }
+
+    /// A profile's session is written in its own account's folder: the
+    /// record is asked for there, never in the default account (review
+    /// round 1, 4).
+    #[test]
+    fn a_profile_s_record_is_read_in_its_own_account() {
+        let account = hide_agent_adapter::AccountKey::Folder("/profiles/work/.claude".into());
+        let mut record =
+            Record::of(AdapterId::CLAUDE, "s1", "/desk", account.clone()).expect("read");
+        let pages = Pages::of([page(1, json!([]), false)]);
+        record.read(&pages);
+        assert_eq!(pages.accounts(), [account]);
+    }
+
+    /// A field the agent's records should name and leave unread is logged
+    /// once a record, by agent, field and reason, never a word of the
+    /// session; the field stays unknown, which the bar shows as the default.
+    #[test]
+    fn a_field_the_records_leave_unread_is_logged_once_a_record() {
+        let mut record = record();
+        record.turn(1, 100);
+        let pages = Pages::of([
+            named(
+                1,
+                json!({}),
+                json!({"model": {"lost": true}}),
+                json!({"model_missing": 1}),
+            ),
+            named(
+                2,
+                json!({}),
+                json!({"model": {"lost": true}}),
+                json!({"model_missing": 1}),
+            ),
+        ]);
+        let ((), logged) = crate::diagnostics::capture(|| {
+            record.read(&pages);
+            record.read(&pages);
+        });
+        let unread: Vec<_> = logged
+            .iter()
+            .filter(|event| event["kind"] == "desk.choice_unread")
+            .map(|event| {
+                (
+                    event["component"].clone(),
+                    event["agent"].clone(),
+                    event["field"].clone(),
+                    event["reason"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            unread,
+            [(
+                json!("desk"),
+                json!("claude"),
+                json!("model"),
+                json!("name_missing")
+            )]
+        );
+        assert_eq!(record.choice().get(Field::Model), None);
+    }
+
     /// Every Desk agent whose thread Hide reads has its record read, Pi's
     /// too, whose record writes no background end but marks where it
     /// compacted.
@@ -580,7 +1258,10 @@ mod tests {
             AdapterId::ANTIGRAVITY,
             AdapterId::GROK,
         ] {
-            assert!(Record::of(adapter, "s1", "/desk").is_some(), "{adapter:?}");
+            assert!(
+                Record::of(adapter, "s1", "/desk", Default::default()).is_some(),
+                "{adapter:?}"
+            );
         }
     }
 }

@@ -34,7 +34,7 @@ fn needs_you(runtime: &Runtime) -> Vec<u64> {
 
 /// A Desk whose thread started session `b0` in pane `p0`, its row `row`.
 fn with_session(root: &std::path::Path, row: crate::model::SidebarAgentSnapshot) -> (Runtime, u64) {
-    let mut runtime = desk(root, 4, &["b0"]);
+    let mut runtime = desk(root, &["b0"]);
     runtime.start_test_desk();
     let thread = runtime.test_thread();
     runtime.desk_thread_spawned(thread, "intent-b0");
@@ -49,7 +49,7 @@ fn with_session(root: &std::path::Path, row: crate::model::SidebarAgentSnapshot)
 fn row_1_a_sent_post_waits_while_its_seat_opens_and_in_the_seat_line() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = started(root.path());
-    runtime.test_desk_stored().settings.threads_cap = 1;
+    runtime.test_desk_stored().settings.threads_cap = Some(1);
     call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
     sent(&received);
     let first = runtime.test_thread();
@@ -108,6 +108,81 @@ fn row_3_a_session_at_work_under_its_bot_at_rest_stands_still() {
     assert!(needs_you(&runtime).is_empty());
 }
 
+/// Row 3 with its reply not read (with-hide/hide#3821): the bot's turn ends
+/// while the session it started works, its reply not read. A reply it
+/// finished stands green over that work, as a session's finished turn stands
+/// over its children, and the thread is a line to read rather than one at
+/// work, as the bot's tile says; read, it waits on its session again. A reply
+/// the operator stopped (■) is no finished turn: it waits on the session, as
+/// a session's stop does.
+#[test]
+fn row_3_a_finished_reply_not_read_stands_over_its_session_at_work_until_read() {
+    use crate::agent_state::notice_table::NoticeKind;
+    // The notice list as a window gets it, after Desk publishes its sections.
+    let kinds = |runtime: &mut Runtime| -> Vec<NoticeKind> {
+        runtime.compose_desk_sections();
+        runtime.snapshot_delta_payload(0);
+        crate::agent_state::notices::Memo::default()
+            .compose(&runtime.snapshot)
+            .items
+            .iter()
+            .map(|item| item.kind)
+            .filter(|kind| {
+                matches!(
+                    kind,
+                    NoticeKind::BotThreadUnreadReply | NoticeKind::BotThreadWorking
+                )
+            })
+            .collect()
+    };
+    // The bot's turn under way in the thread's seat, as tag 1, says a word and
+    // ends as `outcome` says while the session it started works.
+    let turn_ends = |outcome: TurnOutcome| {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, thread) =
+            with_session(root.path(), session_row("p0", "s-b0", false, true));
+        // Hide Bot on, so its threads stand on the notice list.
+        runtime.test_desk_stored().settings.enabled = true;
+        runtime.test_turn_start();
+        assert!(runtime.test_seat_report(SeatReport::Text {
+            tag: 1,
+            text: "세션을 띄웠어요".into(),
+        }));
+        if matches!(outcome, TurnOutcome::Cancelled) {
+            call(&mut runtime, json!({"stop": {"thread": thread}})).unwrap();
+        }
+        runtime.test_seat_report(SeatReport::TurnEnded { tag: 1, outcome });
+        (root, runtime, thread)
+    };
+
+    let (_root, mut runtime, thread) = turn_ends(TurnOutcome::Done);
+    let row = thread_row(&runtime, thread);
+    assert_eq!(
+        (row.state, row.mark, row.unread),
+        (DeskThreadState::Working, RowMark::Done, true)
+    );
+    assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadUnreadReply]);
+    assert!(event(
+        &mut runtime,
+        "desk_thread_seen",
+        json!({"thread": thread})
+    ));
+    assert_eq!(
+        dot(&runtime, thread),
+        (DeskThreadState::Working, RowMark::Waiting)
+    );
+    assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadWorking]);
+    assert!(needs_you(&runtime).is_empty());
+
+    let (_root, mut runtime, thread) = turn_ends(TurnOutcome::Cancelled);
+    let row = thread_row(&runtime, thread);
+    assert_eq!(
+        (row.state, row.mark, row.unread),
+        (DeskThreadState::Working, RowMark::Waiting, true)
+    );
+    assert_eq!(kinds(&mut runtime), vec![NoticeKind::BotThreadWorking]);
+}
+
 /// Row 4: a session that asks its bot wakes the bot, which takes it up;
 /// the operator is not called.
 #[test]
@@ -123,19 +198,20 @@ fn row_4_a_session_asking_its_bot_wakes_the_bot_and_calls_no_one() {
     assert!(bot.asks().is_empty());
 }
 
-/// Row 5: the work done and its result left, the thread rests unread, and
-/// a result is not a question, so no one is called.
+/// Row 5: the work done and its result left, the thread rests unread with a
+/// session's finished turn to read as its one mark, and a result is not a
+/// question, so no one is called.
 #[test]
 fn row_5_a_result_left_rests_unread() {
     let root = tempfile::tempdir().unwrap();
-    let mut runtime = desk(root.path(), 4, &[]);
+    let mut runtime = desk(root.path(), &[]);
     runtime.start_test_desk();
     let thread = runtime.test_thread();
     runtime.test_thread_reply(thread, 1);
     let row = thread_row(&runtime, thread);
     assert_eq!(
         (row.state, row.mark, row.unread),
-        (DeskThreadState::Done, RowMark::Quiet, true)
+        (DeskThreadState::Done, RowMark::Done, true)
     );
     assert!(needs_you(&runtime).is_empty());
 }
@@ -239,6 +315,29 @@ fn row_7_a_session_merely_open_rests_its_thread() {
     };
     assert!(super::has_work(line, &held), "its place keeps the thread");
     assert_eq!(super::desk_thread_state(line, &held), DeskThreadState::Done);
+}
+
+/// with-hide/hide#3838, a pane parent's handoff's rule: a session the thread
+/// started that is not its work (one it handed off, a Conductor, the
+/// operator's own root from the start) asks on its own row; the thread rests
+/// and shows no question for it, so its dot never asks what it cannot show.
+#[test]
+fn a_session_it_does_not_keep_asks_on_its_own_row_and_its_thread_rests() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, thread) = with_session(root.path(), session_row("p0", "s-b0", true, false));
+    assert_eq!(
+        dot(&runtime, thread),
+        (DeskThreadState::Done, RowMark::Quiet)
+    );
+    assert!(needs_you(&runtime).is_empty());
+    let read = crate::model::DeskThreadRead {
+        thread: Some(thread),
+        ..Default::default()
+    };
+    let page = runtime
+        .desk_thread_page(&read, crate::model::DESK_THREAD_PAGE_BYTES)
+        .expect("its page");
+    assert_eq!(page.question, None);
 }
 
 /// Row 8: a long rest leaves the thread as it was: its session asleep and

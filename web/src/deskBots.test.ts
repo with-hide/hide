@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, botTiles, handingCard, roomGroups, roomRows, rowProjectNames } from "./deskBots";
+import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
+import type { Notice, Notices } from "./notices";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
 import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
 
@@ -18,13 +19,14 @@ describe("a bot's room", () => {
 
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
     const open = openThread(DESK_ROOM_CLOSED, 4, "b1");
-    expect(open).toMatchObject({ bot: "b1", thread: 4, session: null });
+    expect(open).toMatchObject({ bot: "b1", thread: 4, left: null });
     expect(openBot(open, "b1")).toBe(open);
-    expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, session: null });
-    // A side an older Hide kept on a thread's session tab comes back on that thread: the session lives in the Workspace.
-    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, session: null, from: null, desk: false });
-    expect(openBot(open, "hide", { session: "w1:p9" })).toMatchObject({ bot: "hide", thread: null, session: "w1:p9" });
-    expect(openSession(open, "w1:p3")).toMatchObject({ bot: "b1", thread: null, session: "w1:p3" });
+    expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, left: null });
+    // A side an older Hide kept with a session comes back on its thread, else on 개요: a session never stands at the
+    // right (operator decision 2026-12-09, thread #66).
+    expect(openBot(open, "hide", { thread: 2, session: "w1:p9" })).toMatchObject({ bot: "hide", thread: 2, left: null });
+    expect(openBot(open, "hide", { session: "w1:p9" })).toMatchObject({ bot: "hide", thread: null, left: null });
+    expect(openSession(open, "w1:p3")).toMatchObject({ bot: "b1", thread: 4, left: { session: { pane: "w1:p3" } } });
   });
 });
 
@@ -37,7 +39,7 @@ const BOT: DeskBot = {
 describe("a bot's settings as a save sends them", () => {
   it("sends every field of a new bot, its face only when one was picked", () => {
     const draft = { ...botDraft(null, { agent: "codex", model: null, effort: null }), name: "  리뷰  " };
-    expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, project: null, words: "", memory: true });
+    expect(botEditOf(null, draft, null)).toEqual({ name: "리뷰", agent: "codex", model: null, effort: null, profile: null, project: null, words: "", memory: true });
     const picked = { ...draft, look: { animal: "fox", color: "sage" } as const };
     expect(botEditOf(null, picked, null)).toMatchObject({ look: { animal: "fox", color: "sage" } });
     expect(botEditOf(null, { ...draft, photo: { kind: "new", url: "blob:x" } }, "stage-0")).toMatchObject({ photo: "stage-0" });
@@ -47,6 +49,8 @@ describe("a bot's settings as a save sends them", () => {
     const draft = botDraft(BOT, { agent: null, model: null, effort: null });
     expect(botEditOf(BOT, draft, null)).toEqual({});
     expect(botEditOf(BOT, { ...draft, words: "두 줄로", project: null }, null)).toEqual({ words: "두 줄로", project: null });
+    // mission-132: a profile picked for the bot goes as its model does.
+    expect(botEditOf(BOT, { ...draft, profile: "p-work" }, null)).toEqual({ profile: "p-work" });
   });
 
   it("takes the picture away with a picked look or the name's, and keeps it while only the name changes", () => {
@@ -109,47 +113,38 @@ describe("a bot's projects, case by case", () => {
   });
 });
 
-// PR 3553 review round 3, 3: 개요 is the core's parts of the bot as they come (`desk_threads.bots[].parts`), then a
-// project only a session, a mission or a file lies in, then 프로젝트 없음.
-describe("개요's groups", () => {
-  const part = (project: DeskThreadProject | null, start: boolean, threads: number, recent: number[] = []): DeskBotPart => ({
-    project, start, threads, recent: recent.map((number) => ({ number, title: `#${number}`, replies: 0, last_at_unix_ms: number })),
-  });
-  const card = (workspace: string | null, label = "") => ({ project: { workspace_id: workspace, label } });
-  const drawn = (groups: ReturnType<typeof roomGroups<ReturnType<typeof card>, string>>) =>
-    groups.map((one) => [one.project?.label ?? "없음", one.start, one.count, one.threads.map((thread) => thread.number), one.sessions.length, one.files.length]);
+// PR 3553 review round 3, 3; mission-134 decision 2: 개요's projects are the core's parts of the bot as they come
+// (`desk_threads.bots[].parts`), one row each, then a project only a mission or a file lies in, then 프로젝트 없음.
+describe("개요's projects", () => {
+  const part = (project: DeskThreadProject | null, start: boolean, threads: number): DeskBotPart => ({ project, start, threads, recent: [] });
+  const drawn = (rows: ReturnType<typeof roomProjects>) => rows.map((one) => [one.project?.label ?? "없음", one.start, one.count]);
 
-  it("keeps the core's parts, order and counts, and places each session and file in its project", () => {
-    const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12, [9, 8]), part({ id: "w-old", label: "old", gone: true }, false, 3, [5]), part(null, false, 2, [4])];
-    const groups = roomGroups(parts, { sessions: [card("w-start", "start"), card("w-zed", "zed"), card(null)], missions: [card("w-api", "api")], files: ["f-start", "f-api"] }, (file) => (file === "f-start" ? { id: "w-start", label: "start" } : { id: "w-api", label: "api" }));
-    expect(drawn(groups)).toEqual([
-      ["start", true, 12, [9, 8], 1, 1],
-      ["old", false, 3, [5], 0, 0],
-      // A project only a session, a mission or a file lies in follows by name, listed and never gone.
-      ["api", false, 0, [], 0, 1],
-      ["zed", false, 0, [], 1, 0],
-      ["없음", false, 2, [4], 1, 0],
-    ]);
-    expect(groups.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
-    expect(groups.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
+  it("keeps the core's parts, order and counts, then a project only a mission or a file lies in by name, then 프로젝트 없음", () => {
+    const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12), part({ id: "w-old", label: "old", gone: true }, false, 3), part(null, false, 2)];
+    const rows = roomProjects(parts, [{ id: "w-start", label: "start" }, { id: "w-zed", label: "zed" }, null, { id: "w-api", label: "api" }]);
+    expect(drawn(rows)).toEqual([["start", true, 12], ["old", false, 3], ["api", false, 0], ["zed", false, 0], ["없음", false, 2]]);
+    expect(rows.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
+    expect(rows.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
   });
 
   it("stands 프로젝트 없음 only when something lies in none", () => {
-    expect(drawn(roomGroups([part({ id: "w", label: "w", gone: false }, false, 1, [1])], { sessions: [], missions: [], files: [] }, () => null)).map((one) => one[0])).toEqual(["w"]);
-    expect(drawn(roomGroups([], { sessions: [card(null)], missions: [], files: [] }, () => null)).map((one) => one[0])).toEqual(["없음"]);
+    expect(drawn(roomProjects([part({ id: "w", label: "w", gone: false }, false, 1)], [])).map((one) => one[0])).toEqual(["w"]);
+    expect(drawn(roomProjects([], [null])).map((one) => one[0])).toEqual(["없음"]);
   });
 });
 
 // Operator 2026-12-04: a tile's working dot is a thread that thinks or has a session at work, never a wait for a
-// seat, which the bot's `counts.active` counts too.
+// seat, which the bot's `counts.active` counts too; the core's notice list says which (mission-135), and the tile
+// draws only that.
 describe("a bot's tile", () => {
   const bots = ["hide", "b1", "b2"].map((id) => ({ id }) as unknown as DeskBot);
-  const thread = (number: number, bot: string | undefined, state: DeskThreadRow["state"]) => ({ number, bot, state }) as unknown as DeskThreadRow;
-  const entry = (bot: string) => ({ bot, unread: false, turn: false, counts: { asking: 0, active: 1 }, more: false });
+  const entry = (bot: string, turn = false) => ({ bot, unread: false, turn, counts: { asking: 0, active: 1 }, more: false });
+  const working = (bot: string, thread: number): Notice => ({ kind: "bot_thread_working", place: { kind: "bot", device: "local", bot, thread }, group: "working", alerts: { dot: true, count: false, push: false } });
 
-  it("works only while a thread of it thinks or has a session at work, one older than the listed rows too", () => {
-    const section = { bots: bots.map((bot) => entry(bot.id)), rows: [thread(3, undefined, "thinking"), thread(4, "b1", "waiting"), thread(5, "b2", "done")], live_rows: [thread(1, "b2", "working")] };
-    expect(botTiles(bots, section).map((tile) => [tile.bot.id, tile.working])).toEqual([["hide", true], ["b1", false], ["b2", true]]);
-    expect(botTiles(bots, null).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
+  it("works only while the notice list says a thread of it works, and its turn is the section's", () => {
+    const section = { bots: [entry("hide"), entry("b1", true), entry("b2")] };
+    const notices: Notices = { items: [working("hide", 3), working("b2", 1)], tiles: [] };
+    expect(botTiles(bots, section, notices).map((tile) => [tile.bot.id, tile.turn, tile.working])).toEqual([["hide", false, true], ["b1", true, false], ["b2", false, true]]);
+    expect(botTiles(bots, null, { items: [], tiles: [] }).map((tile) => [tile.unread, tile.turn, tile.working])).toEqual([[false, false, false], [false, false, false], [false, false, false]]);
   });
 });

@@ -21,7 +21,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
-import { RowButton, RowOverlayButton } from "../components/ui/row-button";
+import { RowButton, RowOverlayButton, RowOverlayPress } from "../components/ui/row-button";
 import { Textarea } from "../components/ui/textarea";
 import { Kbd, KbdGroup } from "../components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
@@ -232,6 +232,8 @@ const renderers: Renderers = {
     "Hover": () => <GalleryTabs state="hover" />,
     "Focus": () => <GalleryTabs state="focus" />,
     "Disabled": () => <GalleryTabs disabled />,
+    "Nav": () => <GalleryTabs variant="nav" />,
+    "Nav Focus": () => <GalleryTabs variant="nav" state="focus" />,
   },
   "Badge": {
     "Default": () => <Badge variant="default">live</Badge>,
@@ -492,21 +494,24 @@ function GalleryOverlayRow({ state }: { state?: "hover" }) {
       <RowOverlayButton aria-label="Expand card 12" data-gallery-state={state} />
       <div className="pointer-events-none relative flex min-w-0 items-center gap-xs px-xs py-sm">
         <span className="min-w-0 flex-1 truncate text-body text-foreground">답변은 한국어로</span>
+        <RowOverlayPress className="text-caption text-muted-foreground" title="12월 6일 22:10" onClick={() => undefined}>답글 3</RowOverlayPress>
         <Button variant="text" size="inline" className="pointer-events-auto text-caption">Forget</Button>
       </div>
     </div>
   );
 }
 
-function GalleryTabs({ disabled, state }: { disabled?: boolean; state?: "hover" | "focus" }) {
+function GalleryTabs({ disabled, state, variant }: { disabled?: boolean; state?: "hover" | "focus"; variant?: "nav" }) {
+  const nav = variant === "nav";
+  const trigger = nav ? "justify-start" : undefined;
   return (
-    <Tabs defaultValue="general">
-      <TabsList aria-label="Settings section">
-        <TabsTrigger value="general">General</TabsTrigger>
-        <TabsTrigger value="appearance" data-gallery-state={state}>
+    <Tabs defaultValue="general" orientation={nav ? "vertical" : "horizontal"}>
+      <TabsList variant={variant} aria-label="Settings section" className={nav ? "w-(--size-settings-nav-w) flex-col items-stretch" : undefined}>
+        <TabsTrigger value="general" className={trigger}>General</TabsTrigger>
+        <TabsTrigger value="appearance" data-gallery-state={state} className={trigger}>
           Appearance
         </TabsTrigger>
-        <TabsTrigger value="devices" disabled={disabled}>
+        <TabsTrigger value="devices" disabled={disabled} className={trigger}>
           Devices
         </TabsTrigger>
       </TabsList>

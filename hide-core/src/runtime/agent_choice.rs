@@ -52,7 +52,7 @@ pub(crate) fn agent_arguments(
     let Some(kind) = kind else {
         return Vec::new();
     };
-    let Some(dialect) = hide_agent_adapter::adapter(kind).and_then(|row| row.start) else {
+    let Some(dialect) = hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start) else {
         return Vec::new();
     };
     let mut args = crate::agent_permission::arguments(kind, permission);
@@ -93,7 +93,7 @@ pub(crate) fn choice_arguments(
     if choice.is_default() {
         return Ok(Vec::new());
     }
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|row| row.start)
         .ok_or_else(|| format!("{kind} takes no model or effort"))?
         .choice_arguments(choice)
@@ -401,7 +401,7 @@ impl Runtime {
         path: &str,
         kind: &str,
     ) -> Option<hide_agent_adapter::ProfileId> {
-        let agent = hide_agent_adapter::adapter(kind)?.id;
+        let agent = hide_agent_adapter::builtin_adapter(kind)?.id;
         let root = self
             .catalog_project_of(device, path)
             .map_or(path, |project| project.root_path.as_str());

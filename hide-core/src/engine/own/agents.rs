@@ -105,11 +105,26 @@ fn recognized<'c>(catalog: &'c Catalog, program: &ForegroundProgram) -> Option<&
 pub(super) fn kind_name(definition: &Definition) -> String {
     std::iter::once(&definition.id)
         .chain(&definition.aliases)
-        .find_map(|name| hide_agent_adapter::adapter(name))
+        .find_map(|name| hide_agent_adapter::builtin_adapter(name))
         .map_or_else(
             || definition.id.clone(),
             |adapter| adapter.engine_kind.to_owned(),
         )
+}
+
+/// Whether an agent kept under `held` (its definition's id) is the one a
+/// report of the `reported` agent speaks for: that agent itself, or a copy
+/// of it (`based_on`), which runs on its hooks.
+pub(super) fn speaks_for(catalog: &Catalog, held: &str, reported: &str) -> bool {
+    held == reported || definition(catalog, held).is_some_and(|held| held.runtime_id() == reported)
+}
+
+/// The definition of the program in `facts`' foreground, when one names it.
+pub(super) fn foreground_definition<'c>(
+    catalog: &'c Catalog,
+    facts: &PaneFacts,
+) -> Option<&'c Definition> {
+    recognized(catalog, facts.foreground.as_ref()?)
 }
 
 /// The rule sets for `definition`'s screen, the operator's first and then
@@ -251,7 +266,8 @@ pub(super) fn resume_argv(definition: &Definition, session: Option<&str>) -> Opt
 /// path (Pi's `--session <path>`), the path is the session it reports.
 pub(super) fn started_session(definition: &Definition, argv: &[String]) -> Option<String> {
     let session = resumed_in(definition, argv)?;
-    let format = hide_agent_adapter::adapter(&definition.id).and_then(|adapter| adapter.session);
+    let format = hide_agent_adapter::builtin_adapter(definition.runtime_id())
+        .and_then(|adapter| adapter.session);
     let reports_path = format.is_some_and(hide_agent_adapter::SessionFormat::reports_session_path);
     // A Windows device's path comes in its own spelling.
     let names_path = hide_platform::path::is_wire_absolute(&session.replace('\\', "/"));
@@ -670,6 +686,10 @@ pub(super) struct Applied {
     /// A hook report named another session from inside the pane's agent
     /// ([`runs_inside`]), which the agent keeps its own session past.
     pub(super) ran_inside: bool,
+    /// A hook report named a session from a runtime that is neither the
+    /// pane's agent nor its base; the agent of the pane, as its definition
+    /// names it. The report names no session of the pane's agent.
+    pub(super) other_runtime: Option<String>,
 }
 
 /// Whether a hook report whose sender has `lineage` comes from a program the
@@ -847,7 +867,7 @@ pub(super) fn apply(
             applied.changed |= current.live.started.is_some();
         }
         let screen_status = status_of(&facts.screen, current.live.status);
-        let reported = reported_status(facts, &current.kind, current.live.status);
+        let reported = reported_status(facts, &current.kind, known, current.live.status);
         let inferred_blocker = screen_status == Status::Blocked
             && reported != Some(Status::Blocked)
             && inferred_screen_blocker(&facts.screen, known);
@@ -898,11 +918,15 @@ pub(super) fn stripped(facts: &PaneFacts) -> Option<String> {
 }
 
 /// An explicit lifecycle report for this agent, independent of screen activity.
-fn reported_status(facts: &PaneFacts, kind: &str, before: Status) -> Option<Status> {
-    let report = facts
-        .program_status
-        .as_ref()
-        .filter(|report| report.app == kind)?;
+fn reported_status(
+    facts: &PaneFacts,
+    kind: &str,
+    known: Option<&Definition>,
+    before: Status,
+) -> Option<Status> {
+    let report = facts.program_status.as_ref().filter(|report| {
+        report.app == kind || known.is_some_and(|known| known.runtime_id() == report.app)
+    })?;
     Some(match report.state {
         // Startup and other background work also report working. Only an
         // explicit done or error finishes a turn; idle cannot invent a

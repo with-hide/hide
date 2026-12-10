@@ -204,6 +204,12 @@ const OPEN_USAGE: &str = "usage: hide [open] [<path>]";
 
 const IMPORT_USAGE: &str = "usage: hide import herdr [--yes]";
 
+/// `hide connect` takes no word: the desktop host runs it alone, and a word
+/// after it was ignored and the address printed (PRD external-connections
+/// D-32, D-39), so a program that meant `hide bot` is refused instead.
+const CONNECT_USAGE: &str = "usage: hide connect\n\
+     A program outside Hide's panes connects with hide bot request; see hide bot --help.";
+
 const VIEW_USAGE: &str = "hide view list [--session <id|here>]\nhide view show <view-id>\nhide view select|close <view-id> [--request-id <id>]\nhide view split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>]\nhide view move <view-id> --area <area-id> --index <n> [--request-id <id>]";
 
 /// What `hide open --help` says past its line.
@@ -265,11 +271,11 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
 }
 
 /// What `hide bot --help` says of a bot before it points at the guide.
-const ACCESS_NOTE: &str = "A tool outside Hide's panes runs these on the machine where Hide's core runs; once the operator approves it as a bot, it runs Hide's commands as its connection: in its own space, only on the agents and missions it started, or Full, as the operator.";
+const ACCESS_NOTE: &str = "A program outside Hide's panes runs these on the machine where Hide's core runs. Once the operator approves it, a bot connection talks with its one Hide Bot bot (list, send, reply, read), and a full connection runs every hide command as the operator does.";
 
-/// Where `hide bot --help` sends a bot for what each mode may do; the
-/// guide holds `access_cli::USAGE` itself, so the pointer is added here.
-const ACCESS_GUIDE_POINTER: &str = "What a bot may do in each mode: hide guide, section Bots.";
+/// Where `hide bot --help` sends a connection for what each kind may do;
+/// the guide holds `access_cli::USAGE` itself, so the pointer is added here.
+const ACCESS_GUIDE_POINTER: &str = "What each kind of connection may do: hide guide bots.";
 
 /// The usage `hide <topic> <verb> … --help` prints: the one of the parser
 /// that reads the command, which for `agent profile` is not the `agent`
@@ -474,7 +480,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "bot",
-        shown: Shown::Row("Bots", "connect a tool outside Hide's panes as a bot"),
+        shown: Shown::Row("Bots", "talk with a bot, or connect, from outside Hide"),
         usage: || {
             usage(&format!(
                 "{}\n{ACCESS_NOTE}\n{ACCESS_GUIDE_POINTER}",
@@ -694,7 +700,12 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             }
             _ => Err(OPEN_USAGE.to_owned()),
         },
-        Some("connect") => Ok(CommandKind::Connect),
+        Some("connect") => match iter.next() {
+            None => Ok(CommandKind::Connect),
+            Some(word) => Err(format!(
+                "unknown word after hide connect: {word}\n{CONNECT_USAGE}"
+            )),
+        },
         Some("status") => {
             let json = iter.any(|arg| arg == "--json");
             Ok(CommandKind::Status { json })
@@ -4528,9 +4539,34 @@ mod tests {
         let old = ["hide", "access", "--help"].map(str::to_owned);
         assert_eq!(parse_args(&old), Ok(CommandKind::Usage(text.clone())));
         assert!(text.contains("hide bot request --name <name>"));
+        assert!(text.contains("hide bot send <bot>"));
         assert!(text.ends_with(ACCESS_GUIDE_POINTER));
-        assert!(ACCESS_GUIDE_POINTER.contains("section Bots"));
-        assert!(crate::guide::text().contains("\n## Bots\n"));
+        assert!(ACCESS_GUIDE_POINTER.contains("hide guide bots"));
+        assert!(crate::guide::topics().iter().any(|topic| topic == "bots"));
+    }
+
+    /// PRD external-connections B31, D-39: `hide connect` with any word
+    /// after it is refused with its usage and never runs (the address it
+    /// prints carries the window's token), and `hide connection` is no
+    /// command.
+    #[test]
+    fn hide_connect_refuses_any_word_after_it_and_connection_is_no_command() {
+        let parse =
+            |line: &[&str]| parse_args(&line.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse(&["hide", "connect"]), Ok(CommandKind::Connect));
+        for words in [
+            &["connect", "request"][..],
+            &["connect", "--json"],
+            &["connect", "request", "--name", "x", "--full"],
+        ] {
+            let refused = parse(&[&["hide"][..], words].concat()).unwrap_err();
+            assert!(refused.contains("usage: hide connect"), "{refused}");
+            assert!(refused.contains(words[1]), "{refused}");
+        }
+        assert_eq!(
+            parse(&["hide", "connection", "request"]),
+            Err("unknown command: hide connection (run hide --help for the topics)".to_owned())
+        );
     }
 
     /// Every command a person types answers `--help` with its own usage, a

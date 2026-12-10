@@ -21,18 +21,28 @@ const REASON = {
  */
 export type EndState = "done" | "cut" | "exited";
 
-export function endState(end: SessionEnd): EndState {
+export function endState(end: Pick<SessionEnd, "stopped" | "reason">): EndState {
   return !end.stopped ? "done" : end.reason === "exited" ? "exited" : "cut";
 }
 
-/** An end in words, the same wherever it is drawn: 끝남, 종료됨, or 차례 끊김 with why when it is not the operator's stop (오류, 사용 한도). */
-export function useEndWords(end: SessionEnd): string {
+/**
+ * An end in words, the same wherever it is drawn, a session's end line and a turn's end line alike (operator
+ * 2026-12-06): 끝남, 종료됨, 중단됨 for the operator's stop, or 차례 끊김 with `why` for a refusal (오류, 사용 한도).
+ */
+export function useEndParts(end: Pick<SessionEnd, "stopped" | "reason">): { word: string; why: string | null } {
   const { t } = useInterfaceTranslation();
   const state = endState(end);
-  if (state === "done") return t("conversation.end.done");
-  if (state === "exited") return t("conversation.end.exited");
-  const word = t("conversation.end.cut");
-  return end.reason !== null && Object.hasOwn(REASON, end.reason) ? `${word} · ${t(REASON[end.reason as keyof typeof REASON])}` : word;
+  if (state === "done") return { word: t("conversation.end.done"), why: null };
+  if (state === "exited") return { word: t("conversation.end.exited"), why: null };
+  if (end.reason === "interrupted") return { word: t("conversation.end.interrupted"), why: null };
+  const why = end.reason !== null && Object.hasOwn(REASON, end.reason) ? t(REASON[end.reason as keyof typeof REASON]) : null;
+  return { word: t("conversation.end.cut"), why };
+}
+
+/** `useEndParts` as one caption: `중단됨`, `차례 끊김 · 사용 한도`. */
+export function useEndWords(end: Pick<SessionEnd, "stopped" | "reason">): string {
+  const { word, why } = useEndParts(end);
+  return why === null ? word : `${word} · ${why}`;
 }
 
 const END_MARK: Record<EndState, { mark: string; tone: string }> = {

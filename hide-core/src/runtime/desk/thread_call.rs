@@ -19,6 +19,7 @@ use crate::model::{
     DeskMentionKind, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
     DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
     DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
+    DeskThreadStopped,
 };
 use crate::product_analytics::ActiveSurface;
 
@@ -28,6 +29,22 @@ pub(super) struct Kept {
     files: Vec<DeskAttachment>,
 }
 
+/// The threads `text` names as `@thread(<n> <title>)`, as a reply's words
+/// write them for the screen to draw as chips (`textMentions` in
+/// `web/src/desk.ts`): the number that opens the brackets, ended by a space
+/// or the closing bracket.
+fn named_threads(text: &str) -> Vec<u64> {
+    text.split("@thread(")
+        .skip(1)
+        .filter_map(|after| {
+            let digits = after.find(|c: char| !c.is_ascii_digit())?;
+            if digits == 0 || !matches!(after.as_bytes()[digits], b' ' | b')') {
+                return None;
+            }
+            after[..digits].parse().ok()
+        })
+        .collect()
+}
 impl Runtime {
     /// The thread a call names, when it names one, so its body is read off
     /// the lock before the call runs.
@@ -40,6 +57,7 @@ impl Runtime {
                     .and_then(|pane| self.desk_pane_thread(pane))
             }),
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
+            DeskThreadCall::Stop(stop) => Some(stop.thread),
             DeskThreadCall::Delete(_)
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
@@ -67,8 +85,9 @@ impl Runtime {
         match call {
             DeskThreadCall::Send(send) => {
                 let check = send.check;
-                // Only a window's box sends one, after hided's check.
-                if !check {
+                // Only a window's box sends one, after hided's check; an
+                // outside connection's post is no sign of the operator.
+                if !check && send.author.is_operator() {
                     self.note_operator_active(surface);
                 }
                 let thread = send.thread;
@@ -117,13 +136,21 @@ impl Runtime {
                 let cancelled = self.desk_thread_cancel(cancel.thread)?;
                 Ok((encode(serde_json::to_value(cancelled))?, true, Vec::new()))
             }
+            DeskThreadCall::Stop(stop) => {
+                let stopped = self.desk_thread_stop(stop.thread)?;
+                let changed = stopped.is_some();
+                let back = DeskThreadStopped {
+                    back: stopped.flatten(),
+                };
+                Ok((encode(serde_json::to_value(back))?, changed, Vec::new()))
+            }
             DeskThreadCall::Gone(gone) => {
                 let gone = self.desk_threads_gone(&gone.threads)?;
                 Ok((json!({"gone": gone}), false, Vec::new()))
             }
             DeskThreadCall::Delete(delete) => {
                 let saving = self
-                    .desk_thread_delete(delete.thread)
+                    .desk_thread_delete(delete.thread, delete.end_sessions)
                     .map_err(str::to_owned)?;
                 Ok((json!({"thread": delete.thread}), true, saving))
             }
@@ -150,23 +177,23 @@ impl Runtime {
         {
             return Err("thread_not_found");
         }
-        if send.thread.is_none() {
-            if send
-                .intent
-                .as_ref()
-                .is_some_and(|intent| intent.len() > crate::model::DESK_BOT_VALUE_BYTES)
-            {
-                return Err("invalid_request");
+        if send
+            .intent
+            .as_ref()
+            .is_some_and(|intent| intent.len() > crate::model::DESK_BOT_VALUE_BYTES)
+        {
+            return Err("invalid_request");
+        }
+        // A post or a reply sent again answers what the first one made,
+        // before or after a restart, and changes nothing (B52; PRD
+        // external-connections B10).
+        if let Some(mut sent) = self.desk_sent_before(&send) {
+            // Only a connection reads on from its message (`hide bot read
+            // --after`); a window's answer names its thread alone.
+            if send.author.is_operator() {
+                sent.item = None;
             }
-            // A post sent again answers the thread it made, before or after
-            // a restart, and changes nothing (B52).
-            if let Some(made) = send
-                .intent
-                .as_deref()
-                .and_then(|intent| self.desk.threads.by_intent(intent))
-            {
-                return Ok(DeskThreadSent { thread: made });
-            }
+            return Ok(sent);
         }
         let text = send.text.trim().to_owned();
         let mut files = send.files;
@@ -192,11 +219,16 @@ impl Runtime {
             )?;
             return Ok(DeskThreadSent {
                 thread: send.thread.unwrap_or(0),
+                item: None,
             });
         }
-        let thread = match send.thread {
+        // Where the operator sent it from; an outside connection's post
+        // comes from none.
+        let operator = send.author.is_operator();
+        let surface = operator.then_some(surface);
+        let (thread, item) = match send.thread {
             Some(thread) => {
-                self.desk_thread_reply(
+                let item = self.desk_thread_reply(
                     thread,
                     &text,
                     send.mentions,
@@ -206,22 +238,77 @@ impl Runtime {
                         ask: send.ask,
                         way: send.way,
                         surface,
+                        author: send.author,
+                        intent: send.intent,
                     },
                 )?;
-                thread
+                (thread, Some(item))
             }
-            None => self.desk_thread_post(
-                send.bot.as_deref(),
-                &text,
-                send.mentions,
-                files,
-                send.intent,
-                surface,
-            )?,
+            None => {
+                let thread = self.desk_thread_post(
+                    send.bot.as_deref(),
+                    &text,
+                    send.mentions,
+                    files,
+                    send.intent,
+                    (send.author, surface),
+                )?;
+                let item = self.desk.threads.body(thread).map(|body| body.head.item);
+                (thread, item)
+            }
         };
+        // The box it was written in is sent from: the seat it opened ahead
+        // is the message's now (mission-132).
+        let from = match send.thread {
+            Some(thread) => super::preload::DeskBox::Thread(thread),
+            None => {
+                let bot = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .map(|line| self.desk.bots.owner(line.bot.as_deref()).to_owned())
+                    .ok_or("thread_not_found")?;
+                super::preload::DeskBox::Post(bot)
+            }
+        };
+        self.desk_preload_sent(from, thread);
         self.desk_kept_files(&send.kept, false)?;
         self.desk_changed();
-        Ok(DeskThreadSent { thread })
+        Ok(DeskThreadSent {
+            thread,
+            item: item.filter(|_| !operator),
+        })
+    }
+
+    /// What a post or a reply sent again with its author's `intent` made
+    /// the first time: the thread, and the message by its item id now. A
+    /// post's key is its author's: a connection's never answers with a
+    /// thread the operator's window or another connection made.
+    pub(super) fn desk_sent_before(&self, send: &DeskThreadSend) -> Option<DeskThreadSent> {
+        let intent = send.intent.as_deref()?;
+        match send.thread {
+            None => {
+                let thread = self
+                    .desk
+                    .threads
+                    .by_intent(intent, send.author.connection())?;
+                // From the index line, which is always in memory: the thread's
+                // body may have left it, and a retry reads none under the lock.
+                let item = self.desk.threads.line(thread)?.head_item;
+                Some(DeskThreadSent { thread, item })
+            }
+            Some(thread) => {
+                let item = self
+                    .desk
+                    .threads
+                    .body(thread)?
+                    .sent_with(&send.author, intent)?;
+                Some(DeskThreadSent {
+                    thread,
+                    item: Some(item),
+                })
+            }
+        }
     }
 
     /// What follows a change a call made: what goes next, and the room.
@@ -263,13 +350,27 @@ impl Runtime {
         // A reply goes on its thread's agent (thread 1 moved from a
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
-        let agent = match parts {
-            Some((line, _)) => line.agent.or(self.desk.stored.selection.agent),
-            None => self.desk_selection(&self.desk.bots.live(bot)?.id).agent,
-        }
-        .ok_or("no_agent")?;
-        if self.desk_agent_state(agent) != crate::model::DeskAgentState::Ready {
+        let (agent, profile) = match parts {
+            Some((line, _)) => (
+                line.agent.or(self.desk.stored.selection.agent),
+                line.profile.clone(),
+            ),
+            None => {
+                let selection = self.desk_box_selection(&self.desk.bots.live(bot)?.id);
+                (selection.agent, selection.profile.clone())
+            }
+        };
+        let agent = agent.ok_or("no_agent")?;
+        // The same states a post and a reply take: an agent whose adapter
+        // is not in place yet fetches it with this message (PRD
+        // external-connections D-42).
+        if !Self::desk_takes_message(self.desk_agent_state(agent)) {
             return Err("agent_not_ready");
+        }
+        // The one judgment of a profile a bot cannot take, as the send
+        // itself asks it (mission-132).
+        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
+            return Err(refusal.code());
         }
         let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut;
@@ -358,17 +459,37 @@ impl Runtime {
     /// lock first.
     pub(crate) fn desk_thread_command_target(command: &DeskThreadCommand) -> Option<u64> {
         match command {
-            DeskThreadCommand::Read { thread, .. } => Some(*thread),
-            DeskThreadCommand::List { .. } | DeskThreadCommand::Ask { .. } => None,
+            DeskThreadCommand::Read { thread, .. } | DeskThreadCommand::Reply { thread, .. } => {
+                Some(*thread)
+            }
+            DeskThreadCommand::List { .. }
+            | DeskThreadCommand::Bots {}
+            | DeskThreadCommand::Send { .. }
+            | DeskThreadCommand::Ask { .. } => None,
         }
     }
 
-    /// `hide thread list|read`: the same rows and pages a window reads, the
-    /// newest threads first and a page of at most 64 KiB; Hide Bot switched
-    /// off still answers with the threads it left (D-05, B42).
-    pub(crate) fn desk_thread_command(&self, command: &DeskThreadCommand) -> Result<Value, String> {
+    /// `hide thread list|read` and `hide bot list|read`: the same rows and
+    /// pages a window reads, the newest threads first and a page of at most
+    /// 64 KiB; Hide Bot switched off still answers an agent in a pane with
+    /// the threads it left (D-05, B42). An outside connection (`caller`)
+    /// reads what its kind lets it (PRD external-connections B8, B9): a bot
+    /// connection its own bot's threads alone, and either kind nothing while
+    /// Hide Bot is off (B25).
+    pub(crate) fn desk_thread_command(
+        &self,
+        caller: &str,
+        command: &DeskThreadCommand,
+    ) -> Result<Value, String> {
         if !command.valid() {
             return Err("invalid_request".into());
+        }
+        let talker = self.desk_talker(caller)?;
+        if talker.is_some() && self.desk_posts() == super::DeskPosts::Off {
+            return Err(crate::access::BOT_OFF.into());
+        }
+        if let DeskThreadCommand::Bots {} = command {
+            return self.desk_talk_bots(talker.as_ref());
         }
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable".into());
@@ -382,11 +503,20 @@ impl Runtime {
             return Err("thread_on_another_device".into());
         }
         let value = match command {
-            DeskThreadCommand::List { limit } => {
+            DeskThreadCommand::List { limit, bot } => {
                 let limit = limit.unwrap_or(DESK_THREAD_LIST_DEFAULT) as usize;
+                let bot = self.desk_talk_bot(talker.as_ref(), bot.as_deref())?;
                 let facts = self.desk_all_thread_facts();
                 let none = Facts::default();
-                let lines: Vec<&ThreadLine> = self.desk.threads.lines().collect();
+                let lines: Vec<&ThreadLine> = self
+                    .desk
+                    .threads
+                    .lines()
+                    .filter(|line| {
+                        bot.as_deref()
+                            .is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot)
+                    })
+                    .collect();
                 serde_json::to_value(DeskThreadNewest {
                     threads: lines
                         .iter()
@@ -399,16 +529,55 @@ impl Runtime {
                     more: lines.len() > limit,
                 })
             }
-            DeskThreadCommand::Read { thread, before, .. } => {
+            DeskThreadCommand::Read {
+                thread,
+                before,
+                after,
+                wait,
+                ..
+            } => {
+                if let Some(talker) = &talker {
+                    self.desk_talk_thread(talker, *thread)?;
+                }
                 let read = DeskThreadRead {
                     thread: Some(*thread),
-                    pane: None,
                     before: *before,
+                    after: *after,
+                    ..Default::default()
                 };
-                serde_json::to_value(self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?)
+                // An item the thread does not hold is refused, and a wait on
+                // one never starts (letter-59046).
+                if let Some(after) = after
+                    && self
+                        .desk
+                        .threads
+                        .body(*thread)
+                        .is_some_and(|body| body.placed_after(*after).is_none())
+                {
+                    return Err("item_not_found".into());
+                }
+                // A wait is asked again as Hide moves: until it ends, its
+                // answer is that it waits, and no page is made (D-31).
+                let ended = if *wait {
+                    let ended = self.desk_wait_end(*thread, *after);
+                    if ended.is_none() {
+                        self.desk.threads.line(*thread).ok_or("thread_not_found")?;
+                        return Ok(json!({"waiting": true}));
+                    }
+                    ended
+                } else {
+                    None
+                };
+                let mut page = self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?;
+                page.ended = ended;
+                serde_json::to_value(page)
             }
-            // A change, run by `Core::desk_thread_ask` with its caller.
-            DeskThreadCommand::Ask { .. } => return Err("invalid_request".into()),
+            // Changes, run by `Core::desk_thread_ask` and
+            // `Core::desk_thread_talk` with their caller.
+            DeskThreadCommand::Ask { .. }
+            | DeskThreadCommand::Send { .. }
+            | DeskThreadCommand::Reply { .. }
+            | DeskThreadCommand::Bots {} => return Err("invalid_request".into()),
         };
         value.map_err(|error| format!("desk_thread_encode: {error}"))
     }
@@ -432,29 +601,65 @@ impl Runtime {
         let facts = self.desk_thread_facts_of(thread);
         // The first post is the page's head, never one of its items, so the
         // window is cut over the rest and `more` says only that one of them
-        // is left out (review round 2, S7).
-        let items: Vec<&DeskItem> = body
-            .conversation
-            .items
+        // is left out (review round 2, S7). A read on from an item takes the
+        // items placed after it (`ThreadBody::placed_after`), so the next
+        // read on from the last of them misses none (verify round 5, F4);
+        // one the thread does not hold is refused, never read from the start
+        // again.
+        let placed = match read.after {
+            Some(after) => body.placed_after(after).ok_or("item_not_found")?,
+            None => &body.conversation.items[..],
+        };
+        let items: Vec<&DeskItem> = placed
             .iter()
             .filter(|item| item.id() != body.head.item)
             .collect();
-        let end = match read.before {
-            Some(before) => items
-                .iter()
-                .position(|item| item.id() == before)
-                .ok_or("item_not_found")?,
-            None => items.len(),
-        };
-        let mut start = end;
-        let mut bytes = 0;
-        while start > 0 && end - start < DESK_THREAD_PAGE_ITEMS {
-            let size = items[start - 1].text_bytes();
-            if bytes + size > budget && start < end {
-                break;
+        let (start, end) = match read.after {
+            Some(_) => {
+                let start = 0;
+                let mut end = start;
+                let mut bytes = 0;
+                while end < items.len() && end - start < DESK_THREAD_PAGE_ITEMS {
+                    let size = items[end].text_bytes();
+                    if bytes + size > budget && start < end {
+                        break;
+                    }
+                    bytes += size;
+                    end += 1;
+                }
+                (start, end)
             }
-            bytes += size;
-            start -= 1;
+            None => {
+                let end = match read.before {
+                    Some(before) => items
+                        .iter()
+                        .position(|item| item.id() == before)
+                        .ok_or("item_not_found")?,
+                    None => items.len(),
+                };
+                let mut start = end;
+                let mut bytes = 0;
+                while start > 0 && end - start < DESK_THREAD_PAGE_ITEMS {
+                    let size = items[start - 1].text_bytes();
+                    if bytes + size > budget && start < end {
+                        break;
+                    }
+                    bytes += size;
+                    start -= 1;
+                }
+                (start, end)
+            }
+        };
+        let newer = end < items.len();
+        let mut start = start;
+        // A find's hit before the page's bounds widens it back to that item.
+        if let Some(through) = read.through {
+            let at = items
+                .iter()
+                .position(|item| item.id() == through)
+                .filter(|at| *at < end)
+                .ok_or("item_not_found")?;
+            start = start.min(at);
         }
         let mut page_items: Vec<DeskItem> = items[start..end]
             .iter()
@@ -519,7 +724,8 @@ impl Runtime {
             })
             .unwrap_or_default();
         // Every chip the page draws: the first post's, its items' and its
-        // waiting replies', each gone thread once.
+        // waiting replies', and the threads a reply's words name
+        // (`@thread(<n> <title>)`, mission-132), each gone thread once.
         let gone_threads: BTreeSet<u64> = body
             .head
             .mentions
@@ -536,14 +742,27 @@ impl Runtime {
             .chain(body.queued.iter().flat_map(|message| &message.mentions))
             .filter(|mention| mention.kind == DeskMentionKind::Thread)
             .filter_map(|mention| mention.id.parse::<u64>().ok())
+            .chain(page_items.iter().flat_map(|item| match item {
+                DeskItem::Reply { text, .. } => named_threads(text),
+                _ => Vec::new(),
+            }))
             .filter(|number| self.desk.threads.line(*number).is_none())
             .collect();
         let cleared = self.desk.cleared.get(&thread);
+        let asked = self.desk_thread_page_question(line, &facts);
         Ok(DeskThreadPage {
             row: self.desk_thread_row_of(line, &facts),
             agent: line.agent,
             model: line.model.clone(),
             effort: line.effort.clone(),
+            profile: line.profile.clone(),
+            choice: crate::model::ThreadChoice::of(
+                &hide_agent_adapter::LaunchChoice {
+                    model: line.model.clone(),
+                    effort: line.effort.clone(),
+                },
+                self.desk.threads.choice(thread),
+            ),
             head: DeskThreadHeadSnapshot {
                 item: body.head.item,
                 text: body.head.text.clone(),
@@ -571,8 +790,12 @@ impl Runtime {
             cards: named,
             records,
             gone_threads: gone_threads.into_iter().collect(),
-            question: self.desk_thread_question(line, &facts),
+            question: asked.question,
+            question_folds: asked.folds,
+            held_question: asked.held,
             context: self.desk.threads.context(thread).map(Into::into),
+            newer,
+            ended: None,
         })
     }
 
@@ -601,7 +824,11 @@ impl Runtime {
                 more: false,
             };
         }
-        let from = older.len().saturating_sub(DESK_THREAD_ROWS);
+        let bound = older.len().saturating_sub(DESK_THREAD_ROWS);
+        // A find's hit before the page's bound widens it back to that post.
+        let from = list.through.map_or(bound, |through| {
+            bound.min(older.partition_point(|line| line.number < through))
+        });
         let none = Facts::default();
         let facts = self.desk_all_thread_facts();
         DeskThreadListPage {
@@ -629,12 +856,12 @@ impl Runtime {
         });
     }
 
-    /// A post that waits for a seat, taken back whole (B24): its thread
-    /// leaves, and its files are held for the box.
     /// A thread deleted for good from its row's right-click: its seat and
     /// its conversation go at once, a turn under way stopped, as a bot's
     /// delete takes its threads (`desk_threads_leave`); the sessions it
-    /// started run on as the operator's own, a mission stays as it is, and
+    /// started run on as the operator's own, or with `end_sessions` end in
+    /// the same event as `hide agent end` ends each (`thread_end.rs`,
+    /// with-hide/hide#3784), a mission stays as it is either way, and
     /// its bot and that bot's Memory stay. The answer waits for the index
     /// without its line and the removal of its file (review round 1, C1),
     /// and the same delete asked again, after a write failed or took too
@@ -642,6 +869,7 @@ impl Runtime {
     fn desk_thread_delete(
         &mut self,
         thread: u64,
+        end_sessions: bool,
     ) -> Result<Vec<crate::latest_file::Written>, &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -659,6 +887,16 @@ impl Runtime {
         if !listed && (thread == 0 || thread >= self.desk.threads.next_number()) {
             return Err("thread_not_found");
         }
+        // `세션도 끝내기`: the sessions its row listed, read before the thread
+        // leaves, end in this same event (with-hide/hide#3784); asked again
+        // once it left, the ones that did not end are ended again, and
+        // `스레드만 지우기` then leaves them running.
+        let ending = if end_sessions {
+            self.desk_thread_session_ids(thread, listed)
+        } else {
+            self.desk_thread_keep_unended(thread);
+            Vec::new()
+        };
         // The line is gone from every list now; its file follows its index
         // line as a swept thread's does.
         let saving = self
@@ -667,9 +905,11 @@ impl Runtime {
         if listed {
             crate::diagnostic!(json!({
                 "component": "desk", "kind": "desk.thread_deleted", "thread": thread,
+                "end_sessions": end_sessions,
             }));
             self.compose_desk_sections();
         }
+        self.desk_thread_end_sessions(thread, ending);
         Ok(saving)
     }
 
@@ -690,6 +930,27 @@ impl Runtime {
             .filter(|number| self.desk.threads.line(*number).is_none())
             .collect();
         Ok(gone.into_iter().collect())
+    }
+
+    /// ■ in thread `thread`'s box (`desk_stop`): refused while Hide Bot is
+    /// off, as every other press but its switch is (D-76); None when no turn
+    /// was under way.
+    fn desk_thread_stop(
+        &mut self,
+        thread: u64,
+    ) -> Result<Option<Option<DeskThreadCancelled>>, String> {
+        if !self.desk.stored.settings.enabled {
+            return Err("desk_off".into());
+        }
+        if self.desk.threads.body(thread).is_none() {
+            return Err("thread_not_found".into());
+        }
+        let stopped = self.desk_stop(thread);
+        if stopped.is_some() {
+            self.save_desk();
+            self.compose_desk();
+        }
+        Ok(stopped)
     }
 
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
@@ -722,6 +983,164 @@ impl Runtime {
     }
 }
 
+/// What a find over a Hide Bot conversation reads
+/// (`runtime::session_thread::find`): the hits taken under the lock from
+/// what memory holds, or the files to read off it.
+pub(in crate::runtime) enum DeskFindRecord {
+    Hits(Vec<u64>),
+    File {
+        thread: u64,
+        dir: std::path::PathBuf,
+    },
+    /// A room some of whose posts are longer than their row holds and whose
+    /// body memory does not hold: newest first, each a hit or a thread whose
+    /// first post its file says in full.
+    Posts {
+        posts: Vec<RoomPost>,
+        dir: std::path::PathBuf,
+    },
+    /// No such thread or room on this core.
+    Missing,
+}
+
+/// A room's post in a find over the room: a hit, or one whose first post is
+/// read whole from its thread's file.
+pub(in crate::runtime) enum RoomPost {
+    Hit(u64),
+    Read(u64),
+}
+
+impl Runtime {
+    /// The project filter a room's find searches under; none for a thread.
+    pub(in crate::runtime) fn desk_find_filter(
+        &self,
+        place: &crate::model::BotConversation,
+    ) -> Option<crate::model::DeskBotFilter> {
+        match place {
+            crate::model::BotConversation::Room(bot) => {
+                self.desk.stored.lane.bot_filters.get(bot).cloned()
+            }
+            crate::model::BotConversation::Thread(_) => None,
+        }
+    }
+
+    /// The record a find over `place` searches for `needle` (lowercase):
+    /// a room's posts whole, of its bot's threads its project filter lists,
+    /// newest first, by the text its rows hold, and a post longer than
+    /// [`crate::desk::thread_store::LINE_TEXT_BYTES`] by its thread's first
+    /// post, read from its file when memory does not hold it; a thread's
+    /// replies and first post from its body, read the same way.
+    pub(in crate::runtime) fn desk_find_record(
+        &self,
+        place: &crate::model::BotConversation,
+        needle: &str,
+    ) -> DeskFindRecord {
+        match place {
+            crate::model::BotConversation::Room(bot) => {
+                if self.desk.bots.live(Some(bot)).is_err() {
+                    return DeskFindRecord::Missing;
+                }
+                let filter = self.desk.stored.lane.bot_filters.get(bot);
+                let found = |text: &str| text.to_lowercase().contains(needle);
+                let posts: Vec<RoomPost> = self
+                    .desk
+                    .threads
+                    .lines()
+                    .rev()
+                    .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+                    .filter(|line| passes_filter(line, filter))
+                    .filter_map(|line| {
+                        let whole = if line.text_cut {
+                            self.desk
+                                .threads
+                                .body(line.number)
+                                .map(|body| body.head.text.as_str())
+                        } else {
+                            Some(line.text.as_str())
+                        };
+                        match whole {
+                            Some(text) => found(text).then_some(RoomPost::Hit(line.number)),
+                            None => Some(RoomPost::Read(line.number)),
+                        }
+                    })
+                    .collect();
+                let held: Option<Vec<u64>> = posts
+                    .iter()
+                    .map(|post| match post {
+                        RoomPost::Hit(number) => Some(*number),
+                        RoomPost::Read(_) => None,
+                    })
+                    .collect();
+                if let Some(hits) = held {
+                    return DeskFindRecord::Hits(hits);
+                }
+                self.desk
+                    .threads
+                    .dir()
+                    .map_or(DeskFindRecord::Missing, |dir| DeskFindRecord::Posts {
+                        posts,
+                        dir,
+                    })
+            }
+            crate::model::BotConversation::Thread(thread) => {
+                if self.desk.threads.line(*thread).is_none() {
+                    return DeskFindRecord::Missing;
+                }
+                match self.desk.threads.body(*thread) {
+                    Some(body) => DeskFindRecord::Hits(desk_body_hits(body, needle)),
+                    None => self
+                        .desk
+                        .threads
+                        .dir()
+                        .map_or(DeskFindRecord::Missing, |dir| DeskFindRecord::File {
+                            thread: *thread,
+                            dir,
+                        }),
+                }
+            }
+        }
+    }
+}
+
+/// Whether the room's project filter lists `line`, as the room's list
+/// draws it (`roomRows` in `web/src/deskBots.ts`).
+fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>) -> bool {
+    match filter {
+        None => true,
+        Some(crate::model::DeskBotFilter::NoProject) => line.projects.is_empty(),
+        Some(crate::model::DeskBotFilter::Project { id }) => {
+            line.projects.iter().any(|project| &project.id == id)
+        }
+    }
+}
+
+/// The items of a thread whose words hold `needle` (lowercase), newest
+/// first and its first post last: the operator's words and the bot's, as
+/// the replies draw them; a letter, a card, a notice and what a turn did
+/// besides its words are not searched, as a session's find searches none.
+pub(in crate::runtime) fn desk_body_hits(
+    body: &crate::desk::thread_store::ThreadBody,
+    needle: &str,
+) -> Vec<u64> {
+    let found = |text: &str| text.to_lowercase().contains(needle);
+    let mut hits: Vec<u64> = body
+        .conversation
+        .items
+        .iter()
+        .rev()
+        .filter(|item| item.id() != body.head.item)
+        .filter(|item| match item {
+            DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => found(text),
+            _ => false,
+        })
+        .map(DeskItem::id)
+        .collect();
+    if found(&body.head.text) {
+        hits.push(body.head.item);
+    }
+    hits
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use std::path::Path;
@@ -730,7 +1149,7 @@ pub(super) mod tests {
     use serde_json::{Value, json};
 
     use super::super::seat::{EndCause, SeatOrder, SeatReport, TurnOutcome};
-    use super::super::tests::{event, opened, sent};
+    use super::super::tests::{event, opened, sent, stop};
     use super::super::worker::{Order, Report};
     use crate::desk::AdapterId;
     use crate::model::{DESK_KEPT_MAX, DESK_QUEUED_MAX, DeskThreadCommand};
@@ -746,7 +1165,7 @@ pub(super) mod tests {
         desk.stored.settings.enabled = true;
         // One seat, so a thread waits in the seat line behind another; the
         // seats' tests below run several (`tests::seats`, `desk/seats.rs`).
-        desk.stored.settings.threads_cap = 1;
+        desk.stored.settings.threads_cap = Some(1);
         runtime.install_desk_store(desk);
         // A later start reads the choice the first one kept.
         event(&mut runtime, "desk_select", json!({"agent": "claude"}));
@@ -773,7 +1192,10 @@ pub(super) mod tests {
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
         runtime.desk_thread_let_go(loaded);
         // As hided does, off the lock: the answer once its files are on disk.
-        answered.and_then(|(value, _, saving)| crate::DeskThreadAnswer::new(value, saving).settle())
+        let ending = runtime.desk_take_sessions_end();
+        answered.and_then(|(value, _, saving)| {
+            crate::DeskThreadAnswer::new(value, saving, ending).settle()
+        })
     }
 
     pub(in crate::runtime::desk) fn rows(runtime: &Runtime) -> Vec<Value> {
@@ -1121,6 +1543,26 @@ pub(super) mod tests {
         assert_eq!(rows(&runtime)[0]["unread"], false);
     }
 
+    /// `인용해 말하기` (mission-135): a new post that quotes another thread's
+    /// reply starts a thread whose agent reads the quoted line with the
+    /// words, whose first post keeps the quote for the window to draw, and
+    /// whose row is titled by the post's own words.
+    #[test]
+    fn a_post_quoting_a_thread_hands_its_agent_the_quote_and_is_titled_by_its_words() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let text = "> [Hide · 20:41](#thread-3-item-7)\n> 둘 다 아직 열려 있어요.\n\n그럼 3580부터 고쳐 줘";
+        assert_eq!(
+            call(&mut runtime, json!({"send": {"text": text}})),
+            Ok(json!({"thread": 1}))
+        );
+        assert_eq!(sent(&received).text, text);
+        let page = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        assert_eq!(page["head"]["text"], text);
+        assert_eq!(page["row"]["title"], "그럼 3580부터 고쳐 줘");
+        assert_eq!(rows(&runtime)[0]["text"], text);
+    }
+
     #[test]
     fn a_phone_room_refresh_lists_only_rows_changed_since_its_page() {
         let root = tempfile::tempdir().unwrap();
@@ -1213,6 +1655,115 @@ pub(super) mod tests {
         assert_eq!(call(&mut runtime, kept), Err("attachments".into()));
     }
 
+    /// Mission-135: ■ before the agent did anything gives the operator's
+    /// post back to the box, words, chips and files, the files held for the
+    /// box's next message as a taken-back post's; the post stays in the
+    /// thread as sent, and a second ■ gives nothing more. The stopped turn
+    /// leaves a reply holding only its end, interrupted, the line under the
+    /// post (with-hide/hide#3820), which the thread's row neither counts nor
+    /// reads as unread, so the thread rests as after any stop (final.html 3).
+    #[test]
+    fn a_stop_before_the_agent_did_anything_gives_the_post_back_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let file = json!({"name": "a.png", "bytes": 1, "path": "/desk/a.png"});
+        let mention = json!({"kind": "thread", "id": "7", "name": "지난 일"});
+        let post = json!({"send": {"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "files": [file]}});
+        call(&mut runtime, post).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+
+        let back =
+            json!({"text": "@thread(7 지난 일) 고쳐 줘", "mentions": [mention], "kept": [file]});
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": back}))
+        );
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        let read = page(&mut runtime, 1);
+        assert_eq!(read["head"]["attachments"], json!([file]));
+        let last = read["items"]
+            .as_array()
+            .and_then(|items| items.last())
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            (&last["kind"], &last["text"], &last["state"]),
+            (&json!("reply"), &json!(""), &json!("stopped")),
+            "the stopped turn's line: {last}"
+        );
+        assert_eq!(last["end"]["reason"], json!("interrupted"));
+        assert!(
+            !runtime.test_thread_unread(1),
+            "the operator's own stop is no reply to read"
+        );
+
+        let again = json!({"send": {"thread": 1, "text": "다시", "kept": ["/desk/a.png"]}});
+        assert_eq!(call(&mut runtime, again.clone()), Ok(json!({"thread": 1})));
+        assert_eq!(call(&mut runtime, again), Err("attachments".into()));
+    }
+
+    /// Mission-135: ■ gives a reply back as it gives a first post, and
+    /// gives nothing once the agent wrote a word or made a call, or when no
+    /// turn runs.
+    #[test]
+    fn a_stop_gives_nothing_back_once_the_agent_wrote_or_called() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "먼저"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::Text {
+            tag: first.tag,
+            text: "보는 중".into(),
+        });
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
+
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "다음"}})).unwrap();
+        let reply = sent(&received);
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": {"text": "다음", "mentions": [], "kept": []}}))
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: reply.tag,
+            outcome: TurnOutcome::Cancelled,
+        });
+
+        call(&mut runtime, json!({"send": {"thread": 1, "text": "셋째"}})).unwrap();
+        let third = sent(&received);
+        let tool = crate::desk::kept_call(
+            &json!({"toolCallId": "t1", "title": "Read", "kind": "read", "status": "in_progress"}),
+            1,
+        );
+        assert!(runtime.test_seat_report(SeatReport::Call {
+            tag: third.tag,
+            call: tool
+        }));
+        assert_eq!(
+            call(&mut runtime, json!({"stop": {"thread": 1}})),
+            Ok(json!({"back": null}))
+        );
+    }
+
     /// D-05, B40: `hide thread list|read` refuses a limit past its range and
     /// thread 0 as `hide session` refuses its own, and never shortens one.
     #[test]
@@ -1221,27 +1772,34 @@ pub(super) mod tests {
         let (mut runtime, _received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "하나"}})).unwrap();
         for wrong in [
-            DeskThreadCommand::List { limit: Some(0) },
+            DeskThreadCommand::List {
+                limit: Some(0),
+                bot: None,
+            },
             DeskThreadCommand::List {
                 limit: Some(crate::model::DESK_THREAD_LIST_MAX + 1),
+                bot: None,
             },
             DeskThreadCommand::Read {
                 thread: 0,
                 before: None,
                 device: None,
+                after: None,
+                wait: false,
             },
         ] {
             assert_eq!(
-                runtime.desk_thread_command(&wrong),
+                runtime.desk_thread_command("", &wrong),
                 Err("invalid_request".into()),
                 "{wrong:?}"
             );
         }
         let most = DeskThreadCommand::List {
             limit: Some(crate::model::DESK_THREAD_LIST_MAX),
+            bot: None,
         };
         assert_eq!(
-            runtime.desk_thread_command(&most).unwrap()["threads"][0]["number"],
+            runtime.desk_thread_command("", &most).unwrap()["threads"][0]["number"],
             1
         );
     }
@@ -1257,14 +1815,16 @@ pub(super) mod tests {
             thread: 1,
             before: None,
             device: device.map(str::to_owned),
+            after: None,
+            wait: false,
         };
         assert_eq!(
-            runtime.desk_thread_command(&read(Some("another-machine"))),
+            runtime.desk_thread_command("", &read(Some("another-machine"))),
             Err("thread_on_another_device".into())
         );
         let own = runtime.node.as_str().to_owned();
         for named in [Some(own.as_str()), None] {
-            let page = runtime.desk_thread_command(&read(named)).unwrap();
+            let page = runtime.desk_thread_command("", &read(named)).unwrap();
             assert_eq!(page["head"]["text"], "하나", "{named:?}");
         }
     }
@@ -1302,7 +1862,7 @@ pub(super) mod tests {
             call(&mut runtime, json!({"send": {"thread": 1, "text": "more"}})),
             Err("desk_queued_full".into())
         );
-        assert!(event(&mut runtime, "desk_stop", json!({"thread": 1})));
+        stop(&mut runtime, Some(1));
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: a.tag,
             outcome: TurnOutcome::Cancelled,
@@ -1569,7 +2129,7 @@ pub(super) mod tests {
     fn a_thread_that_takes_the_seat_starts_new_and_a_late_end_of_the_last_stops_nothing() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
-        runtime.desk.stored.settings.threads_cap = 1;
+        runtime.desk.stored.settings.threads_cap = Some(1);
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         let a = sent(&received);
         let first = opened(&mut runtime, AdapterId::CLAUDE);
@@ -1680,13 +2240,15 @@ pub(super) mod tests {
                 at_ms: 0,
                 mentions: Vec::new(),
                 attachments: Vec::new(),
+                author: Default::default(),
+                intent: None,
             });
             ids.push(id);
         }
         let read = |before: Option<u64>| DeskThreadRead {
             thread: Some(1),
-            pane: None,
             before,
+            ..Default::default()
         };
         let page = runtime.desk_thread_page(&read(None), 400).unwrap();
         let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
@@ -1697,6 +2259,224 @@ pub(super) mod tests {
         let page = runtime.desk_thread_page(&read(Some(ids[1])), 100).unwrap();
         let listed: Vec<u64> = page.items.iter().map(DeskItem::id).collect();
         assert_eq!((listed, page.more), (vec![ids[0]], false));
+    }
+
+    /// A window's `session_thread_find`, as hided hands it to the core.
+    fn find_event(runtime: &mut Runtime, payload: Value) {
+        let frame = json!({"schema_version": 2, "kind": "session_thread_find", "payload": payload});
+        runtime.dispatch_json(frame.to_string().as_bytes());
+        assert!(
+            runtime.snapshot.status.last_error.is_none(),
+            "{:?}",
+            runtime.snapshot.status.last_error
+        );
+    }
+
+    /// The find a session's conversation has reads a Hide Bot thread's
+    /// whole saved record in its place (mission-132 `find`): with the body
+    /// out of memory it is read from its file, the operator's words matched
+    /// in any case, newest first and the first post last; each step goes
+    /// older, round from the oldest; and the hit on a reply past the newest
+    /// page comes in one read that reaches back to it (`through`).
+    #[test]
+    fn a_find_over_a_bot_thread_searches_its_whole_saved_record_and_a_read_through_a_hit_brings_it_in()
+     {
+        use crate::model::{BotConversation, DESK_THREAD_PAGE_ITEMS, DeskItem};
+        use std::time::Duration;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "배포 PORT 점검"}})).unwrap();
+        sent(&received);
+        let body = runtime.desk.threads.body_mut(1).unwrap();
+        let mut ids = Vec::new();
+        for at in 0..DESK_THREAD_PAGE_ITEMS + 20 {
+            let id = body.conversation.next_id();
+            let text = if at == 0 {
+                "예전 port 8080 이야기".to_owned()
+            } else {
+                format!("다른 말 {at}")
+            };
+            body.conversation.push(DeskItem::User {
+                id,
+                text,
+                at_ms: 0,
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                author: Default::default(),
+                intent: None,
+            });
+            ids.push(id);
+        }
+        let head = body.head.item;
+        runtime
+            .desk
+            .threads
+            .changed_written(1)
+            .expect("a store keeps the thread")
+            .wait(Duration::from_secs(10))
+            .unwrap();
+        runtime.desk.threads.drop_body(1);
+        assert!(
+            runtime.desk.threads.body(1).is_none(),
+            "the body is on disk alone"
+        );
+        let newest = call(&mut runtime, json!({"read": {"thread": 1}})).unwrap();
+        let shown: Vec<u64> = newest["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_u64().unwrap())
+            .collect();
+        assert!(
+            !shown.contains(&ids[0]),
+            "the old reply is past the newest page"
+        );
+
+        let find = |runtime: &mut Runtime, step: i8| {
+            find_event(
+                runtime,
+                json!({"generation": 0, "term": "Port", "step": step, "bot": {"thread": 1}}),
+            );
+            crate::model::SessionThreadFindSnapshot::clone(
+                runtime.snapshot.session_thread_find.as_ref().unwrap(),
+            )
+        };
+        let found = find(&mut runtime, 0);
+        assert_eq!(found.bot, Some(BotConversation::Thread(1)));
+        assert_eq!((found.index, found.total, found.searching), (1, 2, false));
+        assert_eq!(found.item, Some(ids[0]), "the newest hit is the old reply");
+        let found = find(&mut runtime, 1);
+        assert_eq!(
+            (found.index, found.item),
+            (2, Some(head)),
+            "older is the first post"
+        );
+        let found = find(&mut runtime, 1);
+        assert_eq!(
+            (found.index, found.item),
+            (1, Some(ids[0])),
+            "round from the oldest"
+        );
+
+        let through = call(
+            &mut runtime,
+            json!({"read": {"thread": 1, "through": ids[0]}}),
+        )
+        .unwrap();
+        let first = through["items"][0]["id"].as_u64();
+        assert_eq!(first, Some(ids[0]), "the page reaches back to the hit");
+        assert_eq!(through["items"].as_array().unwrap().len(), ids.len());
+
+        // An empty term ends it, and a session's section shows again.
+        find_event(
+            &mut runtime,
+            json!({"generation": 0, "term": "", "bot": {"thread": 1}}),
+        );
+        let ended = runtime.snapshot.session_thread_find.as_ref().unwrap();
+        assert_eq!((ended.bot.as_ref(), ended.term.as_str()), (None, ""));
+    }
+
+    /// A room's find searches its bot's posts as the room lists them, its
+    /// project filter too, newest first, and a list read through its hit
+    /// reaches back to that post past the page's bound.
+    #[test]
+    fn a_find_over_a_room_searches_its_bots_posts_whole_under_its_filter_and_a_list_through_a_hit_reaches_it()
+     {
+        use crate::desk::thread_store::{LINE_TEXT_BYTES, ThreadProject};
+        use crate::model::{BotConversation, DESK_THREAD_ROWS};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "처음 Deploy 글"}})).unwrap();
+        sent(&received);
+        let line = runtime.desk.threads.line(1).unwrap().clone();
+        let body = runtime.desk.threads.body(1).unwrap().clone();
+        // Two posts whose term stands past what their rows hold: one whose body memory holds, one on disk alone.
+        let long = |runtime: &mut Runtime| {
+            let text = format!("{} deploy", "x".repeat(LINE_TEXT_BYTES));
+            let mut line = line.clone();
+            line.text = text[..LINE_TEXT_BYTES].to_owned();
+            line.text_cut = true;
+            let mut body = body.clone();
+            body.head.text = text;
+            runtime.desk.threads.create(line, body)
+        };
+        let on_disk = long(&mut runtime);
+        runtime
+            .desk
+            .threads
+            .changed_written(on_disk)
+            .expect("a store keeps the thread")
+            .wait(std::time::Duration::from_secs(10))
+            .unwrap();
+        runtime.desk.threads.drop_body(on_disk);
+        assert!(
+            runtime.desk.threads.body(on_disk).is_none(),
+            "the body is on disk alone"
+        );
+        long(&mut runtime);
+        let mut numbers = vec![1];
+        for at in 0..DESK_THREAD_ROWS + 5 {
+            let mut line = line.clone();
+            line.text = if at == 0 {
+                "deploy 다시".to_owned()
+            } else {
+                format!("글 {at}")
+            };
+            line.projects = if at == 0 {
+                vec![ThreadProject {
+                    id: "/work/app".into(),
+                    label: "app".into(),
+                }]
+            } else {
+                Vec::new()
+            };
+            numbers.push(runtime.desk.threads.create(line, body.clone()));
+        }
+        let find = |runtime: &mut Runtime| {
+            find_event(
+                runtime,
+                json!({"generation": 0, "term": "DEPLOY", "bot": {"room": "hide"}}),
+            );
+            crate::model::SessionThreadFindSnapshot::clone(
+                runtime.snapshot.session_thread_find.as_ref().unwrap(),
+            )
+        };
+        let found = find(&mut runtime);
+        assert_eq!(found.bot, Some(BotConversation::Room("hide".into())));
+        assert_eq!(
+            (found.total, found.item, found.truncated),
+            (4, Some(numbers[1]), false)
+        );
+
+        // Filtered to a project, the post outside it is not searched.
+        runtime.desk.stored.lane.bot_filters.insert(
+            "hide".into(),
+            crate::model::DeskBotFilter::Project {
+                id: "/work/app".into(),
+            },
+        );
+        let found = find(&mut runtime);
+        assert_eq!((found.total, found.item), (1, Some(numbers[1])));
+        runtime.desk.stored.lane.bot_filters.clear();
+
+        let before = numbers.last().unwrap() + 1;
+        let bounded = call(
+            &mut runtime,
+            json!({"list": {"before": before, "bot": "hide"}}),
+        )
+        .unwrap();
+        assert_ne!(
+            bounded["rows"][0]["number"].as_u64(),
+            Some(1),
+            "past the page's bound"
+        );
+        let reached = call(
+            &mut runtime,
+            json!({"list": {"before": before, "bot": "hide", "through": 1}}),
+        )
+        .unwrap();
+        assert_eq!(reached["rows"][0]["number"].as_u64(), Some(1));
+        assert_eq!(reached["more"], false);
     }
 
     /// Review O6, D-10: a thread's agent is the one it was posted with, so
@@ -1774,6 +2554,41 @@ pub(super) mod tests {
         );
     }
 
+    /// Mission-132 thread-chips: a reply's words that name a thread
+    /// (`@thread(<n> <title>)`) draw its chip, so a thread gone since is
+    /// reported for them too, and words that only look like one are not.
+    #[test]
+    fn a_gone_thread_a_reply_names_in_its_words_is_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
+        sent(&received);
+        call(&mut runtime, json!({"send": {"text": "B"}})).unwrap();
+        let conversation = &mut runtime.desk.threads.body_mut(1).unwrap().conversation;
+        let id = conversation.next_id();
+        conversation.push(crate::model::DeskItem::Reply {
+            end: None,
+            id,
+            agent: hide_desk::AdapterId::CLAUDE,
+            text: "@thread(2 B) 이어서, @thread(1 A), @thread(x 7), @thread(27".into(),
+            at_ms: 0,
+            state: crate::model::DeskReplyState::Done,
+            thought_ms: None,
+            lines: Vec::new(),
+            lines_cut: 0,
+            compactions: Vec::new(),
+            steps: crate::model::OldSteps,
+            mentions: Vec::new(),
+            missions: Vec::new(),
+            automations: Vec::new(),
+            files: Vec::new(),
+        });
+        assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([]));
+        call(&mut runtime, json!({"cancel": {"thread": 2}})).unwrap();
+
+        assert_eq!(page(&mut runtime, 1)["gone_threads"], json!([2]));
+    }
+
     /// PRD hide-bot-threads D-06..D-09, D-19: each thread that answers sits
     /// in a seat of its own, its own process, up to the cap and under the
     /// memory every seat holds together.
@@ -1789,7 +2604,7 @@ pub(super) mod tests {
         /// `started` with `cap` seats.
         fn seated(root: &Path, cap: u8) -> (Runtime, Receiver<Order>) {
             let (mut runtime, received) = started(root);
-            runtime.desk.stored.settings.threads_cap = cap;
+            runtime.desk.stored.settings.threads_cap = Some(cap.into());
             (runtime, received)
         }
 
@@ -1979,6 +2794,133 @@ pub(super) mod tests {
             assert_eq!(page(&mut runtime, a).get("context"), None);
         }
 
+        /// What a thread's session ran with, as its record says (with-hide/hide#3823):
+        /// what its records name, from where (a reply proved it or not),
+        /// reaches its own page, the one rule a pane's bar shows by; a pick
+        /// from the box stands over it, a seat answers for no process but
+        /// its own, and the same session opened again in a new process
+        /// starts over from that process's record (review round 1, 3).
+        #[test]
+        fn a_thread_s_bar_shows_what_its_session_ran_with() {
+            use super::super::super::tests::session_choice;
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let seats = answering(&mut runtime, &received, &["a", "b"]);
+            let (a, a_seat, a_grant, a_tag) = seats[0];
+            let (b, b_seat, _, b_tag) = seats[1];
+            done(&mut runtime, a_seat, a_tag);
+            done(&mut runtime, b_seat, b_tag);
+            let told = |grant, thread, choice| SeatReport::Choice {
+                grant,
+                thread,
+                choice,
+            };
+
+            let rev = row(&runtime, a)["rev"].as_u64().unwrap();
+            report(
+                &mut runtime,
+                a_seat,
+                told(
+                    a_grant,
+                    a,
+                    session_choice(
+                        json!({"model": "claude-opus-5-5", "effort": "xhigh"}),
+                        json!({"model": {"after": true}}),
+                    ),
+                ),
+            );
+            assert!(
+                row(&runtime, a)["rev"].as_u64().unwrap() > rev,
+                "a window reads it again"
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"],
+                json!({
+                    "model": {"value": "claude-opus-5-5", "from": "replied"},
+                    "effort": {"value": "xhigh", "from": "recorded"},
+                })
+            );
+            assert_eq!(page(&mut runtime, b).get("choice"), None);
+            report(
+                &mut runtime,
+                b_seat,
+                told(
+                    a_grant,
+                    b,
+                    session_choice(json!({"model": "x"}), json!({"model": {"after": true}})),
+                ),
+            );
+            assert_eq!(
+                page(&mut runtime, b).get("choice"),
+                None,
+                "b's seat runs another process"
+            );
+
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": a, "effort": "high"})
+            ));
+            assert_eq!(
+                page(&mut runtime, a)["choice"],
+                json!({
+                    "model": {"value": "claude-opus-5-5", "from": "replied"},
+                    "effort": {"value": "high", "from": "picked"},
+                })
+            );
+
+            // The same session opened again in a new process: what the last
+            // process read goes, and the new one's first read, which says
+            // the model is unknown, leaves the default.
+            reply(&mut runtime, a, "again");
+            let (seat, send) = sends(&received).pop().expect("a's reply went");
+            let grant = a_grant + 100;
+            report(
+                &mut runtime,
+                seat,
+                SeatReport::Opened {
+                    tag: send.tag,
+                    adapter: AdapterId::CLAUDE,
+                    session_id: "claude-session".into(),
+                    resume_failed: false,
+                    choices: hide_desk::session::Choices::default(),
+                    grant,
+                },
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"],
+                json!({"effort": {"value": "high", "from": "picked"}}),
+                "a new process proves nothing yet"
+            );
+            report(
+                &mut runtime,
+                seat,
+                told(
+                    a_grant,
+                    a,
+                    session_choice(json!({"model": "late"}), json!({"model": {"after": true}})),
+                ),
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"]["model"],
+                Value::Null,
+                "the last process's late read is no one's"
+            );
+            report(
+                &mut runtime,
+                seat,
+                told(
+                    grant,
+                    a,
+                    session_choice(json!({"model": "claude-sonnet-5-5"}), json!({})),
+                ),
+            );
+            assert_eq!(
+                page(&mut runtime, a)["choice"]["model"],
+                json!({"value": "claude-sonnet-5-5", "from": "recorded"})
+            );
+        }
+
         /// B25, B26: past the cap a post waits its place in the seat line
         /// (`대기 중 · n번째`) and starts by itself once a seat goes quiet:
         /// the quiet seat is given up at once, its process ending first.
@@ -1993,6 +2935,8 @@ pub(super) mod tests {
             assert_eq!(row(&runtime, c)["state"], "waiting");
             assert_eq!(row(&runtime, c)["wait"], 1);
             assert_eq!(row(&runtime, d)["wait"], 2);
+            // The room's reply bar counts its working line from the wait's start.
+            assert!(row(&runtime, c)["waiting_since_unix_ms"].as_u64().is_some());
 
             let (a, seat, _, tag) = seats[0];
             done(&mut runtime, seat, tag);
@@ -2012,6 +2956,7 @@ pub(super) mod tests {
                 "a gave its seat up, not stopped"
             );
             assert_eq!(row(&runtime, c)["wait"], Value::Null);
+            assert_eq!(row(&runtime, c)["waiting_since_unix_ms"], Value::Null);
             assert_eq!(row(&runtime, d)["wait"], 1);
         }
 
@@ -2156,11 +3101,7 @@ pub(super) mod tests {
             let (_, b_seat, ..) = seats[1];
             let (c, c_seat, c_grant, c_tag) = seats[2];
 
-            assert!(event(
-                &mut runtime,
-                "desk_stop",
-                json!({"thread": seats[1].0})
-            ));
+            stop(&mut runtime, Some(seats[1].0));
             let cancelled: Vec<usize> = orders(&received)
                 .into_iter()
                 .filter_map(|(seat, order)| matches!(order, SeatOrder::Cancel).then_some(seat))
@@ -2297,7 +3238,6 @@ pub(super) mod tests {
         fn each_seat_s_spawn_is_recorded_on_its_own_thread() {
             let root = tempfile::tempdir().unwrap();
             let (mut runtime, received) = seated(root.path(), 2);
-            runtime.desk.stored.settings.cap = 4;
             let node = runtime.node.as_str().to_owned();
             let seats = answering(&mut runtime, &received, &["a", "b"]);
             for (thread, _, grant, _) in &seats {

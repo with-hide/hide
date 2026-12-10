@@ -1,7 +1,7 @@
 import { sectionTree, sectionCount, directChildren, unfoldedRows } from "../test/legacyRowTree";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { describe, expect, it } from "vitest";
-import { detailLine, asksOperator, badgeParts, badgeWords, branchChip, forkLabel, lineParts, lineText, markWords, rowAccessibleName, rowDimmed, lineShownAtRest, lineTone, markTone, rowLine, sidebarLine, treeLine } from "./agentRow";
+import { detailLine, asksOperator, badgeParts, badgeWords, branchChip, forkLabel, lineParts, lineText, markWords, rowAccessibleName, rowDimmed, lineShownAtRest, lineTone, markTone, rowLine, sidebarLine, taskListWord, treeLine } from "./agentRow";
 import { createInterfaceI18n } from "./i18n/instance";
 import type { AgentRow, LineMode } from "./snapshot";
 
@@ -443,5 +443,15 @@ describe("questions still waiting on the operator", () => {
     const line = { mode: "quiet", text: "TestFlight 진행 중" } as const;
     expect(lineParts(t, working, line)).toEqual({ lead: null, text: "TestFlight 진행 중", tail: null });
     expect(lineText(t, working, line)).toBe("TestFlight 진행 중");
+  });
+});
+
+describe("a mark in the task list's words (final.html ⑦)", () => {
+  it("says the group a row with that mark stands in, a read turn resting, and nothing for an unknown state", async () => {
+    const { t } = await createInterfaceI18n("ko");
+    const said = (["turn", "going", "waiting", "done", "unread", "look", "quiet", "asleep", "unknown"] as const).map((mark) => taskListWord(t, mark, false));
+    expect(said).toEqual(["내 차례", "작업 중", "작업 중", "읽을 것", "읽을 것", "읽을 것", "쉬는 중", "잠듦", null]);
+    expect(taskListWord(t, "turn", true)).toBe("쉬는 중");
+    expect(taskListWord(t, null, false)).toBeNull();
   });
 });

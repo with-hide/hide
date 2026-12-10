@@ -6,6 +6,7 @@
 // to. Nothing leaves the page: the panel's open, close and input go nowhere.
 import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
+import { outputTrayViews } from "../components/desk/output-shelf";
 import { ThreadPanel } from "../components/desk/thread-panel";
 import { FindBar } from "../Overlays";
 import { useUiStore } from "../ui";
@@ -18,7 +19,7 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import type { AgentRow, AgentSleep, SessionThreadSection, SnapshotRest, ThreadPage } from "../snapshot";
 import { useShellStore } from "../store";
-import { storyJobs } from "./deskSceneData";
+import { OUTPUTS, storyJobs } from "./deskSceneData";
 import { missionFixture } from "./MissionScene";
 import { planFixture } from "./PlanScene";
 
@@ -42,6 +43,16 @@ export const DESK_THREAD_SCENES = [
   { state: "background", label: "Thread from the store: where background work ended, each its own gray line above the words after it, a failed command in red with its exit code, a subagent with its length and tool calls, a monitor, a stopped command (operator decision 2026-12-01, option A)" },
   { state: "background-open", label: "Thread from the store: a background command's line and a subagent's line opened, its command and exit code, what it handed back (operator decision 2026-12-01, option A)" },
   { state: "compaction", label: "Thread from the store: where the agent compacted its conversation, one gray divider between its messages, the ones before it kept (operator 2026-12-04)" },
+  { state: "turn-end", label: "Thread from the store: turns cut short, each one gray divider with its caption first, the operator's stop with how long it worked and its steps to unfold, a usage limit and an error in the warning colour (operator 2026-12-06)" },
+  { state: "running", label: "Thread from the store: the subagents and the background command the session still runs, one line in the tray behind the box's top, how long the oldest has run (Doop page 입력칸 위 · 도는 서브에이전트·백그라운드, candidate A ②)" },
+  { state: "running-open", label: "Thread from the store: the running line unfolded, one row each oldest first, a subagent's kind and task, a background command, each its time (candidate A ③)" },
+  { state: "running-asking", label: "Thread from the store: a question Hide found and the running line in one tray, the question first, under a hairline (candidate A ⑥)" },
+  { state: "running-views", label: "Thread from the store: the tray's three lines in urgency order, 확인할 것, 볼 것 and 도는 중, each one head row folded (Doop page 볼 것 더 잘 보이게 (12-07), candidate B ⑥)" },
+  { state: "running-views-open", label: "Thread from the store: the 볼 것 line unfolded under the same head row, the 뷰 N chip's rows of the Views not looked at yet (candidate B ⑤)" },
+  { state: "tray-one", label: "Thread from the store: one question, one View and one running session, each its own row a press acts on at once, no count and no chevron (mission-135 one-regular.html ①)" },
+  { state: "tray-mixed", label: "Thread from the store: one question, three Views not looked at folded under 볼 것 3 with its count and chevron, one running session (one-regular.html ②)" },
+  { state: "tray-mixed-open", label: "Thread from the store: the three Views unfolded, their rows from the head's words, no hairline under the head (one-regular.html ③)" },
+  { state: "tray-asks-two", label: "Thread from the store: two questions folded under 확인할 것 2 and one View as its own row (one-regular.html ④)" },
   { state: "find", label: "Thread from the store: ⌘F over the whole record, the hit's message lit in the middle, its pages off the record's end with 최신으로 (operator decision 2026-12-01)" },
 ] as const;
 
@@ -238,6 +249,75 @@ function backgroundPage(now: number): ThreadPage {
   };
 }
 
+/**
+ * A session that handed two tasks to subagents and moved its test watch to the background, then rested while they run:
+ * the Task calls and the shell call whose start the record holds (`background_start`), drawn as the turn's gray lines.
+ */
+function runningPage(now: number): ThreadPage {
+  const task = (id: string, title: string, at: number) => ({ sessionUpdate: "tool_call", toolCallId: id, kind: "think", title, status: "in_progress", _meta: { hide: { at_ms: at } } });
+  return {
+    record: "r1", start: 0, updates: [
+      asked("로그인 흐름 찾고 깨진 결제 테스트도 고쳐 줘. 테스트는 계속 돌려 두고."),
+      { ...said("로그인 흐름 찾기와 깨진 테스트 고치기는 서브에이전트 둘에게 맡겼고, 테스트 감시는 뒤에서 돌려 둘게요. 끝나면 이어서 볼게요."), _meta: { hide: { at_ms: now - 5 * 60_000 - 5_000 } } },
+      shell("w1", "pnpm test --watch", "completed", { _meta: { hide: { at_ms: now - 5 * 60_000 } } }),
+      { sessionUpdate: "tool_call_update", toolCallId: "bg:w1", _meta: { hide: { background_start: { kind: "command", call: "w1" } } } },
+      task("s1", "로그인 흐름이 어디서 토큰을 만드는지 찾기", now - 2 * 60_000),
+      task("s2", "깨진 결제 테스트 3개 고치기", now - 40_000),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
+/**
+ * The sessions `runningPage`'s session started, which still work: the tray's session rows, the first with what it does
+ * now (the row's `detail`, the words its Desk card reads as `now`) and the second with none yet.
+ */
+function runningChildren(parent: string, now: number): AgentRow[] {
+  const child = (pane: string, title: string, minutes: number, detail: string | null): AgentRow => {
+    const base = row(pane, title, "going", "codex");
+    return {
+      ...base,
+      lineage_parent_pane_id: parent,
+      detail,
+      state: { ...base.state, line: detail ? { text: detail, mode: "quiet" } : null, mark_tone: { kind: "working", read: false }, chip_tone: { kind: "working", read: false } },
+      last_prompt_at_unix_ms: now - minutes * 60_000,
+      turn: { phase: "working", started_at_unix_ms: now - minutes * 60_000, left: { background: 0, children: 0, subagents: 0 } },
+    } as AgentRow;
+  };
+  return [child("w1:7c", "결제 테스트 정리", 6, "thread-asks.tsx 머리 줄 합치는 중"), child("w1:7d", "로그인 화면 문구 다듬기", 1, null)];
+}
+
+/** The row of the session `runningPage` draws: the sessions it started, the subagents its hooks count and name, and the command its turn left running. */
+function runningRow(base: AgentRow, now: number): AgentRow {
+  return {
+    ...base,
+    lineage_child_pane_ids: ["w1:7c", "w1:7d"],
+    direct_child_counts: { error: 0, approval: 0, question: 0, working: 2, done: 0 },
+    mark: "waiting",
+    state: { ...base.state, working: false, asking: false },
+    wait: "subagents",
+    subagents: 2,
+    subagent_rows: [
+      { id: "a1", kind: "Explore", task: "로그인 흐름이 어디서 토큰을 만드는지 찾기", started_unix_ms: now - 2 * 60_000 },
+      { id: "a2", kind: "general-purpose", task: "깨진 결제 테스트 3개 고치기", started_unix_ms: now - 40_000 },
+    ],
+    turn: { phase: "waiting", waits_on: "subagents", left: { background: 1, children: 0, subagents: 2 } },
+  };
+}
+
+/** The row of a session that started one session, which still works, and runs nothing else: the tray's one running row. */
+function runningOneRow(base: AgentRow): AgentRow {
+  return {
+    ...base,
+    lineage_child_pane_ids: ["w1:7c"],
+    direct_child_counts: { error: 0, approval: 0, question: 0, working: 1, done: 0 },
+    mark: "waiting",
+    state: { ...base.state, working: false, asking: false },
+    turn: { phase: "waiting", left: { background: 0, children: 1, subagents: 0 } },
+  };
+}
+
 /** A session that compacted its conversation while it worked: the messages before it stay, one divider says where. */
 function compactionPage(now: number): ThreadPage {
   return {
@@ -247,6 +327,29 @@ function compactionPage(now: number): ThreadPage {
       shell("c1", "pnpm --dir web test login", "completed"),
       { sessionUpdate: "tool_call_update", toolCallId: `compaction:${now - 3 * 60_000}`, _meta: { hide: { at_ms: now - 3 * 60_000, compaction: true } } },
       said("테스트가 통과했어요. 라이트 모드도 같이 확인했어요."),
+    ],
+    parts: {},
+    sessions: {},
+  };
+}
+
+/** Three turns cut short: the operator's stop after a command, a usage limit, an error with no steps. */
+function turnEndPage(now: number): ThreadPage {
+  const at = (ms: number) => ({ _meta: { hide: { at_ms: ms } } });
+  const end = (id: string, reason: string, ms: number) => ({ sessionUpdate: "tool_call_update", toolCallId: `turn_end:${id}`, _meta: { hide: { at_ms: ms, turn_end: { reason } } } });
+  const first = now - 30 * 60_000;
+  return {
+    record: "r1", start: 0, updates: [
+      { ...asked("로그인 화면 다크 모드 깨지는 거 고쳐 줘."), ...at(first) },
+      said("헤더 색부터 볼게요."),
+      shell("c1", "rg -n 'bg-white' web/src/login", "completed", at(first + 2_000)),
+      end("u1", "interrupted", first + 4_000),
+      { ...asked("PR 목록 정리해 줘."), ...at(first + 60_000) },
+      shell("c2", "gh pr list --state open", "completed", at(first + 70_000)),
+      said("열린 PR 12개를 읽고 있어요."),
+      end("u2", "limit", first + 60_000 + 4 * 60_000 + 12_000),
+      { ...asked("다시 해 줘."), ...at(now - 2 * 60_000) },
+      end("u3", "error", now - 2 * 60_000 + 3_000),
     ],
     parts: {},
     sessions: {},
@@ -278,7 +381,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
     const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
-    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), own];
+    const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), ...(state.startsWith("running") ? [runningRow(own, now), ...runningChildren(own.pane_id, now)] : state === "tray-one" || state.startsWith("tray-mixed") ? [runningOneRow(own), runningChildren(own.pane_id, now)[0]!] : [own])];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       rows: thread(job.pane_id!, rowsPage()),
@@ -306,6 +409,16 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       background: thread(job.pane_id!, backgroundPage(now)),
       "background-open": thread(job.pane_id!, backgroundPage(now)),
       compaction: thread(job.pane_id!, compactionPage(now)),
+      "turn-end": thread(job.pane_id!, turnEndPage(now)),
+      running: thread(job.pane_id!, runningPage(now)),
+      "running-open": thread(job.pane_id!, runningPage(now)),
+      "running-asking": thread(job.pane_id!, runningPage(now)),
+      "running-views": thread(job.pane_id!, runningPage(now)),
+      "running-views-open": thread(job.pane_id!, runningPage(now)),
+      "tray-one": thread(job.pane_id!, runningPage(now)),
+      "tray-mixed": thread(job.pane_id!, runningPage(now)),
+      "tray-mixed-open": thread(job.pane_id!, runningPage(now)),
+      "tray-asks-two": thread(job.pane_id!, runningPage(now)),
     };
     // The model Hide launched the Conductor with, which the head's second line names (letter-18465).
     const overview_graph = { sessions: [{ device_id: "mac", pane_id: job.pane_id!, session_digest: "d", launch_model: "opus", launch_effort: "high" }] };
@@ -357,6 +470,21 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
     return () => watch.disconnect();
   }, [state]);
 
+  // The running line is unfolded as the operator unfolds it: a press on it, once the tray draws it.
+  useEffect(() => {
+    if (state !== "running-open" && state !== "running-views-open" && state !== "tray-mixed-open") return undefined;
+    const press = () => {
+      const line = document.querySelector<HTMLElement>(state === "running-open" ? '[data-running-tray="folded"]' : '[data-tray-views-head]');
+      if (!line) return false;
+      line.click();
+      return true;
+    };
+    if (press()) return undefined;
+    const watch = new MutationObserver(() => { if (press()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [state]);
+
   // The find bar holds the term the operator typed, as typing it leaves it.
   useEffect(() => {
     if (state !== "find") return undefined;
@@ -378,7 +506,7 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       <div className="flex h-screen min-w-0 justify-end bg-background text-foreground" data-desk-thread-scene={state}>
         <div className="flex min-h-0 w-full max-w-(--size-lane-ideal) min-w-0 flex-col border-l border-border">
           {state === "find" ? <FindBar actions={actions} paneId={job.pane_id!} /> : null}
-          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "asking-one" ? ASKS.slice(2) : undefined} onAsk={noop} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
+          <ThreadPanel job={job} paneId={job.pane_id} actions={actions} paneConversation={state === "leftover-pane"} handedBy={state.startsWith("asking") ? job : null} asks={state === "asking" ? ASKS : state === "tray-asks-two" ? ASKS.slice(1) : state === "asking-one" || state === "running-asking" || state.startsWith("running-views") || state.startsWith("tray-") ? ASKS.slice(2) : undefined} onAsk={noop} views={state.startsWith("running-views") ? outputTrayViews([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.notes], noop) : state.startsWith("tray-mixed") ? outputTrayViews([OUTPUTS.compareLight, OUTPUTS.compareDark, OUTPUTS.light3], noop) : state === "tray-one" || state === "tray-asks-two" ? outputTrayViews([OUTPUTS.compareLight], noop) : null} head={<SessionHead paneId={job.pane_id!} title={job.title} job={job} row={null} pane={null} machine={state === "live" ? "Mac mini" : null} disconnected={false} sleeping={state in SLEEPS} explorerOpen={false} filesChord="⇧⌘E" terminalChord="⌘J" deskActions={actions} onFiles={noop} onTerminal={noop} onOwnTab={noop} />} onTerminal={noop} onMission={noop} outputOf={(output) => output} onOutput={noop} onSession={noop} onCopy={() => Promise.resolve(true)} />
         </div>
       </div>
     </TooltipProvider>

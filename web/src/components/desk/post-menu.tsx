@@ -93,7 +93,7 @@ export function PostTools({ actions = POST_ACTIONS, onAction }: { actions?: read
   );
 }
 
-/** A reply's quote over its words (B14): the quoted post's head and line; a press finds that post in the conversation. */
+/** A post's quote over its words (B14): the quoted post's head and line; a press finds that post, or opens its thread. */
 export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () => void }) {
   const { t } = useInterfaceTranslation();
   const body = (
@@ -108,13 +108,17 @@ export function QuoteBlock({ quote, onFind }: { quote: SentQuote; onFind?: () =>
   ) : <span className={className} data-desk-quote={quote.item}>{body}</span>;
 }
 
-/** The post a reply will quote, over the thread's box (B14): `<who> · <time> 글에 답글`, its line, and `✕`. */
+/**
+ * The post a box will quote, over it (B14): `<who> · <time> 글에 답글` over a thread's box, `<who> · <time> 스레드 인용`
+ * over a room's new-post box (`인용해 말하기`, a quote of another thread), its line, and `✕`.
+ */
 export function QuoteBand({ quote, onRemove }: { quote: DeskQuote; onRemove: () => void }) {
   const { t, i18n } = useInterfaceTranslation();
+  const head = postHead(t, i18n.language, quote.who, quote.at_ms);
   return (
-    <div className="flex min-w-0 items-start gap-xs border-l-2 border-border pl-sm" data-desk-quote-band={quote.item}>
+    <div className="flex min-w-0 items-start gap-xs border-l-2 border-border pl-sm" data-desk-quote-band={quote.item} data-desk-quote-thread={quote.thread}>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-micro text-muted-foreground">{t("deskBots.quote.band", { head: postHead(t, i18n.language, quote.who, quote.at_ms) })}</span>
+        <span className="block truncate text-micro text-muted-foreground">{quote.thread === undefined ? t("deskBots.quote.band", { head }) : t("deskBots.quote.bandPost", { head })}</span>
         <span className="block truncate text-caption text-subtle-foreground">{quote.line}</span>
       </span>
       <Button variant="ghost" size="icon-xs" aria-label={t("deskBots.quote.remove")} onClick={onRemove} data-desk-quote-remove="true"><XIcon /></Button>

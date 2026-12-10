@@ -3,6 +3,8 @@ pub mod access;
 mod agent_adapter_contract_tests;
 mod agent_find;
 pub mod agent_profiles;
+#[cfg(test)]
+mod test_copies;
 /// The one spelling of an id the core scopes to a device.
 pub use hide_node_link::address;
 pub mod agent_hooks;
@@ -72,6 +74,7 @@ mod memory_pressure;
 pub mod mission_criteria;
 pub mod mission_events;
 mod mission_health;
+pub mod mission_issues;
 mod mission_record;
 mod mission_store;
 pub mod missions;
@@ -133,22 +136,24 @@ mod zoneinfo;
 pub use handle::{Core, DeskThreadAnswer, ExecAsk, PreparedChanges};
 pub use model::ThreadSession;
 pub use model::{
-    ChangedFileStatus, LookChange, LookView, LookViews, RemoteFileListSnapshot,
-    RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections, RightPanelSection,
-    SnapshotDeltaWire, ThreadInputState,
+    ChangedFileStatus, CopiedDefinitionSnapshot, LookChange, LookView, LookViews,
+    RemoteFileListSnapshot, RemoteSessionSnapshot, RemoteStatusSnapshot, RestSections,
+    RightPanelSection, SnapshotDeltaWire, ThreadInputState,
 };
 pub use model::{
     CoreOptions, DeviceProblem, DeviceRegistration, HerdrImportSnapshot, InterfaceLanguage,
     LinkOrigin, SCHEMA_VERSION, Snapshot, SnapshotDeltaPayload,
 };
 pub use model::{
-    DESK_ASK_OPTIONS_MAX, DESK_THREAD_LIST_MAX, DeskAttachment, DeskMention, DeskThreadCall,
-    DeskThreadCommand, DeskThreadOpener, DeskThreadSend,
+    DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_LIST_MAX, DESK_WAIT_MS,
+    DeskAttachment, DeskMention, DeskReplyFile, DeskThreadCall, DeskThreadCommand,
+    DeskThreadOpener, DeskThreadSend, DeskWaitEnd,
 };
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;
 pub use runtime::device_switch::{DeviceSwitchSource, SWITCHED_PROJECTS, SwitchVia};
 pub use runtime::look::LookScreen;
+pub use runtime::mission_stills::{StillAsk, StillWork, valid_name as valid_still_name};
 pub use runtime::serialize_snapshot_delta;
 pub use runtime::thread_page_parts;
 pub use view_layout::{DisplayKind, ExternalFile, page_of_file};

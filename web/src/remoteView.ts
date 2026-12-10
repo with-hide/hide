@@ -36,11 +36,11 @@ export type RemoteWork =
   | { op: "open"; line: OwnLine }
   | { op: "start"; request: string; place: RemotePlace; provider: string; model: string | null; prompt: string | null; profile: string | null };
 
-/** What a notice of a line no agent row carries opens: its mission, automation or Hide Bot question, or 내 차례 for several at once. */
+/** What a notice of a line no agent row carries opens: its mission, automation or Hide Bot question, a connection request in Settings, or 내 차례 for several at once. */
 export type OwnLine = { kind: (typeof OWN_LINE_KINDS)[number]; id: string };
 
 /** The kinds of {@link OwnLine}, as a notice's tag spells them after `hide:`. */
-export const OWN_LINE_KINDS = ["list", "mission", "automation", "bot"] as const;
+export const OWN_LINE_KINDS = ["list", "mission", "automation", "bot", "connection"] as const;
 
 /** Where a start goes on that computer: one checkout's folder, or a new worktree of a repository, each in the wire spelling. */
 export type RemotePlace = { checkout: string } | { repository: string; branch: string; base: string | null };

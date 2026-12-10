@@ -7,8 +7,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { importAppFirst } from "./appImport";
+import { missionOpen } from "../missions";
+import { missionEntries } from "./missionModel";
 import type { PhoneMission, PhoneMissionNode, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
+import { notice } from "../../test/notices";
 
 vi.hoisted(() => {
   HTMLCanvasElement.prototype.getContext = () => null;
@@ -61,6 +64,24 @@ function deciding(over: Partial<PhoneMission> = {}): PhoneMission {
 const closed = (id: string, at: number, status: PhoneMission["status"] = "done") => mission(id, { status, created_at_unix_ms: at - 10, closed_at_unix_ms: at, nodes: [node("a", "done")] });
 
 /** A phone paired and connected to a fake hided that has listed the given missions. */
+/**
+ * The missions a computer's core lists in 내 차례 (mission-135): an open one with anything that awaits the operator, a finished one
+ * only while its core still asks something of it.
+ */
+function asked(items: readonly PhoneMission[]): string[] {
+  return items.filter((one) => (missionOpen(one) ? missionEntries([one], listing([one.id]))[0]!.turn.length > 0 : (one.asks?.length ?? 0) > 0)).map((one) => one.id);
+}
+
+/** The computer's notice list standing missions `ids` in 내 차례, counted as its core counts them. */
+function listing(ids: string[]): Extract<ServerFrame, { type: "notices" }> {
+  return {
+    type: "notices",
+    items: ids.map((id) => notice("mission_ask", { kind: "mission", device: "local", id }, "needs_you")),
+    omitted: 0,
+    needs_you: ids.length,
+  };
+}
+
 async function connect(items: PhoneMission[]) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -83,8 +104,18 @@ async function connect(items: PhoneMission[]) {
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off" });
   await serve({ type: "agents", groups: [], devices: [], interface_language: "en", color_theme: null });
   await serve({ type: "missions", items, failed: false });
+  await serve(listing(asked(items)));
   await act(async () => root.render(<App />));
-  const click = (selector: string) => act(async () => container.querySelector<HTMLElement>(selector)!.click());
+  // Presses `selector` once the page draws it: a page the press opened may still be drawing its parts.
+  const click = (selector: string) =>
+    act(async () => {
+      const element = await vi.waitFor(() => {
+        const found = container.querySelector<HTMLElement>(selector);
+        if (!found) throw new Error(`nothing drawn at ${selector}`);
+        return found;
+      });
+      element.click();
+    });
   const answers = () => socket.sent.filter((message) => message.type === "answer_mission");
   // Unmounting ends the connection's timers and socket too: a reconnect left running would open its socket in the next test's
   // page, which would then serve frames to it.
@@ -108,7 +139,7 @@ const typeInto = (input: HTMLInputElement, value: string) =>
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-it("lists missions in the desktop's four groups, badges the tab with the missions waiting on the operator, and folds 끝남 to the last three", async () => {
+it("lists missions in the desktop's four groups, and folds 끝남 to the last three", async () => {
   const items = [
     deciding(),
     mission("m-run", { nodes: [node("a", "done"), node("b", "working"), node("c", "planned"), node("d", "planned")] }),
@@ -120,8 +151,8 @@ it("lists missions in the desktop's four groups, badges the tab with the mission
   ];
   const { container, click, unmount } = await connect(items);
   try {
-    const tab = container.querySelector('[data-phone-tab="missions"]')!;
-    expect(tab.getAttribute("data-phone-tab-count")).toBe("1");
+    // Only 알림 carries a number on the bar (mission-131); the missions waiting on the operator say so in their group.
+    expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBeNull();
     await click('[data-phone-tab="missions"]');
 
     const groups = [...container.querySelectorAll("[data-phone-mission-group]")];
@@ -474,20 +505,20 @@ it("sends another mission's answer while the first one's accepted answer is stil
   }
 });
 
-it("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3)", async () => {
-  const tone = async (answer: NonNullable<PhoneMission["answer"]>) => {
-    const { container, click, unmount } = await connect([deciding({ answer })]);
-    try {
-      await click('[data-phone-tab="missions"]');
-      await click('[data-phone-mission="m-turn"]');
-      const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
-      return [card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")];
-    } finally {
-      await unmount();
-    }
-  };
-  expect(await tone({ key: 4, text: "Merge", option: 1, state: "waiting", hold: "working" })).toEqual(["sent", "waiting", false]);
-  expect(await tone({ key: 4, text: "Merge", option: 1, state: "unconfirmed", hold: "working" })).toEqual(["turn", "turn", true]);
+// One page per answer: each draws the whole phone app, which is the test's cost, so two in one test would share one budget.
+it.each([
+  ["waiting", ["sent", "waiting", false]],
+  ["unconfirmed", ["turn", "turn", true]],
+] as const)("draws an answered decision's card grey with a still dot until its delivery is unconfirmed, as the desktop's banner (B3, %s)", async (state, tone) => {
+  const { container, click, unmount } = await connect([deciding({ answer: { key: 4, text: "Merge", option: 1, state, hold: "working" } })]);
+  try {
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-turn"]');
+    const card = container.querySelector<HTMLElement>("[data-phone-decision]")!;
+    expect([card.getAttribute("data-phone-decision-tone"), card.querySelector("[data-mark]")?.getAttribute("data-mark"), card.firstElementChild!.className.includes("text-mission-hold")]).toEqual(tone);
+  } finally {
+    await unmount();
+  }
 });
 
 it("keeps the written answer when it is refused, shows why in words, and sends it again as a new request", async () => {
@@ -796,7 +827,7 @@ it("draws a step's model, time, steps bar and checkers as the desktop's card, an
       return [card.querySelector("[data-node-run]")?.getAttribute("data-node-run"), card.querySelector("[data-node-worker-mark]") != null, card.querySelector("[data-node-model]")?.textContent ?? null, card.querySelector("[data-run-planned]") != null];
     };
     expect(worker("auto")).toEqual(["plan", true, null, true]);
-    expect(worker("bare")).toEqual(["launch", true, "Default model", false]);
+    expect(worker("bare")).toEqual(["launch", true, "Default", false]);
     // Finished with no launch proved, it names no worker: the plan is not what ran.
     expect(worker("audit").slice(1)).toEqual([false, null, false]);
     // A finished check ends in its verdict, in the failure's colour.
@@ -982,7 +1013,7 @@ it("draws a mission's asks on its one 내 차례 row, the first the core says wa
   const both = mission("m-both", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held }, asks });
   const { container, serve, unmount } = await connect([both]);
   try {
-    await serve({ type: "missions", items: [both], failed: false, asks: ["m-both"] });
+    await serve(listing(["m-both"]));
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelectorAll("[data-phone-mission]")).toHaveLength(1);
     expect(group.querySelector("[data-phone-mission-line]")?.textContent).toBe("1 stuck · The Conductor has not settled them yet · +1 more (Step bots · waiting for approval)");
@@ -1000,23 +1031,25 @@ it("stands a merge wait whose core asks nothing in 머지 기다림 with no coun
     await click('[data-phone-tab="missions"]');
     const grouped = (name: string) => [...container.querySelectorAll(`[data-phone-mission-group="${name}"] [data-phone-mission]`)].map((row) => row.getAttribute("data-phone-mission"));
     expect([grouped("turn"), grouped("merge_wait")]).toEqual([["m-merge"], ["m-wait"]]);
-    expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBe("1");
+    // Only 알림 carries a number on the bar (mission-131).
+    expect(container.querySelector('[data-phone-tab="missions"]')!.getAttribute("data-phone-tab-count")).toBeNull();
   } finally {
     await unmount();
   }
 });
 
-it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the agents tab, as the desktop counts it", async () => {
+it("lists a mission that is its own 내 차례 item in the agent list's 내 차례 and counts it on the 에이전트 tab, as the desktop counts it", async () => {
   const now = Date.now();
   const held = [{ key: "a", title: "Step a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 }];
   const nodes = [node("a", "working", { attention: { reason: "worker_ended", pr: null, to: "conductor", since_unix_ms: now - 25 * 60_000 } })];
   const net = mission("m-net", { nodes, safety_net: { conductor_present: true, since_unix_ms: now - 25 * 60_000, nodes: held } });
   const { container, click, serve, unmount } = await connect([net, mission("m-run")]);
   try {
-    // A Mac that names none adds nothing.
+    // A list that names none adds nothing.
+    await serve(listing([]));
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
-    await serve({ type: "missions", items: [net, mission("m-run")], failed: false, asks: ["m-net"] });
+    await serve(listing(["m-net"]));
     const group = container.querySelector('[data-phone-group="needs_you"]')!;
     expect(group.querySelector("[data-phone-group-count]")!.textContent).toBe("1");
     expect([...group.querySelectorAll("[data-phone-mission]")].map((row) => row.getAttribute("data-phone-mission"))).toEqual(["m-net"]);
@@ -1026,11 +1059,126 @@ it("lists a mission that is its own 내 차례 item in the agent list's 내 차�
     await click('[data-phone-group="needs_you"] [data-phone-mission="m-net"]');
     expect(container.querySelector('[data-phone-back="missions"]')).not.toBeNull();
     // Resolved, the computer names it no more and the line goes.
-    await serve({ type: "missions", items: [net, mission("m-run")], failed: false, asks: [] });
+    await serve(listing([]));
     await click('[data-phone-back="missions"]');
     await click('[data-phone-tab="agents"]');
     expect(container.querySelector('[data-phone-group="needs_you"]')).toBeNull();
     expect(container.querySelector('[data-phone-tab="agents"]')!.getAttribute("data-phone-tab-count")).toBeNull();
+  } finally {
+    await unmount();
+  }
+});
+
+it("shows a done step's newest kept picture beside its row with the count, opens them large from the newest and keeps the row's press", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => `blob:${blob.size}`, revokeObjectURL: () => {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const worker = { device_id: "local", pane_id: "w1:p2" };
+  const [older, newest, lone] = ["0".repeat(32), "1".repeat(32), "2".repeat(32)];
+  const page = mission("m-pic", { nodes: [
+    node("a", "done", { agent: worker, pictures: [{ still: older, label: "Before" }, { still: newest, label: "After" }] }),
+    // A step that kept no picture, as every step from a Mac before pictures: its row as before.
+    node("b", "done"),
+    node("c", "done", { pictures: [{ still: lone, label: "Lone" }] }),
+  ] });
+  const { container, click, serve, socket, unmount } = await connect([page]);
+  const opened = () => socket.sent.filter((message) => message.type === "still_open");
+  const jpeg = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3));
+  const serveImage = async (asked: Record<string, unknown>) => {
+    const [request_id, view_id] = [asked.request_id as string, asked.still as string];
+    await serve({ type: "look_head", request_id, view_id, mode: "image", size: 7, total: 7, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id, seq: 0, data: jpeg });
+    await serve({ type: "look_end", request_id, view_id });
+  };
+  try {
+    const row = {
+      kind: "agent" as const, ...worker, root_pane_id: worker.pane_id, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude",
+      title: "worker", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-pic"]');
+    // The newest picture stands at the row's right with how many there are, a frame empty while it is read.
+    const picture = (key: string) => container.querySelector(`[data-phone-step-pictured="${key}"] [data-phone-step-picture]`);
+    expect(picture("a")?.getAttribute("data-phone-step-picture")).toBe(newest);
+    expect(picture("a")?.querySelector("[data-phone-step-picture-count]")?.textContent).toBe("2");
+    expect(picture("a")?.querySelector("[data-phone-step-picture-read]")?.getAttribute("data-phone-step-picture-read")).toBe("false");
+    expect(picture("a")?.getAttribute("aria-label")).toBe("Open 2 pictures · After");
+    expect(picture("c")?.querySelector("[data-phone-step-picture-count]"), "one picture has no count").toBeNull();
+    expect(container.querySelector('[data-phone-step-pictured="b"]')).toBeNull();
+    expect(container.querySelector('[data-phone-step="b"]')?.parentElement?.tagName).toBe("LI");
+    // The picture is its own press, never inside the row's.
+    expect(picture("a")?.closest("[data-phone-step]")).toBeNull();
+    // One picture is read at a time, over the phone link by its name.
+    expect(opened().map((message) => message.still)).toEqual([newest]);
+    await serveImage(opened()[0]!);
+    expect(socket.sent.filter((message) => message.type === "look_ack")).toEqual([{ type: "look_ack", request_id: opened()[0]!.request_id, seq: 0 }]);
+    expect(picture("a")?.querySelector("img")?.getAttribute("src")).toBe("blob:7");
+    // The next one the computer no longer keeps: its step draws no small frame.
+    expect(opened().map((message) => message.still)).toEqual([newest, lone]);
+    await serve({ type: "look_result", request_id: opened()[1]!.request_id as string, view_id: lone, state: "not_found" });
+    expect(container.querySelector('[data-phone-step-pictured="c"]')).toBeNull();
+    expect(container.querySelector('[data-phone-step="c"]')).not.toBeNull();
+    // The picture opens them large at the newest, and ‹ goes back to the older one, read as it is shown.
+    await click('[data-phone-step-picture]');
+    expect(document.querySelector("[data-image-preview]")?.getAttribute("data-image-preview")).toBe("1");
+    expect(document.querySelector("[data-image-preview-count]")?.textContent).toBe("2 / 2");
+    expect(document.querySelector("[data-image-preview] img")?.getAttribute("alt")).toBe("After");
+    expect(socket.sent.some((message) => message.type === "open"), "the picture does not open the worker").toBe(false);
+    await act(async () => document.querySelector<HTMLElement>('[data-image-preview-step="-1"]')!.click());
+    expect(document.querySelector("[data-image-preview]")?.getAttribute("data-image-preview")).toBe("0");
+    expect(document.querySelector("[data-image-preview-loading]"), "an empty room while the older picture is read").not.toBeNull();
+    expect(opened().at(-1)?.still).toBe(older);
+    await serveImage(opened().at(-1)!);
+    expect(document.querySelector("[data-image-preview] img")?.getAttribute("alt")).toBe("Before");
+    await act(async () => document.querySelector<HTMLElement>('[data-image-preview] [aria-label="Close"]')!.click());
+    expect(document.querySelector("[data-image-preview]")).toBeNull();
+    // The row's own press still opens the worker's conversation.
+    await click('[data-phone-step="a"]');
+    expect(socket.sent.filter((message) => message.type === "open").map((message) => message.pane_id)).toEqual(["w1:p2"]);
+  } finally {
+    await unmount();
+  }
+});
+
+it("asks again for a picture whose read opening or closing the worker cut off, and draws it when the step list comes back", async () => {
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => `blob:${blob.size}`, revokeObjectURL: () => {} }));
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const worker = { device_id: "local", pane_id: "w1:p2" };
+  const newest = "1".repeat(32);
+  const page = mission("m-cut", { nodes: [node("a", "done", { agent: worker, pictures: [{ still: newest, label: "After" }] })] });
+  const { container, click, serve, socket, unmount } = await connect([page]);
+  const jpeg = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3));
+  try {
+    const row = {
+      kind: "agent" as const, ...worker, root_pane_id: worker.pane_id, group: "working" as const, mark: "going" as const, wait: null, descendants_working: 0, agent_kind: "claude",
+      title: "worker", place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "working" as const, demand: "none", emphasized: false, holds_notification: false,
+    };
+    await serve({ type: "agents", groups: [{ group: "working", count: 1, rows: [row] }], devices: [], interface_language: "en", color_theme: null });
+    await click('[data-phone-tab="missions"]');
+    await click('[data-phone-mission="m-cut"]');
+    const cut = socket.sent.find((message) => message.type === "still_open")!;
+    // Opening the worker ends the computer's transfer, the picture's too: the phone asks for it again under a new request.
+    await click('[data-phone-step="a"]');
+    const order = socket.sent.filter((message) => message.type === "still_open" || message.type === "open").map((message) => message.type);
+    expect(order).toEqual(["still_open", "open", "still_open"]);
+    const again = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
+    expect(again.still).toBe(newest);
+    expect(again.request_id).not.toBe(cut.request_id);
+    // Back to the steps: closing the worker ends that read too, and the picture is asked for once more, after the close.
+    await click('[data-phone-back="true"]');
+    const kinds = socket.sent.map((message) => message.type).filter((type) => ["still_open", "open", "close"].includes(type as string));
+    expect(kinds).toEqual(["still_open", "open", "still_open", "close", "still_open"]);
+    const last = socket.sent.filter((message) => message.type === "still_open").at(-1)!;
+    expect(last.still).toBe(newest);
+    // A late frame of a read that was cut off is nobody's.
+    await serve({ type: "look_end", request_id: again.request_id as string, view_id: newest });
+    const picture = () => container.querySelector('[data-phone-step-pictured="a"] [data-phone-step-picture] img');
+    expect(picture(), "an empty frame while it is read").toBeNull();
+    await serve({ type: "look_head", request_id: last.request_id as string, view_id: newest, mode: "image", size: 7, total: 7, truncated: false, chunks: 1 });
+    await serve({ type: "look_chunk", request_id: last.request_id as string, seq: 0, data: jpeg });
+    await serve({ type: "look_end", request_id: last.request_id as string, view_id: newest });
+    expect(picture()?.getAttribute("src")).toBe("blob:7");
+    expect(socket.sent.filter((message) => message.type === "still_open"), "the step list back joins the read in flight").toHaveLength(3);
   } finally {
     await unmount();
   }

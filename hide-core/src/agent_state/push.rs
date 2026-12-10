@@ -8,7 +8,8 @@
 //! approval, a block, a raised ask, a person's turn or an unread failure,
 //! never a finished turn or a View alone), or a line no agent row carries
 //! (`OWN_GROUPS` names which of those stand in 내 차례: a mission's own row, an
-//! automation stopped for a person, a Hide Bot thread that asks). Each line
+//! automation stopped for a person, a Hide Bot thread that asks, a connection
+//! request that waits). Each line
 //! carries what its notice says, where a tap opens (its key), since when it
 //! waits, and the asks it stands for, each under a key that stays the same
 //! across a restart of the daemon (`TurnRow::asks`), so a line once rung is
@@ -32,11 +33,20 @@ use crate::automations::AutomationsSnapshot;
 pub const OWN_BOT: &str = "hide:bot";
 pub const OWN_MISSION: &str = "hide:mission";
 pub const OWN_AUTOMATION: &str = "hide:automation";
+/// A connection request's line, which only this machine's windows are told of
+/// (PRD external-connections B21, B22).
+pub const OWN_CONNECTION: &str = "hide:connection";
 /// A notice that stands for several lines that came at once: its tap opens
 /// 내 차례 itself.
 pub const OWN_LIST: &str = "hide:list";
 
-const OWN: [&str; 4] = [OWN_BOT, OWN_MISSION, OWN_AUTOMATION, OWN_LIST];
+const OWN: [&str; 5] = [
+    OWN_BOT,
+    OWN_MISSION,
+    OWN_AUTOMATION,
+    OWN_CONNECTION,
+    OWN_LIST,
+];
 
 /// Whether a notice's key is a line's no agent row carries, or a batch's.
 pub fn is_own(key: &AgentKey) -> bool {
@@ -51,6 +61,7 @@ pub enum LineKind {
     Mission,
     Bot,
     Automation,
+    Connection,
     /// Several lines that came within one settle window, one notice.
     List,
 }
@@ -62,8 +73,16 @@ impl LineKind {
             Self::Mission => "mission",
             Self::Bot => "bot",
             Self::Automation => "automation",
+            Self::Connection => "connection",
             Self::List => "list",
         }
+    }
+
+    /// Whether the line is this machine's windows' alone: never in a batch
+    /// with other lines, never a phone's or another computer's, which can
+    /// neither list nor approve it.
+    pub fn stays_here(self) -> bool {
+        self == Self::Connection
     }
 }
 
@@ -231,6 +250,15 @@ impl TurnList {
         self.rows.is_empty()
     }
 
+    /// How many lines a phone's 내 차례 has: every line but the ones that
+    /// stay on this machine.
+    pub fn phone_len(&self) -> usize {
+        self.rows
+            .values()
+            .filter(|row| !row.notice.kind.stays_here())
+            .count()
+    }
+
     /// Whether `key` is an agent root the projection lists, in 내 차례 or
     /// not: one that is not is gone from the list, not answered.
     pub fn lists_root(&self, key: &AgentKey) -> bool {
@@ -333,10 +361,16 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
             .map_or(ask.bot.as_str(), |bot| bot.name.as_str());
         let line = match &ask.ask {
             PhoneBotAskKind::Question { line } | PhoneBotAskKind::Bot { line } => {
-                Some(line.as_str())
+                Some(line.clone())
             }
-            PhoneBotAskKind::Session { line, .. } => Some(line.as_str()),
+            PhoneBotAskKind::Session { line, .. } => Some(line.clone()),
             PhoneBotAskKind::Approval { .. } => None,
+            // A thread's mission: its title, and its decision's words when
+            // it asks one (with-hide/hide#3802).
+            PhoneBotAskKind::Mission { title, line, .. } => Some(match line {
+                Some(line) => format!("{title} · {line}"),
+                None => title.clone(),
+            }),
         };
         let detail = line.map_or_else(|| name.to_owned(), |line| format!("{name} · {line}"));
         own_row(
@@ -358,6 +392,10 @@ fn bot_rows(bots: &PhoneBots) -> impl Iterator<Item = TurnRow> + '_ {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct OwnAsks {
     rows: Vec<TurnRow>,
+    /// The project each asking mission works in, by mission id, as its row
+    /// names it from the catalog; what this machine tells the machines that
+    /// may open it (`peer_work::told`) and nothing it rings.
+    places: BTreeMap<String, String>,
 }
 
 /// What a mission's line reads of the core's mission (`MissionView`).
@@ -366,12 +404,17 @@ struct MissionAsksIn {
     id: String,
     title: String,
     #[serde(default)]
+    workspace_id: Option<String>,
+    #[serde(default)]
+    device_id: Option<String>,
+    #[serde(default)]
     asks: Vec<PhoneAsk>,
 }
 
 impl OwnAsks {
     /// The lines from the core's `rest` (`missions` and the device scope's
-    /// `mission_asks`, `automation_asks` and `automation_looks`) and its
+    /// `mission_asks`, `automation_asks`, `automation_looks` and
+    /// `connection_requests`) and its
     /// automations section, each in the group `OWN_GROUPS` names.
     pub fn read(rest: &Value, automations: Option<&AutomationsSnapshot>) -> Self {
         let ids = |field: &str| -> Vec<&str> {
@@ -383,6 +426,7 @@ impl OwnAsks {
                 .collect()
         };
         let mut rows = Vec::new();
+        let mut places = BTreeMap::new();
         if OWN_GROUPS.mission_asks == AgentGroup::NeedsYou {
             let asking = ids("mission_asks");
             let missions = rest
@@ -397,7 +441,12 @@ impl OwnAsks {
                 });
             for item in missions {
                 match MissionAsksIn::deserialize(item) {
-                    Ok(mission) => rows.push(mission_row(&mission)),
+                    Ok(mission) => {
+                        if let Some(place) = catalog_label(rest, &mission) {
+                            places.insert(mission.id.clone(), place);
+                        }
+                        rows.push(mission_row(&mission));
+                    }
                     Err(error) => crate::diagnostic!(serde_json::json!({
                         "component": "notices", "kind": "notice.mission_unreadable",
                         "message": error.to_string(),
@@ -420,8 +469,85 @@ impl OwnAsks {
                 }
             }
         }
-        Self { rows }
+        if OWN_GROUPS.connection_requests == AgentGroup::NeedsYou {
+            let requests = rest
+                .pointer("/navigator/agent_scope/connection_requests")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten();
+            for request in requests {
+                match ConnectionRequestIn::deserialize(request) {
+                    Ok(request) => rows.push(connection_row(&request)),
+                    Err(error) => crate::diagnostic!(serde_json::json!({
+                        "component": "notices", "kind": "notice.connection_unreadable",
+                        "message": error.to_string(),
+                    })),
+                }
+            }
+        }
+        Self { rows, places }
     }
+
+    /// The project the asking mission `id` works in, when the catalog names it.
+    pub fn mission_place(&self, id: &str) -> Option<&str> {
+        self.places.get(id).map(String::as_str)
+    }
+}
+
+/// The label of the project a mission works in, from this machine's catalog
+/// and its connected devices' (`catalogWorkspaces` on the screen), matched by
+/// the project's id and its device.
+fn catalog_label(rest: &Value, mission: &MissionAsksIn) -> Option<String> {
+    let id = mission.workspace_id.as_deref()?;
+    let local = rest
+        .pointer("/navigator/workspaces")
+        .and_then(Value::as_array);
+    let remote = rest
+        .pointer("/status/remote")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.pointer("/session/workspaces").and_then(Value::as_array));
+    local
+        .into_iter()
+        .chain(remote)
+        .flatten()
+        .find(|workspace| {
+            workspace.get("id").and_then(Value::as_str) == Some(id)
+                && (mission.device_id.is_none()
+                    || workspace.get("device_id").and_then(Value::as_str)
+                        == mission.device_id.as_deref())
+        })
+        .and_then(|workspace| workspace.get("label").and_then(Value::as_str))
+        .filter(|label| !label.is_empty())
+        .map(str::to_owned)
+}
+
+/// What a connection request's line reads of the core's
+/// `ConnectionRequestLine`.
+#[derive(Deserialize)]
+struct ConnectionRequestIn {
+    line: String,
+    name: String,
+    #[serde(default)]
+    bot: Option<String>,
+    since_unix_ms: u64,
+}
+
+/// A connection request's line: keyed by the line a newer request of the name
+/// keeps, so it rings once however often the tool asks again (B22). Its detail
+/// is the bot it asks to talk with, absent for a full connection; the window
+/// words both.
+fn connection_row(request: &ConnectionRequestIn) -> TurnRow {
+    own_row(
+        LineKind::Connection,
+        OWN_CONNECTION,
+        &request.line,
+        &request.name,
+        request.bot.clone(),
+        [String::from("ask")],
+        Some(request.since_unix_ms),
+    )
 }
 
 /// A mission's one row (`runtime::mission_asks`): each thing it asks is its

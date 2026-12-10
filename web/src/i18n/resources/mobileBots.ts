@@ -1,18 +1,14 @@
 import type { Catalog, Catalogs } from "../schema";
 
-// The phone's bot tab (PRD Hide Bot 2 B35-B37, B40, B46, B49). A thread's
-// rows, its items and its card read in the desktop's words (`desk.ts`);
-// these are the phone's own. Bot names and thread words are the operator's
-// data.
+// The phone's bots (PRD Hide Bot 2 B35-B37, B40, B46, B49): the 에이전트
+// tab's bot section (mission-131) and a bot's room. A thread's rows, its items
+// and its card read in the desktop's words (`desk.ts`); these are the phone's
+// own. Bot names and thread words are the operator's data.
 export const mobileBotsEnglish = {
-  "mobile.tab.bots": "Bots",
-  "mobile.bots.count_one": "{{count}} bot",
-  "mobile.bots.count_other": "{{count}} bots",
+  "mobile.bots.title": "Bots",
   "mobile.bots.open": "Open {{name}}",
   "mobile.bots.unread": "{{name}} · new replies",
   "mobile.bots.turn": "{{name}} · waiting on you",
-  "mobile.bots.empty": "No threads yet",
-  "mobile.bots.emptyHint": "Write below what you want {{name}} to do",
   "mobile.bots.ask": "Ask {{name}}",
   "mobile.bots.askLabel": "A new post to {{name}}",
   "mobile.bots.modelHint": "Change the model on the desktop",
@@ -20,12 +16,10 @@ export const mobileBotsEnglish = {
   "mobile.bots.unreadable": "The computer could not read its bots · check on the desktop",
   "mobile.bots.answering": "Sending your answer…",
   "mobile.bots.approval": "{{card}} waits for you on the desktop",
-  "mobile.bots.mission": "Open mission {{title}}",
-  "mobile.bots.automation": "Open automation {{name}}",
   "mobile.bots.refusal.offline": "Not sent: the computer is out of reach · your words stay here",
   "mobile.bots.refusal.inFlight": "Still sending · check again in a moment",
   "mobile.bots.refusal.gone": "This bot or thread is no longer on the computer",
-  "mobile.bots.refusal.off": "Hide Bot is off on the computer",
+  "mobile.bots.refusal.off": "Bots are off on the computer",
   "mobile.bots.refusal.tooLong": "Too long to send from the phone · shorten it",
   "mobile.bots.refusal.unansweredFull": "Many sends still have no answer · send one of them again once connected",
   "mobile.bots.refusal.busy": "Busy with other requests · try again in a moment",
@@ -38,14 +32,10 @@ export const mobileBotsEnglish = {
 } as const;
 
 const ko = {
-  "mobile.tab.bots": "봇",
-  "mobile.bots.count_one": "봇 {{count}}개",
-  "mobile.bots.count_other": "봇 {{count}}개",
+  "mobile.bots.title": "봇",
   "mobile.bots.open": "{{name}} 열기",
   "mobile.bots.unread": "{{name}} · 새 답글",
   "mobile.bots.turn": "{{name}} · 내 차례",
-  "mobile.bots.empty": "아직 스레드가 없어요",
-  "mobile.bots.emptyHint": "{{name}}에게 맡길 일을 아래에 적어 보세요",
   "mobile.bots.ask": "{{name}}에게 부탁하기",
   "mobile.bots.askLabel": "{{name}}에게 보낼 새 글",
   "mobile.bots.modelHint": "모델은 데스크톱에서 바꿔요",
@@ -53,12 +43,10 @@ const ko = {
   "mobile.bots.unreadable": "컴퓨터가 봇 목록을 읽지 못했어요 · 데스크톱에서 확인하세요",
   "mobile.bots.answering": "답을 보내는 중…",
   "mobile.bots.approval": "{{card}} 확인이 데스크톱에서 기다려요",
-  "mobile.bots.mission": "{{title}} 미션 열기",
-  "mobile.bots.automation": "{{name}} 자동화 열기",
   "mobile.bots.refusal.offline": "보내지 못했어요: 지금은 컴퓨터에 닿지 않아요 · 적은 글은 남아 있어요",
   "mobile.bots.refusal.inFlight": "아직 보내는 중이에요. 잠시 뒤 확인해 주세요.",
   "mobile.bots.refusal.gone": "이 봇이나 스레드가 이제 컴퓨터에 없어요",
-  "mobile.bots.refusal.off": "컴퓨터에서 Hide Bot이 꺼져 있어요",
+  "mobile.bots.refusal.off": "컴퓨터에서 봇이 꺼져 있어요",
   "mobile.bots.refusal.tooLong": "휴대폰에서 보내기엔 너무 길어요 · 줄여 주세요",
   "mobile.bots.refusal.unansweredFull": "답을 받지 못한 보내기가 많아요 · 연결된 뒤 그중 하나를 다시 보내 주세요",
   "mobile.bots.refusal.busy": "다른 요청을 처리하는 중이에요 · 잠시 뒤 다시 보내 주세요",
@@ -71,14 +59,10 @@ const ko = {
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const zhCN = {
-  "mobile.tab.bots": "机器人",
-  "mobile.bots.count_one": "{{count}} 个机器人",
-  "mobile.bots.count_other": "{{count}} 个机器人",
+  "mobile.bots.title": "机器人",
   "mobile.bots.open": "打开 {{name}}",
   "mobile.bots.unread": "{{name}} · 新回复",
   "mobile.bots.turn": "{{name}} · 等你处理",
-  "mobile.bots.empty": "还没有帖子",
-  "mobile.bots.emptyHint": "在下面写下要交给 {{name}} 的事",
   "mobile.bots.ask": "请 {{name}} 帮忙",
   "mobile.bots.askLabel": "发给 {{name}} 的新帖子",
   "mobile.bots.modelHint": "模型在桌面端更改",
@@ -86,12 +70,10 @@ const zhCN = {
   "mobile.bots.unreadable": "电脑无法读取机器人列表 · 请在桌面端查看",
   "mobile.bots.answering": "正在发送回答…",
   "mobile.bots.approval": "{{card}} 在桌面端等你确认",
-  "mobile.bots.mission": "打开任务 {{title}}",
-  "mobile.bots.automation": "打开自动化 {{name}}",
   "mobile.bots.refusal.offline": "未发送：现在连不上电脑 · 写好的内容仍保留在这里",
   "mobile.bots.refusal.inFlight": "仍在发送。请稍后再查看。",
   "mobile.bots.refusal.gone": "这个机器人或帖子已不在电脑上",
-  "mobile.bots.refusal.off": "电脑上的 Hide Bot 已关闭",
+  "mobile.bots.refusal.off": "电脑上的机器人已关闭",
   "mobile.bots.refusal.tooLong": "太长了，无法从手机发送 · 请缩短",
   "mobile.bots.refusal.unansweredFull": "许多发送尚未得到回应 · 连接后请重新发送其中一条",
   "mobile.bots.refusal.busy": "正在处理其他请求 · 请稍后再试",
@@ -104,14 +86,10 @@ const zhCN = {
 } satisfies Catalog<typeof mobileBotsEnglish>;
 
 const ja = {
-  "mobile.tab.bots": "ボット",
-  "mobile.bots.count_one": "ボット {{count}} 個",
-  "mobile.bots.count_other": "ボット {{count}} 個",
+  "mobile.bots.title": "ボット",
   "mobile.bots.open": "{{name}} を開く",
   "mobile.bots.unread": "{{name}} · 新しい返信",
   "mobile.bots.turn": "{{name}} · あなたの番",
-  "mobile.bots.empty": "まだスレッドはありません",
-  "mobile.bots.emptyHint": "{{name}} に任せたいことを下に書いてください",
   "mobile.bots.ask": "{{name}} に頼む",
   "mobile.bots.askLabel": "{{name}} への新しい投稿",
   "mobile.bots.modelHint": "モデルはデスクトップで変更します",
@@ -119,12 +97,10 @@ const ja = {
   "mobile.bots.unreadable": "コンピューターがボットの一覧を読み込めませんでした · デスクトップで確認してください",
   "mobile.bots.answering": "回答を送信中…",
   "mobile.bots.approval": "{{card}} の確認がデスクトップで待っています",
-  "mobile.bots.mission": "ミッション {{title}} を開く",
-  "mobile.bots.automation": "自動化 {{name}} を開く",
   "mobile.bots.refusal.offline": "送れませんでした: 今はコンピューターに届きません · 書いた内容は残っています",
   "mobile.bots.refusal.inFlight": "まだ送信中です。少ししてから確認してください。",
   "mobile.bots.refusal.gone": "このボットやスレッドはもうコンピューターにありません",
-  "mobile.bots.refusal.off": "コンピューターで Hide Bot がオフになっています",
+  "mobile.bots.refusal.off": "コンピューターでボットがオフになっています",
   "mobile.bots.refusal.tooLong": "スマートフォンから送るには長すぎます · 短くしてください",
   "mobile.bots.refusal.unansweredFull": "応答のない送信が多すぎます · 接続後にそのうちの一つを送り直してください",
   "mobile.bots.refusal.busy": "ほかのリクエストを処理中です · 少し後でもう一度送ってください",

@@ -347,7 +347,7 @@ impl Runtime {
         const LIMIT: usize = 128;
         const ID_BYTES: usize = 512;
         for agent in &report.agents {
-            if hide_agent_adapter::adapter(&agent.id).is_some() {
+            if hide_agent_adapter::builtin_adapter(&agent.id).is_some() {
                 continue;
             }
             if self
@@ -2115,6 +2115,7 @@ mod tests {
                     empty_env_keys: Vec::new(),
                     env: None,
                     version: 1,
+                    program_words: false,
                     removing: false,
                     place: None,
                     login: None,
@@ -2201,6 +2202,7 @@ mod tests {
                 name: profile.name.clone(),
                 account: profile.account.clone(),
                 account_key: Some(hide_agent_adapter::AccountKey::Folder(folder.clone())),
+                program_words: false,
                 program: None,
                 env_keys: Vec::new(),
                 empty_env_keys: Vec::new(),

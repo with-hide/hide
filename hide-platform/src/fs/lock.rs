@@ -96,6 +96,44 @@ pub fn lock_file(
     }
 }
 
+/// Locks `file` exclusively as [`lock_file`] does, except that a lock held
+/// only shared is waited out for up to `readers` even past `within`: a
+/// reader asks with [`held_exclusively`], which holds it for one try, so only
+/// an exclusive holder makes this time out, and that one still at `within`.
+#[allow(clippy::disallowed_methods)] // a production wait, not test code
+pub fn lock_past_readers(file: File, within: Duration, readers: Duration) -> io::Result<Waited> {
+    let begun = Instant::now();
+    let mut pause = FIRST_POLL;
+    loop {
+        if attempt(&file, Mode::Exclusive)? {
+            return Ok(Waited::Locked(Lock { file }));
+        }
+        // Granted shared, the lock is held by readers alone.
+        let readers_only = attempt(&file, Mode::Shared)?;
+        if readers_only {
+            file.unlock()?;
+        }
+        let waited = begun.elapsed();
+        if waited >= within && !(readers_only && waited < readers) {
+            return Ok(Waited::TimedOut);
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(POLL);
+    }
+}
+
+/// Whether another holds `file`'s lock exclusively. It takes the lock shared
+/// for one try and releases it before it answers, never waiting, so a claim
+/// that meets it waits it out ([`lock_past_readers`]) rather than fail.
+pub fn held_exclusively(file: &File) -> io::Result<bool> {
+    if attempt(file, Mode::Shared)? {
+        file.unlock()?;
+        Ok(false)
+    } else {
+        Ok(true)
+    }
+}
+
 /// Takes a blocking lock for an existing serialization boundary. The guard
 /// explicitly releases it on drop, like the bounded acquisition above.
 pub fn lock_file_blocking(file: File, mode: Mode) -> io::Result<Lock> {

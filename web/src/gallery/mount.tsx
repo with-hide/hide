@@ -7,6 +7,7 @@ import type { Root } from "react-dom/client";
 import { Gallery, GalleryFrame } from "./Gallery";
 import { CmdkScene, cmdkSceneParams } from "./CmdkScene";
 import { GALLERY, type Section } from "./manifest";
+import { layGalleryNotices } from "./notices";
 import { ServerSessionScene } from "./ServerSessionScene";
 import { MissionScreenScene, missionScreenSceneParams } from "./MissionScreenScene";
 import { AutomationScreenScene, automationScreenSceneParams } from "./AutomationScreenScene";
@@ -50,6 +51,8 @@ import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
 export function mountGallery(root: Root) {
+  // A scene seeds the stores without the core's notice list; the gallery lays it as the core would.
+  layGalleryNotices();
   // The gallery draws Neutral, the palette every Pen frame it is compared with
   // draws (hide-color-theme D-10), though it shares the page whose first paint is Hide.
   document.documentElement.classList.remove(PALETTE_HIDE_CLASS);

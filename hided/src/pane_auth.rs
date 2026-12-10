@@ -98,27 +98,27 @@ pub struct Capability {
     claimed: bool,
     path: PathBuf,
     remote: Option<RemoteCapability>,
-    /// A bot's mode, as the core answered it for this command
+    /// A connection's kind, as the core answered it for this command
     /// ([`Registry::validate`]); `None` for every other caller.
     access_mode: Option<hide_core::access::Mode>,
 }
 
 impl Capability {
-    /// The mode a bot's command runs in, which the command boundary judges
-    /// it by (`server::ScopedRequest::access_need`).
-    pub(crate) fn access_mode(&self) -> Option<hide_core::access::Mode> {
-        self.access_mode
+    /// The kind a connection's command runs as, which the command boundary
+    /// judges it by (`server::ScopedRequest::access_need`).
+    pub(crate) fn access_mode(&self) -> Option<&hide_core::access::Mode> {
+        self.access_mode.as_ref()
     }
 
-    /// The mode the command boundary judges this caller's command by: a
-    /// bot's own, and the whole Hide for Desk, which works as the operator
-    /// does over every project and agent with no checkout of its own, so the
-    /// one table (`hide_core::access`) refuses it what is the operator's
-    /// alone and what means an agent in a pane.
+    /// The kind the command boundary judges this caller's command by: a
+    /// connection's own, and a full connection's for Desk, which works as
+    /// the operator does over every project and agent with no checkout of
+    /// its own, so the one table (`hide_core::access`) refuses it what is
+    /// the operator's alone and what means an agent in a pane.
     pub(crate) fn reach(&self) -> Option<hide_core::access::Mode> {
         match self.binding {
-            Binding::Desk { .. } => Some(hide_core::access::Mode::All),
-            _ => self.access_mode,
+            Binding::Desk { .. } => Some(hide_core::access::Mode::Full),
+            _ => self.access_mode.clone(),
         }
     }
 
@@ -679,9 +679,9 @@ impl Registry {
                 Err("desk_not_running")
             };
         }
-        // A bot's connection is asked again for each command, so a
-        // disconnect or a mode the operator changed holds from the next one
-        // (PRD hide-external-control B12, B13).
+        // A connection is asked again for each command, so a disconnect, a
+        // deleted bot or Hide Bot switched off holds from the next one (PRD
+        // hide-external-control B12, B13; PRD external-connections B27-B30).
         if let Binding::Access { connection } = &cap.binding {
             return match core.access(hide_core::access::Call::Check {
                 id: connection.clone(),
@@ -2391,7 +2391,7 @@ mod tests {
         assert!(!capability.one_shot);
         // The command boundary judges Desk as a bot of the whole Hide, with
         // no bot mode of its own (`AccessList` still needs a connection).
-        assert_eq!(capability.reach(), Some(hide_core::access::Mode::All));
+        assert_eq!(capability.reach(), Some(hide_core::access::Mode::Full));
         assert_eq!(capability.access_mode(), None);
         assert_eq!(capability.changed_refusal().0, "desk_not_running");
         // A running process whose grant no seat holds (this core runs no
@@ -2460,8 +2460,8 @@ mod tests {
         }
     }
 
-    /// Only an operator's pane drives file pages: a bot of either mode, Desk
-    /// and a checkout-bound shell keep web pages only.
+    /// Only an operator's pane drives file pages: a connection of either
+    /// kind, Desk and a checkout-bound shell keep web pages only.
     #[test]
     fn only_an_operators_pane_drives_file_pages() {
         let pid = std::process::id() as i32;
@@ -2484,8 +2484,13 @@ mod tests {
             shell_started: 1,
         };
         assert!(capability(pane(), None).drives_file_pages());
-        // A bot, in either mode, is bound to its connection.
-        for mode in [hide_core::access::Mode::All, hide_core::access::Mode::Own] {
+        // A connection, of either kind, is bound to itself.
+        for mode in [
+            hide_core::access::Mode::Full,
+            hide_core::access::Mode::Bot {
+                bot: "bot-2".into(),
+            },
+        ] {
             assert!(
                 !capability(
                     Binding::Access {

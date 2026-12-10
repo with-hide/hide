@@ -16,6 +16,7 @@ import { editorTabFor, type SessionThreadFindSection } from "./snapshot";
 import { focusTerminal } from "./terminals";
 import { keyboardOwner } from "./viewFocus";
 import { useUiStore, type Cycle } from "./ui";
+import { deskFindName, findsIn, sameDeskFind, type DeskFind } from "./deskRoom";
 import { markTone, markWords } from "./agentRow";
 import { DeviceChip } from "./components/device-chip";
 import { StatusMark } from "./components/status-mark";
@@ -485,7 +486,6 @@ export function FindBar({ actions, paneId }: { actions: Actions; paneId: string 
   const { t } = useInterfaceTranslation();
   const open = useUiStore((s) => s.overlay === "find");
   const close = useUiStore((s) => s.closeOverlay);
-  const pushEscape = useUiStore((s) => s.pushEscape);
   const find = useShellStore((s) => s.find);
   // The open thread when it is this pane's conversation, shown over its terminal.
   const thread = useShellStore((s) => (s.sessionThread?.pane_id === paneId && s.sessionThread.state !== "closed" ? s.sessionThread : null));
@@ -494,17 +494,6 @@ export function FindBar({ actions, paneId }: { actions: Actions; paneId: string 
   const threadFind = useShellStore((s) => s.sessionThreadFind);
   const pending = useUiStore((s) => s.agentFindRequest);
   const [term, setTerm] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-  // Opening takes the keys. A bar drawn already open, because the keyboard moved to this pane or the pane turned
-  // between its terminal and its conversation, takes them only when they left with the bar's old place, never from
-  // the pane the operator clicked.
-  const wasOpen = useRef(open);
-  useEffect(() => {
-    const opened = open && !wasOpen.current;
-    wasOpen.current = open;
-    const loose = document.activeElement === null || document.activeElement === document.body;
-    if (opened || (open && loose)) inputRef.current?.focus();
-  }, [open]);
   // The core's answer to ⌘F on an agent with its own find, acted on once:
   // the agent's search takes the typing, or this bar opens. It acts only
   // where ⌘F was pressed: a keyboard the operator moved while the core
@@ -519,8 +508,7 @@ export function FindBar({ actions, paneId }: { actions: Actions; paneId: string 
   }, [pending, opened, find?.pane_id]);
   // Escape and × end the search and give the keyboard back to the pane it
   // searched, so typing continues where it was (B5).
-  const dismiss = useRef(() => {});
-  dismiss.current = () => {
+  const dismiss = () => {
     if (conversation) {
       if (thread) actions.findInThread(thread.generation, "", 0);
       close("find");
@@ -532,8 +520,6 @@ export function FindBar({ actions, paneId }: { actions: Actions; paneId: string 
     close("find");
     if (paneId) focusTerminal(paneId);
   };
-  useEffect(() => (open ? pushEscape(() => dismiss.current(), false, true) : undefined), [open, pushEscape]);
-  if (!open) return null;
   // `older` is up the page: in a conversation the first Enter lands on the newest hit and each next one goes older.
   const submit = (older: boolean) => {
     if (conversation) {
@@ -541,45 +527,114 @@ export function FindBar({ actions, paneId }: { actions: Actions; paneId: string 
     } else if (paneId) actions.find(paneId, term, older ? -1 : 1);
   };
   // The core's index is already 1-based, and 0 while nothing matches.
-  const found = conversation ? threadFindCount(threadFind, thread?.generation ?? null, term, { searching: t("shell.findSearching"), changed: t("shell.findRecordChanged"), unavailable: t("shell.findUnavailable") }) : null;
+  const found = conversation ? threadFindCount(threadFind, (one) => !one.bot && one.generation === thread?.generation, term, t) : null;
   const count = found ?? (find && find.pane_id === paneId && find.term === term ? `${find.index}/${find.total}${find.truncated ? "+" : ""}` : "");
   const reason = conversation ? null : find?.unavailable_reason && find.pane_id === paneId ? find.unavailable_reason : null;
+  return <FindBarView open={open} place={paneId} conversation={conversation} term={term} count={count} reason={reason} onTerm={setTerm} onSubmit={submit} onDismiss={dismiss} />;
+}
+
+/**
+ * ⌘F on Hide Bot's screen (mission-132 `find`): the same bar a session's conversation opens, over the conversation
+ * the keyboard was in when it opened (`deskFindPlace`): the room's posts, a thread's replies, or the session standing
+ * at the right, each searched over its whole saved record by the core (`session_thread_find`, with `bot` for the
+ * room and a thread). Escape and × end the find and give the keyboard to that conversation's box; a bar whose
+ * conversation leaves the screen ends its find.
+ */
+export function DeskFindBar({ actions, place }: { actions: Actions; place: DeskFind }) {
+  const { t } = useInterfaceTranslation();
+  const open = useUiStore((s) => s.overlay === "find" && sameDeskFind(s.deskFind, place));
+  const close = useUiStore((s) => s.closeOverlay);
+  const session = "session" in place ? place.session : null;
+  const thread = useShellStore((s) => (session !== null && s.sessionThread?.pane_id === session && s.sessionThread.state !== "closed" ? s.sessionThread : null));
+  const threadFind = useShellStore((s) => s.sessionThreadFind);
+  const [term, setTerm] = useState("");
+  const bar = useRef<HTMLDivElement>(null);
+  const key = deskFindName(place);
+  // A conversation that leaves the screen (another thread or room, the room left) takes its find with it.
+  useEffect(() => () => {
+    const ui = useUiStore.getState();
+    if (ui.overlay !== "find" || !sameDeskFind(ui.deskFind, place)) return;
+    actions.endDeskFind(place);
+    ui.closeOverlay("find");
+  }, [key]);
+  const dismiss = () => {
+    const box = bar.current?.closest("[data-desk-find-scope]")?.querySelector<HTMLElement>("[data-desk-composer-input]");
+    actions.endDeskFind(place);
+    close("find");
+    box?.focus();
+  };
+  const submit = (older: boolean) => {
+    if ("bot" in place) actions.findInThread(0, term, older ? 1 : -1, place.bot);
+    else if (thread) actions.findInThread(thread.generation, term, older ? 1 : -1);
+  };
+  const ours = (find: SessionThreadFindSection) => ("bot" in place ? findsIn(find, place.bot) : !find.bot && find.generation === thread?.generation);
+  const count = threadFindCount(threadFind, ours, term, t);
+  return <FindBarView open={open} place={key} conversation term={term} count={count} reason={null} onTerm={setTerm} onSubmit={submit} onDismiss={dismiss} barRef={bar} />;
+}
+
+/** The find bar's one drawing, a pane's and Hide Bot's: the field, the count, ↑ ↓ and ×. Opening takes the keys. */
+function FindBarView({ open, place, conversation, term, count, reason, onTerm, onSubmit, onDismiss, barRef }: {
+  open: boolean;
+  /** What the bar finds in, which its test mark names. */
+  place: string;
+  /** It finds in a conversation, where Enter goes up to older words. */
+  conversation: boolean;
+  term: string;
+  count: string;
+  reason: string | null;
+  onTerm: (term: string) => void;
+  onSubmit: (older: boolean) => void;
+  onDismiss: () => void;
+  barRef?: RefObject<HTMLDivElement | null>;
+}) {
+  const { t } = useInterfaceTranslation();
+  const pushEscape = useUiStore((s) => s.pushEscape);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // Opening takes the keys. A bar drawn already open, because the keyboard moved to this pane or the pane turned
+  // between its terminal and its conversation, takes them only when they left with the bar's old place, never from
+  // the pane the operator clicked.
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const opened = open && !wasOpen.current;
+    wasOpen.current = open;
+    const loose = document.activeElement === null || document.activeElement === document.body;
+    if (opened || (open && loose)) inputRef.current?.focus();
+  }, [open]);
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  useEffect(() => (open ? pushEscape(() => dismiss.current(), false, true) : undefined), [open, pushEscape]);
+  if (!open) return null;
   return (
-    <div data-find-bar={paneId} className="flex shrink-0 items-center gap-sm border-b border-border bg-card px-sm py-xs text-caption">
+    <div ref={barRef} data-find-bar={place} className="flex shrink-0 items-center gap-sm border-b border-border bg-card px-sm py-xs text-caption">
       <Input
         ref={inputRef}
         value={term}
         placeholder={t(conversation ? "shell.findInConversation" : "commands.find_in_pane")}
         className="h-(--size-control-sm) min-w-0 flex-1"
         data-find-conversation={conversation || undefined}
-        onChange={(event) => setTerm(event.target.value)}
+        onChange={(event) => onTerm(event.target.value)}
         onKeyDown={(event) => {
           if (composingKey(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             // The terminal's Enter goes on (down) and Shift+Enter back; a conversation's goes up to older words.
-            submit(conversation ? !event.shiftKey : event.shiftKey);
+            onSubmit(conversation ? !event.shiftKey : event.shiftKey);
           }
         }}
       />
       <span className={`${reason ? "min-w-0 truncate" : "shrink-0 whitespace-nowrap"} text-muted-foreground`} data-find-count={count}>{reason ?? count}</span>
       <Hint label={t("shell.previousMatch")}>
-        <Button variant="ghost" size="icon-sm" aria-label={t("shell.previousMatch")} onClick={() => submit(true)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("shell.previousMatch")} onClick={() => onSubmit(true)}>
           <ChevronUpIcon />
         </Button>
       </Hint>
       <Hint label={t("shell.nextMatch")}>
-        <Button variant="ghost" size="icon-sm" aria-label={t("shell.nextMatch")} onClick={() => submit(false)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t("shell.nextMatch")} onClick={() => onSubmit(false)}>
           <ChevronDownIcon />
         </Button>
       </Hint>
       <Hint label={t("shell.closeFind")}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("shell.closeFind")}
-          onClick={() => dismiss.current()}
-        >
+        <Button variant="ghost" size="icon-sm" aria-label={t("shell.closeFind")} onClick={() => dismiss.current()}>
           <XIcon />
         </Button>
       </Hint>
@@ -608,14 +663,15 @@ export function AgentCloseNotice({ actions }: { actions: Actions }) {
 
 /**
  * What a conversation's find bar counts for `term`: `찾는 중` while the core reads the record, why it stopped short, or
- * the hit shown of all it found (`+` when the record holds more than was searched); nothing before the term is searched.
+ * the hit shown of all it found (`+` when the record holds more than was searched); nothing before the term is searched,
+ * nor while the find section is another conversation's (`ours`).
  */
-function threadFindCount(find: SessionThreadFindSection | null, generation: number | null, term: string, words: { searching: string; changed: string; unavailable: string }): string {
-  if (!find || find.generation !== generation || find.term !== term || term.trim() === "") return "";
-  if (find.searching) return words.searching;
+function threadFindCount(find: SessionThreadFindSection | null, ours: (find: SessionThreadFindSection) => boolean, term: string, t: TFunction): string {
+  if (!find || !ours(find) || find.term !== term || term.trim() === "") return "";
+  if (find.searching) return t("shell.findSearching");
   const count = `${find.index}/${find.total}${find.truncated ? "+" : ""}`;
-  if (find.unavailable_reason === "record_changed") return words.changed;
-  if (find.unavailable_reason) return `${count} · ${words.unavailable}`;
+  if (find.unavailable_reason === "record_changed") return t("shell.findRecordChanged");
+  if (find.unavailable_reason) return `${count} · ${t("shell.findUnavailable")}`;
   return count;
 }
 

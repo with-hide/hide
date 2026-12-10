@@ -16,6 +16,16 @@ pub(super) struct ReportedBrowserPage {
     pub present: bool,
     pub loading: bool,
     pub failure: Option<String>,
+    /// A slot on screen shows it.
+    pub shown: bool,
+    /// How many loads its contents started, as its window counts them.
+    pub loads: Option<u64>,
+    /// A picture of it is owed (`mission_stills.rs`): since it started a
+    /// load, or since a node linked it, no picture of it was kept.
+    pub owed: bool,
+    /// The lowest process-wide ask identity that can pay this load's debt.
+    /// A later load or a relink raises it without restarting a local counter.
+    pub still_floor: u64,
 }
 
 pub(super) struct RecordedAction {
@@ -179,10 +189,16 @@ impl Runtime {
                 && display.load == load
         })?;
         if let Some(file) = &display.external {
-            // An outside HTML file an agent of this machine opened: its page
-            // is read through the window here that granted it, which needs
-            // no engine. Desk's tab panel shows no outside file.
-            if desk || file.kind != ExternalKind::Html || device_id != self.node.as_str() {
+            // An outside file an agent of this machine opened itself (not a
+            // link pressed in a terminal): an HTML file's page, or an image,
+            // a PDF or a text file, read through the window here that
+            // granted it, which needs no engine. Desk's tab panel shows no
+            // outside file, and a video is not read here.
+            if desk
+                || !file.agent_opened
+                || file.kind == ExternalKind::Video
+                || device_id != self.node.as_str()
+            {
                 return None;
             }
             return Some(BrowserRouteSource {
@@ -191,6 +207,7 @@ impl Runtime {
                 url: file.page_address(),
                 load,
                 grant: Some(file.grant.clone()),
+                outside_kind: Some(file.kind),
             });
         }
         if display.kind != DisplayKind::Browser {
@@ -227,6 +244,7 @@ impl Runtime {
             url,
             load,
             grant: None,
+            outside_kind: None,
         })
     }
     fn check_action_request(
@@ -1442,7 +1460,7 @@ pub(super) fn path_within(path: &str, root: &str) -> bool {
 
 /// An `open_external` whose grant or name is not one the desktop host makes,
 /// which only a broken hided would send.
-fn outside_file_refused() -> Refusal {
+pub(super) fn outside_file_refused() -> Refusal {
     Refusal {
         reason: "outside_file_unavailable",
         next_action: "Reconnect the Hide desktop app and retry",

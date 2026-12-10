@@ -29,6 +29,11 @@ const MAX_REQUESTS: usize = 8;
 /// external tools.
 const MAX_RELAYS: usize = 4;
 const MAX_ANSWER_BYTES: u64 = 16 * 1024;
+/// The most of an outside file one `external_read` asks of the window, which
+/// is what the window accepts (`contracts/outside-reads.json`, the window's
+/// own reading of it in `desktop/src/main/browserCdp.ts`); no caller asks
+/// more, so a read never meets the window's refusal of its size.
+pub const MAX_EXTERNAL_READ_BYTES: u64 = 16 * 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a node has to answer for its gateway: the gateway's own
 /// request, and the link around it.
@@ -512,23 +517,29 @@ impl BrowserControl {
         }))
     }
 
-    /// A phone's picture of `display_id` of `source`'s checkout, taken by the
-    /// window that draws it (`BrowserViews.still` in the desktop host): what
-    /// the page draws, in front or behind another tab, as a JPEG of at most
+    /// A picture of `display_id` of `source`'s checkout, taken by the window
+    /// that draws it (`BrowserViews.still` in the desktop host): what the
+    /// page draws, in front or behind another tab, as a JPEG of at most
     /// `limit` bytes, or the host's reason it has none. Only this machine's
     /// own window answers; a page in a node's window is `window_elsewhere`.
+    /// A still is a read of what the window drew, never a drive: its scope
+    /// names the View alone, so it loads, scripts and reads nothing
+    /// (`still_scope`). `file_pages` lets it picture a `file:` page, which a
+    /// mission node's picture of a View the core linked to the node does
+    /// (`page_stills.rs`) and the phone's page shot does not.
     pub fn display_still(
         &self,
         source: &QueryResult,
         display_id: &str,
         limit: u64,
+        file_pages: bool,
     ) -> Result<Result<Vec<u8>, String>, Failure> {
         const ELSEWHERE_STILL: Failure = (
             "window_elsewhere",
             "The page is in a window on another computer",
         );
         let _slot = self.acquire()?;
-        let scope = scope_of(source, Some(display_id), false)?.body;
+        let scope = still_scope(source, display_id, file_pages)?;
         let host = match self.window(None)? {
             Window::Core(host) => host,
             Window::Own(_) | Window::Elsewhere(_) => return Err(ELSEWHERE_STILL),
@@ -685,6 +696,37 @@ struct Scope {
 
 /// The scope of a connection to `display_id`, or to `source`'s active area;
 /// a `file:` page's body names the `file` purpose.
+/// What a still names: the View's checkout, area and id, and nothing that
+/// loads a page (no file purpose, no grant), so the window pictures the page
+/// it already holds or answers that it holds none. A web page is pictured
+/// for any caller; a `file:` page, a checkout's or an outside one, only with
+/// `file_pages`, else it is refused as a drive of it would be.
+fn still_scope(source: &QueryResult, display_id: &str, file_pages: bool) -> Result<Value, Failure> {
+    let views = source.views.as_deref().ok_or_else(unavailable)?;
+    let view = views
+        .iter()
+        .find(|view| {
+            view.view_id == display_id
+                && (view.kind == "browser" || (view.kind == "external" && view.grant.is_some()))
+        })
+        .ok_or((
+            "browser_display_missing",
+            "Run hide view list and choose a browser display",
+        ))?;
+    let file = view.kind == "external" || hide_platform::path::is_file_url(&view.target);
+    if file && !file_pages {
+        return Err(FILE_PAGE_PANE_ONLY);
+    }
+    if !file {
+        supported_address(&view.target)?;
+    }
+    Ok(json!({
+        "workspace": format!("{}\0{}", source.context.device_id, source.context.checkout_path),
+        "area_id": view.area_id,
+        "display_id": view.view_id,
+    }))
+}
+
 fn scope_of(
     source: &QueryResult,
     display_id: Option<&str>,
@@ -1099,6 +1141,23 @@ impl BrowserAction {
 mod tests {
     use super::*;
 
+    /// What hided asks of a window's `/external-read` is what the window
+    /// accepts: both read `contracts/outside-reads.json`, and every caller's
+    /// ask stays inside it, so no read meets the window's size refusal.
+    #[test]
+    fn outside_reads_ask_no_more_than_the_window_accepts() {
+        let contract: Value =
+            serde_json::from_str(include_str!("../../contracts/outside-reads.json")).unwrap();
+        assert_eq!(
+            contract["max_read_bytes"].as_u64(),
+            Some(MAX_EXTERNAL_READ_BYTES)
+        );
+        const {
+            assert!(crate::mobile::looks::IMAGE_CAP <= MAX_EXTERNAL_READ_BYTES);
+            assert!(crate::mobile::looks::TEXT_CAP <= MAX_EXTERNAL_READ_BYTES);
+        }
+    }
+
     fn source() -> QueryResult {
         QueryResult {
             context: hide_core::workspace_control::Context {
@@ -1317,7 +1376,11 @@ mod tests {
         other.selected = false;
         source.views.as_mut().unwrap().push(other);
         // No window registered anywhere: nothing to ask.
-        assert!(registry.display_still(&source, "browser-a", 1024).is_err());
+        assert!(
+            registry
+                .display_still(&source, "browser-a", 1024, false)
+                .is_err()
+        );
 
         let (endpoint, asked) = scripted_still_window();
         registry
@@ -1328,24 +1391,77 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            registry.display_still(&source, "browser-a", 1024).unwrap(),
+            registry
+                .display_still(&source, "browser-a", 1024, false)
+                .unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );
         // A page behind another tab is asked for the same way, and the host's
         // reason it has none comes back as it was given.
         assert_eq!(
-            registry.display_still(&source, "browser-b", 1024).unwrap(),
+            registry
+                .display_still(&source, "browser-b", 1024, false)
+                .unwrap(),
             Err("not_drawn".to_owned())
         );
         // More bytes than the caller's cap is no picture.
-        assert!(registry.display_still(&source, "browser-a", 4).is_err());
+        assert!(
+            registry
+                .display_still(&source, "browser-a", 4, false)
+                .is_err()
+        );
         let asked = asked.lock().unwrap().clone();
         assert_eq!(asked[0].0, "/display-still");
         assert_eq!(asked[0].1["display_id"], "browser-a");
         assert_eq!(asked[0].1["area_id"], "area-a");
         // A display the checkout does not list is never asked about.
-        assert!(registry.display_still(&source, "browser-z", 1024).is_err());
+        assert!(
+            registry
+                .display_still(&source, "browser-z", 1024, false)
+                .is_err()
+        );
         assert_eq!(asked.len(), 3);
+    }
+
+    /// A mission node's still of a `file:` page names the View alone, with no
+    /// file purpose or grant that would load it, while the phone's still and
+    /// a drive of the same page by a caller that drives no file pages are
+    /// refused `file_page_pane_only`.
+    #[test]
+    fn a_node_still_pictures_a_file_page_and_a_drive_of_it_stays_refused() {
+        let registry = BrowserControl::default();
+        let mut source = source();
+        let view = &mut source.views.as_mut().unwrap()[0];
+        view.target = "file:///web/out/index.html".into();
+        let (endpoint, asked) = scripted_still_window();
+        registry
+            .register(Registration {
+                owner_pid: std::process::id() as i32,
+                endpoint,
+                token: "t".repeat(40),
+            })
+            .unwrap();
+        assert_eq!(
+            registry
+                .display_still(&source, "browser-a", 1024, true)
+                .unwrap(),
+            Ok(b"\xff\xd8\xffjpeg".to_vec())
+        );
+        let body = asked.lock().unwrap()[0].1.clone();
+        let mut keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["area_id", "display_id", "workspace"], "{body}");
+        assert_eq!(
+            registry
+                .display_still(&source, "browser-a", 1024, false)
+                .unwrap_err(),
+            FILE_PAGE_PANE_ONLY
+        );
+        assert_eq!(
+            scope_of(&source, Some("browser-a"), false).err().unwrap(),
+            FILE_PAGE_PANE_ONLY
+        );
+        assert_eq!(asked.lock().unwrap().len(), 1);
     }
 
     /// A page whose only window is a linked node's is `window_elsewhere`,
@@ -1359,7 +1475,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source(), "browser-a", 1024)
+                .display_still(&source(), "browser-a", 1024, false)
                 .unwrap_err()
                 .0,
             "window_elsewhere"
@@ -1375,7 +1491,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             registry
-                .display_still(&source(), "browser-a", 1024)
+                .display_still(&source(), "browser-a", 1024, false)
                 .unwrap(),
             Ok(b"\xff\xd8\xffjpeg".to_vec())
         );

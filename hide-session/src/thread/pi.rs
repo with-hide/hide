@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::build::{
     BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff, Origin,
-    Outcome, Part, Step, Thread,
+    Outcome, Part, Step, Thread, TurnCut,
 };
 use super::{Lines, Session};
 
@@ -43,12 +43,16 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     // made, before any reply runs with it.
     match record["type"].as_str() {
         Some("custom") => thread.skip("program_notice"),
-        Some("model_change") => name_model(&record["provider"], &record["modelId"], thread),
-        Some("thinking_level_change") => {
-            if let Some(level) = record["thinkingLevel"].as_str() {
-                thread.named_effort(level);
-            }
-        }
+        // Pi names the provider and the model apart; omp names them as one
+        // `provider/model` (omp 18.7.0, `google/gemini-3.1-pro-preview`).
+        Some("model_change") => match record["model"].as_str() {
+            Some(model) => thread.named_model(model),
+            None => name_model(&record["provider"], &record["modelId"], thread),
+        },
+        Some("thinking_level_change") => match record["thinkingLevel"].as_str() {
+            Some(level) => thread.named_effort(level),
+            None => thread.effort_unnamed(),
+        },
         _ => {}
     }
     if record["type"] != "message" {
@@ -88,6 +92,7 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
                     _ => thread.skip("pi_block_unknown"),
                 }
             }
+            reply_end(message, id, thread);
         }
         (Some("toolResult"), Value::Array(blocks)) => result(message, blocks, session, thread),
         (Some("user" | "assistant" | "toolResult"), _) => thread.unreadable("pi_message_shape"),
@@ -98,6 +103,39 @@ fn record(record: &Value, session: &Session<'_>, thread: &mut Thread) {
     }
 }
 
+/// Where a reply says its turn was cut short. Pi marks a turn the operator
+/// stopped with `stopReason` `aborted`, and one the provider failed with
+/// `error`, its text in `errorMessage`; Pi records no usage limit as its own
+/// kind, so its limit reads as the error it is written as, and Pi 1.0.4
+/// writes a stop during a call as `error` too ("This operation was
+/// aborted"), read as it wrote it. omp 18.7.0 also writes `errorId`, whose
+/// flags say why, and a reply that has one is read by them alone: the
+/// operator's interrupt is the stop, a usage limit the limit, its own silent
+/// abort (a step it ended itself, `__omp.silent_abort__`) and any other abort
+/// no turn's end, and any other error the error. A reply Pi retried has more
+/// of the agent's after it, which a screen reads as a turn that went on.
+fn reply_end(message: &Value, id: Option<&str>, thread: &mut Thread) {
+    // omp's `errorId` flags, as its 18.7.0 error classes number them.
+    const OMP_USAGE_LIMIT: u64 = 1 << 19;
+    const OMP_SILENT_ABORT: u64 = 1 << 25;
+    const OMP_USER_INTERRUPT: u64 = 1 << 26;
+    let stop = message["stopReason"].as_str();
+    let cut = match message["errorId"].as_u64() {
+        Some(flags) if flags & OMP_SILENT_ABORT != 0 => return,
+        Some(flags) if flags & OMP_USER_INTERRUPT != 0 => TurnCut::Interrupted,
+        Some(flags) if flags & OMP_USAGE_LIMIT != 0 => TurnCut::Limit,
+        Some(_) if stop == Some("error") => TurnCut::Error,
+        Some(_) => return,
+        None => match stop {
+            Some("aborted") => TurnCut::Interrupted,
+            Some("error") => TurnCut::Error,
+            _ => return,
+        },
+    };
+    let record = id.map_or_else(|| message["timestamp"].to_string(), str::to_owned);
+    thread.turn_cut(cut, &record);
+}
+
 /// The section mark omp writes before each job's result:
 /// `── Job <id> (<label>) ──`.
 const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
@@ -105,7 +143,10 @@ const JOB_MARK: &str = "\u{2500}\u{2500} Job ";
 /// The model Pi names as `provider/model`, the name its `/model` takes and
 /// its model list gives; a model with no provider is named alone.
 fn name_model(provider: &Value, model: &Value, thread: &mut Thread) {
-    let Some(model) = model.as_str() else { return };
+    let Some(model) = model.as_str() else {
+        thread.model_unnamed();
+        return;
+    };
     match provider.as_str().filter(|provider| !provider.is_empty()) {
         Some(provider) => thread.named_model(&format!("{provider}/{model}")),
         None => thread.named_model(model),

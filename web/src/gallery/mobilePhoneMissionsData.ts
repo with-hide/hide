@@ -14,6 +14,9 @@ const RELEASE_BRANCH = "release/1.2";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+/** An issue of the project's repository, as the core names it. */
+const issue = (number: number) => ({ label: `#${number}`, url: `https://github.com/with-hide/hide/issues/${number}` });
+
 function step(key: string, title: string, status: PhoneMissionNode["status"], over: Partial<PhoneMissionNode> = {}): PhoneMissionNode {
   return {
     key, title, kind: "change", depends_on: [], status, blocked: null, delivery: "pr", pr: null, pr_state: null, base_pr: null, stage: null,
@@ -67,8 +70,9 @@ function release(views: boolean): PhoneMission {
       merged("bump", "버전 번호 올리기", 2080, "claude"),
       merged("log", "체인지로그 확인", 2079, "codex"),
       // The plan gives the operator this merge: a faint orange person stands before its destination until the pull request is ready.
-      step("holder", "holder 버전 폴더 정리", "working", { pr: 2091, pr_state: "pending", merge: { by: "operator", why: "holder 경로는 직접 확인", state: "ahead", prs: [2091] }, worker_agent: "codex", stage: 2, agent: { device_id: "local", pane_id: "gallery-holder" }, ...ran("codex", "gpt-5.5", 42 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "done", "done", "working", "plan"], now: "리뷰 지적 반영" }, ...checked("pass", "open") }),
-      step("rehearsal", "마이그레이션 리허설", "working", { depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" }, ...ran("claude", "Opus 5.5", 17 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "working", "plan", "plan"], now: "옛 상태 폴더 올려 보기" }, gate: look("open", "옛 상태 폴더를 올린 화면", 2) }),
+      // The issues each works on lead its line and sit under its title on the map (issue 3466).
+      step("holder", "holder 버전 폴더 정리", "working", { issues: [issue(2088)], pr: 2091, pr_state: "pending", merge: { by: "operator", why: "holder 경로는 직접 확인", state: "ahead", prs: [2091] }, worker_agent: "codex", stage: 2, agent: { device_id: "local", pane_id: "gallery-holder" }, ...ran("codex", "gpt-5.5", 42 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "done", "done", "working", "plan"], now: "리뷰 지적 반영" }, ...checked("pass", "open") }),
+      step("rehearsal", "마이그레이션 리허설", "working", { issues: [issue(2088), { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }], depends_on: ["holder"], pr: 2093, pr_state: "pending", base_pr: 2091, worker_agent: "claude", stage: 1, agent: { device_id: "local", pane_id: "gallery-rehearsal" }, ...ran("claude", "Opus 5.5", 17 * MINUTE, null), step_bar: { source: "worker", tones: ["done", "working", "plan", "plan"], now: "옛 상태 폴더 올려 보기" }, gate: look("open", "옛 상태 폴더를 올린 화면", 2) }),
       // Its worker Hide put to sleep: the card says so, never a wait on it (letters-missions-simplify B23).
       step("sign", "Windows 서명 단계", "working", { depends_on: ["bump"], worker_agent: "claude", stage: 0, agent_runtime: "asleep", work: { state: "asleep" }, ...ran("claude", "Sonnet 5.5", 31 * MINUTE, null), step_bar: { source: "plan", tones: ["plan", "plan", "plan"] }, gate: look("ahead", "서명 없는 설치 화면", 3) }),
       step("verify", "릴리스 빌드 확인", "planned", { kind: "general", preset: "verify", delivery: null, depends_on: ["rehearsal", "sign"], worker_agent: "claude", run: { from: "plan", agent: "claude", model: "Sonnet 5.5" }, agent_runtime: null, step_bar: { source: "plan", tones: ["plan", "plan"] } }),

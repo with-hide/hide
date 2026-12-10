@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { LaptopIcon, PlusIcon, ServerIcon } from "lucide-react";
+import { LaptopIcon, PlayIcon, PlusIcon, ServerIcon } from "lucide-react";
 import { DeviceTile } from "../components/device-tile";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -22,7 +22,7 @@ import { linkMark, type PhoneDevice } from "./protocol";
  * name, then its state and counts), the one being viewed outlined; a long press offers 기기 지우기 (docs/UI_BEHAVIOR.md, The phone
  * app). `card` draws the rows split by hairlines, as a Settings group's card does.
  */
-export function HostList({ t, active, machines = [], activeRoom = null, card = false, choose }: { t: TFunction; active?: Presence; /** The computer this page is open on, none on the start page. */ activeRoom?: string | null; /** The devices the Mac being viewed reaches, drawn under its row (PRD mobile-companion-ui B9). */ machines?: readonly PhoneDevice[]; card?: boolean; /** What a press of a computer does: the start page opens it, a phone page switches to it (`openAddress`). */ choose: (host: PairedHost) => void }) {
+export function HostList({ t, active, machines = [], activeRoom = null, card = false, demo = false, choose }: { t: TFunction; active?: Presence; /** The computer this page is open on, none on the start page. */ activeRoom?: string | null; /** The devices the Mac being viewed reaches, drawn under its row (PRD mobile-companion-ui B9). */ machines?: readonly PhoneDevice[]; card?: boolean; /** Whether 체험해 보기 follows 기기 추가, as Settings offers it on a phone that has a computer (mission-131). */ demo?: boolean; /** What a press of a computer does: the start page opens it, a phone page switches to it (`openAddress`). */ choose: (host: PairedHost) => void }) {
   // Undefined while the list is read (the app reads each computer's secret from the Keychain), null when it cannot be read.
   const [hosts, setHosts] = useState<PairedHost[] | null | undefined>(undefined);
   const [error, setError] = useState(false);
@@ -101,6 +101,9 @@ export function HostList({ t, active, machines = [], activeRoom = null, card = f
     <Button variant="ghost" className={cn("min-h-(--size-touch-target) justify-start gap-md text-body text-foreground", rowBox)} data-phone-add="true" onClick={() => window.location.assign(ADD_DEVICE_LINK)}>
       <span className="flex size-(--size-control-lg) shrink-0 items-center justify-center"><PlusIcon aria-hidden="true" className="size-(--size-icon-lg)" /></span>{t("mobile.relay.add")}
     </Button>
+    {demo ? <Button variant="ghost" className={cn("min-h-(--size-touch-target) justify-start gap-md text-body text-foreground", rowBox)} data-phone-demo-entry="true" onClick={() => window.location.assign(`/p/${PHONE_PROTOCOL}/?demo=1`)}>
+      <span className="flex size-(--size-control-lg) shrink-0 items-center justify-center"><PlayIcon aria-hidden="true" className="size-(--size-icon)" /></span>{t("mobile.demo.try")}
+    </Button> : null}
     {error ? <p role="alert">{t("mobile.relay.storage")}</p> : null}
   </div>;
 }
@@ -146,7 +149,7 @@ function ReachedDevices({ t, devices }: { t: TFunction; devices: readonly PhoneD
           counts={device.connected ? <Counts t={t} needs={device.needs_you} working={device.working} /> : null} />
       </div>;
     })}
-    <p className="whitespace-normal break-keep text-caption text-muted-foreground wrap-anywhere">{t("mobile.devices.mixed")}</p>
+    <p className="whitespace-normal break-keep text-caption text-muted-foreground">{t("mobile.devices.mixed")}</p>
   </div>;
 }
 
@@ -166,7 +169,7 @@ export function DeviceConnecting({ t, name, error, onChoose }: { t: TFunction; n
 export function VersionScreen({ t, name, protocol, app, appBehind = false }: { t: TFunction; name: string; protocol: number | null; app: string; appBehind?: boolean }) {
   return <Landing>
     <DeviceIdentity name={name} />
-    <h1 className="max-w-(--size-mobile-copy) whitespace-normal break-keep text-headline font-semibold leading-relaxed wrap-anywhere">{t(appBehind ? "mobile.relay.updateAppTitle" : "mobile.relay.updateTitle")}</h1>
+    <h1 className="max-w-(--size-mobile-copy) whitespace-normal break-keep text-headline font-semibold leading-relaxed">{t(appBehind ? "mobile.relay.updateAppTitle" : "mobile.relay.updateTitle")}</h1>
     <dl className="flex gap-xxl text-body text-muted-foreground" aria-label={t("mobile.relay.versions", { app, device: protocol ?? "?" })}>
       <div className="flex flex-col gap-xs"><dt>{t("mobile.relay.phoneVersion")}</dt><dd className="font-mono text-subtle-foreground">{app}</dd></div>
       <div className="flex flex-col gap-xs"><dt>{t("mobile.relay.deviceVersion")}</dt><dd className="font-mono text-subtle-foreground">{protocol ?? "?"}</dd></div>

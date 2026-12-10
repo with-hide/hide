@@ -387,7 +387,8 @@ pub const RETIRED_SKILLS: [RetiredSkill; 4] = [
 const SKILL_MARKER_NAME: &str = "hide-skill";
 
 pub fn adapter(id: &str) -> Option<&'static AgentAdapter> {
-    let declaration = hide_agent_adapter::adapter(id)?;
+    // The kit installs for the agent named, never for a copy's base.
+    let declaration = hide_agent_adapter::builtin_adapter(id)?;
     ADAPTERS.iter().find(|row| row.id == declaration.id)
 }
 

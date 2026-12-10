@@ -28,6 +28,13 @@ const REFUSALS = new Set([
   "desk_bot_words_long", "desk_bot_value_long", "desk_bot_unknown", "desk_bot_default", "desk_bots_unreadable", "desk_bots_large", "agent_not_offered",
 ]);
 
+const PROFILE_REFUSAL_WORDS = {
+  gone: "desk.profileRefusedHint.gone",
+  removing: "desk.profileRefusedHint.removing",
+  signed_out: "desk.profileRefusedHint.signed_out",
+  program: "desk.profileRefusedHint.program",
+} as const;
+
 /** The new bot's window and the delete that asks once, over whatever screen asked for them (`ui.botCreate`, `ui.botDelete`). */
 export function BotWindows({ actions }: { actions: Actions }) {
   const deleting = useUiStore((s) => s.botDelete);
@@ -57,9 +64,14 @@ function BotCreateWindow({ actions }: { actions: Actions }) {
   );
 }
 
-function useRefusalWords(): (code: string) => string {
+/** The words a bot edit the core refused says, under the fields or wherever the edit was asked. */
+export function useRefusalWords(): (code: string) => string {
   const { t } = useInterfaceTranslation();
-  return (code) => (REFUSALS.has(code) ? t(`deskBots.refused.${code}` as "deskBots.refused.other") : t("deskBots.refused.other"));
+  return (code) => {
+    // A profile the bot cannot take says why, as its line in the agent menu does (mission-132).
+    if (code.startsWith("profile_") && code.slice("profile_".length) in PROFILE_REFUSAL_WORDS) return t(PROFILE_REFUSAL_WORDS[code.slice("profile_".length) as keyof typeof PROFILE_REFUSAL_WORDS]);
+    return REFUSALS.has(code) ? t(`deskBots.refused.${code}` as "deskBots.refused.other") : t("deskBots.refused.other");
+  };
 }
 
 /**
@@ -153,10 +165,6 @@ export function BotSettingsPanel({ open, actions, onClose, standing }: { open: B
       onDelete={() => bot && useUiStore.getState().setBotDelete(bot.id)}
       // The room's right goes back to 개요; a window has its own ✕ and title.
       onBack={open ? close : undefined}
-      onAgentSettings={() => {
-        close();
-        actions.openSettings("agents");
-      }}
     />
   );
 }

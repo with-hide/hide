@@ -13,7 +13,11 @@
 // the engine confirming it), stack (the merge order), no-conductor, stale, failed
 // (the record unreadable), wide (a row wider than the slot, shrunk to fit),
 // human-turn (running, its screen worker waiting on a step only a person can take, in 내 차례 with Done),
-// done, cancelled, no-pr (a finished mission with no pull request), exempt
+// done, stills (done with the kept page pictures of mission-136's cases on its
+// done nodes: one page on the screen node, the same name three times then a
+// comparison on the API node, six pages and a document on the 1487 fix, a page
+// closed before it drew and one whose picture is gone on the check; `pick=<key>`
+// opens its panel, `hint=node:<key>` its hover), cancelled, no-pr (a finished mission with no pull request), exempt
 // (a finished mission from before finish lines, its old sentence on each
 // card beside the worker), settings.
 // Every map state draws its Conductor row (asleep once the mission closed,
@@ -36,12 +40,14 @@ import { requireInterfaceLanguage } from "../i18n/locale";
 import { MissionScreen } from "../MissionScreen";
 import { PaneWorkChip } from "../PaneMissionChip";
 import { ConductorTab } from "../settings/ConductorTab";
-import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
+import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionIssue, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
 import { MISSION_ATTENTION_REASONS } from "../snapshot";
 import { decisionAnswered } from "../missions";
 import { useShellStore } from "../store";
 import { MISSION_ENTRY, useUiStore } from "../ui";
 import { withCoreWaits } from "./missionWaits";
+import { StillReaderContext } from "../pageStills";
+import { GALLERY_STILLS, withStills } from "./missionStills";
 
 /** The Conductor's pane, as its agent row and the mission name it. */
 const CONDUCTOR_PANE = "w1:p1";
@@ -498,6 +504,7 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
   }
   // `close-refused`: the no-Conductor mission with every node's work finished, whose close Hide could not make because three nodes' check lines are empty.
   if (shown === "close-refused") return closeRefused(missionFixture("no-conductor", now), now);
+  if (shown === "stills") return withStills(missionFixture("done", now));
   // `all-stopped`: the stopped state with its last working node stopped too, so no one moves the mission.
   if (shown === "all-stopped") {
     const fixture = missionFixture("stopped", now);
@@ -525,6 +532,10 @@ function fixtureOf(shown: string, now: number): { mission: Mission; rest: Snapsh
   }
   // `waits`: the running mission with a waiting node for each target the core waits on in each state its card draws (PRD core-wait D-15-D-17, option A).
   if (shown === "waits") return waits(missionFixture("running", now), now);
+  // `issues`: the running mission whose nodes name their issues rather than carry them in their titles (issue 3466), one of
+  // the project's, three and two more, another repository's beside one of a gitlab.com project, and a title the operator gave the
+  // mission and one node (issue 3465); `rename=mission` or `rename=<key>` with `pick=<key>` opens the field.
+  if (shown === "issues") return withIssues(missionFixture("running", now));
   // `human-turn`: the running mission whose screen worker declared a step only a person can take; the scene gives its row.
   if (shown === "human-turn") return missionFixture("running", now);
   // An answer sent from the banner draws the decision with that answer on it.
@@ -778,13 +789,14 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
   }), []);
   const flow = params.get("flow") === "across" ? "across" : "down";
   const pick = params.get("pick");
+  const rename = params.get("rename");
   useLayoutEffect(() => {
     // The decision state's fix worker is one the core raised: its own line says why it stopped.
     const raised = { pane_id: FIX_PANE, device_id: "local", escalation: { cause: "child_blocked", letter_id: null, since_unix_ms: Date.now() - 3 * MINUTE, human_notice: true }, request: { verb: "blocked", verb_since_unix_ms: Date.now() - 3 * MINUTE, line: "로그인이 만료되어 테스트를 못 돌림", end: "blocked", request: null, later_by: null, pull_requests: [] } };
     // The human-turn state's screen worker declared a step only a person can take (`hide agent ask-human permission`).
     const declared = { pane_id: SCREEN_PANE, device_id: "local", escalation: { cause: "human_turn", letter_id: null, since_unix_ms: Date.now() - 4 * MINUTE, human_notice: true }, human_turn: { id: "agent-screen.1", kind: "permission", place: "https://console.firebase.google.com/project/hide-app/settings/terms", pane_id: SCREEN_PANE, title: "API 쓰는 화면", since_unix_ms: Date.now() - 4 * MINUTE, own: true } };
     // The Conductor's own row: at work while its mission runs, asleep once it closed, none when no Conductor holds it.
-    const closed = ["done", "cancelled", "no-pr", "exempt"].includes(state);
+    const closed = ["done", "stills", "cancelled", "no-pr", "exempt"].includes(state);
     const conductor = { pane_id: CONDUCTOR_PANE, device_id: "local", mark: closed ? "asleep" : state === "decision" ? "quiet" : "going" };
     const agents = (pane ? [{ pane_id: CONDUCTOR_PANE, device_id: "local" }] : state === "no-conductor" || state === "failed" ? [] : state === "decision" ? [conductor, raised] : state === "human-turn" ? [conductor, declared] : [conductor]) as unknown as AgentRow[];
     // The mission screen shows the mission, so its head wears the kind mark and the `?` as the app's does.
@@ -792,11 +804,11 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({ rest, agents, connection: "live" });
     // The popover pinned, as a press, the Show task steps chord or a first plan watched leaves it.
     const device = rest.missions?.items.find((row) => row.id === "mission-1")?.device_id ?? null;
-    useUiStore.setState({ planPane: pane ? CONDUCTOR_PANE : null, screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, deviceId: device, selected: "mission-1" } });
+    useUiStore.setState({ planPane: pane ? CONDUCTOR_PANE : null, screen: { kind: "missions" }, missions: { ...MISSION_ENTRY, deviceId: device, selected: "mission-1" }, missionRenaming: rename ? { mission: "mission-1", node: rename === "mission" ? null : rename } : null });
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
     document.documentElement.style.setProperty("--interface-scale", params.get("scale") ?? "1");
-  }, [fixture, pane, state, theme, params, flow]);
+  }, [fixture, pane, state, theme, params, flow, rename]);
   // A picked node is a press on its card, as the operator makes it, once the layout drew the card.
   useEffect(() => {
     if (!pick) return;
@@ -839,11 +851,32 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
             </div>
           </div>
         ) : (
-          <MissionScreen actions={actions} />
+          <StillReaderContext.Provider value={GALLERY_STILLS}>
+            <MissionScreen actions={actions} />
+          </StillReaderContext.Provider>
         )}
       </div>
     </TooltipProvider>
   );
+}
+
+function withIssues(fixture: { mission: Mission; rest: SnapshotRest }): { mission: Mission; rest: SnapshotRest } {
+  const own = (number: number): MissionIssue => ({ label: `#${number}`, url: `https://github.com/with-hide/hide/issues/${number}` });
+  const issues: Record<string, { title: string; issues: MissionIssue[] }> = {
+    cause: { title: "필터가 사라지는 원인", issues: [own(1487)] },
+    "fix-1481": { title: "빈 목록 고치기", issues: [own(1481)] },
+    "fix-1490": { title: "정렬 유지", issues: [own(1490), own(1491), own(1492), own(1493), own(1494)] },
+    "fix-1487": { title: "렌즈 필터 유지", issues: [own(1487), { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }, { label: "#7", repository: "acme/billing", url: "https://gitlab.com/acme/billing/-/issues/7" }] },
+    "check-1487": { title: "실제 앱 확인", issues: [own(1487)] },
+  };
+  for (const node of fixture.mission.nodes) {
+    const named = issues[node.key];
+    if (named) Object.assign(node, named);
+  }
+  const fix = fixture.mission.nodes.find((node) => node.key === "fix-1487");
+  if (fix) Object.assign(fix, { planned_title: fix.title, title: "AUTH-12 필터 유지" });
+  Object.assign(fixture.mission, { planned_title: fixture.mission.title, title: "렌즈 필터 · 새로고침 뒤 유지" });
+  return fixture;
 }
 
 function withMapFlow(rest: SnapshotRest, flow: MissionMapFlow): SnapshotRest {

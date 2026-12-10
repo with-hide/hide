@@ -90,6 +90,17 @@ The corner holds at most three of the shell's own notices: past that the oldest 
 The agent close notice, the draft recovery line and a Workspace's agent start notice stand in the same corner and stay while their state does; an agent that is still starting is drawn at the info level and leaves when it has started.
 Every notice the shell raises leaves when the device in front changes, as before.
 
+#### A connection request
+
+Web owner: `web/src/components/sidebar-connection-row.tsx`, `web/src/components/connection-request-toasts.tsx`, `web/src/connectionRequests.ts`, `web/src/ownAsks.ts`.
+
+Each request a program put up that waits for the operator is one line of the desktop's 내 차례, drawn where every own line is (the sidebar's list, the 태스크 list and the Overview's waiting list): the program's face, `<name> 연결 요청`, how long it has waited, and `<봇> 봇과 대화하려고 해요` for a bot connection or `나처럼 모든 명령을 쓰려고 해요` for a full one.
+A press opens [Settings > 외부 연결](external-connections.md#settings--외부-연결), where it is approved or refused.
+Its menu, `⋯` and right-click, holds 거절 alone, only in this machine's own window, and the line is never put away.
+The line leaves when the request is approved, refused, cancelled by the program or ten minutes old, and a newer request of the same name draws its own line in its place; the phone's 내 차례 never holds it.
+When a request arrives one notice stands in the corner, `<name>에서 연결을 요청했어요` with the same second line and 보기, which opens Settings > 외부 연결; it stays until it is seen, closed or the request goes, a newer request of the same name changes its words without raising another, and a request already waiting when the window opened is its line alone.
+A refusal or a notification press that finds the request cancelled or replaced says 요청이 바뀌었어요, and what is drawn is what waits now.
+
 ### A part that cannot be drawn
 
 Web owner: `web/src/RenderBoundary.tsx`, `web/src/App.tsx`.

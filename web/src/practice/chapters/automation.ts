@@ -4,7 +4,7 @@
 // bot's room instead and goes back to the agent, and sees the detail with its
 // next run. The night passes by
 // itself: the run starts at its time, its agent reads the issues and opens a
-// briefing, and the run stands in 내 차례 marked 볼 것. Pressing that row opens
+// briefing, and the run stands in 읽을 것 marked 볼 것. Pressing that row opens
 // the run, with its terminal on the left and the briefing on the right.
 
 import { chapter } from "../chapter";
@@ -31,7 +31,7 @@ export default chapter<AutomationModel>({
     { id: "make", quest: true, target: "[data-automation-create]", side: "right", gesture: { click: true }, done: isMade },
     // The night passes: the run starts at its time, then its agent opens a briefing and the run ends. The world begins it when the learner comes here.
     { id: "morning", target: "[data-automation-runs]", side: "bottom", wait: true, enter: { kind: NIGHT, payload: {} }, done: runFinished },
-    // What waits for the learner is in 내 차례, marked 볼 것; the row opens the run, its terminal beside what its agent opened.
+    // What waits for the learner is in 읽을 것, marked 볼 것; the row opens the run, its terminal beside what its agent opened.
     { id: "result", quest: true, target: `[data-task-row="${RUN_PANE}"]`, side: "right", gesture: { click: true }, done: runViewed },
   ],
 });

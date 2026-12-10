@@ -1,5 +1,5 @@
 import { ExternalDisplay } from "./ExternalDisplay";
-import { outsidePageRouted, useExternalGrant } from "./externalFiles";
+import { outsideFromScreen, useExternalGrant } from "./externalFiles";
 import { Link2Icon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -267,9 +267,9 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const saving = useShellStore((s) => display.tab_id !== null && s.savingTabs.has(display.tab_id));
   const tabOnly = useShellStore((s) => display.tab_id !== null && s.bufferWarnings.has(display.tab_id));
   // An outside file's tab is dimmed in a window that holds no grant for it
-  // (PRD outside-path-in-hide B19), but for an HTML file another machine's
-  // screen loads from that machine.
-  const routed = display.kind === "external" && outsidePageRouted(display.external?.kind);
+  // (PRD outside-path-in-hide B19), but for a file an agent opened, which
+  // another machine's screen shows from that machine.
+  const routed = display.kind === "external" && outsideFromScreen(display.external);
   const outside = useExternalGrant(display.external?.grant ?? "", display.kind === "external" && !routed);
   const elsewhere = display.kind === "external" && !routed && outside === null;
   const unavailable = display.state === "unavailable";

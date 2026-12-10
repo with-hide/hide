@@ -10,10 +10,10 @@ import { Button } from "../components/ui/button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { ScheduleLine } from "./AutomationsScreen";
+import { ScheduleLine } from "./AutomationRows";
 import { RowOverlayButton } from "../components/ui/row-button";
 import { PageHead, TwoLineRow } from "./layout";
-import { pressAutomation } from "./connection";
+import { goBack, pressAutomation } from "./connection";
 import { OfflineText } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
 import { automationOf, closeAutomation, openThread, usePhone } from "./store";
@@ -34,7 +34,7 @@ function Page({ automation }: { automation: PhoneAutomation }) {
   return (
     <main className="flex h-full flex-col" data-phone-automation-page={automation.id}>
       <PageHead
-        back={{ label: t("mobile.automations.title"), onClick: closeAutomation, tag: "automations" }}
+        back={{ label: t("common.back"), onClick: () => goBack(closeAutomation), tag: "automations" }}
         title={automation.name}
         line={<ScheduleLine automation={automation} page />}
       >
@@ -143,7 +143,7 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const line = recordText(record, now, zone, language, t);
   const at = recordAt(record);
   const tag = record.kind === "run" && record.trigger !== "scheduled" ? t(record.trigger === "manual" ? "mobile.automations.manual" : "mobile.automations.missedRun") : null;
-  const unseen = record.kind === "run" && !record.seen && line.tone !== "running";
+  const unseen = record.kind === "run" && record.unseen;
   const spend = record.kind === "run" && record.spend ? spendText(record.spend, language, t) : null;
   // A bot run opens its post's thread in the room of the bot that took it, while the phone lists that bot (PRD bot-automation B13, B20).
   const listed = usePhone((s) => (line.bot !== undefined && s.bots?.bots.some((bot) => bot.id === line.bot)) === true);
@@ -158,11 +158,11 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
             {at !== null ? <span className="shrink-0 text-title text-foreground">{whenText(at, now, zone, language, t)}</span> : null}
             {unseen ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-primary" /> : null}
             {tag ? <span className="shrink-0 rounded-sm bg-secondary px-xs text-caption text-subtle-foreground" data-phone-automation-tag={record.kind === "run" ? record.trigger : undefined}>{tag}</span> : null}
-            {at === null ? <span className="min-w-0 break-keep text-title text-foreground wrap-anywhere" data-phone-automation-result="true">{line.text}</span> : null}
+            {at === null ? <span className="min-w-0 break-keep text-title text-foreground" data-phone-automation-result="true">{line.text}</span> : null}
           </>
         }
         line={at !== null ? (
-          <span className={cn("min-w-0 break-keep wrap-anywhere", line.tone === "failed" ? "text-destructive" : "text-subtle-foreground")}>
+          <span className={cn("min-w-0 break-keep", line.tone === "failed" ? "text-destructive" : "text-subtle-foreground")}>
             <span data-phone-automation-result="true">{line.text}</span>
             {spend ? <> · <span className="tabular-nums" data-phone-automation-spend="true">{spend}</span></> : null}
           </span>

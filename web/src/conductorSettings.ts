@@ -3,7 +3,7 @@
 // core checks the value before it keeps it (`ConductorSettings::validate`);
 // these mirror its bounds so the page never offers what it would refuse.
 
-import { agentAdapter } from "./agentAdapters";
+import { agentAdapter, builtinAgentAdapter } from "./agentAdapters";
 import { PROVIDER_KINDS, type ProfileItem, type ProviderKind } from "./agentPicker";
 import { agentItems, BUILT_IN_PROFILE, listedProfiles, type AgentItem } from "./agentProfiles";
 import type { ConductorCandidate, ConductorSettings, Device, MissionStrength } from "./snapshot";
@@ -19,9 +19,9 @@ export const STRENGTHS: readonly MissionStrength[] = ["fast", "normal", "thoroug
 /** What the core keeps before the operator changed anything. */
 export const DEFAULT_CONDUCTOR: ConductorSettings = { concurrency: 4, default_scope: "pr", candidates: [], default_strength: "normal", clean_merged: true };
 
-/** The start kind a candidate names, as the start panel lists it; null for an agent Hide cannot start. */
+/** The start kind a candidate names, as the start panel lists it; null for an agent Hide cannot start, a copy among them. */
 export function candidateAgent(agent: string): ProviderKind | null {
-  const row = agentAdapter(agent);
+  const row = builtinAgentAdapter(agent);
   return row?.can_start ? (row.agent_cli as ProviderKind) : null;
 }
 

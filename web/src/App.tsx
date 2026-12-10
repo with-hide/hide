@@ -14,6 +14,7 @@ import { installKeyboard, observeRecent, reconcileHeldCycle } from "./keyboard";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
+import { ConnectionRequestToasts } from "./components/connection-request-toasts";
 import { AgentCloseNotice, ConfirmClose, ConfirmTrash, ConfirmViewsClose, CycleOverlay, NoticeToasts } from "./Overlays";
 import { BotWindows } from "./BotWindows";
 import { ConfirmGuestPaneClose, GuestPaneScreen } from "./GuestPaneScreen";
@@ -190,7 +191,7 @@ export function App() {
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
-      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.session !== previous.deskRoom.session) {
+      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) {
         observePaletteVisit(useShellStore.getState().rest, state.screen, state.deskRoom);
       }
     });
@@ -370,6 +371,7 @@ export function App() {
     ["agent_close_notice", <AgentCloseNotice actions={actions} />],
     ["draft_recovery", <DraftRecoveryLine actions={actions} />],
     ["workspace_notices", <WorkspaceNotices actions={actions} />],
+    ["connection_requests", <ConnectionRequestToasts actions={actions} />],
     ["notice", <NoticeToasts actions={actions} />],
     ["peer_update", <PeerUpdateNotice actions={actions} />],
   ];

@@ -4,9 +4,6 @@ import { createActions } from "./actions";
 import { clearProbeCache } from "./terminalLinkProvider";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
-import { frontDeviceId } from "./devices";
-import { overviewDeviceOf } from "./overviewTasks";
-import { frontTool } from "./toolCells";
 import { workspaceKey } from "./viewLayout";
 import type { DispatchFn } from "./ws";
 import { SHOW_ANSWER_MS } from "./remoteView";
@@ -312,6 +309,93 @@ describe("Find over a pane that shows its conversation", () => {
   });
 });
 
+// mission-132 `find`: ⌘F on Hide Bot's screen opens the bar a session's conversation opens, over the conversation the
+// keyboard is in (`deskFindPlace`, by `focusedPlace`): the room's posts, the thread's replies at the right, or the
+// session at the left, each searched over its whole record by the core.
+describe("Find on Hide Bot's screen", () => {
+  it("opens the conversation's find bar where the keyboard is, searches that conversation on Enter, and ends it on close", async () => {
+    const { act, createElement } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { DeskFindBar } = await import("./Overlays");
+    const { DESK_ROOM_CLOSED } = await import("./deskRoom");
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const thread = { generation: 4, state: "ready", pane_id: "w1:p2", machine: "mac", failure: null, pane: "same", connected: true, has_older: true, older: "idle", tail: null, input: null, queue: null, choice: {} };
+    useShellStore.setState({ rest: null, find: null, sessionThread: thread as never, sessionThreadFind: null });
+    useUiStore.setState({ overlay: "none", deskFind: null, screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7 } });
+    document.body.innerHTML = [
+      '<div data-desk-find-scope="room"><div data-room-bar></div><textarea data-desk-composer-input data-room-box></textarea></div>',
+      '<aside data-escape-place="true" data-desk-find-scope="side"><div data-thread-bar></div><textarea data-desk-composer-input data-side-box></textarea></aside>',
+      '<section data-desk-tab-panel><div data-escape-place="true" data-desk-find-scope="left"><div data-session-bar></div><textarea data-desk-composer-input data-left-box></textarea></div></section>',
+    ].join("");
+    const sent: Parameters<DispatchFn>[0][] = [];
+    const actions = createActions((event) => { sent.push(event); return true; });
+    const finds = () => sent.filter((event) => event.kind === "session_thread_find").map((event) => event.payload);
+    const roots = [
+      ["[data-room-bar]", { bot: { room: "b2" } }],
+      ["[data-thread-bar]", { bot: { thread: 7 } }],
+      ["[data-session-bar]", { session: "w1:p2" }],
+    ].map(([host, place]) => {
+      const root = createRoot(document.querySelector(host as string)!);
+      act(() => root.render(createElement(TooltipProvider, null, createElement(DeskFindBar, { actions, place: place as never }))));
+      return root;
+    });
+    const bar = () => document.querySelector<HTMLElement>("[data-find-bar]");
+    const type = (term: string, shiftKey = false) => {
+      const input = bar()!.querySelector("input")!;
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, term);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true })); });
+    };
+    try {
+      // The keyboard in the room: the room's posts.
+      document.querySelector<HTMLElement>("[data-room-box]")!.focus();
+      act(() => actions.openFind());
+      expect(bar()?.dataset.findBar).toBe("room:b2");
+      expect(bar()!.querySelector("input")!.dataset.findConversation).toBe("true");
+      expect(document.activeElement).toBe(bar()!.querySelector("input"));
+      type("포트");
+      type("포트", true);
+      expect(finds()).toEqual([{ generation: 0, term: "포트", step: 1, bot: { room: "b2" } }, { generation: 0, term: "포트", step: -1, bot: { room: "b2" } }]);
+      const count = () => bar()!.querySelector<HTMLElement>("[data-find-count]")!.textContent;
+      // Another conversation's section counts nothing here; this room's does, as a session's find counts.
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 1, total: 3, truncated: false, searching: false, bot: { thread: 7 }, item: 12 } }));
+      expect(count()).toBe("");
+      act(() => useShellStore.setState({ sessionThreadFind: { generation: 4, term: "포트", index: 2, total: 3, truncated: false, searching: false, bot: { room: "b2" }, item: 5 } }));
+      expect(count()).toBe("2/3");
+
+      // The keyboard moves to the thread at the right: the room's find ends and the thread's bar opens.
+      document.querySelector<HTMLElement>("[data-side-box]")!.focus();
+      act(() => actions.openFind());
+      expect(finds().at(-1)).toEqual({ generation: 0, term: "", step: 0, bot: { room: "b2" } });
+      expect(document.querySelectorAll("[data-find-bar]")).toHaveLength(1);
+      expect(bar()?.dataset.findBar).toBe("thread:7");
+      type("deploy");
+      expect(finds().at(-1)).toEqual({ generation: 0, term: "deploy", step: 1, bot: { thread: 7 } });
+      // × ends it and gives the keyboard back to the thread's box.
+      act(() => document.querySelector<HTMLButtonElement>('[aria-label="Close find"]')!.click());
+      expect(finds().at(-1)).toEqual({ generation: 0, term: "", step: 0, bot: { thread: 7 } });
+      expect(bar()).toBeNull();
+      expect(document.activeElement).toBe(document.querySelector("[data-side-box]"));
+
+      // The keyboard in the session at the left, the thread staying at the right: the session's own find, by its thread's generation.
+      useUiStore.setState({ deskRoom: { ...DESK_ROOM_CLOSED, bot: "b2", thread: 7, left: { session: { pane: "w1:p2", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] } } });
+      document.querySelector<HTMLElement>("[data-left-box]")!.focus();
+      act(() => actions.openFind());
+      expect(bar()?.dataset.findBar).toBe("session:w1:p2");
+      type("port");
+      expect(finds().at(-1)).toEqual({ generation: 4, term: "port", step: 1 });
+    } finally {
+      for (const root of roots) act(() => root.unmount());
+      document.body.innerHTML = "";
+      useUiStore.setState({ overlay: "none", deskFind: null, screen: null, deskRoom: DESK_ROOM_CLOSED });
+      useShellStore.setState({ rest: null, find: null, sessionThread: null, sessionThreadFind: null });
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 // The MacBook's window after the core moved to the Mac mini: its own checkout
 // is in the node's session, and the path a pane prints is the MacBook's.
 describe("a terminal link to a file of this window's own checkout", () => {
@@ -591,116 +675,6 @@ describe("input after a confirmed View close", () => {
   });
 });
 
-// PRD hide-external-control B44: a tool's cell stands over this window's own
-// machine, which the window shows again once the cell goes (disconnect, leave
-// or View only), whether the window is a node's or the Overview showed another device.
-describe("selecting a tool's cell", () => {
-  const TOOL = "c0ffee00c0ffee00";
-  afterEach(() => {
-    window.location.hash = "";
-    useShellStore.setState({ rest: null });
-    useUiStore.setState({ screen: null, overviewOpen: false });
-  });
-  // The tool whose cell is in front, read from what the center shows.
-  const cellInFront = () => frontTool(useShellStore.getState().rest, useUiStore.getState().screen)?.connection ?? null;
-  // `named` is the device a main page names, as a rail tile or a device's Overview opened as the page leaves it.
-  const select = (hash: string, front: string, overview: string | null = null, named?: string) => {
-    window.location.hash = hash;
-    useShellStore.setState({ rest: { navigator: { focused_device_id: front, devices: [{ id: "core", kind: "local" }, { id: "node-window", kind: "remote" }, { id: "mini", kind: "remote" }], workspaces: [], tools: [{ connection: TOOL, name: "nightly", turn: 0, devices: [] }] }, status: { remote: [] } } as never });
-    useUiStore.setState({ screen: { kind: "main", deviceId: named } } as never);
-    useUiStore.getState().setOverview({ deviceId: overview });
-    const sent: Parameters<DispatchFn>[0][] = [];
-    createActions((event) => { sent.push(event); return true; }).focusTool(TOOL);
-    return { focus: sent.filter((event) => event.kind === "focus_device").map((event) => (event.payload as { device_id: string }).device_id), overview: useUiStore.getState().overview.deviceId, cell: cellInFront() };
-  };
-  // The machine the Overview shows, as `useOverviewDevice` reads it, beside the one the rail and the sidebar show once no cell stands.
-  const shown = () => {
-    const { overview, screen } = useUiStore.getState();
-    const now = useShellStore.getState().rest;
-    return { overview: overviewDeviceOf(now, overview.deviceId, screen?.kind === "main" ? screen.deviceId : undefined), rail: frontDeviceId(now) };
-  };
-  // The core takes the focus the window asked for, then the tool leaves Act (a disconnect, a leave, View only) and its cell goes.
-  const cellGoes = (focused: string) => {
-    const now = useShellStore.getState().rest!;
-    useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, focused_device_id: focused, tools: [] } } });
-  };
-
-  it("brings this window's own machine to the front under the cell, never the core's from a node's window", () => {
-    expect(select("#node=node-window", "core"), "a node's window").toEqual({ focus: ["node-window"], overview: null, cell: TOOL });
-    expect(select("#node=node-window", "node-window"), "already in front").toEqual({ focus: [], overview: null, cell: TOOL });
-    expect(select("", "mini", "mini"), "the core's window on a device's Overview").toEqual({ focus: ["core"], overview: null, cell: TOOL });
-  });
-
-  it("leaves the Overview on the machine the rail and the sidebar show once the cell goes, from a device's Overview page", () => {
-    for (const [hash, own] of [["", "core"], ["#node=node-window", "node-window"]] as const) {
-      expect(select(hash, "mini", null, "mini").focus, hash).toEqual([own]);
-      cellGoes(own);
-      expect(cellInFront(), hash).toBeNull();
-      expect(useUiStore.getState().screen, hash).toEqual({ kind: "main" });
-      expect(shown(), hash).toEqual({ overview: own, rail: own });
-    }
-  });
-
-  it("names this window's own machine for the Overview under the cell, before the core answers the focus", () => {
-    select("#node=node-window", "mini", null, "mini");
-    expect(shown().overview).toBe("node-window");
-  });
-
-  it("drops a device the Overview named while the cell stood once the cell goes", () => {
-    select("", "core");
-    useUiStore.getState().setOverview({ deviceId: "mini" });
-    cellGoes("core");
-    expect(shown()).toEqual({ overview: "core", rail: "core" });
-  });
-
-  // PRD hide-external-control D-54, B47: the tile shows the tool's Overview as the center's page, never as a layer over
-  // the Workspace or as This Mac's panes left in place; a device tile gives the center back.
-  it("shows the tool's Overview as the center's page, from a Workspace and from its Overview layer, and a device tile takes the center back", () => {
-    for (const layer of [false, true]) {
-      select("", "core");
-      useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: layer });
-      createActions(() => true).focusTool(TOOL);
-      const { screen, overviewOpen } = useUiStore.getState();
-      expect({ screen: screen?.kind, overviewOpen, cell: cellInFront() }, `layer ${layer}`).toEqual({ screen: "main", overviewOpen: false, cell: TOOL });
-    }
-    // This Mac's Workspace, an operator's pane in front, is where the center goes back to.
-    const now = useShellStore.getState().rest!;
-    const checkout = { id: "c", workspace_id: "w", path: "/fixture", label: "fixture", tabs: [{ id: "t", panes: [{ id: "mine" }] }], agent_scope: emptyScope() };
-    useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, focused_checkout_id: "c", workspaces: [{ id: "w", device_id: "core", checkouts: [checkout] }] }, focused: { pane_id: "mine" }, workspace_view: { device_id: "core", path: "/fixture" } } as never });
-    const sent: Parameters<DispatchFn>[0][] = [];
-    createActions((event) => { sent.push(event); return true; }).focusDevice("core");
-    expect({ screen: useUiStore.getState().screen?.kind, cell: cellInFront() }).toEqual({ screen: "workspace", cell: null });
-    expect(sent).toEqual([]);
-  });
-
-  it("opens on the tool's Overview page its own session's record in its own panel, and another's on the device's Overview", () => {
-    const actions = createActions(() => true);
-    select("", "core");
-    const now = useShellStore.getState().rest!;
-    const cell = { connection: TOOL, name: "nightly", turn: 0, devices: [{ device_id: "core", tasks: { cards: [], needs_you: 0, recency: "" }, members: [{ pane_id: "tool-pane", project_id: "w", checkout_id: "c" }] }] };
-    useShellStore.setState({ rest: { ...now, navigator: { ...now.navigator!, tools: [cell] } } as never, agents: [{ pane_id: "tool-pane", session_id: "s-tool" }, { pane_id: "mine", session_id: "s-mine" }] as never });
-    actions.openSessionRecord({ device_id: "core", agent: "claude", session_id: "s-tool" });
-    expect({ screen: useUiStore.getState().screen, panel: useUiStore.getState().overview.panel?.kind, cell: cellInFront() }).toEqual({ screen: { kind: "main", deviceId: "core", tool: TOOL }, panel: "record", cell: TOOL });
-    actions.openSessionRecord({ device_id: "core", agent: "claude", session_id: "s-mine" });
-    expect({ screen: useUiStore.getState().screen, cell: cellInFront() }).toEqual({ screen: { kind: "main", deviceId: "core" }, cell: null });
-  });
-
-  it("opens the 개요 and 미션 rows of a tool's cell on the tool's own pages, from the page and from a pane it keeps", () => {
-    const actions = createActions(() => true);
-    select("", "core");
-    actions.openMissions();
-    expect(useUiStore.getState().screen).toEqual({ kind: "missions", tool: TOOL });
-    actions.toggleOverview();
-    expect(useUiStore.getState().screen).toEqual({ kind: "main", tool: TOOL });
-    // A device's tile from the tool's mission screen shows the device's missions.
-    actions.openMissions();
-    actions.focusDevice("core");
-    expect({ screen: useUiStore.getState().screen, cell: cellInFront() }).toEqual({ screen: { kind: "missions" }, cell: null });
-    actions.openMissions();
-    expect(useUiStore.getState().screen).toEqual({ kind: "missions" });
-  });
-});
-
 // Hide Bot, the mission screen and automations are the core's machine's; a device reached over SSH alone has none.
 describe("a device reached over SSH alone", () => {
   const mission = { id: "mission-1", device_id: "box", workspace_id: "w", nodes: [] };
@@ -713,7 +687,6 @@ describe("a device reached over SSH alone", () => {
           focused_device_id: id,
           devices: [{ id: "core", kind: "local" }, { id: "box", kind: "remote", ssh_alias: "box" }, { id: "mini", kind: "remote", ssh_alias: "mini", peer_key: "k" }],
           workspaces: [],
-          tools: [],
         },
         status: { remote: [] },
         missions: { items: [mission] },
@@ -800,7 +773,6 @@ describe("which machine's screen this window shows", () => {
           focused_device_id: "core",
           devices: [{ id: "core", kind: "local" }, { id: "ssh-box", kind: "remote" }],
           workspaces: [],
-          tools: [],
           peers: [{ key: "k".repeat(64), device_id: mini, name: "mini", opens: "open" }],
         },
         status: { remote: [] },
@@ -831,7 +803,7 @@ describe("which machine's screen this window shows", () => {
     expect(told(sent)).toEqual(["screen:computer", "screen:own"]);
   });
 
-  it("says another computer's screen when its tile or its work shows it, and this machine's again from a tool's tile", () => {
+  it("says another computer's screen when its tile or its work shows it, and this machine's again from its own tile", () => {
     live(null);
     const go = vi.fn();
     window.hideHost = { kind: "electron", platform: "darwin", remoteScreens: { show: vi.fn(), go, onState: () => () => {}, onWorkResult: () => () => {} } } as never;
@@ -840,7 +812,7 @@ describe("which machine's screen this window shows", () => {
     actions.noteWindowScreen();
     actions.selectComputer(mini);
     expect(useUiStore.getState().remoteScreen).toBe(mini);
-    actions.focusTool("tool-connection");
+    actions.focusDevice("core");
     expect(actions.openComputerWork(mini, { op: "show", pane: "p" })).toBe("handed");
     expect(go).toHaveBeenCalledOnce();
     expect(told(sent)).toEqual(["screen:own", "screen:computer", "screen:own", "screen:computer"]);
@@ -931,7 +903,6 @@ describe("this computer's work that runs on a paired machine", () => {
           focused_device_id: "core",
           devices: [{ id: "core", kind: "local" }, { id: mini, kind: "remote", peer_key: KEY }],
           workspaces: [],
-          tools: [],
           peers: [{ key: KEY, device_id: mini, name: "mini", opens: "active", connected: true, ...peer }],
         },
         status: { remote: [{ target_id: mini, state: "connected", session: { agents: [{ pane_id: PANE, device_id: mini, device_pane_id: "w1:p3" }], workspaces: [], pane_layouts: [] } }] },
@@ -1089,19 +1060,46 @@ describe("this computer's work that runs on a paired machine", () => {
   });
 });
 
-// Review round 1: `대화창에 @로 넣기` wrote into the box written in last even after its bot was deleted.
-describe("deskMentionInBox", () => {
-  it("puts the chip in the room in front when the box written in last belongs to a deleted bot", () => {
-    const shell = useShellStore.getState();
-    const ui = useUiStore.getState();
-    const bot = (id: string) => ({ id, name: id, default: id === "hide" });
-    useShellStore.setState({ desk: { settings: { enabled: true }, lane: {}, bots: [bot("hide")] } as never, deskThreads: null });
-    useUiStore.setState({ deskLastBox: { kind: "post", bot: "gone" }, deskDrafts: {}, deskRoom: { ...ui.deskRoom, bot: "hide" } });
-    const mention = { kind: "session" as const, id: "w1:p2", name: "fixer" };
-    createActions(() => true).deskMentionInBox(mention);
-    expect(useUiStore.getState().deskDrafts.gone).toBeUndefined();
-    expect(useUiStore.getState().deskDrafts.hide?.mentions).toEqual([mention]);
-    useShellStore.setState(shell);
-    useUiStore.setState(ui);
+// mission-135 bot-side-automation (operator 2026-12-07): a press on an automation inside a bot's room keeps the operator
+// in the bot, its detail at the room's right and its 편집 a dialog over the bot; the same press anywhere else, or on an
+// automation of another bot, opens the automation screen as before. `openAutomation` alone decides.
+describe("an automation pressed inside a bot's room", () => {
+  const automation = (id: string, bot: string | null) => ({ id, name: id, bot: bot ? { id: bot } : undefined }) as never;
+  const start = (screen: { kind: string }) => {
+    useShellStore.setState({ automations: { items: [automation("a1", "b1"), automation("a2", "b2"), automation("a3", null)], unseen: 0 } as never });
+    useUiStore.setState({ screen: screen as never, overviewOpen: false });
+    useUiStore.getState().setDeskRoom((room) => ({ ...room, bot: "b1", thread: 4, automation: null, editing: null }));
+    useUiStore.getState().setAutomations({ selected: null, run: null, form: null });
+    return createActions(vi.fn() as unknown as DispatchFn);
+  };
+  afterEach(() => useUiStore.getState().setDeskRoom((room) => ({ ...room, automation: null, editing: null, thread: null })));
+
+  it("stands the detail at the room's right and 편집 over the bot, the room's bot's automation pressed in the room", () => {
+    const actions = start({ kind: "desk" });
+    actions.openAutomation("a1", null, "bot");
+    expect(useUiStore.getState().screen?.kind).toBe("desk");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b1", thread: null, automation: "a1" });
+    actions.editAutomation("a1", "bot");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ automation: "a1", editing: "a1" });
+    expect(useUiStore.getState().automations.form).toBeNull();
+    actions.closeAutomationEdit();
+    expect(useUiStore.getState().deskRoom.editing).toBeNull();
+  });
+
+  it.each([
+    ["from anywhere else in the app", { kind: "desk" }, "a1", "app"],
+    ["on another bot's automation", { kind: "desk" }, "a2", "bot"],
+    ["on an agent automation", { kind: "desk" }, "a3", "bot"],
+    ["with the room behind another screen", { kind: "workspace" }, "a1", "bot"],
+  ] as const)("opens the automation screen %s", (_, screen, id, from) => {
+    const actions = start(screen);
+    actions.openAutomation(id, null, from);
+    expect(useUiStore.getState().screen?.kind).toBe("automations");
+    expect(useUiStore.getState().automations.selected).toBe(id);
+    expect(useUiStore.getState().deskRoom.automation).toBeNull();
+    start(screen).editAutomation(id, from);
+    expect(useUiStore.getState().screen?.kind).toBe("automations");
+    expect(useUiStore.getState().automations.form).toBe("edit");
+    expect(useUiStore.getState().deskRoom.editing).toBeNull();
   });
 });

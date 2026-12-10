@@ -24,6 +24,14 @@ type Pending = {
   reject: (error: Error) => void;
 };
 
+/**
+ * A read that never reached the daemon or lost its socket before the answer
+ * (`not_connected`, `socket_closed`): asking again on the next connection may
+ * answer, where a refusal of the path itself will not. Its message is the
+ * reason, as every other rejection's is.
+ */
+export class BytesUnsent extends Error {}
+
 let dispatchFn: DispatchFn | null = null;
 const pending = new Map<string, Pending>();
 let nextRequest = 1;
@@ -91,7 +99,7 @@ export function receiveBytesRefusal(path: string, reason: string): void {
 export function clearPending(reason: string): void {
   for (const [requestId, entry] of pending) {
     pending.delete(requestId);
-    entry.reject(new Error(reason));
+    entry.reject(new BytesUnsent(reason));
   }
 }
 
@@ -119,10 +127,38 @@ export function requestSentFileBytes(name: string, device: string | null, length
   return askBytes(name, { sent: true, offset: 0, length, ...(device ? { device_id: device } : {}) });
 }
 
+/**
+ * The View an outside file of the screen's machine is read by in another
+ * computer's screen: its Workspace, id and load, never a path or a grant.
+ */
+export type OutsideView = { device_id: string; checkout_path: string; display_id: string; load: number };
+
+/**
+ * Reads, whole, an image, a PDF or a text file outside every checkout that
+ * an agent of the screen's machine opened, by its View: only another
+ * machine's view of that machine is answered (docs/BROWSER_DISPLAYS.md, Its
+ * outside files). It rejects with the daemon's reason (`too_large`,
+ * `view_unavailable`, `read_failed`, `busy`).
+ */
+export function requestOutsideBytes(view: OutsideView): Promise<Uint8Array> {
+  return askBytes("", { outside: view, offset: 0, length: null }).then((answer) => answer.bytes);
+}
+
+/**
+ * Reads the kept picture of a mission node's page (`LinkedView.still`), a
+ * JPEG, by its name from this machine's page stills folder. It rejects with
+ * the daemon's refusal once a newer picture or a cap replaced it (the row
+ * then draws the page's name), or with `BytesUnsent` when no socket carried
+ * the read, which the next connection may answer.
+ */
+export function requestStillBytes(name: string): Promise<Uint8Array> {
+  return askBytes(name, { still: true, offset: 0, length: null }).then((answer) => answer.bytes);
+}
+
 function askBytes(path: string, read: Record<string, unknown>): Promise<{ bytes: Uint8Array; total: number }> {
   return new Promise((resolve, reject) => {
     if (!dispatchFn) {
-      reject(new Error("not_connected"));
+      reject(new BytesUnsent("not_connected"));
       return;
     }
     const request_id = `bytes-${nextRequest}`;
@@ -131,7 +167,7 @@ function askBytes(path: string, read: Record<string, unknown>): Promise<{ bytes:
     const sent = dispatchFn({ schema_version: 2, kind: "file_bytes", payload: { request_id, path, ...read } });
     if (sent === false) {
       pending.delete(request_id);
-      reject(new Error("not_connected"));
+      reject(new BytesUnsent("not_connected"));
     }
   });
 }

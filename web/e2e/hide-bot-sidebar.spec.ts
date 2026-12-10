@@ -94,9 +94,9 @@ test("a thread's unread question dots the Hide Bot row and stands in 내 차례,
     await expect(ask).toHaveAttribute("data-desk-ask-kind", "question");
     await expect(ask.locator("[data-hide-bot-face]")).toBeVisible();
     await expect(ask).toContainText("어제 머지된 PR 요약해 줘");
-    // A session row's three lines (mission-132 ②): the question on line two, the bot that asks where a project stands.
+    // A session row's lines (mission-132 ②): the question on line two, and no third line, since the bot's face says who asks (operator 2026-12-06).
     await expect(ask.locator("[data-session-row-detail] [data-desk-ask-line]")).toHaveText(QUESTION);
-    await expect(ask.locator("[data-session-row-foot] [data-desk-ask-bot]")).toHaveText("Hide");
+    await expect(ask.locator("[data-session-row-foot]")).toHaveCount(0);
 
     // Its press opens Hide Bot on the thread's replies tab, from the Workspace.
     await page.locator('[data-desk-ask-open="1"]').click();
@@ -147,16 +147,16 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     // Hide Bot's room with no thread open: the row is unread and asks.
     await page.locator('[data-sidebar-bot="hide"]').click();
     const row = page.locator('[data-desk-thread-row="1"]');
-    // The left edge carries unread alone. The reply bar's face carries both the turn dot and the replying agent's logo.
+    // The thread's one dot is the reply bar's front mark (operator 2026-12-06); the bar's face carries the replying agent's logo.
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
-    await expect(row.locator('[data-desk-thread-dot="unread"]')).toBeVisible();
+    await expect(row.locator(":scope > [data-bot-dot]")).toHaveCount(0);
     await expect(row.locator('[data-desk-thread-bar] [data-desk-thread-state="asking"]')).toBeVisible();
     const line = row.locator("[data-desk-thread-preview]");
     await expect(line).toHaveAttribute("data-desk-thread-preview", "summary");
     await expect(line).toHaveText(QUESTION);
     await expect(row.locator("[data-desk-thread-bar] [data-bot-face-with-dot] [data-agent-mark='claude']")).toBeVisible();
     await expect(row.locator("[data-desk-thread-bar] time")).toHaveAttribute("datetime", new Date(REPLIED).toISOString());
-    // `답글 n · 09:53` holds together, and Hide AI's line follows it (operator 2026-12-05).
+    // `답글 n · 12분 전` holds together, and Hide AI's line follows it (operator 2026-12-05, 2026-12-06).
     await expect(row.locator("[data-desk-thread-bar] :has(> [data-desk-thread-replies] ~ time) + [data-desk-thread-preview]")).toHaveText(QUESTION);
     const files = row.locator('[data-desk-thread-files="2"]');
     await expect(files.locator('[data-desk-attachment-kind="image"] img')).toBeVisible();
@@ -184,12 +184,11 @@ test("a thread's row shows Hide AI's line, its dot and files, lets its words be 
     await expect(page.locator('[data-hide-bot-thread="1"]')).toHaveCount(0);
     await expect(row).toHaveAttribute("data-desk-thread-unread", "true");
 
-    // Opened by the keyboard on its reply bar, its replies are read: the dot goes with the 내 차례 line, the question stays.
+    // Opened by the keyboard on its reply bar, its replies are read: bold goes with the 내 차례 line, the question stays.
     await row.locator("[data-desk-thread-bar] button[data-desk-thread-open='1']").press("Enter");
     await expect(page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]')).toContainText(QUESTION);
     await expect(page.locator('[data-desk-ask="1"]')).toHaveCount(0);
     await expect(row).not.toHaveAttribute("data-desk-thread-unread", /.*/);
-    await expect(row.locator("[data-desk-thread-dot]")).toHaveCount(0);
     await expect(row.locator('[data-desk-thread-state="asking"]')).toBeVisible();
 
     // The thread's head names no agent (final.html ⑦; the reply box's agent bar does, which DeskScreen.test.tsx holds);

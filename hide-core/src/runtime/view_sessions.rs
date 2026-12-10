@@ -481,56 +481,41 @@ impl Runtime {
         let Some(scope) = self.look_scope_of_pane(pane_id)? else {
             return Ok(None);
         };
-        // The phone has no tool's cell, where the Views an agent a tool
-        // keeps opened are listed, so none of them reach it (PRD
-        // hide-external-control D-52). The phone reads a pane whose agent
-        // left the list too, so once the row is gone the tool's record of
-        // the work it started there decides, which outlives its agent
-        // (D-36), with the tool's connection as it stands now.
-        let device = crate::address::pane_device(pane_id).unwrap_or(self.node.as_str());
-        let tool_keeps = match self
-            .machine_agents(device)
-            .iter()
-            .find(|agent| agent.pane_id == pane_id)
-        {
-            Some(agent) => crate::agent_state::tool_keeps(agent),
-            // By pane and, when the scope knows one, session, as the
-            // row's own mark asks (`lay_tool_work`), so a later agent of
-            // a reused id is not taken for the tool's; with no session
-            // to tell them apart the pane's work stays the tool's.
-            None => self.hide_started.tool_work.iter().any(|work| {
-                work.pane_id == pane_id
-                    && (scope.session.is_none() || work.session == scope.session)
-                    && self.access_keeps_work(&work.connection)
-            }),
-        };
-        if tool_keeps {
-            return Ok(None);
-        }
+        Ok(Some(self.look_views(|_, display| {
+            display
+                .openers
+                .iter()
+                .any(|opener| opener.of_session(&scope))
+        })))
+    }
+
+    /// The Views `keep` takes, in every checkout's list, the one opened or
+    /// looked at last first, each once, with whether the operator has looked
+    /// at it, as the phone's 볼 것 list draws them; past `LOOK_VIEWS` only
+    /// counted. A session's (`phone_looks`) and a Hide Bot thread's
+    /// (`thread_looks`).
+    pub(super) fn look_views(
+        &self,
+        keep: impl Fn(&WorkspaceKey, &Display) -> bool,
+    ) -> crate::model::LookViews {
         let mut found: Vec<(WorkspaceKey, &Display)> = Vec::new();
         for (key, display) in self.every_view() {
+            if !keep(&key, display) {
+                continue;
+            }
+            // Two tabs showing the same thing in one checkout are one
+            // row, which is unseen while either is and then names the
+            // unseen one: only that View being seen clears the eye.
+            match found
+                .iter_mut()
+                .find(|(other, seen)| *other == key && seen.shown() == display.shown())
             {
-                if !display
-                    .openers
-                    .iter()
-                    .any(|opener| opener.of_session(&scope))
-                {
-                    continue;
-                }
-                // Two tabs showing the same thing in one checkout are one
-                // row, which is unseen while either is and then names the
-                // unseen one: only that View being seen clears the eye.
-                match found
-                    .iter_mut()
-                    .find(|(other, seen)| *other == key && seen.shown() == display.shown())
-                {
-                    Some(row) => {
-                        if display.unseen.is_some() && row.1.unseen.is_none() {
-                            row.1 = display;
-                        }
+                Some(row) => {
+                    if display.unseen.is_some() && row.1.unseen.is_none() {
+                        row.1 = display;
                     }
-                    None => found.push((key.clone(), display)),
                 }
+                None => found.push((key.clone(), display)),
             }
         }
         let at = |display: &Display| {
@@ -561,7 +546,7 @@ impl Runtime {
                 at_unix_ms: at(display),
             })
             .collect();
-        Ok(Some(crate::model::LookViews { views, omitted }))
+        crate::model::LookViews { views, omitted }
     }
 }
 

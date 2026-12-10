@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use hide_session::thread::HideCall;
-use serde::Serialize;
+use hide_session::thread::{Field, HideCall, SessionChoice};
+use serde::{Deserialize, Serialize};
 
 /// Where the thread's read stands (`contracts/snapshot-wire-enums.json`:
 /// `session_thread_state`).
@@ -163,11 +163,78 @@ pub struct SessionThreadSnapshot {
     /// shows (`runtime/leftover.rs`); none while it holds none or was not
     /// read.
     pub leftover: Option<ThreadLeftover>,
-    /// The model and effort the session runs with as Hide knows them: what
-    /// its start named, or the last a session input changed; each absent
-    /// for the CLI's own (docs/ARCHITECTURE.md, A session's model and
-    /// effort).
-    pub choice: hide_agent_adapter::LaunchChoice,
+    /// The model and effort the session runs with as Hide knows them, each
+    /// with where it came from (docs/adr/0026-session-threads.md, A
+    /// session's model and effort).
+    pub choice: ThreadChoice,
+}
+
+/// The model and the effort a session's bar shows: what the operator picked
+/// in Hide, else what the session's records name; each absent where neither
+/// says, which a screen shows as the agent's default. A pane's session and a
+/// Hide Bot thread's both carry it, made by [`ThreadChoice::of`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadChoice {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ChoiceValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<ChoiceValue>,
+}
+
+impl ThreadChoice {
+    /// What a bar shows of a session Hide gave `picked` and whose records
+    /// say `recorded`: a field Hide picked stands over the records, which
+    /// name a change only once the agent's next turn runs; else the records'
+    /// name, `replied` once a reply the agent wrote ran with it.
+    pub fn of(picked: &hide_agent_adapter::LaunchChoice, recorded: Option<&SessionChoice>) -> Self {
+        let shown = |field: Field| {
+            if let Some(value) = field.of(picked) {
+                return Some(ChoiceValue {
+                    value: value.clone(),
+                    from: ChoiceFrom::Picked,
+                });
+            }
+            recorded?.get(field).map(|ran| ChoiceValue {
+                value: ran.name.clone(),
+                from: if ran.replied {
+                    ChoiceFrom::Replied
+                } else {
+                    ChoiceFrom::Recorded
+                },
+            })
+        };
+        Self {
+            model: shown(Field::Model),
+            effort: shown(Field::Effort),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.model.is_none() && self.effort.is_none()
+    }
+}
+
+/// One field of a [`ThreadChoice`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChoiceValue {
+    pub value: String,
+    pub from: ChoiceFrom,
+}
+
+/// Where a [`ChoiceValue`] came from. A screen shows a picked value as the
+/// session's, a replied one beside the default it ran as, and a recorded one
+/// as the default alone: the session wrote it down, and no reply has shown
+/// it ran yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChoiceFrom {
+    /// The operator picked it in Hide: at the start, or in the bar since,
+    /// which a restart keeps as the start's.
+    Picked,
+    /// The session's records name it and a reply the agent wrote ran with it.
+    Replied,
+    /// The session's records name it, and no reply has run with it yet.
+    Recorded,
 }
 
 /// Words left in a pane's terminal input, as the strip above every
@@ -243,9 +310,19 @@ pub struct SessionThreadHistorySnapshot {
     pub pages: Vec<Arc<ThreadPageSnapshot>>,
 }
 
-/// A find over the open thread's whole record (`session_thread_find`):
-/// what it found, counted from the newest hit, and which one the screen
-/// shows. An empty `term` is no find.
+/// A Hide Bot conversation a find reads in place of the open session's
+/// (`session_thread_find` with `bot`): one thread's replies, `{"thread": n}`,
+/// or one bot's room of posts, `{"room": "<bot>"}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum BotConversation {
+    Thread(u64),
+    Room(String),
+}
+
+/// A find over the open thread's whole record (`session_thread_find`), or
+/// over a Hide Bot conversation's (`bot`): what it found, counted from the
+/// newest hit, and which one the screen shows. An empty `term` is no find.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct SessionThreadFindSnapshot {
     pub generation: u64,
@@ -263,6 +340,13 @@ pub struct SessionThreadFindSnapshot {
     pub unavailable_reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<ThreadFindHit>,
+    /// The bot conversation searched; none for the open session's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<BotConversation>,
+    /// A bot conversation's hit shown: a thread's item id (its first post's
+    /// too), or a room's thread number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// Where a hit stands: the page it is on, named as the screen names a page

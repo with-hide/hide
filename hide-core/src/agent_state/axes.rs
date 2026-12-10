@@ -88,14 +88,6 @@ pub enum Ownership {
         /// (`TaskHome::reads_on_look`, PRD automations B15).
         look_reads: bool,
     },
-    /// Work an external tool started and keeps (PRD hide-external-control
-    /// D-09): a root whose `tool` mark says its connection stands at Act.
-    /// Unlike Hide AI's, the agent's own question, approval or block does
-    /// not call the operator, since the tool reads and answers its agent
-    /// itself (D-09, B28); only a View the agent opened for the operator
-    /// does, and a person's turn, as on every root (B29). It is Seen
-    /// otherwise, never Working or Done.
-    Tool,
     /// Work a Hide Bot thread keeps (PRD Hide Bot 2 D-26, D-33): a root
     /// whose `bot_thread` names its thread. The thread is the session's
     /// parent seat and answers it first, so nothing on the row calls the
@@ -468,9 +460,8 @@ pub(crate) fn subagents_waited_on(agent: &SidebarAgentSnapshot) -> u32 {
 
 /// What a row the lineage found quiet over moving work waits on: its
 /// children, unless its own turn completed, the label read it as finished
-/// and the operator has not read that turn yet, which they do not hide, as background tasks do
-/// not (`background_wait`). Once read, the row waits on them again until they
-/// end. A child finishing turns the root unread through its descendant
+/// and the operator has not read that turn yet (`turn_to_read_over_work_below`).
+/// Once read, the row waits on them again until they end. A child finishing turns the root unread through its descendant
 /// signals, not its own turn (`own_unread`), so it never brings an old result
 /// back. Its own wait, a reply or running checks, still holds whatever the
 /// verdict. Called first by `derive_from_axes`, the one place derived again
@@ -483,14 +474,25 @@ pub(crate) fn settle_wait(agent: &mut SidebarAgentSnapshot) {
     if !agent.children_moving && !subagents {
         return;
     }
-    agent.wait =
-        if agent.own_unread && agent.completed && turn_read_finished(agent.row_facts.as_ref()) {
-            agent.own_wait
-        } else if agent.children_moving {
-            Some(AgentWait::Children)
-        } else {
-            Some(AgentWait::Subagents)
-        };
+    let finished = agent.completed && turn_read_finished(agent.row_facts.as_ref());
+    agent.wait = if turn_to_read_over_work_below(agent.own_unread, finished) {
+        agent.own_wait
+    } else if agent.children_moving {
+        Some(AgentWait::Children)
+    } else {
+        Some(AgentWait::Subagents)
+    };
+}
+
+/// Whether a row's own finished turn that the operator has not read stands
+/// over the work still moving under it, its children or its subagents: it
+/// does, as background tasks do not hide it either (`background_wait`), so the
+/// row is a turn to read (green) until read, and then waits on that work again
+/// until it ends. The one rule a session's row (`settle_wait`) and a Hide Bot
+/// thread's row (`thread_mark`) follow, a thread read as a session whose
+/// children are the sessions it started (with-hide/hide#3821).
+pub(crate) fn turn_to_read_over_work_below(unread: bool, finished: bool) -> bool {
+    unread && finished
 }
 
 /// Whether the label read the turn's end as finished, before any wait is
@@ -505,7 +507,7 @@ pub(super) fn turn_read_finished(facts: Option<&crate::request_view::RowFacts>) 
 /// request's running checks. A demand waits on someone else, and one whose
 /// activity the engine cannot classify is not vouched for, so neither is
 /// progress.
-fn progressing(agent: &SidebarAgentSnapshot) -> bool {
+pub(crate) fn progressing(agent: &SidebarAgentSnapshot) -> bool {
     let (demand, activity, _) = axes_of(agent);
     (demand == AgentDemand::None && activity == AgentActivity::Working)
         || subagents_running(agent)
@@ -776,8 +778,6 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
             // (mission-104 O-4).
             look_reads: home.home.is_some_and(|home| home.reads_on_look()) && !home.once,
         }
-    } else if tool_keeps(agent) {
-        Ownership::Tool
     } else if agent.bot_thread.is_some() {
         Ownership::Bot
     } else {
@@ -785,31 +785,18 @@ pub fn ownership_of(agent: &SidebarAgentSnapshot) -> Ownership {
     }
 }
 
-/// Whether an external tool keeps the row's work now: its agent, or one
-/// delegated under it, while the tool's connection stands at Act (PRD
-/// hide-external-control D-14). A delegated row of the tool's is still
-/// `Delegated` for its group; this is what keeps it off the lists too
-/// (B27).
-pub(crate) fn tool_keeps(agent: &SidebarAgentSnapshot) -> bool {
-    agent.tool.as_ref().is_some_and(|tool| tool.owns)
-}
-
 /// Whether a row's work is kept by someone other than the operator: Hide
-/// AI's home, an external tool or a Hide Bot thread. A delegated row the
-/// tool or the thread keeps is still `Delegated` for its group; this keeps
-/// it off the lists too.
+/// AI's home or a Hide Bot thread. A delegated row the thread keeps is
+/// still `Delegated` for its group; this keeps it off the lists too.
 pub fn kept_elsewhere(agent: &SidebarAgentSnapshot) -> bool {
-    matches!(ownership_of(agent), Ownership::HideAi { .. })
-        || tool_keeps(agent)
-        || agent.bot_thread.is_some()
+    matches!(ownership_of(agent), Ownership::HideAi { .. }) || agent.bot_thread.is_some()
 }
 
 /// Whether a row belongs in the lists that enumerate the operator's own work
 /// (the sidebar tree's roots, Sessions, Overview's requests and graph, the
-/// 태스크 list, the checkout counts, the phone): a row Hide AI's home or an
-/// external tool keeps is listed only while it is in Needs You, the one
-/// place its owner calls the operator out (PRD hide-ai-work-home D-13, PRD
-/// hide-external-control B26, B29), and a home's row whose View is its
+/// 태스크 list, the checkout counts, the phone): a row Hide AI's home keeps
+/// is listed only while it is in Needs You, the one place its owner calls
+/// the operator out (PRD hide-ai-work-home D-13), and a home's row whose View is its
 /// result ([`Ownership::HideAi`]'s `look_reads`, a repeating automation's
 /// run) also while that View waits to be read, in Working or Unread as its
 /// group says (operator decision 2026-12-03). The group is the row's as

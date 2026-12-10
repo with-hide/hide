@@ -64,6 +64,18 @@ pub(super) fn change_request_of(url: &str) -> Option<(RepositoryRef, u32)> {
     Some((repository_on(server, repository)?, number))
 }
 
+/// The repository and number a GitHub issue address names
+/// (`https://SERVER/OWNER/NAME/issues/N`, on any server, with anything after
+/// the number), and nothing else.
+fn issue_of(url: &str) -> Option<(RepositoryRef, u32)> {
+    let rest = url.strip_prefix("https://")?;
+    let (server, path) = rest.split_once('/')?;
+    let (repository, number) = path.split_once("/issues/")?;
+    let number = number.split(['/', '?', '#']).next()?;
+    let number = number.parse::<u32>().ok().filter(|number| *number > 0)?;
+    Some((repository_on(server, repository)?, number))
+}
+
 impl CodeHost for Github {
     fn key(&self) -> &'static str {
         KEY
@@ -167,6 +179,18 @@ impl CodeHost for Github {
     }
 
     fn number_label(&self, number: u32) -> String {
+        format!("#{number}")
+    }
+
+    fn issue_url(&self, repository: &RepositoryRef, number: u32) -> String {
+        format!("{}/issues/{number}", self.repository_url(repository))
+    }
+
+    fn issue_at(&self, url: &str) -> Option<(RepositoryRef, u32)> {
+        issue_of(url)
+    }
+
+    fn issue_label(&self, number: u32) -> String {
         format!("#{number}")
     }
 

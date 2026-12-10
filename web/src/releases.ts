@@ -8,8 +8,8 @@ import { INTERFACE_LANGUAGES, type InterfaceLanguage } from "./i18n/locale";
 
 /** The file's own shape number; a file of another number is not read at all. */
 export const RELEASES_SCHEMA = 1;
-/** The most a version names as its main features (the window's list). */
-export const HIGHLIGHT_LIMIT = 3;
+/** The most a version names as its main features (the window's list), and the most the window shows after skipped versions; four on trial from 1.4.0 (operator 2026-12-06). */
+export const HIGHLIGHT_LIMIT = 4;
 /** The most changes and fixes one version lists. */
 export const CHANGE_LIMIT = 80;
 /** The most versions the history keeps, newest first; older ones are dropped. */
@@ -21,7 +21,7 @@ export const VERSION_LIMIT = 100;
  * (`PracticePreviewKind`). `components/whats-new.tsx` holds this list equal to
  * the two at compile time; the desktop host reads this file without JSX.
  */
-export const RELEASE_DRAWINGS = ["conversation", "automation", "pair", "skills", "bots", "hide-bots", "bot-automation", "connect", "gitlab", "answer", "attachments", "mission", "zones", "split", "switch", "rows", "children", "search", "lane", "focus"] as const;
+export const RELEASE_DRAWINGS = ["conversation", "automation", "pair", "skills", "bots", "hide-bots", "bot-automation", "connect", "gitlab", "answer", "phone", "devices", "connections", "attachments", "mission", "zones", "split", "switch", "rows", "children", "search", "lane", "focus"] as const;
 export type ReleaseDrawing = (typeof RELEASE_DRAWINGS)[number];
 
 export type Words<T> = { en: T } & Partial<Record<Exclude<InterfaceLanguage, "en">, T>>;

@@ -68,6 +68,10 @@ fn every_state() -> Runtime {
     let waits = at("waits");
     stand(&mut local[waits], "working", "none", "stopped", "7");
     local[waits].wait = Some(crate::model::AgentWait::Children);
+    // 작업 중 stands by the latest request, a wait as a working row: works
+    // was asked last, then the remote row, then waits.
+    local[works].last_prompt_at_unix_ms = Some(40);
+    local[waits].last_prompt_at_unix_ms = Some(20);
     let starred = at("starred");
     stand(&mut local[starred], "seen", "none", "stopped", "5");
     local[starred].revisit = Some(Revisit {
@@ -128,6 +132,7 @@ fn every_state() -> Runtime {
     runtime.snapshot.navigator.devices.push(device);
     let mut remote = agents(&[(away, "working")]);
     stand(&mut remote[0], "working", "none", "working", "5");
+    remote[0].last_prompt_at_unix_ms = Some(30);
     let mut remote_project = workspace(
         "docs",
         "docs",
@@ -313,7 +318,7 @@ fn the_phone_list_keeps_the_desktop_order_and_folds() {
             "read",
             "resolved"
         ],
-        "내 차례 newest ask first, then the block; 작업 중 most recent first, a wait last; 쉬는 중 by the time each shows"
+        "내 차례 newest ask first, then the block; 작업 중 by the latest request; 쉬는 중 by the time each shows"
     );
     // As the desktop draws them: every open group whole, 쉬는 중 folded behind its count.
     let folds: Vec<_> = phone
@@ -364,6 +369,61 @@ fn a_task_put_away_rests_on_the_phone_and_asks_nothing() {
     let key = row.key();
     assert!(list.lists_root(&key));
     assert!(list.get(&key).is_none(), "no notice says it");
+}
+
+#[test]
+fn the_notice_list_s_turn_is_the_desktop_task_list_s_and_holds_no_task_put_away_or_delegated_child()
+{
+    // A task the operator put away (해결) asks again, and a delegated child
+    // asks its parent: the notice list leaves both out, as the 태스크 list's
+    // 내 차례 and the app's number do, so the tile and the phone's numbers
+    // counted from the list say what the desktop says.
+    let mut runtime = every_state();
+    let kid = runtime
+        .snapshot
+        .navigator
+        .agents
+        .iter()
+        .position(|row| row.pane_id == "kid")
+        .unwrap();
+    stand(
+        &mut runtime.snapshot.navigator.agents[kid],
+        "needs_you",
+        "question",
+        "stopped",
+        "8",
+    );
+    assert!(runtime.refresh_agent_scopes());
+    let here = runtime.snapshot.navigator.devices[0].id.clone();
+    let list = crate::agent_state::notices::Memo::default().compose(&runtime.snapshot);
+    let needs_you = || {
+        list.items
+            .iter()
+            .filter(|item| item.group == crate::agent_state::AgentGroup::NeedsYou)
+    };
+    let turn: Vec<&str> = needs_you()
+        .filter_map(|item| match &item.place {
+            crate::agent_state::notices::NoticePlace::Pane { device, pane_id }
+                if *device == here =>
+            {
+                Some(pane_id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let tasks = &runtime.snapshot.navigator.devices[0].agent_scope.tasks;
+    assert!(
+        !turn.contains(&"resolved") && !turn.contains(&"kid"),
+        "{turn:?}"
+    );
+    assert_eq!(turn.len(), tasks.needs_you, "{turn:?}");
+    let tile = list.tiles.iter().find(|tile| tile.device == here).unwrap();
+    assert_eq!(tile.needs_you, tasks.needs_you);
+    assert_eq!(
+        needs_you().count(),
+        runtime.snapshot.navigator.agent_scope.needs_you_lines,
+        "the list's 내 차례 is the app's number"
+    );
 }
 
 #[test]

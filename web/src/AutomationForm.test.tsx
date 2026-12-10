@@ -5,9 +5,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import type { AutomationCall } from "./automationCall";
 import { AutomationForm } from "./AutomationForm";
+import { AutomationDialog, GlanceAutomations } from "./components/desk/glance-automations";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { Automation, AutomationsSection } from "./snapshot";
 import { useShellStore } from "./store";
+import { useUiStore } from "./ui";
 
 // PRD automations B6, B7: the form keeps the core's reading of the schedule while only the name is typed.
 
@@ -17,11 +19,15 @@ vi.hoisted(() => {
 });
 
 const calls = vi.hoisted(() => [] as AutomationCall[]);
+/** The answers the stand-in core gives the next adds, oldest first; an add past them is taken. */
+const adds = vi.hoisted(() => [] as { ok: false; code: string }[]);
 vi.mock("./automationCall", async (original) => ({
   ...(await original<typeof import("./automationCall")>()),
   // A stand-in core: a cron closer than five minutes is refused whatever the name, and so is a once date before 2026-11-25.
   callAutomations: async (call: AutomationCall) => {
     calls.push(call);
+    if (call.call === "add" && adds.length > 0) return adds.shift();
+    if (call.call === "add") return { ok: true, value: { id: "made" } };
     if (call.call === "preview" && call.schedule.kind === "once" && call.schedule.date < "2026-11-25") return { ok: false, code: "schedule_once_past" };
     return call.call === "preview" && call.schedule.kind === "cron"
       ? { ok: false, code: "schedule_too_often" }
@@ -38,6 +44,7 @@ const section: AutomationsSection = { items: [automation], unseen: 0 };
 afterEach(() => {
   document.body.innerHTML = "";
   calls.length = 0;
+  adds.length = 0;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -201,6 +208,135 @@ it("draws an empty name's red line when the name is left, after the press that l
       task.blur();
     });
     expect(container.querySelector('[data-automation-refusal-field="task"]')).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
+
+// mission-132 three-asks 3: a bot's 개요 `＋ 새 자동화` opens this form in a dialog over the bot, 실행할 것 that bot, fixed.
+it("opens over a bot with that bot fixed, keeps a refused make open with its line, closes on a make and on 취소", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const saved = useShellStore.getState();
+  const desk = {
+    settings: { enabled: true },
+    selection: { agent: "claude", model: null, effort: null },
+    agents: [{ id: "claude", label: "Claude", models: [], efforts: [] }],
+    bots: [{ id: "b0", name: "다른 봇", agent: null, model: null, effort: null, project: null }, { id: "b1", name: "아침 정리", agent: null, model: null, effort: null, project: null }],
+  };
+  const actions = createActions(() => true);
+  const dialog = () => document.querySelector("[data-automation-dialog]");
+  const add = () => document.querySelector<HTMLButtonElement>("[data-desk-glance-automation-new]")!;
+  const type = async (selector: string, value: string) => {
+    const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const settle = () => act(async () => {
+    vi.advanceTimersByTime(50);
+    await Promise.resolve();
+  });
+  try {
+    await act(async () => {
+      useShellStore.setState({ connection: "live", rest: {}, desk } as never);
+      root.render(
+        <TooltipProvider>
+          <GlanceAutomations automations={[]} desk={null} onOpen={vi.fn()} onAction={vi.fn()} newForm={(close) => <AutomationForm section={{ items: [], unseen: 0 }} automation={null} dialog={{ bot: "b1", close }} actions={actions} />} />
+        </TooltipProvider>,
+      );
+    });
+    await act(async () => {
+      add().focus();
+      add().click();
+    });
+    await answer();
+    expect(dialog()?.getAttribute("data-automation-dialog")).toBe("b1");
+    expect(document.querySelector("[data-slot='dialog-title']")?.textContent).toBe("New automation · 아침 정리");
+    // The bot is shown, not picked: no 에이전트 | 봇 choice and no bot list.
+    expect(document.querySelector("[data-automation-runner-fixed]")?.textContent).toBe("아침 정리");
+    expect(document.querySelector("[data-automation-runner]")).toBeNull();
+    expect(document.querySelector('[data-automation-field="bot"]')).toBeNull();
+    expect(document.activeElement?.getAttribute("data-automation-field")).toBe("name");
+
+    await type('[data-automation-field="name"]', "아침 요약");
+    await type('[data-automation-field="task"]', "어제 스레드를 정리해 줘");
+    adds.push({ ok: false, code: "automation_name_taken" });
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-automation-create]")!.click());
+    await settle();
+    expect(dialog()).not.toBeNull();
+    expect(document.querySelector('[data-automation-refusal-field="name"]')?.getAttribute("data-automation-refusal")).toBe("automation_name_taken");
+
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-automation-create]")!.click());
+    await settle();
+    expect(dialog()).toBeNull();
+    const made = calls.filter((call) => call.call === "add");
+    expect(made).toHaveLength(2);
+    expect(made[1]).toMatchObject({ name: "아침 요약", bot: { id: "b1" } });
+    await settle();
+    expect(document.activeElement).toBe(add());
+
+    // 취소 makes nothing.
+    await act(async () => add().click());
+    await answer();
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-automation-cancel]")!.click());
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(calls.filter((call) => call.call === "add")).toHaveLength(2);
+  } finally {
+    await act(async () => root.unmount());
+    useShellStore.setState(saved, true);
+  }
+});
+
+// mission-135 bot-side-automation: `편집` pressed inside a bot's room opens the same form in the dialog over the bot, its
+// bot fixed; a save sends the edit and closes the dialog, leaving the automation screen as it was.
+it("edits a bot's automation in the dialog over the bot, closing it on a save", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const saved = useShellStore.getState();
+  const desk = {
+    settings: { enabled: true },
+    selection: { agent: "claude", model: null, effort: null },
+    agents: [{ id: "claude", label: "Claude", models: [], efforts: [] }],
+    bots: [{ id: "b1", name: "아침 정리", agent: null, model: null, effort: null, project: null }],
+  };
+  const mine = { ...automation, schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, bot: { id: "b1" } } as Automation;
+  const close = vi.fn();
+  const before = useUiStore.getState().automations;
+  try {
+    await act(async () => {
+      useShellStore.setState({ connection: "live", rest: {}, desk } as never);
+      root.render(<TooltipProvider><AutomationDialog open onClose={close}><AutomationForm section={{ items: [mine], unseen: 0 }} automation={mine} dialog={{ bot: "b1", close }} actions={createActions(() => true)} /></AutomationDialog></TooltipProvider>);
+    });
+    await answer();
+    expect(document.querySelector("[data-desk-glance-automation-dialog] [data-automation-form='edit'][data-automation-dialog='b1']")).not.toBeNull();
+    expect(document.querySelector("[data-automation-runner-fixed]")?.textContent).toBe("아침 정리");
+    expect(document.querySelector("[data-automation-create-run]"), "an edit runs nothing now").toBeNull();
+    const name = document.querySelector<HTMLInputElement>('[data-automation-field="name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "아침 정리 2");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-automation-save]")!.click());
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+      await Promise.resolve();
+    });
+    expect(calls.filter((call) => call.call === "edit")).toEqual([expect.objectContaining({ id: "a1", name: "아침 정리 2" })]);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(useUiStore.getState().automations).toBe(before);
   } finally {
     await act(async () => root.unmount());
     useShellStore.setState(saved, true);

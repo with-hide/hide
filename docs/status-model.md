@@ -9,7 +9,7 @@ What it needs from the operator, whether it is running, whether it has reported 
 - Activity: working, stopped, unknown.
 - Completion: reported, not reported.
 - Read: read, unread.
-- Ownership: operator, delegated, Hide AI's, for work a Hide-started agent does for a screen that owns it, a bot's, for work a bot the operator made or approved in own mode started and keeps, or a Hide Bot thread's, for a session a thread started under itself.
+- Ownership: operator, delegated, Hide AI's, for work a Hide-started agent does for a screen that owns it, or a Hide Bot thread's, for a session a thread started under itself; a bot's (`Tool`) stays in the types and nothing sets it since PRD external-connections D-12.
 
 `hide-core/src/agent_state/axes.rs` is the single owner of all five.
 `agent_state/turn.rs` derives the group, request verb, close and rest gates from them; `sidebar.rs` assembles the snapshot rows.
@@ -32,7 +32,7 @@ The headings after the table keep every section name and anchor this file had, s
 | [The mark, close protection and where a parent comes from](status-model/marks-and-lineage.md) | `web/src/agentRow.ts`, `hide-core/src/coordination/lineage.rs`, `hide-core/src/agent_state/turn.rs`, `web/src/sidebarTree.ts`, `web/src/components/agent-tree-popover.tsx`, `hide-core/src/runtime/tests/tree_close.rs` |
 | [The shared status contract and uninstrumented agents](status-model/shared-contract.md) | `web/src/components/status-mark.tsx`, `hide-core/src/agent_sleep.rs`, `hide-core/src/agent_sleep/dormant.rs`, `hide-core/src/pane_reopen.rs`, `web/src/paneConnectionRules.ts`, `web/src/errorNotice.ts` |
 | [GitHub and GitLab status in a Workspace row](status-model/github-status.md) | `hide-core/src/github.rs`, `hide-host/src/gh.rs`, `hide-core/src/gitlab.rs`, `hide-node-link/src/glab.rs`, `hide-core/src/runtime/github_poll.rs`, `web/src/githubLook.ts`, `web/src/prMark.ts`, `hide-core/src/agent_state/work/board.rs` |
-| [How rows are drawn and what reaches the phone](status-model/row-presentation.md) | `hided/src/desktop_notices.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `hide-core/src/agent_state/turn.rs` |
+| [How rows are drawn and what reaches the phone](status-model/row-presentation.md) | `hide-core/src/agent_state/notice_table.rs`, `hide-core/src/agent_state/notices.rs`, `web/src/notices.ts`, `hided/src/desktop_notices.rs`, `hided/src/mobile/push.rs`, `hided/src/mobile/mod.rs`, `hide-core/src/agent_state/turn.rs` |
 
 ### Work Hide AI does for a home
 

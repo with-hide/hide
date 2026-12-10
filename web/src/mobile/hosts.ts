@@ -16,8 +16,6 @@ export interface PairedHost {
    * it is out of reach still offers the gathered view; absent until a hello said it, and dropped by a bundle before it.
    */
   deviceConnect?: boolean;
-  /** Whether the computer's last hello said it sends automations (`automations`), so its tab stands while the page connects to it again; absent until a hello said it, and dropped by a bundle before it. */
-  automations?: boolean;
   /**
    * The computer's product device id, which its last hello named (`machine`), so the phone knows which of the machines another
    * computer opens it already has (PRD device-connect-iroh B56); absent until a hello said it, and dropped by a bundle before it.
@@ -69,7 +67,6 @@ function checked(hosts: unknown, secrets: boolean): PairedHost[] | Row[] {
         !Number.isSafeInteger(h.protocol) || h.protocol < 1 ||
         (h.lastSeen !== null && (!Number.isSafeInteger(h.lastSeen) || h.lastSeen < 0)) ||
         (h.deviceConnect !== undefined && typeof h.deviceConnect !== "boolean") ||
-        (h.automations !== undefined && typeof h.automations !== "boolean") ||
         (h.machine !== undefined && !validMachine(h.machine)) ||
         (h.direct !== undefined && !validDirect(h.direct)) || rooms.has(h.room)) {
       throw new Error("host_storage_invalid");
@@ -95,7 +92,7 @@ export function readHosts(storage: Pick<Storage, "getItem">): PairedHost[] {
 export function browserStore(storage: Storage): HostStore {
   const write = (hosts: PairedHost[]) => {
     // Serialize named fields only; even a caller passing a QR cannot persist its code.
-    const encoded = JSON.stringify(hosts.map(({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, automations, machine, direct }) => ({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, automations, machine, direct })));
+    const encoded = JSON.stringify(hosts.map(({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, machine, direct }) => ({ room, name, noiseKey, credential, protocol, lastSeen, deviceConnect, machine, direct })));
     checked(JSON.parse(encoded), true);
     storage.setItem(HOSTS_KEY, encoded);
   };
@@ -129,7 +126,7 @@ export function browserStore(storage: Storage): HostStore {
 export function appStore(storage: Storage): HostStore {
   const rows = () => parse(storage, APP_HOSTS_KEY, false) as Row[];
   const write = (hosts: Row[]) => {
-    const encoded = JSON.stringify(hosts.map(({ room, name, protocol, lastSeen, deviceConnect, automations, machine, direct }) => ({ room, name, protocol, lastSeen, deviceConnect, automations, machine, direct })));
+    const encoded = JSON.stringify(hosts.map(({ room, name, protocol, lastSeen, deviceConnect, machine, direct }) => ({ room, name, protocol, lastSeen, deviceConnect, machine, direct })));
     checked(JSON.parse(encoded), false);
     storage.setItem(APP_HOSTS_KEY, encoded);
   };
@@ -145,7 +142,7 @@ export function appStore(storage: Storage): HostStore {
     const found: PairedHost[] = [];
     for (const row of listed) {
       const item = held.has(row.room) ? await keychain.read(row.room) : null;
-      if (item) found.push({ room: row.room, name: row.name, protocol: row.protocol, lastSeen: row.lastSeen, deviceConnect: row.deviceConnect, automations: row.automations, machine: row.machine, direct: row.direct, noiseKey: item.noiseKey, credential: item.credential });
+      if (item) found.push({ room: row.room, name: row.name, protocol: row.protocol, lastSeen: row.lastSeen, deviceConnect: row.deviceConnect, machine: row.machine, direct: row.direct, noiseKey: item.noiseKey, credential: item.credential });
     }
     if (found.length !== listed.length) write(found);
     for (const room of held) if (!found.some((host) => host.room === room)) await keychain.remove(room);
@@ -263,18 +260,24 @@ export const HOST_LIST_LINK = "/?list=1";
 export const ADD_DEVICE_LINK = "/?add=1";
 
 /**
- * The computer the start page opens without showing the list: the one its address names, or else the only computer
- * this phone keeps, unless the address asks for the list or the scanner, or that computer refused this phone.
+ * The computer the start page opens without showing the list: the one its address names; else the only computer this phone
+ * keeps, unless it refused this phone; else, with two or more, the door to the gathered 모든 기기 list (mission-131): the one
+ * this phone reached last of those that still take its credential, the first kept on a tie, the others gathering from it even
+ * while it is off. None when the address asks for the list or the scanner, or no kept computer takes this phone.
  */
 export function hostToOpen(query: URLSearchParams, hosts: readonly PairedHost[]): PairedHost | null {
   const named = query.get("host");
   if (named) return hosts.find((host) => host.room === named) ?? null;
-  if (query.has("list") || query.has("add") || hosts.length !== 1) return null;
-  return hosts[0]!.credential === null ? null : hosts[0]!;
+  if (query.has("list") || query.has("add")) return null;
+  let door: PairedHost | null = null;
+  for (const host of hosts) {
+    if (host.credential !== null && (door === null || (host.lastSeen ?? -1) > (door.lastSeen ?? -1))) door = host;
+  }
+  return door;
 }
 
 /** What a start-page address asks of its computer besides naming it, which the start page hands on to the bundle. */
-export const ASKED_KEYS = ["open", "one", "automation", "mission"] as const;
+export const ASKED_KEYS = ["open", "one", "automation", "mission", "bot", "thread"] as const;
 
 /** The start page that opens `host`: at `tag`'s agent when given, and on that computer's list alone with `one` (`gather.ts`). */
 export function hostLink(host: Pick<PairedHost, "room">, tag?: string, one = false): string {
@@ -287,6 +290,11 @@ export function hostLink(host: Pick<PairedHost, "room">, tag?: string, one = fal
 /** The start page that opens `host` on its mission `id`'s page, for a mission that is its own 내 차례 item (`gather.ts`). */
 export function missionLink(host: Pick<PairedHost, "room">, id: string): string {
   return `/?${new URLSearchParams({ host: host.room, mission: id })}`;
+}
+
+/** The start page that opens `host` on its bot `id`'s room, for another computer's bot tile in the 에이전트 tab's bot section (mission-131). */
+export function botLink(host: Pick<PairedHost, "room">, id: string): string {
+  return `/?${new URLSearchParams({ host: host.room, bot: id })}`;
 }
 
 /** The start page that opens `host` on its automation `id`'s page, for an automation that stopped for a person (`gather.ts`). */

@@ -36,7 +36,7 @@ export type { LineMode };
 export type RowLine = { text: string; mode: LineMode; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject; look?: number };
 
 /** Whether the agent works: its turn's phase, the core's one answer; a Mac that predates the turn says it by the row's status. */
-export function turnWorks(agent: Pick<AgentRow, "turn" | "status_code">): boolean {
+export function turnWorks(agent: { turn?: Pick<RowTurn, "phase"> | null; status_code: AgentStatusCode }): boolean {
   return agent.turn ? agent.turn.phase === "working" : agent.status_code === "working";
 }
 
@@ -117,11 +117,14 @@ export function treeLine(agent: Pick<AgentRow, "state" | "status_code" | "mark">
  * line (`stateLine`: waking, a sleep that failed, starting, unknown) keeps it, since its mark alone cannot say
  * it, as a sleeping session's row says its wake (status-marks B16, B31).
  */
-export function detailLine(agent: Pick<AgentRow, "status_code" | "mark" | "state">, line: RowLine | null): RowLine | null {
+export function detailLine<L extends Pick<RowLine, "mode">>(agent: DetailAgent, line: L | null): L | null {
   if (!line) return null;
   if (line.mode === "request" || stateLine(agent)) return line;
   return RESULT_MODES.has(line.mode) && !agent.state.working ? line : null;
 }
+
+/** What `detailLine` reads of a row: its state's code and mark, and whether it works; the phone's row carries the same facts (`PhoneAgent`, `agentWorking`). */
+export type DetailAgent = Pick<AgentRow, "status_code" | "mark"> & { state: Pick<AgentRow["state"], "working"> };
 
 const RESULT_MODES: ReadonlySet<LineMode> = new Set<LineMode>(["news", "checks_passed", "checks_failed", "vanished"]);
 
@@ -258,11 +261,29 @@ export function lineShownAtRest(line: RowLine, selected: boolean): boolean {
   return line.mode !== "quiet" || selected;
 }
 
-/** The colour of a line: a request in its demand's colour, dimmed like its mark once read, news bright, failed checks in warning, a revealed or kept line subdued. */
+/**
+ * A session row's second line when nothing on it asks for the eye: the muted grey of line three, so the title alone
+ * reads bright (operator decision 2026-12-06); every list that draws a session row takes it from here.
+ */
+export const QUIET_LINE_TONE = "text-muted-foreground";
+
+/** The colour of a line: a request in its demand's colour, dimmed like its mark once read, news bright, failed checks in warning, a revealed or kept line quiet. */
 export function lineTone(line: RowLine, agent: Pick<AgentRow, "state">): string {
   if (line.mode === "request") return toneClass(agent.state.chip_tone);
   if (line.mode === "checks_failed") return "text-warning";
-  return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : "text-subtle-foreground";
+  return line.mode === "news" || line.mode === "checks_passed" ? "text-foreground" : QUIET_LINE_TONE;
+}
+
+/**
+ * A line's colour as its machine chose it for the rows it sends away (`tally.rs` `Line.tone`: a request or failed checks
+ * `warning`, news `news`, else `subtle`), drawn by the rule `lineTone` draws a row's own line: what a phone's row and a
+ * paired machine's row draw.
+ */
+export const TOLD_LINE_TONE = { warning: "text-warning", news: "text-foreground", subtle: QUIET_LINE_TONE } as const;
+
+/** A task row's second line by its task state, in the task list: what asks for the operator in warning, the rest quiet. */
+export function taskLineTone(state: string | null | undefined): string {
+  return state === "needs_you" || state === "blocked" ? "text-warning" : QUIET_LINE_TONE;
 }
 
 /** The status mark's dimming: a read turn draws at the read-turn opacity (`StatusMark`'s `read`). */
@@ -301,6 +322,32 @@ export function markWords(t: TFunction<"translation">, agent: Pick<AgentRow, "ma
   const children = agent.children_left ? t("agents.line.children", { count: agent.children_left }) : null;
   const subagents = agent.subagents_left ? t("agents.subagentsLeftWords", { count: agent.subagents_left }) : null;
   return [name, word, left, children, subagents].filter(Boolean).join(" · ");
+}
+
+/**
+ * A mark in the task list's own words, the group a row with it stands in there: 내 차례 for a turn not read, 작업 중
+ * for work in progress, 읽을 것 for a result to read, 쉬는 중 at rest or once its ask was read, and 잠듦 for one Hide put to
+ * sleep; none for a mark of unknown state. A Hide Bot thread's session list says its sessions' states this way
+ * (final.html ⑦, operator 2026-12-06), as short as the list's group heads.
+ */
+export function taskListWord(t: TFunction<"translation">, mark: RowMark | null, read: boolean): string | null {
+  switch (mark) {
+    case "turn":
+      return t(read ? "taskLens.state.resting" : "taskLens.group.needs_you");
+    case "going":
+    case "waiting":
+      return t("taskLens.group.working");
+    case "done":
+    case "unread":
+    case "look":
+      return t("taskLens.group.done");
+    case "quiet":
+      return t("taskLens.state.resting");
+    case "asleep":
+      return t("desk.job.sleeping");
+    default:
+      return null;
+  }
 }
 
 /** A delegated child's own request, which waits on its parent's answer (B24): its word, 막힘 or 질문, says what it waits on. */
@@ -410,6 +457,11 @@ export function recordWords(t: TFunction<"translation">, agent: Pick<AgentRow, "
 export function rowSentence(t: TFunction<"translation">, agent: AgentRow): string | null {
   const line = rowLine(agent);
   if (line?.mode === "waiting" || line?.subject) return lineText(t, agent, line);
+  return ownSentence(agent);
+}
+
+/** The agent's own sentence, what it says it does now (`detail`); blank is none. */
+export function ownSentence(agent: Pick<AgentRow, "detail">): string | null {
   return agent.detail?.trim() || null;
 }
 

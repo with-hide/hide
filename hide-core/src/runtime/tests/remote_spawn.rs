@@ -754,16 +754,17 @@ fn desk_command(machine: &str, intent: &str) -> crate::delivery::Command {
 /// beforehand: it starts on the device under the thread's record it
 /// registers, the thread its parent (Hide Bot 2 D-32), its
 /// card reads starting while its row is not read (nothing said of what its
-/// agent does), and it takes Desk's one place, so the next waits. With its
-/// device not connected the job is open and still says nothing of its agent.
+/// agent does), and the next starts beside it, since no count of sessions
+/// holds one back (mission-135). With its device not connected the job is
+/// open and still says nothing of its agent.
 #[test]
-fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_place() {
+fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_the_next_beside_it() {
     let spawner = spawner();
     let ask = |intent: &str| desk_ask(&spawner, intent);
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        runtime.open_test_desk(1);
+        runtime.open_test_desk();
     }
 
     let started = ask("first").unwrap();
@@ -795,25 +796,10 @@ fn a_spawn_desk_asks_for_starts_with_no_record_made_beforehand_and_takes_its_pla
         );
     }
 
-    let waiting = ask("second").unwrap();
-    assert_eq!(
-        (&waiting["queued"], &waiting["position"]),
-        (&json!(true), &json!(1))
-    );
-    // Its card is in the snapshot with that answer, not at the next refresh.
-    let runtime = spawner.runtime.lock().unwrap();
-    let queued = runtime
-        .snapshot
-        .desk_jobs
-        .as_ref()
-        .unwrap()
-        .jobs
-        .iter()
-        .find(|job| job.id == "second")
-        .map(|job| (job.state, job.queue_position));
-    assert_eq!(queued, Some((crate::model::DeskJobState::Queued, Some(1))));
-    drop(runtime);
-    assert_eq!(spawner.count("start_agent"), 1);
+    let beside = ask("second").unwrap();
+    assert_eq!(beside["queued"], Value::Null, "started, not queued");
+    assert_eq!(beside["machine"], DEVICE);
+    assert_eq!(spawner.count("create_worktree"), 2);
 
     let mut runtime = spawner.runtime.lock().unwrap();
     runtime.snapshot.status.remote[0].state = "not_connected".into();
@@ -852,12 +838,10 @@ fn a_spawn_a_tool_asks_for_starts_as_its_connection_and_names_the_tool_as_origin
             key_sha256: key_hash(&"7".repeat(64)),
             program: None,
             id: "00000000000000a7".into(),
+            mode: Some(Mode::Full),
         });
         let id = asked.unwrap()["id"].as_str().unwrap().to_owned();
-        assert!(runtime.access_event(AccessEvent::Approve {
-            id: id.clone(),
-            mode: Mode::All,
-        }));
+        assert!(runtime.access_event(AccessEvent::Approve { id: id.clone() }));
         id
     };
     let mut command = match desk_command(DEVICE, "nightly-run") {
@@ -939,7 +923,7 @@ fn a_spawn_naming_a_device_by_its_alias_starts_on_that_device() {
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        runtime.open_test_desk(1);
+        runtime.open_test_desk();
         let registration = runtime
             .snapshot
             .ui_state
@@ -2599,7 +2583,7 @@ fn a_queued_spawn_waits_while_desk_is_off_and_starts_when_it_is_on_again() {
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         runtime.install_delivery_client(spawner.client.clone());
-        runtime.open_test_desk(1);
+        runtime.open_test_desk();
         runtime.hand_test_desk(
             Arc::downgrade(&spawner.runtime),
             ChangeNotifier::announcing(move || {
@@ -2608,7 +2592,6 @@ fn a_queued_spawn_waits_while_desk_is_off_and_starts_when_it_is_on_again() {
         );
     }
     desk_ask(&spawner, "first").unwrap();
-    assert_eq!(desk_ask(&spawner, "second").unwrap()["queued"], true);
     let settings = |runtime: &mut Runtime, payload: Value| {
         runtime.desk_event(DeskEvent::decode("desk_settings_set", payload).unwrap())
     };
@@ -2625,9 +2608,15 @@ fn a_queued_spawn_waits_while_desk_is_off_and_starts_when_it_is_on_again() {
     };
     {
         let mut runtime = spawner.runtime.lock().unwrap();
+        // The thread that asks, read before off closes its seat.
+        let thread = runtime.test_seated_thread();
         assert!(settings(&mut runtime, json!({"enabled": false})));
-        // A second place frees for it, and the queue still starts nothing.
-        assert!(settings(&mut runtime, json!({"cap": 2})));
+        // A spawn that met another start waits in the queue, and the queue
+        // starts nothing while Hide Bot is off.
+        let crate::delivery::Command::Agents { command } = desk_command(DEVICE, "second") else {
+            unreachable!()
+        };
+        runtime.test_spawn_met_a_busy_line(thread, command);
         runtime.refresh_desk_jobs();
         assert_eq!(second(&runtime), Some(crate::model::DeskJobState::Queued));
 
@@ -3300,152 +3289,273 @@ fn an_ended_wait_says_what_became_of_the_spawns_brief() {
     assert_eq!(confirmed.brief_phase().word(), "confirmed");
 }
 
-/// mission-87: an own-mode bot starts agents in any project on a connected
-/// device, and the agent it starts there is its own work.
-#[test]
-fn an_own_mode_bots_spawn_on_a_device_is_its_own_work() {
-    use crate::access::{Call as AccessCall, Mode, key_hash};
-    use crate::runtime::access::AccessEvent;
-    let spawner = spawner();
-    let connection = {
-        let mut runtime = spawner.runtime.lock().unwrap();
-        runtime.install_delivery_client(spawner.client.clone());
-        let (asked, _) = runtime.access_call(AccessCall::Request {
-            name: "nightly".into(),
-            key_sha256: key_hash(&"7".repeat(64)),
-            program: None,
-            id: "00000000000000a7".into(),
-        });
-        let id = asked.unwrap()["id"].as_str().unwrap().to_owned();
-        assert!(runtime.access_event(AccessEvent::Approve {
-            id: id.clone(),
-            mode: Mode::Own,
-        }));
-        id
-    };
-    let mut command = match desk_command(DEVICE, "own-run") {
-        crate::delivery::Command::Agents { command } => command,
-        _ => unreachable!(),
-    };
-    if let Command::Spawn { machine, .. } = &mut command {
-        *machine = Some(DEVICE.into());
-    }
-    // The guard ends with this statement: the run waits on a worker that
-    // takes the runtime lock.
-    let prepared = spawner.runtime.lock().unwrap().prepare_delivery(
-        crate::node::TEST_NODE,
-        &crate::workspace_control::access_caller_id(&connection, None),
-        &crate::access::access_context(crate::node::TEST_NODE, &connection),
-        None,
-        crate::delivery::Command::Agents { command },
-    );
-    let started = prepared
-        .and_then(|prepared| prepared.run(Duration::from_secs(30)))
-        .unwrap();
-    assert_eq!(started["machine"], DEVICE);
-    assert_eq!(started["origin_tool"], "nightly");
-    let ledger = spawner.published();
-    let own = crate::coordination::started::hide_started(&ledger).tool_work;
-    let child = started["id"].as_str().unwrap().to_owned();
-    assert!(
-        own.iter()
-            .any(|work| work.connection == connection && work.agent_id == child),
-        "the agent it started on the device is its work"
-    );
+/// The caller's own pane on the device, as a hook there names it.
+const DEVICE_PARENT: &str = "remote:mini:pane:w1:p1";
+/// The pane the device's engine starts the child in, as the core names it.
+const DEVICE_CHILD: &str = "remote:mini:pane:w2:p1";
 
-    // Review F6: what it may do there reaches that pane on the device, and
-    // another pane of the device is refused. A letter to its agent goes to
-    // the agent's pane; a read shows the device pane's text, and a send
-    // types into it.
-    let caller = crate::workspace_control::access_caller_id(&connection, None);
-    let context = crate::access::access_context(crate::node::TEST_NODE, &connection);
-    let pane = "remote:mini:pane:w2:p1";
-    // The device's next pass shows its agent at work in that pane.
+/// A delegated spawn asked by an agent that itself runs on the device, which
+/// names no machine: its child runs beside it there.
+struct DeviceCaller {
+    spawner: Spawner,
+    actor: Actor,
+    /// The agent's pane as the device's catalog places it, which every
+    /// command of it is proven against.
+    authority: crate::delivery::worker::Authority,
+}
+
+impl DeviceCaller {
+    fn new() -> Self {
+        let spawner = spawner();
+        let actor = Actor {
+            pane_id: DEVICE_PARENT.into(),
+            name: "lead".into(),
+            kind: "codex".into(),
+            device_id: DEVICE.into(),
+            session: crate::engine::tokens::session_digest("native-device-parent"),
+        };
+        let mut checkout = checkout(
+            "remote:mini:workspace:w1",
+            "remote:mini:checkout:w1",
+            "/srv/repo",
+            Some(pane(DEVICE_PARENT, "/srv/repo")),
+        );
+        checkout.tabs[0].id = Some("remote:mini:tab:w1:t1".to_owned());
+        let mut project = workspace(
+            "remote:mini:workspace:w1",
+            "repo",
+            "/srv/repo",
+            vec![checkout],
+        );
+        project.remote_target_id = Some(DEVICE.to_owned());
+        project.device_id = DEVICE.to_owned();
+        let mut authority = authority(&actor);
+        authority.context = {
+            let mut runtime = spawner.runtime.lock().unwrap();
+            runtime.ingest_remote_session(
+                DEVICE,
+                Ok(RemoteSessionSnapshot {
+                    workspaces: vec![project],
+                    agents: Vec::new(),
+                    active_tab_ids: Default::default(),
+                    focused_workspace_id: None,
+                    focused_checkout_id: None,
+                    focused_tab_id: None,
+                    focused_pane_id: None,
+                    pane_layouts: Vec::new(),
+                    pane_hook_tokens: Default::default(),
+                    issue_tokens: Default::default(),
+                    issue_links: Default::default(),
+                }),
+            );
+            runtime.observe_delivery_laid(
+                DEVICE,
+                &serde_json::from_value(json!({"agents": [{"id": "lead", "pane_id": "w1:p1",
+                    "agent": "codex", "agent_status": "working", "state_change_seq": 1,
+                    "lineage_session": actor.session}]}))
+                .unwrap(),
+                None,
+                None,
+            );
+            runtime
+                .workspace_control_query(
+                    DEVICE,
+                    DEVICE_PARENT,
+                    crate::workspace_control::Query::Info,
+                )
+                .expect("the device pane is placed")
+                .context
+        };
+        crate::coordination::executor::mutate(
+            &spawner.client,
+            &authority,
+            &actor,
+            crate::coordination::Mutation::Register {
+                record: AgentRecord {
+                    id: String::new(),
+                    name: Some("lead".into()),
+                    machine: DEVICE.into(),
+                    host_scope: DEVICE.into(),
+                    native_machine: "machine-mini".into(),
+                    session: "native-device-parent".into(),
+                    instance: "lead".into(),
+                    pane: "w1:p1".into(),
+                    parent: None,
+                    origin: None,
+                    project: None,
+                    actor: actor.clone(),
+                    ended: false,
+                    terminal_id: None,
+                    forked: false,
+                    successor: None,
+                    end: None,
+                    said_at: None,
+                    child_turn: None,
+                },
+                check: false,
+            },
+        )
+        .unwrap();
+        Self {
+            spawner,
+            actor,
+            authority,
+        }
+    }
+
+    fn spawn(&self, intent: &str, brief: &str) -> Result<Value, String> {
+        crate::coordination::run(
+            self.spawner.client.clone(),
+            crate::delivery::worker::Authority {
+                caller: self.authority.caller.clone(),
+                context: self.authority.context.clone(),
+                also_reads: Vec::new(),
+                proven: crate::delivery::worker::Proven::Now,
+                registers: Vec::new(),
+                written: None,
+            },
+            self.actor.clone(),
+            Command::Spawn {
+                pick: None,
+                mission: None,
+                plan_node: None,
+                plan: None,
+                parent: Some("here".into()),
+                machine: None,
+                name: "worker".into(),
+                intent: intent.into(),
+                kind: "codex".into(),
+                repo: Some("/srv/repo".into()),
+                branch: Some("topic".into()),
+                path: None,
+                args: Vec::new(),
+                launch: Default::default(),
+                task: None,
+                brief: Some(brief.into()),
+                beside: false,
+                profile: None,
+            },
+        )
+    }
+}
+
+/// with-hide/hide#3443: a brief handed by an agent on a device is confirmed
+/// by the hook of the pane it was typed into, there, and not by the pane of
+/// the same id on the core's machine; the child's silent end then reaches
+/// its parent.
+#[test]
+fn a_device_callers_brief_is_confirmed_on_the_devices_pane_and_its_silent_end_is_told() {
+    let caller = DeviceCaller::new();
+    let spawner = &caller.spawner;
+    spawner.node.typed_start.store(true, Ordering::SeqCst);
+    spawner.screen.store(SCREEN_READY, Ordering::SeqCst);
+    let child = caller
+        .spawn("device-brief", "reply JOURNEY-6")
+        .expect("the spawn completes");
+    let spawn = spawner.published().spawns[0].clone();
+    assert_eq!(spawn.machine, None, "the caller named no machine");
+    let child_actor = spawner
+        .published()
+        .agents
+        .iter()
+        .find(|record| Some(record.id.as_str()) == child["id"].as_str())
+        .expect("the child registered")
+        .actor
+        .clone();
+    assert_eq!(child_actor.pane_id, DEVICE_CHILD);
+    // Hide's input identity posts through the client the session sync
+    // installs.
+    let _writer = spawner.writer();
+    let confirmed = || {
+        spawner.published().spawns[0]
+            .brief_input
+            .as_ref()
+            .and_then(|input| input.confirmed_at_unix_ms)
+    };
+    assert_eq!(confirmed(), None);
+    // Both machines show an agent in a pane of the same id.
+    let shown = |session: &Option<String>| -> crate::sidebar::SessionSnapshotPayload {
+        serde_json::from_value(json!({
+            "agents": [{"id": "worker", "pane_id": "w2:p1", "agent": "codex",
+                    "agent_status": "working", "state_change_seq": 1, "lineage_session": session},
+                {"id": "lead", "pane_id": "w1:p1", "agent": "codex", "agent_status": "working",
+                    "state_change_seq": 1, "lineage_session": caller.actor.session}],
+            "panes": [{"pane_id": "w2:p1", "terminal_id": "device-terminal"}],
+        }))
+        .unwrap()
+    };
+    let digest = hide_agent_hooks::delivery::prompt_digest("reply JOURNEY-6");
     {
-        let record = ledger
-            .agents
-            .iter()
-            .find(|record| record.id == child)
-            .unwrap();
-        let payload: crate::sidebar::SessionSnapshotPayload =
-            serde_json::from_value(json!({"agents":[
-                {"id":"worker","pane_id":"w2:p1","agent":"codex","agent_status":"working",
-                    "state_change_seq":1,"lineage_session":record.actor.session},
-            ]}))
-            .unwrap();
-        spawner.runtime.lock().unwrap().observe_delivery_laid(
-            DEVICE,
-            &payload,
-            Some(record.host_scope.as_str()),
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.observe_delivery_laid(DEVICE, &shown(&child_actor.session), None, None);
+        runtime.observe_delivery_laid(
+            crate::node::TEST_NODE,
+            &shown(&crate::engine::tokens::session_digest("local-other")),
+            None,
             None,
         );
+        assert!(runtime.briefs_in("w2:p1").is_empty());
+        assert_eq!(runtime.briefs_in(DEVICE_CHILD), ["reply JOURNEY-6"]);
+        runtime.confirm_brief_by_hook("w2:p1", &digest);
+        runtime.confirm_brief_by_hook(DEVICE_CHILD, &digest);
     }
-    // The guard ends with this statement, before the run.
-    let prepared = spawner.runtime.lock().unwrap().prepare_delivery(
-        crate::node::TEST_NODE,
-        &caller,
-        &context,
-        None,
-        crate::delivery::Command::Send {
-            target: child.clone(),
-            intent: "look".into(),
-            body: "look at the tests".into(),
-            kind: "request".into(),
-            now: false,
-            force: false,
-        },
-    );
-    let letter = prepared
-        .and_then(|prepared| prepared.run(Duration::from_secs(30)))
-        .unwrap();
-    assert_eq!(letter["recipient"]["pane_id"], pane, "{letter}");
-    let pane_command = |command| {
-        spawner.runtime.lock().unwrap().prepare_pane_command(
-            crate::node::TEST_NODE,
-            &caller,
-            &context,
-            command,
-        )
-    };
-    let read = |pane: &str| crate::pane_command::PaneCommand::Read {
-        pane: pane.into(),
-        lines: 10,
-    };
-    let send = |pane: &str| crate::pane_command::PaneCommand::Send {
-        pane: pane.into(),
-        text: Some("y".into()),
-        keys: Vec::new(),
-        enter: false,
-        paste: false,
-    };
-    let shown = pane_command(read(pane))
-        .and_then(|prepared| prepared.run())
-        .unwrap();
-    assert_eq!(shown["pane"], pane, "{shown}");
-    assert_eq!(shown["text"], "Last login: today\n", "{shown}");
+    wait_for("the agent's record of the brief is kept", || {
+        confirmed().is_some()
+    });
+
+    // The child ends its turn on the brief without a word to its parent.
+    let parent = spawner.published().spawns[0].parent.clone();
+    let mut runtime = spawner.runtime.lock().unwrap();
+    runtime
+        .snapshot
+        .navigator
+        .agents
+        .push(super::child_ends::row(
+            DEVICE_CHILD,
+            &child_actor,
+            Some(crate::model::TurnEnd::Done),
+            super::unix_milliseconds(),
+        ));
+    runtime.drive_child_ends(super::unix_milliseconds());
+    let mut ledger = (*runtime.delivery_state().unwrap()).clone();
+    let seen = runtime.delivery_child_ends();
     assert_eq!(
-        shown["input"],
-        json!({"author": "unknown", "text": null}),
-        "{shown}"
-    );
-    let typed = pane_command(send(pane))
-        .and_then(|prepared| prepared.run())
-        .unwrap();
-    assert_eq!(typed["pane"], pane, "{typed}");
-    assert_eq!(typed["text_sent"], true, "{typed}");
-    assert_eq!(spawner.count("send_text"), 1);
-    for command in [
-        read("remote:mini:pane:w2:p9"),
-        send("remote:mini:pane:w2:p9"),
-    ] {
-        assert_eq!(
-            pane_command(command).err().as_deref(),
-            Some(crate::access::NOT_OWN_WORK)
-        );
-    }
-    assert_eq!(
-        spawner.count("send_text"),
+        crate::coordination::turn_end::record(&mut ledger, &seen).len(),
         1,
-        "nothing typed into another pane"
+        "the turn on the brief ended without a word"
+    );
+    runtime.publish_delivery(Arc::new(ledger), false);
+    runtime.drive_child_ends(super::unix_milliseconds());
+    let ledger = runtime.delivery_state().unwrap();
+    let told = runtime.take_status_of(&parent, Some(&ledger), None);
+    assert!(
+        told.iter()
+            .any(|cell| cell.subject == format!("end:{DEVICE_CHILD}")),
+        "{:?}",
+        told.iter().map(|cell| &cell.line).collect::<Vec<_>>()
+    );
+}
+
+/// The same for the spawn itself: a device that stops answering partway
+/// through its own agent's spawn is unavailable, as one the caller named is.
+#[test]
+fn a_device_callers_own_device_that_stops_answering_is_unavailable() {
+    let caller = DeviceCaller::new();
+    caller
+        .spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .install_remote_control(RemoteControlContext::new(
+            DEVICE,
+            FakeEngine::absent().engine(),
+            Arc::downgrade(&caller.spawner.runtime),
+            ChangeNotifier::noop(),
+        ));
+    assert_eq!(
+        caller
+            .spawn("device-down", "reply")
+            .expect_err("the device engine is down"),
+        "machine_unavailable"
     );
 }

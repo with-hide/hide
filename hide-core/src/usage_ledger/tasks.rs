@@ -604,21 +604,22 @@ fn mission_cost(
 
 /// Whether `session` is `ancestor` or started under it.
 fn descends(session: &str, ancestor: &str, facts: &Facts) -> bool {
-    let mut current = session.to_owned();
-    for _ in 0..=DEPTH_LIMIT {
-        if current == ancestor {
-            return true;
-        }
-        match facts
+    lineage(session, |current| {
+        facts
             .recorded
-            .get(&current)
-            .and_then(|row| row.parent.clone())
-        {
-            Some(parent) => current = parent,
-            None => return false,
-        }
-    }
-    false
+            .get(current)
+            .and_then(|row| row.parent.as_deref())
+    })
+    .any(|current| current == ancestor)
+}
+
+/// `session` and its recorded forebears, nearest first, followed up to
+/// `DEPTH_LIMIT` parents; a longer chain stops there.
+pub(crate) fn lineage<'a>(
+    session: &'a str,
+    parent: impl Fn(&str) -> Option<&'a str>,
+) -> impl Iterator<Item = &'a str> {
+    std::iter::successors(Some(session), move |current| parent(current)).take(DEPTH_LIMIT + 1)
 }
 
 fn week(tasks: &[TaskCost], facts: &Facts) -> ProjectWeek {

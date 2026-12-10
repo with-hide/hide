@@ -896,6 +896,7 @@ fn a_session_line_resumes_with_the_profile_of_the_account_that_holds_it() {
         wrapper_folder: false,
         startable: true,
         account_key: Some(AccountKey::Folder(account.to_owned())),
+        program_words: false,
         account_variables: Vec::new(),
     };
     let going = crate::model::ProfileSnapshot {

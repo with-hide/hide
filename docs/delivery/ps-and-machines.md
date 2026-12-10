@@ -18,7 +18,7 @@ herdr-ide  /Users/me/projects/herdr-ide
 
 Every pane is printed once.
 A pane whose agent has a live parent (the lineage the sidebar draws, [status-model.md](../status-model.md#where-a-parent-comes-from)) is printed under that parent, followed by `@` and where it lives when that is not the parent's tab, and is not printed again in its own tab; a tab or checkout that holds only such panes is not printed.
-An orphan, whose parent is gone, is a root again and prints in its own tab.
+An orphan, whose parent is gone, is a root again and prints in its own tab until another agent of the same project adopts it with `hide agent adopt <id>` ([Delivery commands](commands.md#commands-and-caller-identity)).
 A row reads: the pane's address as the caller passes it (bare on the caller's own machine, `remote:<device>:pane:<id>` on another), the agent's name and registration id, its kind, its state, its title in quotes, the open mission it conducts or works a node of, and who watches it; a pane with no agent reads `terminal` and its own title.
 A Conductor is named as one only while its pane runs the Conductor's session (the map's `present`), and a worker by its registration; when the mission record could not be read, the answer's `missions_unreadable` is true and the tree ends with a line that says so, rather than drawing no mission as if there were none.
 The state is the row's mark as every surface draws it ([status-model.md: The mark](../status-model.md#the-mark)): `turn`, `going`, `waiting`, `done`, `unread`, `quiet`, `unknown` or `asleep`, and `disconnected` for every agent on a device that does not answer.
@@ -45,12 +45,12 @@ A letter's `core:` address is read where every key that names an agent is (`Runt
 A letter it wrote shows that name, so its recipient reads which machine wrote it.
 
 `hide_core::access` judges it from where its machine stands (`core_standing`), which the core reads from the paired machines the daemon told it in one event (`peer_machines`); the daemon filters nothing.
-A machine this one opened itself to (its grant here is active) runs what a bot of the whole Hide runs (`core_admit`, `core_call_admit`, judged as `Mode::All`: a machine is opened whole or not at all, so none stands in own mode): it writes letters, reads with `hide agent list --device <device>`, `hide agent show`, `hide agent read` and `hide pane read`, types into a pane there with `hide pane send core:<device>:pane:<id>` (its text, `--key` keys, `--enter` and `--paste`, which that core's own engine writes and answers as a send of its own agents), and starts agents with `hide agent spawn --device <device>` and no `--parent`.
+A machine this one opened itself to (its grant here is active) runs what a full connection runs (`core_admit`, `core_call_admit`, judged as `Mode::Full`: a machine is opened whole or not at all): it writes letters, reads with `hide agent list --device <device>`, `hide agent show`, `hide agent read` and `hide pane read`, types into a pane there with `hide pane send core:<device>:pane:<id>` (its text, `--key` keys, `--enter` and `--paste`, which that core's own engine writes and answers as a send of its own agents), and starts agents with `hide agent spawn --device <device>` and no `--parent`.
 A machine that is only opened (this machine's grant there is active, and none here) answers the letters it got and sends the `report` of a start this machine's agent asked it for, and writes nothing first: the rest is refused `device_not_permitted`, where it is written and again by the core that would keep it.
 The receiving core judges it twice with the same table (`core_inbound_admit`): when the command is prepared and again just before it is stored or changes anything (`core_command_current`, `core_mutation_current`), so a first letter or a start prepared under a grant that was paused or taken back meanwhile is refused there, even while the other direction still stands.
 With grants both ways both write.
 Only an agent writes to another core: a tool, Hide's own identities and another core's agent are refused `device_not_permitted`, so nothing is passed on through a third machine.
-A bot in own mode is refused `bot_not_own_work` before that, as for any agent it did not start.
+A bot connection is refused `bot_talk_only` before that, as it is every command but its own bot's threads (PRD external-connections D-10).
 `hide pane send` names a pane there, as it does here, so one to an agent's address (`core:<device>:agent:<id>`) is refused `pane_unavailable`; a read, a send or a start asked while the two are not connected is refused `device_unavailable`.
 
 A letter between two machines is between two registrations, as every letter is (PRD letters-missions-simplify D-21).

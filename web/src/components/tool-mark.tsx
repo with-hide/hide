@@ -1,4 +1,4 @@
-import { cloneElement, createContext, isValidElement, useContext, type ReactNode } from "react";
+import { cloneElement, isValidElement, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { ToolWork } from "../snapshot";
@@ -7,25 +7,18 @@ import { BotFace } from "./bot-mark";
 import { Hint } from "./ui/tooltip";
 
 /**
- * Whether the view draws an external tool's cell (PRD hide-external-control B40, D-45): every row in it is that
- * tool's work, so neither the badge nor the label names the tool there, and the tool's turn is not the operator's,
- * so nothing in it takes the decision colour.
- */
-export const InToolCell = createContext(false);
-
-/**
- * The external tool whose work this is (PRD hide-external-control B31, D-15): its name, cut short, after the
- * title of the agent's pane head and its ⌘K result, and of the mission its agent conducts, on the mission's row
- * and map head. It stays once the tool let go, as where the work came from; the hint says which.
+ * The connection that started this work (PRD hide-external-control B31, D-15; external-connections D-12): its
+ * name, cut short, after the title of the agent's pane head and its ⌘K result, and of the mission its agent
+ * conducts, on the mission's row and map head. It names where the work came from and owns nothing: every
+ * connection's work is the operator's.
  */
 export function ToolMark({ tool, className }: { tool: ToolWork | undefined; className?: string }) {
   const { t } = useInterfaceTranslation();
-  const inCell = useContext(InToolCell);
-  if (!tool || inCell) return null;
-  const label = t(tool.owns ? "common.tool.kept" : "common.tool.started", { name: tool.name });
+  if (!tool) return null;
+  const label = t("common.tool.started", { name: tool.name });
   return (
     <Hint label={label}>
-      <Badge variant="outline" className={cn("min-w-0 shrink", className)} aria-label={label} data-tool-mark={tool.connection} data-tool-mark-owns={tool.owns ? "" : undefined}>
+      <Badge variant="outline" className={cn("min-w-0 shrink", className)} aria-label={label} data-tool-mark={tool.connection}>
         <BotFace name={tool.name} size="line" />
         <span className="min-w-0 truncate">{tool.name}</span>
       </Badge>
@@ -40,28 +33,26 @@ export function ToolMark({ tool, className }: { tool: ToolWork | undefined; clas
  */
 export function ToolLabel({ tool, separated = true, className }: { tool: ToolWork | undefined; /** Ends in `·` before the words it leads; a row's third line sets it apart by its gap instead. */ separated?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
-  const inCell = useContext(InToolCell);
-  if (!tool || inCell) return null;
-  const label = t(tool.owns ? "common.tool.kept" : "common.tool.started", { name: tool.name });
+  if (!tool) return null;
+  const label = t("common.tool.started", { name: tool.name });
   return (
     <span className={cn("flex min-w-0 max-w-2/5 shrink-0 items-center gap-xs text-muted-foreground", className)} title={label}>
       <BotFace name={tool.name} size="line" />
-      <span className="min-w-0 truncate" data-tool-mark={tool.connection} data-tool-mark-owns={tool.owns ? "" : undefined}>{tool.name}</span>
+      <span className="min-w-0 truncate" data-tool-mark={tool.connection}>{tool.name}</span>
       {separated ? <span aria-hidden="true">·</span> : null}
     </span>
   );
 }
 
 /**
- * A line that leads with the tool's name where the work is the tool's (`ToolLabel`): the sidebar's row, and
+ * A line that leads with the starter's name where a connection started the work (`ToolLabel`): the sidebar's row, and
  * the Overview's `나를 기다리는 것` card and graph node of a tool's agent that reached the operator (together
- * check, operator decision 2026-11-14). With no tool to name, or inside the tool's own cell, the line stands
+ * check, operator decision 2026-11-14). With no starter to name, the line stands
  * alone and unwrapped. `className` is the line's in both cases, so its caller decides it once: it goes on the
  * wrapper when the name leads, and on the line itself when it stands alone.
  */
 export function ToolLed({ tool, className, children }: { tool: ToolWork | undefined; className?: string; children: ReactNode }) {
-  const inCell = useContext(InToolCell);
-  if (!tool || inCell) {
+  if (!tool) {
     if (!className || !isValidElement<{ className?: string }>(children)) return <>{children}</>;
     return cloneElement(children, { className: cn(children.props.className, className) });
   }

@@ -7,7 +7,8 @@ import { ESCAPE_PLACE } from "../../escapeStops";
 import { installKeyboard } from "../../keyboard";
 import { useUiStore } from "../../ui";
 import { TooltipProvider } from "../ui/tooltip";
-import { DeskComposer } from "./desk-composer";
+import { DeskAgentBar, DeskComposer } from "./desk-composer";
+import type { DeskAgent } from "../../desk";
 
 // Mission-132 (focus option 나): in Hide Bot's room Escape stops only the turn of the place the keyboard is in. The
 // operator clicked the bot's own box, pressed Escape and the thread at the right stopped; the box the keyboard is in
@@ -122,4 +123,180 @@ it("draws no `esc` in a box with the keyboard while no turn runs", async () => {
   await room.press(room.field("thread"));
   expect(room.frame("thread")).toBe("focus");
   expect(room.esc("thread")).toBeNull();
+});
+
+// mission-132 seats: while the agent the next message goes to opens ahead, the box says so beside send, and keeps
+// saying it to a screen reader and on hover when the row has room for its spinner alone (operator 2026-12-06).
+it("names 준비 중 beside send while the agent opens ahead, whether its words show or not", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const draw = (preparing: boolean) => root.render(
+    <TooltipProvider>
+      <DeskComposer value="다음 주" label="box" placeholder="" preparing={preparing} onChange={noop} onSend={noop} />
+    </TooltipProvider>,
+  );
+  await act(async () => draw(true));
+  const mark = container.querySelector<HTMLElement>("[data-desk-composer-preparing]")!;
+  expect(mark.getAttribute("role")).toBe("status");
+  expect(mark.getAttribute("aria-label")).toBe(mark.textContent);
+  expect(mark.textContent).not.toBe("");
+  await act(async () => draw(false));
+  expect(container.querySelector("[data-desk-composer-preparing]")).toBeNull();
+});
+
+// mission-132, operator 2026-12-06: a bot's box lists each agent with its profiles on this machine in the new-agent
+// menu's rows and shape, one line each with its account's usage left and the chosen one checked at its end, no head,
+// sign-in word or foot; a profile a bot cannot take is dim with its reason on a rest and cannot be picked.
+
+const AGENTS: DeskAgent[] = [
+  { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [], efforts: [], profiles: [{ id: "p-work", name: "work", refused: null }, { id: "p-out", name: "out", refused: "signed_out" }] },
+  { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [], profiles: [{ id: "p-wrap", name: "wrap", refused: "program" }] },
+  { id: "pi", label: "Pi", state: "ready", detail: null, signed_in: true, login_command: "pi /login", models: [], efforts: [] },
+];
+
+const NOW = Date.now();
+const week = (used: number) => ({ state: "reading", value: { windows: [{ kind: "weekly", scope: { kind: "all" }, outcome: { state: "open", used_percent: used, resets_at_s: Math.floor(NOW / 1000) + 86_400 } }] } });
+const USAGE = { nodes: [{ node: "local", agents: [{ agent: "claude", limits: week(40), profiles: [{ id: "p-work", shared: false, limits: week(90) }] }] }] };
+
+async function mountBar(props: Partial<Parameters<typeof DeskAgentBar>[0]>) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const onAgent = vi.fn();
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskAgentBar agents={AGENTS} selection={{ agent: "claude", model: null, effort: null, profile: "p-work" }} usage={USAGE as never} open="agent" onAgent={onAgent} onModel={noop} onEffort={noop} {...props} />
+    </TooltipProvider>,
+  ));
+  return onAgent;
+}
+
+const line = (key: string) => document.body.querySelector<HTMLElement>(`[data-desk-agent-line='${key}']`);
+
+it("lists each agent's built-in line and its profiles with their usage left, and a pick names the agent and the profile", async () => {
+  const onAgent = await mountBar({});
+  const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));
+  expect(keys).toEqual(["claude/default", "claude/p-work", "claude/p-out", "codex/default", "codex/p-wrap", "pi/default"]);
+  expect(line("claude/p-work")?.textContent).toContain("Claude Code · work");
+  const left = (key: string) => [line(key)?.getAttribute("data-desk-agent-line-left"), line(key)?.querySelector("[data-slot=dropdown-menu-item-trailing]")?.textContent];
+  expect(left("claude/default")).toEqual(["60", "60% left"]);
+  expect(left("claude/p-work")).toEqual(["10", "10% left"]);
+  // Codex's usage was not read: its line says it is not known.
+  expect(left("codex/default")).toEqual(["", "—"]);
+  // The new-agent menu's shape: the chosen line ends in a check, no head or foot, no sign-in word on a line.
+  expect(line("claude/p-work")?.getAttribute("data-state")).toBe("checked");
+  expect(line("claude/p-work")?.querySelector(".lucide-check")).not.toBeNull();
+  expect(document.body.querySelector("[data-slot=dropdown-menu-label], [data-slot=dropdown-menu-separator], [data-desk-agent-settings]")).toBeNull();
+  expect(line("claude/default")?.textContent).not.toMatch(/Signed in/);
+  expect(document.body.querySelector("[data-desk-bar='agent']")?.getAttribute("data-desk-bar-item")).toBe("claude/p-work");
+  await act(async () => line("claude/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("claude", "default");
+});
+
+it("draws a profile a bot cannot take with its reason, and a press on it picks nothing", async () => {
+  const onAgent = await mountBar({});
+  expect(line("claude/p-out")?.getAttribute("data-desk-agent-line-refused")).toBe("signed_out");
+  expect(line("codex/p-wrap")?.getAttribute("data-desk-agent-line-refused")).toBe("program");
+  expect(line("codex/p-wrap")?.hasAttribute("data-disabled")).toBe(true);
+  await act(async () => line("claude/p-out")!.click());
+  expect(onAgent).not.toHaveBeenCalled();
+});
+
+it("lists a thread's own agent's lines alone, and stays a fixed value for an agent with no profile", async () => {
+  const onAgent = await mountBar({ fixed: true });
+  const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));
+  expect(keys).toEqual(["claude/default", "claude/p-work", "claude/p-out"]);
+  await act(async () => line("claude/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("claude", "default");
+});
+
+it("keeps a thread on an agent with no profile as a fixed value", async () => {
+  await mountBar({ fixed: true, selection: { agent: "pi", model: null, effort: null } });
+  expect(document.body.querySelector("[data-desk-bar-fixed]")?.textContent).toContain("Pi");
+  expect(document.body.querySelector("[data-desk-agent-line]")).toBeNull();
+});
+
+it("marks the chosen profile a bot cannot take beside the bar with its reason, and names no profile before the machine's list is read", async () => {
+  await mountBar({ open: undefined, selection: { agent: "claude", model: null, effort: null, profile: "p-out" } });
+  expect(document.body.querySelector("[data-desk-agent-bar-refused]")?.getAttribute("data-desk-agent-bar-refused")).toBe("signed_out");
+  await act(async () => document.body.replaceChildren());
+  const unread = AGENTS.map((agent) => ({ ...agent, profiles: undefined }));
+  await mountBar({ open: undefined, agents: unread, selection: { agent: "claude", model: null, effort: null, profile: "p-work" } });
+  expect(document.body.querySelector("[data-desk-agent-bar-refused]")).toBeNull();
+  expect(document.body.querySelector("[data-desk-bar='agent']")?.textContent).toContain("Claude Code · …");
+});
+
+// A Hide Bot thread's bar shows its model and effort by a session bar's rule. Records name
+// `claude-opus-5-5`, which the box's `opus` runs as: once a reply ran with it, the bar says `Default · Opus 5.5` and
+// marks that row `Default`; a name no reply has run with yet is the default alone; a pick reads alone.
+const CLAUDE: DeskAgent = {
+  id: "claude",
+  label: "Claude Code",
+  state: "ready",
+  detail: null,
+  signed_in: true,
+  login_command: "claude /login",
+  models: [{ id: "default", label: "Default (recommended)" }, { id: "opus", label: "Opus 5.5", runs: "claude-opus-5-5" }, { id: "sonnet", label: "Sonnet 5.5", runs: "claude-sonnet-5-5" }],
+  efforts: [{ id: "high", label: "High" }, { id: "xhigh", label: "Xhigh" }],
+};
+/** Draws the bar of a thread of Claude Code alone, and answers its unmount, which a next case calls first. */
+async function threadBar(props: Partial<Parameters<typeof DeskAgentBar>[0]>) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskAgentBar agents={[CLAUDE]} fixed selection={{ agent: "claude", model: null, effort: null }} onAgent={noop} onModel={noop} onEffort={noop} {...props} />
+    </TooltipProvider>,
+  ));
+  return async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+}
+const bar = (slot: "model" | "effort") => document.body.querySelector(`[data-desk-bar='${slot}']`)?.textContent;
+const row = (id: string) => document.body.querySelector<HTMLElement>(`[data-bar-choice='${id}']`);
+
+it("shows a thread's model and effort by a session bar's rule: a reply's beside the default, a recorded one as the default, a pick alone", async () => {
+  const onModel = vi.fn();
+  let unmount = await threadBar({ open: "model", onModel, choice: { model: { value: "claude-opus-5-5", from: "replied" }, effort: { value: "xhigh", from: "recorded" } } });
+  expect(bar("model")).toContain("Default · Opus 5.5");
+  expect(bar("effort")).toContain("Default");
+  expect(bar("effort")).not.toContain("Xhigh");
+  expect(row("opus")?.getAttribute("data-state")).toBe("checked");
+  expect(row("opus")?.querySelector("[data-bar-default]")?.textContent).toBe("Default");
+  expect(row("sonnet")?.querySelector("[data-bar-default]")).toBeNull();
+  expect(row("claude-opus-5-5")).toBeNull();
+  // The row it already runs with changes nothing; another is the thread's pick.
+  await act(async () => row("opus")!.click());
+  expect(onModel).not.toHaveBeenCalled();
+  await unmount();
+  unmount = await threadBar({ open: "model", onModel, choice: { model: { value: "claude-opus-5-5", from: "replied" } } });
+  await act(async () => row("sonnet")!.click());
+  expect(onModel).toHaveBeenCalledWith("sonnet");
+  await unmount();
+
+  unmount = await threadBar({ open: "model", selection: { agent: "claude", model: "sonnet", effort: null }, choice: { model: { value: "sonnet", from: "picked" } } });
+  expect(bar("model")).toContain("Sonnet 5.5");
+  expect(bar("model")).not.toContain("Default");
+  expect(document.body.querySelector("[data-bar-default]")).toBeNull();
+  await unmount();
+
+  // A model no entry runs as reads as written; a box with no choice (a room's, an older computer's) reads its pick.
+  unmount = await threadBar({ choice: { model: { value: "claude-fable-9", from: "replied" } } });
+  expect(bar("model")).toContain("Default · claude-fable-9");
+  await unmount();
+  unmount = await threadBar({ fixed: false, selection: { agent: "claude", model: "opus", effort: null } });
+  expect(bar("model")).toContain("Opus 5.5");
+  expect(bar("model")).not.toContain("Default");
+  await unmount();
 });

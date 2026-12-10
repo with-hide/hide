@@ -30,7 +30,9 @@ impl Runtime {
             DeskThreadAskKind::Bot { .. } => ThreadQuestion::Own(line.open_ask()?.question.clone()),
             DeskThreadAskKind::Question { line } => ThreadQuestion::Reply(line),
             DeskThreadAskKind::Session { name, line, .. } => ThreadQuestion::Session { name, line },
-            DeskThreadAskKind::Approval { .. } => return None,
+            // A mission's question is answered on the mission, from the
+            // thread's card, never as the thread's reply.
+            DeskThreadAskKind::Approval { .. } | DeskThreadAskKind::Mission { .. } => return None,
         })
     }
 
@@ -129,7 +131,8 @@ impl Runtime {
         text: &str,
         message: u64,
         way: Option<crate::model::DeskAnswerWay>,
-        surface: crate::product_analytics::ActiveSurface,
+        surface: Option<crate::product_analytics::ActiveSurface>,
+        author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
@@ -164,17 +167,21 @@ impl Runtime {
                 text: text.to_owned(),
                 at_ms: crate::links::now_ms(),
                 message,
+                author: author.clone(),
             });
         }
         // Counted once the index that let the question go is on disk, so
         // an answer a stop lost and the operator gave again counts once
-        // (B52).
+        // (B52); a connection's answer, from no surface, is counted as its
+        // post.
         let way = if chose {
             crate::product_analytics::AnswerWay::Choice
         } else {
             crate::product_analytics::AnswerWay::Direct
         };
-        if let Some(sink) = self.product_analytics.clone() {
+        if let Some(surface) = surface
+            && let Some(sink) = self.product_analytics.clone()
+        {
             let event = crate::product_analytics::Event::DeskAskAnswered {
                 bot: self.desk_bot_kind(bot.as_deref()),
                 way,
@@ -196,8 +203,16 @@ impl Runtime {
                     .unwrap_or_else(|| pane.clone());
                 format!(" about {name} (pane {pane})")
             });
+        // The agent hears who answered: the operator, or the outside
+        // connection whose reply came first (PRD external-connections B12).
+        let who = match &author {
+            crate::model::DeskThreadOpener::Connection { name, .. } => {
+                format!("{name}, an outside connection,")
+            }
+            _ => "The operator".to_owned(),
+        };
         Some(format!(
-            "The operator answered your question{about}: \"{}\"\nTheir answer:\n{text}",
+            "{who} answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
         ))
     }
@@ -767,9 +782,11 @@ mod tests {
             (vec![], vec![question.clone()])
         );
         assert!(given(&bot).is_some_and(|text| text.contains(&line)));
-        // Its page names it for the tray over the reply box.
-        let shown = super::super::tests::page(&bot.runtime).question;
-        assert_eq!(shown.map(|ask| ask.id), Some(id.clone()));
+        // Its page names it for the tray over the reply box, where `×`
+        // folds it.
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question.map(|ask| ask.id), Some(id.clone()));
+        assert!(page.question_folds);
         seen(&mut bot, json!({"thread": 1, "unread": true}));
         assert_eq!(
             (bot.asks(), bot.resting()),
@@ -883,9 +900,9 @@ mod tests {
 
     /// Review round 1, S1: neither a question of the bot's own the operator
     /// read nor one they folded hides what its session waits on a person
-    /// for: the sign-in stands in 내 차례 while the read question stays in
-    /// the tray, and under a folded one a reply Hide AI reads as a question
-    /// comes too.
+    /// for: the sign-in stands in 내 차례 and first in the tray, the read
+    /// question under it (with-hide/hide#3838), and under a folded one a
+    /// reply Hide AI reads as a question comes too.
     #[test]
     fn a_read_or_folded_own_question_never_hides_a_step_its_session_waits_on() {
         let root = tempfile::tempdir().unwrap();
@@ -895,12 +912,20 @@ mod tests {
         bot.row(sign_in);
         assert!(signing_in(&bot), "{:?}", bot.asks());
         assert_eq!(bot.state(), DeskThreadState::Asking);
-        let shown = super::super::tests::page(&bot.runtime).question;
-        assert_eq!(shown.map(|ask| ask.id), Some(id.clone()));
+        let page = super::super::tests::page(&bot.runtime);
+        let first = page.question.map(|ask| ask.ask);
+        assert_eq!(first, bot.asks().first().cloned(), "the sign-in first");
+        assert!(!page.question_folds);
+        assert_eq!(page.held_question.map(|ask| ask.id), Some(id.clone()));
 
         assert!(fold(&mut bot, &id, "dismissed"));
         assert!(signing_in(&bot), "{:?}", bot.asks());
-        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(
+            page.question.map(|ask| ask.ask),
+            bot.asks().first().cloned()
+        );
+        assert_eq!(page.held_question, None, "folded");
 
         bot.row(|_| {});
         assert!(bot.asks().is_empty());
@@ -925,8 +950,8 @@ mod tests {
     }
 
     /// Review round 1, O1: what a session waits on a person for is a call,
-    /// no question: it stays in 내 차례, read or not, is neither in the
-    /// tray nor on the bot's list, and does not fold.
+    /// no question: it stays in 내 차례 and in the tray, read or not
+    /// (with-hide/hide#3838), is not on the bot's list, and does not fold.
     #[test]
     fn a_step_its_session_waits_on_is_no_question_to_fold() {
         let root = tempfile::tempdir().unwrap();
@@ -935,7 +960,9 @@ mod tests {
         assert!(signing_in(&bot));
         seen(&mut bot);
         assert!(signing_in(&bot), "read, it stays");
-        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question.map(|ask| ask.id).as_deref(), Some("desk:1:3"));
+        assert!(!page.question_folds);
         assert_eq!(given(&bot), None);
         assert!(!fold(&mut bot, "desk:1:3", "dismissed"));
         assert!(signing_in(&bot));

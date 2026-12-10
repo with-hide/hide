@@ -2,7 +2,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { useRef, type ComponentProps } from "react";
 import { cn } from "../../lib/utils";
 import { buttonVariants } from "./button";
-import { useLayerOpen, useReturnFocus } from "./layer";
+import { LayerRoot, useLayerOpen, useLayerRootOpen, useReturnFocus } from "./layer";
 import { modalCardClass, ModalSurface } from "./floating-surface";
 
 // A confirmation for an irreversible effect (design 6): Escape and Cancel keep
@@ -10,7 +10,7 @@ import { modalCardClass, ModalSurface } from "./floating-surface";
 
 function AlertDialog({ open, defaultOpen, onOpenChange, ...props }: ComponentProps<typeof AlertDialogPrimitive.Root>) {
   const [current, change] = useLayerOpen(open, defaultOpen, onOpenChange);
-  return <AlertDialogPrimitive.Root data-slot="alert-dialog" open={current} onOpenChange={change} {...props} />;
+  return <LayerRoot value={current}><AlertDialogPrimitive.Root data-slot="alert-dialog" open={current} onOpenChange={change} {...props} /></LayerRoot>;
 }
 
 function AlertDialogTrigger(props: ComponentProps<typeof AlertDialogPrimitive.Trigger>) {
@@ -33,7 +33,7 @@ function AlertDialogContent({
   initialFocus?: "cancel" | "container" | "action";
 }) {
   const surface = useRef<HTMLDivElement>(null);
-  const returnFocus = useReturnFocus(true);
+  const returnFocus = useReturnFocus(useLayerRootOpen());
   return (
     <ModalSurface>
       <AlertDialogPrimitive.Portal>

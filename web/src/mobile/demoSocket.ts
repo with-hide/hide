@@ -5,7 +5,7 @@
 
 import { clientI18n, translate } from "../i18n/translator";
 import {
-  DEMO_DEVICE, LOOK_HTML, LOOK_IMAGE, START_STATE, agentsFrame, terminalText, base64Of, conversation, looks, lookChart, lookHtml, missionsFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT,
+  DEMO_DEVICE, LOOK_HTML, LOOK_IMAGE, START_STATE, agentsFrame, terminalText, base64Of, conversation, looks, lookChart, lookHtml, missionsFrame, noticesFrame, prsFrame, startCatalog, automationsFrame, SIGNED_OUT,
   type DemoState, type Said,
 } from "./demoData";
 import type { AutomationAction, PhoneMessage, ServerFrame } from "./protocol";
@@ -90,6 +90,7 @@ export class DemoSocket implements PhoneSocket {
     this.emit(missionsFrame(translate, this.state));
     this.emit(prsFrame(translate, this.state));
     this.emit(automationsFrame(translate, this.state));
+    this.emit(noticesFrame(this.state));
   }
 
   /** The phone's language changed: the sample content is worded again, as a Mac that changed its language would. */
@@ -138,6 +139,8 @@ export class DemoSocket implements PhoneSocket {
         this.openLook(message.request_id, message.view_id);
         return;
       case "look_seen":
+        // The demo's bot threads made no Views.
+        if ("thread" in message) return;
         if (!this.state.seenLooks.includes(message.view_id)) {
           this.state = { ...this.state, seenLooks: [...this.state.seenLooks, message.view_id] };
           this.later(0, () => {
@@ -160,6 +163,7 @@ export class DemoSocket implements PhoneSocket {
           this.state = { ...this.state, answered: true };
           this.emit({ type: "mission_result", request_id: message.request_id, mission: message.mission, ok: true, reason: null });
           this.emit(missionsFrame(translate, this.state));
+          this.emit(noticesFrame(this.state));
         });
         return;
       case "ask_mission_material":
@@ -216,6 +220,7 @@ export class DemoSocket implements PhoneSocket {
       }
       this.emit({ type: "automation_result", request_id: requestId, action, id, ok: true, reason: null });
       this.emit(automationsFrame(translate, this.state));
+      this.emit(noticesFrame(this.state));
     });
   }
 

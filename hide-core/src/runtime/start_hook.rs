@@ -277,7 +277,16 @@ impl Runtime {
         if machine != self.node.as_str() && self.device_kit_declined(machine).is_some() {
             return StartHook::Ready;
         }
-        judge_profile(self.kit_states.get(machine), kind, profile)
+        match judge_profile(self.kit_states.get(machine), kind, profile) {
+            // A paired machine's agents are switched in its own Settings,
+            // which this core never hears, so an agent its last report has
+            // off is read there again before a start is refused for it
+            // (with-hide/hide#3747).
+            StartHook::Refused(HookRefusal::Off) if self.keeps_own_settings(machine) => {
+                StartHook::Pass(HookRefusal::Off)
+            }
+            hook => hook,
+        }
     }
 
     /// The answer for a start of `kind` on `machine` once the pass it asked
@@ -581,6 +590,7 @@ mod tests {
                     empty_env_keys: Vec::new(),
                     env: None,
                     version: 1,
+                    program_words: false,
                     removing: false,
                     place: None,
                     login: None,

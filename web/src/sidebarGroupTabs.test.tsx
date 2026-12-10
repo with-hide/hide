@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterAll, expect, it, vi } from "vitest";
 import tokensText from "../../design/tokens.json?raw";
 import { emptyScope, legacyRest } from "../test/legacyAgentScope";
+import { notice, noticesOf } from "../test/notices";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { Sidebar } from "./sidebar";
@@ -81,7 +82,7 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
   try {
     useGroupFolds.setState({ closed: new Set() });
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false });
-    useShellStore.setState({ connection: "live", agents: [], desk: { bots: [bot], settings: { enabled: false } } as never, deskThreads: { rows: [thread], live_rows: [] } as unknown as DeskThreadsSection, rest: legacyRest({ navigator: { siblings_shown: 5, devices: [local], workspaces: [workspace], focused_device_id: "local", focused_checkout_id: checkout.id } }, []) });
+    useShellStore.setState({ connection: "live", agents: [], desk: { bots: [bot], settings: { enabled: true }, lane: { bots_folded: true } } as never, deskThreads: { rows: [thread], live_rows: [] } as unknown as DeskThreadsSection, rest: legacyRest({ navigator: { siblings_shown: 5, notices: noticesOf([notice("bot_thread_asks", { kind: "bot", device: "local", bot: "b1", thread: 12 }, "needs_you")]), devices: [local], workspaces: [workspace], focused_device_id: "local", focused_checkout_id: checkout.id } }, []) });
     await act(async () => root.render(<TooltipProvider><Sidebar actions={actions} /></TooltipProvider>));
     // The operator's own tab stays under the checkout: no ungrouped header, since a bot's group is not a named group.
     expect(container.querySelector('[data-sidebar-group-select="ungrouped"]')).toBeNull();
@@ -97,6 +98,12 @@ it("draws a bot's group under the operator's own tabs with no ungrouped header, 
     expect(line.textContent).toContain("#12");
     expect(line.textContent).toContain("1.3.3 릴리스 점검");
     expect(line.querySelector('[data-sidebar-thread-mark="turn"]')).not.toBeNull();
+    // At rest the head wears no ring: it says a state the thread has, never that it has none (final.html ⑤).
+    await act(async () => useShellStore.setState({ deskThreads: { rows: [{ ...thread, mark: "quiet" }], live_rows: [] } as unknown as DeskThreadsSection }));
+    expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-thread-mark]')).toBeNull();
+    expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-mark]')).toBeNull();
+    await act(async () => useShellStore.setState({ deskThreads: { rows: [{ ...thread, mark: "done" }], live_rows: [] } as unknown as DeskThreadsSection }));
+    expect(group.querySelector('[data-sidebar-thread-tab="12"] [data-sidebar-thread-mark="done"]')).not.toBeNull();
     // Pushed out of the rows by fifty newer threads, its line keeps the title the core sends with the tab.
     const rest = useShellStore.getState().rest!;
     const titled = { ...checkout, agent_groups: { ...checkout.agent_groups!, groups: [checkout.agent_groups!.groups[0]!, { ...botGroup, threads: [{ thread: 12, tab_id: "thread-12", title: "1.3.3 릴리스 점검" }] }] } };

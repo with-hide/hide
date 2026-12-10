@@ -6,12 +6,17 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { missionsAsking } from "../test/notices";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { CardOnDesk } from "./deskFront";
+import { DESK_ROOM_CLOSED, openThread } from "./deskRoom";
+import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { PRESSED_MS } from "./missionAnswer";
 import { MissionMap } from "./MissionMap";
-import type { AgentRow, Mission, MissionCriterion, MissionEvent, MissionNode, SnapshotRest } from "./snapshot";
+import { useFailedStills } from "./pageStills";
+import type { AgentRow, LinkedView, Mission, MissionCriterion, MissionEvent, MissionNode, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
@@ -35,21 +40,22 @@ function mission(extra: Partial<Mission> = {}): Mission {
   return { id: "mission-1", title: "Fix the bug", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: Date.now() - 180_000, closed_at_unix_ms: null, running: 2, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
-async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = []) {
+/** Mounts mission-1's map; the core's notice list holds each mission in 내 차례 unless `notices` says otherwise. */
+async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = [], notices = missionsAsking(missions.items.map((one) => one.id)), onDesk = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
   useShellStore.setState({
     agents,
-    rest: { ...more, missions, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }], workspaces: [] }, status: { remote }, overview_graph: { sessions } } as unknown as SnapshotRest,
+    rest: { ...more, missions, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }], workspaces: [], notices }, status: { remote }, overview_graph: { sessions } } as unknown as SnapshotRest,
   });
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<TooltipProvider><MissionMap missionId="mission-1" actions={actions} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><CardOnDesk.Provider value={onDesk}><MissionMap missionId="mission-1" actions={actions} /></CardOnDesk.Provider></TooltipProvider>));
   const q = (selector: string) => container.querySelector<HTMLElement>(selector);
   const rerender = async (next: Mission) => { await act(async () => useShellStore.setState((state) => ({ rest: { ...state.rest!, missions: { items: [next] } } }))); };
   return { container, events, q, rerender, unmount: async () => { await act(async () => root.unmount()); } };
@@ -201,6 +207,15 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
   } finally { await map.unmount(); }
 });
 
+it("keeps a put-away mission's decision to answer with no 내 차례 head, as the notice list leaves it out (notice map hole 3, mission-135)", async () => {
+  const map = await mount({ items: [asked()] }, [], [], {}, [], missionsAsking([]));
+  try {
+    expect(map.q('[data-mission-banner="decision"] [data-mission-question]')?.textContent).toBe("Which base for the screen PR?");
+    expect(map.q("[data-mission-option]")).not.toBeNull();
+    expect(map.q("[data-mission-turn-head]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
 it("says what a waiting answer waits for and offers Send now only where pressing can lift it, once (B26, B28)", async () => {
   const answer = (hold?: "working" | "typing" | "recent" | "approval" | "other" | "forced") => asked({ answer: { key: 3, text: "Stack it", option: 1, state: "waiting", ...(hold ? { hold } : {}) } });
   const map = await mount({ items: [answer("working")] });
@@ -323,7 +338,8 @@ it("keeps an answer Herdr may have typed as unconfirmed and types it again only 
 it("ends an open mission from its head's menu: asks a present Conductor once, cancels one no Conductor holds, after a confirm either way (UI_BEHAVIOR, A mission's map)", async () => {
   const openMenu = async (map: Awaited<ReturnType<typeof mount>>) => {
     await act(async () => map.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    return document.querySelector<HTMLElement>('[role="menuitem"]')!;
+    // Rename comes first; ending stands last, apart from it.
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].at(-1)!;
   };
   const held = await mount({ items: [mission()] });
   try {
@@ -353,11 +369,41 @@ it("ends an open mission from its head's menu: asks a present Conductor once, ca
     await act(async () => document.querySelector<HTMLElement>("[data-mission-end-keep]")!.click());
     expect(gone.events.some((event) => event.kind === "mission_end")).toBe(false);
   } finally { await gone.unmount(); }
-  // A closed mission has nothing to end.
+  // A closed mission has nothing to end: its menu only renames it.
   const closed = await mount({ items: [mission({ status: "cancelled", closed_at_unix_ms: 2 })] });
   try {
-    expect(closed.q("[data-mission-more]")).toBeNull();
+    await act(async () => closed.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Rename…"]);
   } finally { await closed.unmount(); }
+});
+
+it("renames the mission from its head's menu and a node from its card's right-click, each in its title's place, and shows a node's issues under its title (issues 3465 and 3466)", async () => {
+  const issues = [{ label: "#87", url: "https://github.com/acme/app/issues/87" }, { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }];
+  const map = await mount({ items: [mission({ title: "Lens filter", planned_title: "Fix the bug", nodes: [node("fix", { issues }), node("docs")] })] });
+  try {
+    // The card names its issues under its title, another repository's after its last name, and reads them out.
+    expect([...card(map, "fix").querySelectorAll("[data-node-issue]")].map((one) => one.textContent)).toEqual(["#87", "ui#12"]);
+    expect(card(map, "fix").getAttribute("aria-label")).toContain("Issues #87 with-hide/ui#12");
+    expect(card(map, "docs").querySelector("[data-node-issues]")).toBeNull();
+    // The head's ⋯ turns the mission's title, which the screen around the map draws, into its field.
+    await act(async () => map.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitem"]')!.click());
+    expect(useUiStore.getState().missionRenaming).toEqual({ mission: "mission-1", node: null });
+    await act(async () => useUiStore.getState().setMissionRenaming(null));
+    // A card's right-click opens the node's menu where the pointer is; its rename opens the node's panel with the field in its title.
+    await act(async () => card(map, "fix").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 })));
+    const item = document.querySelector<HTMLElement>('[data-node-context-menu="fix"] [role="menuitem"]')!;
+    expect(item.textContent).toBe("Rename…");
+    await act(async () => item.click());
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    const field = map.q('[data-mission-renaming="mission-1:fix"]') as HTMLInputElement;
+    expect(field.value).toBe("Node fix");
+    await type(field, "");
+    await press(field, "Enter");
+    expect(map.events.filter((event) => event.kind === "mission_rename").at(-1)?.payload).toMatchObject({ mission: "mission-1", node: "fix", title: null });
+    // The panel opens each issue's page.
+    expect([...map.container.querySelectorAll("[data-panel-issue]")].map((one) => one.textContent)).toEqual(["#87", "with-hide/ui#12"]);
+  } finally { await map.unmount(); }
 });
 
 it("turns the choices off with a reason when no Conductor or no device can read the answer, and says why an answer did not arrive (B28, B39)", async () => {
@@ -798,6 +844,53 @@ it("shows on a card's hover its title row and one row per fact under a grey labe
     expect(hover.querySelector('[data-node-hover-part="result"]')?.textContent).toContain("the cause is the reopen order");
     expect(card(plain, "research").querySelector<HTMLElement>("[data-node-line]")?.dataset.nodeLine).toBe("result");
   } finally { await plain.unmount(); }
+});
+
+it("puts a done node's newest page picture under 문서 at the bottom of its hover, named with `외 N` for its other Views, read by name over the socket; a node with no picture to read has no such row (mission-136)", async () => {
+  const still = (n: number) => n.toString(16).padStart(32, "0");
+  const asked: unknown[] = [];
+  // The daemon keeps the first two pictures and refuses every other name, as one it no longer keeps.
+  configureFileBytes((event) => {
+    const read = event.payload as Record<string, unknown>;
+    asked.push({ path: read.path, still: read.still });
+    queueMicrotask(() => {
+      if (read.path !== still(1) && read.path !== still(2)) return receiveBytesError({ request_id: read.request_id as string, reason: "not_found" });
+      const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: read.path, offset: 0, total: 1, eof: true }));
+      const frame = new Uint8Array(4 + header.length + 1);
+      new DataView(frame.buffer).setUint32(0, header.length, false);
+      frame.set(header, 4);
+      receiveBytes(frame.buffer);
+    });
+  });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:still", revokeObjectURL: () => {} }));
+  useFailedStills.setState({ failed: new Set() });
+  const page = (at: number, label: string, extra: Partial<LinkedView> = {}): LinkedView => ({ device_id: "mac", checkout_path: "/repo", display_id: `d${at}`, view: `v${at}`, kind: "browser", label, by: "worker", ...extra });
+  const nodes = [
+    node("made", { status: "done", views: [page(1, "index.html", { still: still(1) }), { ...page(2, "notes.md"), kind: "file" }, page(3, "Bot tile compare", { still: still(2) })] }),
+    node("gone", { status: "done", views: [page(4, "old.html", { still: still(3) })] }),
+    node("files", { status: "done", views: [{ ...page(5, "report.md"), kind: "file" }] }),
+    node("going", { status: "working", views: [page(6, "draft.html", { still: still(1) })] }),
+  ];
+  const map = await mount({ items: [mission({ nodes })] });
+  await act(async () => useShellStore.setState({ connection: "live" }));
+  const hoverOf = async (key: string) => {
+    await act(async () => card(map, key).focus());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    return document.querySelector<HTMLElement>(`[data-node-hover="${key}"]`)!;
+  };
+  try {
+    const hover = await hoverOf("made");
+    const documents = hover.querySelector<HTMLElement>('[data-node-hover-part="documents"]')!;
+    expect([...hover.querySelectorAll("dt")].at(-1)?.textContent).toBe("Documents");
+    expect(documents.querySelector("[data-linked-view-picture]")?.getAttribute("data-linked-view-picture")).toBe(still(2));
+    expect(documents.querySelector("img")?.getAttribute("src")).toBe("blob:still");
+    expect([documents.querySelector("[data-node-hover-document]")?.textContent, documents.querySelector("[data-node-hover-documents-more]")?.textContent]).toEqual(["Bot tile compare", "+2 more"]);
+    // Nothing on it takes a press.
+    expect(documents.querySelector("button, a")).toBeNull();
+    expect(asked).toContainEqual({ path: still(2), still: true });
+    // A picture the daemon no longer keeps, a node of files only and a node still at work have no 문서 row.
+    for (const key of ["gone", "files", "going"]) expect((await hoverOf(key)).querySelector('[data-node-hover-part="documents"]')).toBeNull();
+  } finally { await map.unmount(); }
 });
 
 it("opens the options line's detail on focus: each value, where it comes from and why when the core kept a reason, and how to change it (PRD mission-destination D-50, B53)", async () => {
@@ -1574,6 +1667,28 @@ it("lights a device worker's Terminal and opens its pane there by the address it
     expect(terminal.disabled).toBe(false);
     await act(async () => terminal.click());
     expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: pane });
+    // Off Hide Bot's desk the summary has no 대화: its worker's conversation is its own pane's.
+    expect(map.q('[data-mission-detail="cpu"] [data-node-conversation]')).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+// Operator decision 2026-12-09 (thread #66): on Hide Bot's desk a node pressed on the map opens only its summary; its
+// 대화 and 터미널 open the worker at the room's left, the thread staying at the right, never its pane in the Workspace.
+it("opens only a node's summary on Hide Bot's desk, and its worker at the room's left from the summary's 대화 and 터미널", async () => {
+  const nodes = [node("cpu", { status: "working", agent_id: "agent-1", pane_id: "w1:p7", work: { state: "working" } })];
+  const map = await mount({ items: [mission({ nodes })] }, [], [], {}, [], undefined, true);
+  try {
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: {} } as never });
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: openThread(DESK_ROOM_CLOSED, 12) });
+    await act(async () => card(map, "cpu").click());
+    expect(map.q('[data-mission-detail="cpu"]')).not.toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: null });
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-conversation]') as HTMLButtonElement).click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: false } } });
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-terminal]') as HTMLButtonElement).click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: true } } });
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(map.events.filter((event) => event.kind === "focus_pane")).toEqual([]);
   } finally { await map.unmount(); }
 });
 

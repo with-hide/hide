@@ -183,7 +183,7 @@ pub struct IssueLink {
     pub closes_instruction: bool,
 }
 
-/// Settings › Labs.
+/// Settings › Bots (once Labs; the wire keeps the `labs` id).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Labs {
     pub desk: bool,

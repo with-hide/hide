@@ -56,6 +56,9 @@ pub enum OpenError {
     /// The agent needs the operator signed in (B6).
     Login,
     Failed(String),
+    /// Desk would not start the agent for a reason the operator can fix;
+    /// the words are Hide's, for them to read.
+    Refused(String),
 }
 
 impl OpenError {

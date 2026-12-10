@@ -79,7 +79,7 @@ The command stops before it starts only when the mini has less than 5 GB free, a
 
 **Version and build number.**
 The version is the `version` of `mobile/package.json`, three numbers, and it moves only when the app is released to the App Store.
-An app release takes the number of the desktop release whose phone page it carries, the one that page ships with or the next one when the page is newer than the latest desktop release, skipping the numbers between (operator decision 2026-11-25): app 1.3.0 beside desktop 1.3.0, then app 1.3.3 beside desktop 1.3.3 when the app is next released; the Android app (`mobile/android/version.json`) follows the same rule, so the two apps carry one number.
+An app release takes the number of the desktop release whose phone page it carries, the one that page ships with or the next one when the page is newer than the latest desktop release, skipping the numbers between (operator decision 2026-11-25): app 1.3.0 beside desktop 1.3.0, then app 1.4.0 beside desktop 1.4.0 when the app is next released; the Android app (`mobile/android/version.json`) follows the same rule, so the two apps carry one number.
 The phone page is inside the app ([Retained bundles and the pin](#retained-bundles-and-the-pin)), so a change to it reaches app users only with an app release; what says whether a desktop and a phone work together is still the protocol, never the two versions.
 The first App Store version is 1.2.7 (released 2026-11-13): Apple refuses a version number below the one released, and refuses to delete the only version of an app, so the number only ever rises.
 The build number is the UTC time of the machine that starts the command, taken after the Swift tests and just before the mini starts, `YYYYMMDDHHMMSS`: it rises with every run, a second run on the same commit uploads under a new number, and nothing is edited by hand.
@@ -187,6 +187,7 @@ The release gate reads only the app. A node that adds a notification service ext
 An older phone protocol's bundle stays in the app so a desktop that still speaks it keeps working.
 `mobile/retained-bundles.json` is the one place that says which: for each retained protocol, every file's path, size and SHA-256.
 A human reads its diff in the pull request that changes it; nothing else decides what the app carries.
+It pins 1, 3 and 4; protocol 6 (mission-135, the phone reading the core's notice list) makes 5 the next to pin, in a pull request of its own once the desktop release that uploads `p/6/` is out and before the app is built from that main, so a desktop still at 5 keeps its bundle in the app.
 
 To change it, run `pnpm --dir mobile pin` from a checkout with network access.
 It reads `https://app.withhide.dev` (`phone-site.json` and then each file of each protocol older than this source's), requires the downloaded bytes to agree with the site's own inventory, and rewrites the file with one line per file.

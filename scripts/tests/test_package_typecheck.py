@@ -68,10 +68,14 @@ class PackageTypecheck(unittest.TestCase):
             'esac\n'
         )
         pnpm.chmod(0o755)
-        for name, message, code in (("tsc", "compiler required", 23), ("vite", "bundle without compiler", 24)):
-            tool = self.bin / name
-            tool.write_text(f'#!/bin/sh\necho "{message}"\nexit {code}\n')
-            tool.chmod(0o755)
+        tool = self.bin / "vite"
+        tool.write_text('#!/bin/sh\necho "bundle without compiler"\nexit 24\n')
+        tool.chmod(0o755)
+        # The typecheck runs the package's own tsc through node, which gives
+        # it its heap (web/package.json).
+        tsc = self.repo / "web/node_modules/typescript/bin/tsc"
+        tsc.parent.mkdir(parents=True)
+        tsc.write_text('console.log("compiler required");\nprocess.exit(23);\n')
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                         HIDE_VERSION="0.0.0-fixture", HIDE_MACOS_SIGNING="adhoc", LC_ALL="C", LANG="C")
         self.env.pop("HIDE_WEB_TYPECHECKED_SHA", None)

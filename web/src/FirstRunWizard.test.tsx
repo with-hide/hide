@@ -81,7 +81,7 @@ it("Back from notifications sends navigation alone and preserves an earlier skip
 it("opens a remote project's first agent from that device's kit, regardless of local sign-in and installation", async () => {
   window.hideHost = { kind: "electron", platform: "darwin", pickFolder: async () => null } as never;
   const next = state(false, AGENTS, [provider("claude", "Claude Code", "claude-code", true)]);
-  Object.assign(next.rest.ui_state, { first_run: { version: 1, step: "project" }, first_run_choices: { project_device: "build" }, workspace_registrations: [] });
+  Object.assign(next.rest.ui_state, { first_run: { version: 1, step: "project" }, first_run_choices: { project_device: "build", way: "terminal" }, workspace_registrations: [] });
   Object.assign(next.rest.navigator, { focused_device_id: "build" });
   next.rest.navigator.devices.push({ id: "build", kind: "remote", state: "ready", label: "Build server", kit: { agents: [agent("pi", "Pi", "available"), agent("claude-code", "Claude Code", "not_installed")].map((row) => ({ ...row, enabled: true })), components: [], busy: false } } as never);
   const { events, unmount } = await mount(next);
@@ -92,60 +92,130 @@ it("opens a remote project's first agent from that device's kit, regardless of l
   await unmount();
 });
 
-/** The last step on screen: a first run that reached it, with nothing added yet. */
-const startStep = () => {
+/** The last step on screen: a first run that reached it, with nothing added yet, and `way` already picked when given. */
+const startStep = (way: "terminal" | "bot" | null = null, desk: unknown = DESK) => {
   const next = state(false, AGENTS);
   Object.assign(next.rest.navigator.devices[0]!, { kind: "local" });
-  Object.assign(next.rest.ui_state, { first_run: { version: 1, step: "project" }, workspace_registrations: [] });
-  return next;
+  Object.assign(next.rest.ui_state, { first_run: { version: 1, step: "project" }, first_run_choices: { way }, workspace_registrations: [] });
+  return Object.assign(next, { desk });
 };
 
-const way = (id: "practice" | "project") => document.querySelector<HTMLButtonElement>(`[data-first-run-way="${id}"]`)!;
+const DESK = { selection: { agent: null, model: null, effort: null }, agents: [{ id: "claude", label: "Claude Code", state: "ready" }], settings: { enabled: true, location: "desk", threads_cap: null, permission: "allow_all" }, lane: {} };
+const card = (way: "terminal" | "bot") => document.querySelector<HTMLButtonElement>(`[data-first-run-way-card="${way}"]`)!;
+const way = (id: "practice" | "project" | "bot") => document.querySelector<HTMLButtonElement>(`[data-first-run-way="${id}"]`)!;
 const navigation = (events: Parameters<DispatchFn>[0][]) => events.filter((event) => event.kind === "first_run_advance").map((event) => event.payload);
+const drafts = (events: Parameters<DispatchFn>[0][]) => events.filter((event) => event.kind === "first_run_draft").map((event) => event.payload);
 
-it("asks how to start with two ways and Skip for now, and no choice to confirm", async () => {
+it("asks which way of working with two cards that play the same work, Choose later and Back, and no choice to confirm", async () => {
   window.hideHost = { kind: "electron", platform: "darwin", openPractice: vi.fn() } as never;
   const { unmount } = await mount(startStep());
-  expect(way("practice")).not.toBeNull();
-  expect(way("project")).not.toBeNull();
-  expect(document.querySelector("[data-first-run-skip]")).not.toBeNull();
-  // Each way is the button: no selected tile waits for a Continue.
-  expect(document.querySelector("[data-first-run-next], [data-onboarding-apply], [role=radio]")).toBeNull();
-  expect(document.querySelector("[data-add-project-browse]")).toBeNull();
+  expect(card("terminal")).not.toBeNull();
+  expect(card("bot")).not.toBeNull();
+  // Neither card is ranked: the same part, the same look.
+  expect(card("terminal").className).toBe(card("bot").className);
+  expect(document.querySelector('[data-first-run-way-picture="terminal"]')).not.toBeNull();
+  expect(document.querySelector('[data-first-run-way-picture="bot"]')).not.toBeNull();
+  expect(document.querySelector("[data-first-run-skip]")?.textContent).toBe("Choose later");
+  expect(document.querySelector("[data-first-run-back]")).not.toBeNull();
+  // Each card is the button: no selected tile waits for a Continue, and how to start comes after.
+  expect(document.querySelector("[data-first-run-next], [data-onboarding-apply], [role=radio], [data-first-run-way]")).toBeNull();
   await unmount();
 });
 
-it("practice first ends the wizard and opens the practice window on the mission flow", async () => {
+it("a card goes straight to how to start in that way, saves it, and Back returns to the two cards", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", openPractice: vi.fn() } as never;
+  const { events, unmount } = await mount(startStep());
+  await act(async () => card("bot").click());
+  expect(drafts(events).at(-1)).toEqual({ way: "bot" });
+  expect(document.querySelector('[data-first-run-start="bot"]')).not.toBeNull();
+  expect(way("practice")).not.toBeNull();
+  expect(way("bot")).not.toBeNull();
+  expect(way("project")).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-first-run-back]")!.click());
+  expect(drafts(events).at(-1)).toEqual({ way: null });
+  expect(card("terminal")).not.toBeNull();
+  // Back inside the step is not the wizard's Back to notifications.
+  expect(events.some((event) => event.kind === "first_run_back")).toBe(false);
+  await unmount();
+});
+
+it("reopens how to start in the way the draft kept, after a reload", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", openPractice: vi.fn() } as never;
+  const { unmount } = await mount(startStep("terminal"));
+  expect(document.querySelector('[data-first-run-start="terminal"]')).not.toBeNull();
+  expect(way("project")).not.toBeNull();
+  expect(card("terminal")).toBeNull();
+  await unmount();
+});
+
+it("practice first ends the wizard and opens the way's own chapter: several agents for terminals, handing work to a bot for the bot", async () => {
   const openPractice = vi.fn();
   window.hideHost = { kind: "electron", platform: "darwin", openPractice } as never;
-  const { events, unmount } = await mount(startStep());
-  await act(async () => way("practice").click());
+  for (const [picked, chapter] of [["terminal", "agents"], ["bot", "hide-bots"]] as const) {
+    const { events, unmount } = await mount(startStep(picked));
+    await act(async () => way("practice").click());
+    expect(navigation(events)).toEqual([{ from: "project" }]);
+    expect(openPractice).toHaveBeenLastCalledWith(expect.any(String), chapter, false);
+    await unmount();
+  }
+});
+
+it("talking to the bot now ends the wizard and opens Hide's room", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", openPractice: vi.fn() } as never;
+  const { events, unmount } = await mount(startStep("bot"));
+  expect(way("bot").dataset.firstRunBot).toBe("ready");
+  await act(async () => way("bot").click());
   expect(navigation(events)).toEqual([{ from: "project" }]);
-  expect(openPractice).toHaveBeenCalledWith(expect.any(String), "mission", false);
+  expect(useUiStore.getState().deskRoom.bot).toBe("hide");
+  expect(useUiStore.getState().screen?.kind).toBe("desk");
   await unmount();
 });
 
-it("Add a project shows Add project's views, keeps them through a cancelled pick, and Back returns to the two ways", async () => {
+it("with Hide Bot off, says the press turns it on, turns it on, and opens Hide's room once the core says it is on", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", openPractice: vi.fn() } as never;
+  useUiStore.setState({ screen: { kind: "main" } } as never);
+  const off = { ...DESK, settings: { ...DESK.settings, enabled: false } };
+  const { events, unmount } = await mount(startStep("bot", off));
+  expect(way("bot").dataset.firstRunBot).toBe("off");
+  expect(way("bot").textContent).toContain("Hide Bot is off");
+  await act(async () => way("bot").click());
+  expect(events.find((event) => event.kind === "desk_settings_set")?.payload).toEqual({ enabled: true, location: "desk", threads_cap: null });
+  expect(useUiStore.getState().screen?.kind).toBe("main");
+  await act(async () => useShellStore.setState({ desk: DESK } as never));
+  expect(useUiStore.getState().deskRoom.bot).toBe("hide");
+  expect(useUiStore.getState().screen?.kind).toBe("desk");
+  await unmount();
+});
+
+it("with no agent the bot can send to, says so under talking to the bot", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", openPractice: vi.fn() } as never;
+  const none = { ...DESK, agents: [{ id: "claude", label: "Claude Code", state: "cli_missing" }] };
+  const { unmount } = await mount(startStep("bot", none));
+  expect(way("bot").dataset.firstRunBot).toBe("no_agent");
+  expect(way("bot").textContent).toContain("no agent to run on yet");
+  await unmount();
+});
+
+it("Add a project shows Add project's views, keeps them through a cancelled pick, and Back returns to how to start", async () => {
   const pickFolder = vi.fn(async () => null);
   const openPractice = vi.fn();
   window.hideHost = { kind: "electron", platform: "darwin", pickFolder, openPractice } as never;
-  const { events, unmount } = await mount(startStep());
+  const { events, unmount } = await mount(startStep("terminal"));
   await act(async () => way("project").click());
-  expect(events.filter((event) => event.kind === "first_run_draft").at(-1)?.payload).toMatchObject({ project_form: { view: "add" } });
+  expect(drafts(events).at(-1)).toMatchObject({ project_form: { view: "add" } });
   await act(async () => document.querySelector<HTMLButtonElement>("[data-add-project-browse]")!.click());
   expect(pickFolder).toHaveBeenCalledOnce();
   expect(document.querySelector("[data-add-project-browse]")).not.toBeNull();
   expect(navigation(events)).toEqual([]);
   await act(async () => document.querySelector<HTMLButtonElement>("[data-first-run-back]")!.click());
   expect(way("project")).not.toBeNull();
-  expect(events.filter((event) => event.kind === "first_run_draft").at(-1)?.payload).toMatchObject({ project_form: { view: "" } });
-  // Back inside the step is not the wizard's Back to notifications.
+  expect(drafts(events).at(-1)).toMatchObject({ project_form: { view: "" } });
   expect(events.some((event) => event.kind === "first_run_back")).toBe(false);
   expect(openPractice).not.toHaveBeenCalled();
   await unmount();
 });
 
-it("Skip for now ends the wizard on the empty Home without opening the practice window", async () => {
+it("Choose later ends the wizard on the empty Home without opening the practice window", async () => {
   const openPractice = vi.fn();
   window.hideHost = { kind: "electron", platform: "darwin", openPractice } as never;
   const { events, unmount } = await mount(startStep());

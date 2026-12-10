@@ -12,11 +12,12 @@ import { DESK_ANSWER_MAX } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { composingKey } from "../../keys";
 import type { AskWay } from "../../deskThreadCall";
-import type { DeskItem } from "../../snapshot";
+import type { DeskItem, DeskThreadOpener } from "../../snapshot";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { SessionChip } from "./session-chip";
+import { ThreadClock } from "./thread-clock";
 
 export type DeskBotAsk = Extract<DeskItem, { kind: "ask" }>;
 
@@ -25,29 +26,45 @@ export const BOT_ASK_FRAME = "flex min-w-0 flex-col border border-warning/50";
 
 /**
  * A question once answered, or replaced by the agent's next one: one dim line, what became of it and the question, the
- * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`).
+ * desktop's at its text size (`compact`) and the phone's at a touch screen's (`touch`). An answer an outside connection
+ * wrote reads as its words, the connection's name and when (`by`; PRD external-connections B11, B12; final3.html ③:
+ * `답함 · "응 보내줘" · Hermes 13:14`), so the line says who answered; the operator's says the question.
  */
-export function BotAskFold({ answered, question, size, ...data }: { answered: boolean; question: string; size: "compact" | "touch" } & Record<`data-${string}`, string | undefined>) {
+export function BotAskFold({ answered, question, size, by = null, ...data }: { answered: boolean; question: string; size: "compact" | "touch"; by?: { name: string; text: string; at_ms: number } | null } & Record<`data-${string}`, string | undefined>) {
   const { t } = useInterfaceTranslation();
   return (
     <p className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", size === "compact" ? "text-micro" : "text-body")} title={question} {...data}>
       <MessageCircleQuestionIcon aria-hidden="true" className={cn("shrink-0", size === "compact" ? "size-(--size-icon-sm)" : "size-(--size-icon)")} />
       <span className="shrink-0">{t(answered ? "desk.botAsk.answered" : "desk.botAsk.replaced")}</span>
       <span aria-hidden="true">·</span>
-      <span className="min-w-0 truncate">{question}</span>
+      {by ? (
+        <>
+          <span className="min-w-0 truncate">“{by.text}”</span>
+          <span aria-hidden="true">·</span>
+          <span className="shrink-0 font-medium text-subtle-foreground" data-desk-ask-answered-by={by.name}>{by.name}</span>
+          <ThreadClock at={by.at_ms} />
+        </>
+      ) : <span className="min-w-0 truncate">{question}</span>}
     </p>
   );
 }
 
-export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
+/** Who answered a question, when an outside connection did: its name, its words and when. */
+export function connectionAnswer(answer: { text: string; at_ms: number; author?: DeskThreadOpener } | null | undefined): { name: string; text: string; at_ms: number } | null {
+  return answer?.author?.kind === "connection" ? { name: answer.author.name, text: answer.text, at_ms: answer.at_ms } : null;
+}
+
+export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
   /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
   who?: string;
   /** Sends `text` as the thread's reply; false when the core refused it, so the card can be answered again. */
   /** `way`: a choice pressed, or the operator's own words, even when they spell a choice (B52). */
   onAnswer: (text: string, way: AskWay) => Promise<boolean>;
-  /** Opens the session the question is about beside the thread. */
-  onSession: (paneId: string) => void;
+  /** Opens the session the question is about beside the thread; absent where the screen opens no session (the phone, B40). */
+  onSession?: (paneId: string) => void;
+  /** `touch` on the phone: every press a finger's height, as its fold is. */
+  size?: "compact" | "touch";
   /** Opens with `직접 답하기`'s field already holding these words, for the gallery. */
   defaultOwn?: string;
 }) {
@@ -58,9 +75,11 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
   const [sending, setSending] = useState(false);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return <BotAskFold answered={answer !== null} question={item.question} size="compact" data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
+    return <BotAskFold answered={answer !== null} question={item.question} size={size} by={connectionAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
+  const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
+  const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
   const answer = (text: string, way: AskWay) => {
     const words = text.trim();
@@ -75,13 +94,13 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
       <p className="flex min-w-0 items-baseline gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning">{t("desk.botAsk.kind")}</span>
         <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>
-        {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={() => onSession(item.session!.pane_id)} /></span> : null}
+        {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
       </p>
-      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground [overflow-wrap:anywhere]" data-desk-ask-question="true">{item.question}</p>
+      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{item.question}</p>
       {item.choices.length > 0 ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (
-            <Button key={at} variant="secondary" size="sm" className="max-w-full" disabled={sending} data-desk-ask-choice={at} onClick={() => answer(choice, "choice")}>
+            <Button key={at} variant="secondary" size="sm" className={cn("max-w-full", touch)} disabled={sending} data-desk-ask-choice={at} onClick={() => answer(choice, "choice")}>
               <span className="min-w-0 truncate">{choice}</span>
             </Button>
           ))}
@@ -97,6 +116,7 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
             placeholder={t("desk.botAsk.ownPlaceholder")}
             aria-label={t("desk.botAsk.ownLabel")}
             data-desk-ask-own="true"
+            className={size === "touch" ? "h-(--size-touch-target)" : undefined}
             onChange={(event) => setOwn(event.target.value)}
             onKeyDown={(event) => {
               if (composingKey(event)) return;
@@ -104,15 +124,15 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn }: {
               else if (event.key === "Escape" && item.choices.length > 0) { event.preventDefault(); event.stopPropagation(); setOwn(null); }
             }}
           />
-          <Button variant="secondary" size="sm" disabled={sending || !own.trim()} data-desk-ask-send="true" onClick={() => answer(own, "direct")}>
+          <Button variant="secondary" size="sm" className={touch} disabled={sending || !own.trim()} data-desk-ask-send="true" onClick={() => answer(own, "direct")}>
             {t("desk.botAsk.send")}<CornerDownLeftIcon aria-hidden="true" />
           </Button>
         </div>
       ) : null}
-      {session || own === null ? (
+      {go || own === null ? (
         <div className="flex flex-wrap items-center justify-end gap-sm">
-          {session ? <Button variant="text" size="inline" className="text-caption" data-desk-ask-go="true" onClick={() => onSession(item.session!.pane_id)}>{t("desk.botAsk.session")}</Button> : null}
-          {own === null ? <Button variant="text" size="inline" className="text-caption" disabled={sending} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
+          {go ? <Button variant="text" size="inline" className={cn("text-caption", touch)} data-desk-ask-go="true" onClick={go}>{t("desk.botAsk.session")}</Button> : null}
+          {own === null ? <Button variant="text" size="inline" className={cn("text-caption", touch)} disabled={sending} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
         </div>
       ) : null}
     </section>

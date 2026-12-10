@@ -46,6 +46,7 @@ fn list(version: u64, env: Option<Vec<(&str, &str)>>) -> ProfileList {
                     .collect()
             }),
             version: 1,
+            program_words: false,
             removing: false,
             place: None,
             login: None,

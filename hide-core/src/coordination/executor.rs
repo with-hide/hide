@@ -954,6 +954,7 @@ pub(crate) fn run(
             actor: asserted,
             keep_pane,
         } => super::end::end(&client, &authority, &actor, id, asserted, keep_pane),
+        Command::Adopt { id } => adopt(&client, &authority, &actor, id),
         Command::Register {
             check,
             machine,
@@ -1069,6 +1070,111 @@ pub(super) fn publish_tokens(client: &Client, engine: &dyn Engine, id: &str) -> 
     }
     Ok(())
 }
+/// `hide agent adopt <id>`: adopts a live agent whose parent existed and has
+/// ended with no agent after it, reusing the shared handover helper, then
+/// refreshes lineage tokens and asks the child's machine to read again.
+fn adopt(
+    client: &Client,
+    authority: &Authority,
+    actor: &Actor,
+    id: String,
+) -> Result<Value, String> {
+    let facts = {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let runtime = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        runtime.adopt_facts(actor, &authority.context, &id)?
+    };
+    let heir = if facts.already_registered {
+        None
+    } else if let Some(record) = facts.caller_record {
+        Some(Box::new(record))
+    } else {
+        // Avoid querying the engine on clear eligibility refusals.
+        let ledger = state(client)?;
+        super::check_adopt(&ledger, actor, &id, facts.mission_role, facts.same_project)?;
+        Some(Box::new(build_own_record(
+            client,
+            actor,
+            facts.caller_project,
+        )?))
+    };
+    mutate(
+        client,
+        authority,
+        actor,
+        Mutation::Adopt {
+            id: id.clone(),
+            heir,
+            mission_role: facts.mission_role,
+            same_project: facts.same_project,
+        },
+    )?;
+    let (ledger, sleeping) = registrations(client)?;
+    let record = ledger
+        .agents
+        .iter()
+        .find(|record| record.id == id)
+        .ok_or("agent_unavailable")?;
+    // The lineage writer's own plan writes the same tokens when this first
+    // write fails or the child's machine cannot be reached now; the adopt
+    // it describes is made.
+    if !sleeping.asleep.contains(&record.id) && !sleeping.closed.contains(&record.id) {
+        let written = context(client, &record.machine)
+            .and_then(|ctx| publish_tokens(client, ctx.engine.as_ref(), &id));
+        if let Err(error) = written {
+            crate::diagnostic!(json!({
+                "component": "lineage", "kind": "write_failed", "agent_id": id, "message": error,
+            }));
+        }
+    }
+    // The adopt is made: a runtime that is gone has no session to read again.
+    if let Some(runtime) = client.runtime.upgrade()
+        && let Ok(mut runtime) = runtime.lock()
+    {
+        runtime.read_machine_again(&record.machine);
+    }
+    Ok(view(record, &ledger, &sleeping, actor.pane_reader()))
+}
+
+/// Builds the caller's own registration record from what the engine reports of
+/// its pane (`own_registration`, `adopt`).
+fn build_own_record(
+    client: &Client,
+    actor: &Actor,
+    project: Option<String>,
+) -> Result<AgentRecord, String> {
+    let CoordinationContext {
+        engine,
+        host_scope,
+        machine: native_machine,
+        on_node,
+        ..
+    } = context(client, &actor.device_id)?;
+    let observed = agents(engine.as_ref())?;
+    let native = observed
+        .iter()
+        .find(|agent| {
+            actor_for(agent, &actor.device_id, on_node)
+                .is_ok_and(|current| current.same_identity(actor))
+        })
+        .ok_or("parent_unavailable")?;
+    record(
+        native,
+        HostIdentity {
+            machine: &actor.device_id,
+            scope: &host_scope,
+            native_machine: &native_machine,
+            on_node,
+        },
+        native.pane_id.clone(),
+        // The engine's name for the caller while it has one; a caller the engine never
+        // named stays unnamed instead of taking its pane id for a name.
+        native.name.clone(),
+        None,
+        project,
+    )
+}
+
 /// The caller's own live registration, made from what the engine reports of its
 /// pane when it has none yet: a spawn's parent, and the session that takes a
 /// mission over (`Command::RegisterSelf`). Converges on the existing record.
@@ -1087,36 +1193,7 @@ fn own_registration(
         // report: its record is the origin it registers here, once.
         return register_code_owned(client, authority, actor);
     }
-    let CoordinationContext {
-        engine,
-        host_scope,
-        machine: native_machine,
-        on_node,
-        ..
-    } = context(client, &actor.device_id)?;
-    let observed = agents(engine.as_ref())?;
-    let native = observed
-        .iter()
-        .find(|agent| {
-            actor_for(agent, &actor.device_id, on_node)
-                .is_ok_and(|current| current.same_identity(actor))
-        })
-        .ok_or("parent_unavailable")?;
-    let record = record(
-        native,
-        HostIdentity {
-            machine: &actor.device_id,
-            scope: &host_scope,
-            native_machine: &native_machine,
-            on_node,
-        },
-        native.pane_id.clone(),
-        // The engine's name for the caller while it has one; a caller the engine never
-        // named stays unnamed instead of taking its pane id for a name.
-        native.name.clone(),
-        None,
-        project,
-    )?;
+    let record = build_own_record(client, actor, project)?;
     mutate(
         client,
         authority,
@@ -1340,6 +1417,21 @@ fn check_target(
     }
 }
 
+/// Asks the paired machine `device`'s own core whether `folder` is a
+/// plain-folder project of it, where this core cannot tell
+/// (`Runtime::project_ask`). The ask is made under the runtime lock and sent
+/// after it is released.
+fn judge_there(client: &Client, device: &str, folder: &str) -> Result<(), String> {
+    let ask = client
+        .runtime
+        .upgrade()
+        .ok_or("delivery_unavailable")?
+        .lock()
+        .map_err(|_| "delivery_unavailable")?
+        .project_ask(device, folder)?;
+    ask.map_or(Ok(()), |ask| ask.run(TARGET_CHECK_TIMEOUT))
+}
+
 /// Judges whether `kind` on `machine` has Hide's hook in place, from that
 /// machine's kit report, before anything is made for the spawn
 /// (`runtime::start_hook`). Where a pass may put it in place, one runs on
@@ -1561,12 +1653,19 @@ fn spawn(
                 intent,
                 // A retry whose pane exists needs the device only to be
                 // reachable: the repository and the agent were already used.
-                // A plain folder is no repository; the core found it among
-                // the device's projects (`Runtime::spawn_place`).
+                // A plain folder is no repository; its project is judged
+                // below and by the core (`Runtime::spawn_place`).
                 (!started && branch.is_some()).then_some(repo.as_str()),
                 !started,
             )?;
         }
+    }
+    // A paired machine's plain folder this core lists no project for is that
+    // machine's own Hide's to judge, before anything is reserved. Asked here
+    // so a start that waited in a queue is judged too; a retry is judged by
+    // what it already did.
+    if branch.is_none() && earlier.is_none() {
+        judge_there(client, machine.as_deref().unwrap_or(&actor.device_id), repo)?;
     }
     // A mission's spawn that may still make its worktree is judged against
     // the mission's project before anything is reserved, so a refused one
@@ -1735,7 +1834,7 @@ fn spawn(
     // A device that stops answering partway leaves the spawn reserved and
     // resumable: the caller is told the device is unavailable, and the same
     // command continues once it answers again.
-    let (spawn_id, on_device) = (reserved.id.clone(), reserved.machine.is_some());
+    let spawn_id = reserved.id.clone();
     // A worktree spawn of a mission is judged against its project first.
     let placed = (|| -> Result<Value, String> {
         // A start stopped after the engine named its pane and before its
@@ -2559,10 +2658,10 @@ fn spawn(
             "component": "spawn", "kind": "spawn.unfinished", "spawn": spawn_id,
             "reason": reason,
         }));
-        if on_device {
-            device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
-        } else {
+        if on_node {
             reason
+        } else {
+            device_unreachable(engine.as_ref(), &child_device, &spawn_id, reason)
         }
     })
 }
@@ -3141,7 +3240,7 @@ fn with_permission(
 /// the later one winning: Codex's `-c` configuration override.
 fn overridden_later(kind: &str, name: &str) -> bool {
     name == "-c"
-        && hide_agent_adapter::adapter(kind).and_then(|row| row.start)
+        && hide_agent_adapter::builtin_adapter(kind).and_then(|row| row.start)
             == Some(hide_agent_adapter::LaunchDialect::Codex)
 }
 

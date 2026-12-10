@@ -33,12 +33,10 @@ impl Runtime {
         command: PaneCommand,
     ) -> Result<Prepared, String> {
         command.check()?;
-        // A bot reads panes and types into them as the operator does (PRD
-        // hide-external-control B20, B21, B28), an own-mode bot those of its
-        // own work (mission-87), which `own` holds; it has no pane to open
-        // another beside or a checkout to name. Desk does as a bot of the
-        // whole Hide does.
-        let mut own = None;
+        // A full connection reads panes and types into them as the operator
+        // does (PRD hide-external-control B20, B21, B28); it has no pane to
+        // open another beside or a checkout to name. Desk does as a full
+        // connection does.
         let mut thread_answer = None;
         let (caller_pane, context) = match Caller::parse(caller) {
             Caller::Pane(caller_pane) => {
@@ -65,21 +63,6 @@ impl Runtime {
                     thread_answer = Some(self.desk_thread_send_target(thread, device, pane)?);
                 }
                 self.broad_authority(device, broad, crate::access::pane_need(&command))?;
-                own = self.own_work(caller);
-                if let Some(own) = &own {
-                    match &command {
-                        PaneCommand::Read { pane, .. }
-                        | PaneCommand::ReadScreen { pane }
-                        | PaneCommand::Send { pane, .. } => {
-                            super::access::hold(self.own_pane(own, device, pane))?;
-                        }
-                        // Held on what it resolves to, below.
-                        PaneCommand::AgentRead { .. } => {}
-                        PaneCommand::Open { .. } | PaneCommand::Purpose { .. } => {
-                            return Err(crate::access::NEEDS_AGENT.into());
-                        }
-                    }
-                }
                 ("", expected.clone())
             }
             _ => return Err("pane_required".into()),
@@ -103,7 +86,6 @@ impl Runtime {
             crate::address::Reader::On(device),
             caller_pane,
             &context,
-            own.as_ref(),
             command,
         )?;
         prepared.thread_answer = thread_answer;
@@ -111,16 +93,13 @@ impl Runtime {
     }
 
     /// What `command` does for a caller already admitted: `caller_pane` is
-    /// its pane, empty for one that has none, `context` where it runs, and
-    /// `own` the work an own-mode bot's `agent read` is held to, none for
-    /// every other caller.
+    /// its pane, empty for one that has none, and `context` where it runs.
     pub(super) fn pane_command_as(
         &self,
         device: &str,
         reader: crate::address::Reader<'_>,
         caller_pane: &str,
         context: &Context,
-        own: Option<&super::access::OwnWork>,
         command: PaneCommand,
     ) -> Result<Prepared, String> {
         if let Some(step) = self.guest_pane_step(&command)? {
@@ -198,7 +177,7 @@ impl Runtime {
                 )
             }
             PaneCommand::AgentRead { agent, lines } => {
-                let observation = self.agent_read_target(device, &agent, own)?;
+                let observation = self.agent_read_target(device, &agent)?;
                 agent_kind = Some(observation.actor.kind.clone());
                 (
                     observation.actor.device_id.clone(),
@@ -325,21 +304,13 @@ impl Runtime {
     }
 
     /// The agent `hide agent read` reads: the one `key` names (`Runtime::
-    /// resolve_target`), as the engine shows it now, held to an own-mode
-    /// bot's work (`own`).
+    /// resolve_target`), as the engine shows it now.
     fn agent_read_target(
         &self,
         device: &str,
         key: &str,
-        own: Option<&super::access::OwnWork>,
     ) -> Result<&super::delivery::Observation, String> {
         let target = self.resolve_target(None, device, key)?;
-        if let Some(own) = own {
-            super::access::hold(matches!(
-                &target,
-                Some(super::delivery::Target::Agent(record)) if own.agents.contains(&record.id)
-            ))?;
-        }
         let actor = target
             .as_ref()
             .and_then(super::delivery::Target::actor)

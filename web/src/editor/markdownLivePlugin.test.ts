@@ -185,6 +185,17 @@ describe("markdown live links", () => {
     expect(opened).toEqual([]);
   });
 
+  // mission-135 tray-phone: a finger's tap soon after another reaches the page as a second click (Linux Chromium counts a
+  // phone screen's taps so); a tap selects no word, so it opens the link all the same, while a mouse's second click does not.
+  it("opens a link on a finger's tap that the browser counted as a second click", () => {
+    const { view, opened } = text(forms.bare, true);
+    const touch = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 10, clientY: 10 });
+    Object.defineProperty(touch, "pointerType", { value: "touch" });
+    view.contentDOM.querySelector(".cm-md-link")!.dispatchEvent(touch);
+    press(view, "click", { detail: 2, clientX: 10, clientY: 10 });
+    expect(opened).toEqual([address]);
+  });
+
   it("opens a link on a click that stayed put inside words still selected, which the browser lets go only after the click", () => {
     const { view, opened } = text(forms.bare, true);
     document.getSelection()!.selectAllChildren(view.contentDOM);

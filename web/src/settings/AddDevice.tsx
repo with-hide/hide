@@ -21,7 +21,7 @@
 // Hide runs is connected to, any other is added and used over WSL until its
 // row connects it.
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import type { Actions } from "../actions";
 import { Button } from "../components/ui/button";
@@ -178,7 +178,7 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
   // What the chosen Host or distribution is read as, and its one press with SSH alone beside it, under the chosen row (Doop ⑥).
   const card =
     chosen === null ? null : (
-      <div className="ml-[calc(var(--size-icon)+var(--spacing-md))] mr-md mb-sm space-y-sm rounded-md bg-secondary px-md py-sm" data-add-device-card={chosen}>
+      <HostCard data-add-device-card={chosen}>
         {looking ? <Status tone="pending" data-ssh-look="looking">{t("pairing.ssh.looking")}</Status> : null}
         {lookLine ? <Status tone={lookLine.tone} data-ssh-look={looked?.state}>{t(lookLine.key)}</Status> : null}
         {way && way.kind !== "looking" ? <HostRead way={way} name={name} /> : null}
@@ -198,7 +198,7 @@ export function AddDevice({ actions, devices, helperRoot, cliDir, onClose, onSho
             ) : null}
           </div>
         )}
-      </div>
+      </HostCard>
     );
   return (
     <div className="space-y-md" data-add-device-form="true">
@@ -245,13 +245,18 @@ function serverAddOutcome(answered: PairingResult): SwitchOutcome | null {
   return { kind: "failed", reason: answered.reason ?? "" };
 }
 
+/** The card under the chosen Host's row (Doop ⑥): what it was read as and its one press, set in under the radio. */
+export function HostCard({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string>) {
+  return <div className="ml-[calc(var(--size-icon)+var(--spacing-md))] mr-md mb-sm space-y-sm rounded-md bg-secondary px-md py-sm" {...data}>{children}</div>;
+}
+
 /**
  * What the chosen Host was read as, in one line before the press (Doop ⑥):
  * its system and whether Hide is there, and what connecting it as a server
  * does; a Host that cannot be a server says why, as a fact to read, not a
  * warning (operator decision 2026-11-28).
  */
-function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; name: string }) {
+export function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; name: string }) {
   const { t } = useInterfaceTranslation();
   const system = way.kind === "ssh" ? null : systemName(way.system);
   const read =
@@ -277,7 +282,7 @@ function HostRead({ way, name }: { way: Exclude<AddWay, { kind: "looking" }>; na
 }
 
 /** One Host: chosen with a radio, or dimmed with why it cannot be (B51, B52). */
-function HostRow({ choice, disabled, onShow }: { choice: HostChoice; disabled: boolean; onShow: (() => void) | null }) {
+export function HostRow({ choice, disabled, onShow }: { choice: HostChoice; disabled: boolean; onShow: (() => void) | null }) {
   const { t } = useInterfaceTranslation();
   const note = useId();
   const unavailable = choice.kind !== "available";
@@ -294,7 +299,7 @@ function HostRow({ choice, disabled, onShow }: { choice: HostChoice; disabled: b
       </span>
       {reason ? (
         <span className="flex max-w-1/2 shrink-0 flex-col items-end gap-xxs text-right text-body text-muted-foreground">
-          <span id={note} className="break-words break-keep" data-ssh-host-note={choice.alias}>
+          <span id={note} className="break-keep" data-ssh-host-note={choice.alias}>
             {reason}
           </span>
           <AddedWay onShow={onShow} data-ssh-host-server={choice.alias} />
@@ -338,7 +343,7 @@ function WslRow({ choice, disabled, onShow }: { choice: WslChoice; disabled: boo
       {reason ? (
         <span className="flex max-w-1/2 shrink-0 flex-col items-end gap-xxs text-right text-body text-muted-foreground">
           <span id={note} className="flex flex-col gap-xxs">
-            <span className="break-words break-keep" data-wsl-distro-note={choice.distro}>{reason}</span>
+            <span className="break-keep" data-wsl-distro-note={choice.distro}>{reason}</span>
             {/* The command the reason ends on, under it, wrapping only between its words. */}
             {command ? <span className="break-words font-mono text-subtle-foreground" data-wsl-command={choice.distro}>{command}</span> : null}
           </span>

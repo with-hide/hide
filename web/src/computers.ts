@@ -88,11 +88,13 @@ export function screenState(peer: Peer): ScreenState {
   // The machine's one state, read in the order its row says it (`peerState`).
   const { state } = peerState(peer);
   switch (state) {
-    // An ask changes who is asked, not which side must update (B22).
+    // An ask changes who is asked, not which side must update (B22); an
+    // ask made while the two are connected (issue 3786) leaves the
+    // screen as it is until that computer restarts into the update.
     case "update_here_asked":
-      return "update_here";
+      return peer.connected ? (grantStop(peer) ?? "ready") : "update_here";
     case "update_there_asked":
-      return "update_there";
+      return peer.connected ? (grantStop(peer) ?? "ready") : "update_there";
     case "unpaired":
     case "removing":
       return "no_grant";

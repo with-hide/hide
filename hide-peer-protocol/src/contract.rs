@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::build::{self, BuildFile, FileMessage};
 use crate::core::{self, Agent, Ask, CoreMessage, Item, Party};
 use crate::event::{self, Acked, Event};
-use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange};
+use crate::hello::{self, GrantState, Hello, HelloFrame, LinkRange, Takes};
 use crate::launch::{
     self, BoxFull, EndMode, FromNode, HandedTo, Installation, Position, Ready, ToNode,
 };
@@ -103,6 +103,8 @@ fn hello_frames() -> Vec<HelloFrame> {
             HelloFrame::Grant { .. }
             | HelloFrame::Update
             | HelloFrame::UpdateAnswer { .. }
+            | HelloFrame::Updates { .. }
+            | HelloFrame::AutoMatch { .. }
             | HelloFrame::Beat => {}
         }
     }
@@ -118,6 +120,11 @@ fn hello_frames() -> Vec<HelloFrame> {
             reason: Some(String::new()),
         },
         HelloFrame::Beat,
+        HelloFrame::Updates {
+            takes: Takes::Auto,
+            auto_match: true,
+        },
+        HelloFrame::AutoMatch { on: true },
     ]
 }
 
@@ -329,6 +336,47 @@ fn core_messages() -> Vec<CoreMessage> {
     ]
 }
 
+/// A told list with every field it can carry.
+fn sample_told() -> crate::told::Told {
+    let text = String::new;
+    crate::told::Told {
+        needs_you: 1,
+        done: 0,
+        rows: vec![crate::told::WorkRow {
+            id: text(),
+            group: text(),
+            title: text(),
+            agent_kind: text(),
+            place: Some(text()),
+            mark: text(),
+            status_code: text(),
+            detail: Some(text()),
+            read: true,
+            changed_at_unix_ms: Some(0),
+            line: Some(serde_json::json!({})),
+            turn: Some(serde_json::json!({})),
+            ask: Some(serde_json::json!({})),
+            wait: Some(text()),
+            wait_count: 1,
+            wait_subagents: 1,
+            background_left: 1,
+            children_left: 1,
+            subagents_left: 1,
+            asks_behind: 1,
+        }],
+        lines_needs_you: 1,
+        lines: vec![crate::told::WorkLine {
+            kind: text(),
+            id: text(),
+            title: text(),
+            detail: Some(text()),
+            changed_at_unix_ms: Some(0),
+            place: Some(text()),
+            mission: Some(serde_json::json!({})),
+        }],
+    }
+}
+
 fn sample_work_name() -> crate::core::WorkName {
     crate::core::WorkName {
         pane: String::new(),
@@ -538,6 +586,8 @@ pub fn shape() -> Value {
             "link_fields": fields(&sample_hello.link),
             "frames": messages(&HelloFrame::TYPES, &hello_frames()),
             "grant_states": names!(GrantState: None, Pending, Active, Paused, Revoked),
+            "takes": names!(Takes: Auto, Manual, Source),
+            "update_not_started": hello::not_started::ALL,
         },
         "streams": {
             "header_bytes": stream::HEADER_BYTES,
@@ -582,8 +632,21 @@ pub fn shape() -> Value {
             "work_fields": fields(&sample_work()),
             "max_work_branch_bytes": crate::core::MAX_WORK_BRANCH_BYTES,
             "max_work_mark_bytes": crate::core::MAX_WORK_MARK_BYTES,
+            "told": {
+                "fields": fields(&sample_told()),
+                "row_fields": fields(&sample_told().rows[0]),
+                "line_fields": fields(&sample_told().lines[0]),
+                "groups": crate::told::GROUPS,
+                "line_kinds": crate::told::LINE_KINDS,
+                "max_rows": crate::told::MAX_ROWS,
+                "max_name_chars": crate::told::MAX_NAME_CHARS,
+                "max_detail_chars": crate::told::MAX_DETAIL_CHARS,
+                "max_row_line_bytes": crate::told::MAX_ROW_LINE_BYTES,
+                "max_line_mission_bytes": crate::told::MAX_LINE_MISSION_BYTES,
+                "line_missions_budget": crate::told::LINE_MISSIONS_BUDGET,
+            },
             "items": names!(Item: Agent, Pane),
-            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage),
+            "asks": names!(Ask: Delivery, Pane, Settings, Store, Usage, Catalog, Project),
             "store_head_fields": fields(&crate::core::StoreHead { call: 0, bytes: 0 }),
         },
         "file": {

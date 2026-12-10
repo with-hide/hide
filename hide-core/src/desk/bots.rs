@@ -94,6 +94,9 @@ pub(crate) struct Bot {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The agent's profile by id; none for its built-in one (mission-132).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// What its room's box has picked for the next post; the default bot's
     /// is `desk.json`'s `selection`, and its own stays empty.
     #[serde(default)]
@@ -142,8 +145,10 @@ impl Bot {
             Some(self.words.as_str()),
             self.model.as_deref(),
             self.effort.as_deref(),
+            self.profile.as_deref(),
             self.selection.model.as_deref(),
             self.selection.effort.as_deref(),
+            self.selection.profile.as_deref(),
             self.intent.as_deref(),
         ];
         let project = self.project.as_ref().map_or(0, |project| {
@@ -165,13 +170,14 @@ impl Bot {
             + NUMBER * self.threads.len()
     }
 
-    /// The selection a post leaves behind: the bot's own agent, model and
-    /// effort again (D-10, B8).
+    /// The selection a post leaves behind: the bot's own agent, its
+    /// profile, model and effort again (D-10, B8).
     pub(crate) fn own_selection(&self) -> DeskSelection {
         DeskSelection {
             agent: self.agent,
             model: self.model.clone(),
             effort: self.effort.clone(),
+            profile: self.profile.clone(),
         }
     }
 }
@@ -373,6 +379,7 @@ impl BotList {
                 agent,
                 model,
                 effort,
+                profile: None,
                 selection: DeskSelection::default(),
                 project: None,
                 words: String::new(),

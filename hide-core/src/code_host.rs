@@ -85,6 +85,29 @@ pub(crate) fn change_request(
     }
 }
 
+/// An issue as its host names it, made by the host's unit: what a mission
+/// node's issue line shows and opens.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+pub struct IssueRef {
+    pub repository: RepositoryRef,
+    pub number: u32,
+    /// How the host writes its number (`#12`).
+    pub label: String,
+    /// Its own page.
+    pub url: String,
+}
+
+/// Issue `number` of `repository`, with the label and page `unit`, the
+/// repository's host, makes for it.
+pub(crate) fn issue(unit: &dyn CodeHost, repository: RepositoryRef, number: u32) -> IssueRef {
+    IssueRef {
+        label: unit.issue_label(number),
+        url: unit.issue_url(&repository, number),
+        repository,
+        number,
+    }
+}
+
 /// A change request as a person or an agent writes it on a command line
 /// (`hide links pr`, a `--pr` option): its number, written bare, with a
 /// registered host's label (`#12`, `!12`) or as a registered host's address.
@@ -499,6 +522,17 @@ pub(crate) trait CodeHost: Sync {
     /// How the host writes a change request's number (`#12`).
     fn number_label(&self, number: u32) -> String;
 
+    /// Issue `number`'s page.
+    fn issue_url(&self, repository: &RepositoryRef, number: u32) -> String;
+
+    /// The repository and number an issue's address names, and nothing
+    /// else: the address [`CodeHost::issue_url`] makes reads back.
+    fn issue_at(&self, url: &str) -> Option<(RepositoryRef, u32)>;
+
+    /// How the host writes an issue's number (`#12`), which may differ from
+    /// how it writes a change request's.
+    fn issue_label(&self, number: u32) -> String;
+
     /// How a text Hide writes for an agent or the operator names change
     /// request `number` (`PR #12`).
     fn change_request_name(&self, number: u32) -> String;
@@ -689,6 +723,15 @@ impl CodeHosts {
                 .map(|(repository, _)| repository)
         })?;
         let (_, number) = host.change_request_at(url)?;
+        Some((host, repository, number))
+    }
+
+    /// The host, repository and number an issue's address names, by the
+    /// same rule as [`CodeHosts::repository`].
+    pub(crate) fn issue_at(self, url: &str) -> Option<(Host, RepositoryRef, u32)> {
+        let (host, repository) =
+            self.best(|host| host.issue_at(url).map(|(repository, _)| repository))?;
+        let (_, number) = host.issue_at(url)?;
         Some((host, repository, number))
     }
 

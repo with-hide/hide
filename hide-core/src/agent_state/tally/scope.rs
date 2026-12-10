@@ -5,6 +5,38 @@ use crate::model::{MarkCountsSnapshot, SidebarAgentSnapshot, WorkspaceSnapshot};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+/// One connection request that waits for the operator (PRD
+/// external-connections B21): the line the sidebar's 내 차례 draws and the
+/// one notice reads, so neither joins the `access` section.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ConnectionRequestLine {
+    /// The request an approval or a refusal names; a newer request of the
+    /// name replaces it.
+    pub id: String,
+    /// The line it stands on, which the newer request keeps.
+    pub line: String,
+    pub name: String,
+    /// The bot it asks to talk with, by name; absent for a full connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    pub since_unix_ms: u64,
+}
+
+/// An update this machine asked of a paired machine's app that did not
+/// happen (with-hide/hide#3786): its own Needs You line on the scope of the
+/// core's machine, the one way an update of another machine reaches 내 차례.
+/// It stands until that machine updates or is asked again.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PeerUpdateLine {
+    /// The paired machine, by its device id.
+    pub device_id: String,
+    pub name: String,
+    /// How it ended (`PeerUpdate::app_failed`).
+    pub update: crate::peer_machines::PeerUpdate,
+    /// When this core first read it so.
+    pub since_unix_ms: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct GroupCounts {
     pub needs_you: usize,
@@ -40,6 +72,13 @@ pub struct OwnGroups {
     pub automation_looks: AgentGroup,
     /// A Hide Bot thread that asks.
     pub desk_asks: AgentGroup,
+    /// A Hide Bot thread's finished reply not read yet, a result to read as
+    /// a session's finished turn is (mission-132 bot-reads).
+    pub desk_reads: AgentGroup,
+    /// A connection request that waits for the operator's approval.
+    pub connection_requests: AgentGroup,
+    /// An update this machine asked of a paired machine that did not happen.
+    pub peer_updates: AgentGroup,
 }
 
 pub const OWN_GROUPS: OwnGroups = OwnGroups {
@@ -47,6 +86,9 @@ pub const OWN_GROUPS: OwnGroups = OwnGroups {
     automation_asks: AgentGroup::NeedsYou,
     automation_looks: AgentGroup::Done,
     desk_asks: AgentGroup::NeedsYou,
+    desk_reads: AgentGroup::Done,
+    connection_requests: AgentGroup::NeedsYou,
+    peer_updates: AgentGroup::NeedsYou,
 };
 
 impl Default for OwnGroups {
@@ -195,6 +237,26 @@ pub struct Scope {
     /// counted as an automation's ask is; no phone reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub desk_asks: Vec<u64>,
+    /// The Hide Bot threads that hold a finished reply no window has read,
+    /// by number, each its own line to read on the scope of the machine that
+    /// runs Hide Bot, in `desk_threads.reads`' order and counted in
+    /// `groups.done` beside the finished agents, as a session's finished
+    /// turn is (mission-132 bot-reads); never in Needs You nor pushed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub desk_reads: Vec<u64>,
+    /// The connection requests waiting for the operator, each its own Needs
+    /// You line on the scope of the core's machine, oldest first, counted in
+    /// `overview_needs_you` and `groups.needs_you` as `desk_asks` are; no
+    /// phone reads it (PRD external-connections B21).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub connection_requests: Vec<ConnectionRequestLine>,
+    /// The updates this machine asked of a paired machine that did not
+    /// happen, each its own Needs You line on the scope of the core's
+    /// machine, counted as `connection_requests` are; it never rings and no
+    /// phone reads it, since only this computer's Help can ask again
+    /// (with-hide/hide#3786).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub peer_updates: Vec<PeerUpdateLine>,
     /// The group each of the lists above stands in, which its lines are
     /// counted in and drawn in.
     pub own_groups: OwnGroups,
@@ -238,188 +300,6 @@ pub struct Place {
     pub project_id: String,
     pub checkout_id: String,
     pub kind: &'static str,
-}
-
-/// An external tool's cell beside the devices (PRD hide-external-control
-/// D-45, D-46, D-47): one per tool connected at Act, work or none, holding
-/// only the rows and missions the tool keeps, on every device it reached.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ToolCell {
-    /// The connection's id, as the access section and a row's `tool` name it.
-    pub connection: String,
-    pub name: String,
-    /// What waits on the tool's answer, the cell's grey number: its tasks
-    /// whose root asks or is blocked, and its missions that are their own
-    /// ask. Never counted in the operator's Needs You, badge or notices
-    /// (D-46, B41).
-    pub turn: usize,
-    /// The tool's work per device that holds any, in the devices' order.
-    pub devices: Vec<ToolDevice>,
-    /// The tool's missions that are their own ask, oldest first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub mission_asks: Vec<String>,
-}
-
-/// An external tool's work on one device: its 태스크 cards, grouped by the
-/// tool's turn (`tool_cell_group`), the Overview's members, and the
-/// checkouts its sessions work in, which the cell's 프로젝트 tab draws.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ToolDevice {
-    pub device_id: String,
-    pub tasks: super::tasks::Tasks,
-    pub members: Vec<Member>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub checkouts: Vec<ToolCheckout>,
-}
-
-/// A checkout that holds a session an external tool keeps, as the cell's
-/// 프로젝트 tab draws it in place of the operator's (operator decision
-/// 2026-11-15, the tool's space reads as the operator's own, D-55): the tree
-/// of the tool's sessions there, built by the operator's checkout tree's
-/// rule (`lineage::sidebar_tree`), which leaves the tool's rows out of
-/// theirs, and the marks its row's badge counts, as a checkout's
-/// `agent_summary.marks` are. A checkout where the tool has only a delegated
-/// child has none: the child is drawn under its root, as on the operator's
-/// side.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct ToolCheckout {
-    pub project_id: String,
-    pub checkout_id: String,
-    pub sidebar_tree: super::lineage::Tree,
-    pub marks: MarkCountsSnapshot,
-}
-
-/// The rows connection `connection`'s tool keeps on each connected device,
-/// each carrying the group it stands in within the tool's cell.
-fn tool_rows(devices: &[DeviceRows<'_>], connection: &str) -> Vec<Vec<SidebarAgentSnapshot>> {
-    devices
-        .iter()
-        .map(|device| {
-            if !device.connected {
-                return Vec::new();
-            }
-            device
-                .agents
-                .iter()
-                .filter(|row| {
-                    row.tool
-                        .as_ref()
-                        .is_some_and(|tool| tool.owns && tool.connection == connection)
-                })
-                .map(|row| {
-                    let mut row = (*row).clone();
-                    row.group = crate::agent_state::tool_cell_group(&row).name().to_owned();
-                    row
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// One tool's cell, from the rows it keeps (`tool_rows`, in `devices`'
-/// order), without its mission asks, which `Cache::apply` lays on. A tool
-/// keeping no row has an empty cell, built without a pass over the panes.
-/// `family` is the refresh's index of every device's rows, which a
-/// checkout's tree opens its children from, as the operator's trees do.
-fn tool_cell(
-    connection: &str,
-    name: &str,
-    devices: &[DeviceRows<'_>],
-    rows: &[Vec<SidebarAgentSnapshot>],
-    family: &super::lineage::Family<'_>,
-) -> ToolCell {
-    if rows.iter().all(Vec::is_empty) {
-        return ToolCell {
-            connection: connection.to_owned(),
-            name: name.to_owned(),
-            turn: 0,
-            devices: Vec::new(),
-            mission_asks: Vec::new(),
-        };
-    }
-    let mut places = Vec::new();
-    let mut checkouts = Vec::with_capacity(devices.len());
-    for (device, rows) in devices.iter().zip(rows) {
-        let by_pane: HashMap<_, _> = rows.iter().map(|row| (row.pane_id.as_str(), row)).collect();
-        // The kept rows as the device lists them, which a tree's references
-        // name; `rows` are copies regrouped for the cell's 태스크 list.
-        let kept: Vec<_> = device
-            .agents
-            .iter()
-            .copied()
-            .filter(|row| by_pane.contains_key(row.pane_id.as_str()))
-            .collect();
-        let mut held = Vec::new();
-        for project in &device.projects {
-            for checkout in &project.checkouts {
-                let mut here = Vec::new();
-                for pane in checkout.tabs.iter().flat_map(|t| &t.panes) {
-                    if let Some(agent) = by_pane.get(pane.id.as_str()) {
-                        places.push(super::tasks::Place {
-                            device_id: device.id,
-                            device_label: device.label,
-                            project,
-                            checkout_id: checkout.id.as_str(),
-                            agent,
-                        });
-                        here.push(pane.id.as_str());
-                    }
-                }
-                if here.is_empty() {
-                    continue;
-                }
-                let physical: Vec<_> = kept
-                    .iter()
-                    .copied()
-                    .filter(|row| here.contains(&row.pane_id.as_str()))
-                    .collect();
-                let sidebar_tree = super::lineage::sidebar_tree(&physical, family);
-                if sidebar_tree.rows.is_empty() {
-                    continue;
-                }
-                let mut marks = MarkCountsSnapshot::default();
-                let mut counted = HashSet::new();
-                for row in physical {
-                    if counted.insert(row.pane_id.as_str()) {
-                        crate::agent_state::RowMark::count_row(row, &mut marks);
-                    }
-                }
-                held.push(ToolCheckout {
-                    project_id: project.id.clone(),
-                    checkout_id: checkout.id.clone(),
-                    sidebar_tree,
-                    marks,
-                });
-            }
-        }
-        checkouts.push(held);
-    }
-    let mut tasks = super::tasks::Forest::new(places).publish().devices;
-    let devices: Vec<ToolDevice> = devices
-        .iter()
-        .zip(rows)
-        .zip(checkouts)
-        .filter_map(|((device, rows), checkouts)| {
-            let listed: Vec<_> = rows.iter().collect();
-            let members = members(&device.projects, &listed);
-            let tasks = tasks.remove(device.id).unwrap_or_default();
-            (!tasks.is_empty() || !members.is_empty() || !checkouts.is_empty()).then(|| {
-                ToolDevice {
-                    device_id: device.id.to_owned(),
-                    tasks,
-                    members,
-                    checkouts,
-                }
-            })
-        })
-        .collect();
-    ToolCell {
-        connection: connection.to_owned(),
-        name: name.to_owned(),
-        turn: devices.iter().map(|device| device.tasks.needs_you).sum(),
-        devices,
-        mission_asks: Vec::new(),
-    }
 }
 
 const GROUPS: [&str; 4] = ["needs_you", "done", "working", "seen"];
@@ -841,8 +721,6 @@ struct Input {
     clock_minute: u64,
     /// The operator's 놔두기 on 흘린 것 rows (project-panel-results D-17).
     stray_dismissals: std::collections::BTreeMap<String, super::project_status::StrayDismissal>,
-    /// The tools that have a cell (`Cache::tools`).
-    tools: Vec<(String, String)>,
 }
 
 /// One owned comparison input, bounded by the snapshot's agents and catalog.
@@ -868,15 +746,17 @@ pub(crate) struct Cache {
     /// stopped for a person, and the once ones whose run waits to be opened.
     automation_asks: BTreeMap<String, Vec<String>>,
     automation_looks: BTreeMap<String, Vec<String>>,
-    /// The Hide Bot threads that ask, on the machine that runs Hide Bot.
+    /// The Hide Bot threads that ask, and those with a finished reply not
+    /// read, on the machine that runs Hide Bot.
     desk_asks: BTreeMap<String, Vec<u64>>,
-    /// The bots in own mode, by connection id and name, in the access list's
-    /// order: each has a cell (PRD hide-external-control D-47, mission-87);
-    /// an all-mode bot's work is the operator's and has none.
-    tools: Vec<(String, String)>,
-    /// Each tool's missions that are their own ask, by connection, laid on
-    /// its cell at every apply as `mission_asks` is on a device's.
-    tool_asks: BTreeMap<String, Vec<String>>,
+    desk_reads: BTreeMap<String, Vec<u64>>,
+    /// The connection requests that wait, on the core's machine.
+    connection_requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
+    /// The failed updates of paired machines, on the core's machine.
+    peer_updates: BTreeMap<String, Vec<PeerUpdateLine>>,
+    /// The one notice list's reads of the sections it is built from
+    /// (`agent_state::notices`), laid after the scopes.
+    pub(crate) notices: crate::agent_state::notices::Memo,
 }
 
 #[derive(Default)]
@@ -885,7 +765,6 @@ struct Output {
     checkouts: HashMap<(String, String), Scope>,
     devices: HashMap<String, Scope>,
     overall: Scope,
-    tools: Vec<ToolCell>,
 }
 
 struct DeviceRows<'a> {
@@ -1026,7 +905,6 @@ impl Cache {
         let input = Input {
             clock_minute: now / 60_000,
             stray_dismissals: snapshot.ui_state.stray_dismissals.clone(),
-            tools: self.tools.clone(),
             devices: devices
                 .iter()
                 .map(|d| DeviceInput {
@@ -1464,25 +1342,11 @@ impl Cache {
         for device in &devices {
             super::close::add(&mut overall.closes, &device.projects, &device.agents, &live);
         }
-        let tools = self
-            .tools
-            .iter()
-            .map(|(connection, name)| {
-                tool_cell(
-                    connection,
-                    name,
-                    &devices,
-                    &tool_rows(&devices, connection),
-                    &family,
-                )
-            })
-            .collect();
         self.output = Output {
             projects,
             checkouts,
             devices: device_scopes,
             overall,
-            tools,
         };
         self.placements = placements;
         self.strays_over = strays_over;
@@ -1542,30 +1406,73 @@ impl Cache {
         true
     }
 
-    /// Takes the Hide Bot threads that ask, by the machine that runs Hide
-    /// Bot, laid as `note_automation_asks` lays automations; true when they
+    /// Takes the Hide Bot threads that ask (`asks`) and those with a
+    /// finished reply not read (`reads`), by the machine that runs Hide Bot,
+    /// laid as `note_automation_asks` lays automations; true when they
     /// moved.
-    pub(crate) fn note_desk_asks(&mut self, asks: BTreeMap<String, Vec<u64>>) -> bool {
-        if self.desk_asks == asks {
+    pub(crate) fn note_desk_asks(
+        &mut self,
+        asks: BTreeMap<String, Vec<u64>>,
+        reads: BTreeMap<String, Vec<u64>>,
+    ) -> bool {
+        if self.desk_asks == asks && self.desk_reads == reads {
             return false;
         }
         self.desk_asks = asks;
+        self.desk_reads = reads;
         true
     }
 
-    /// Takes the tools that have a cell and each one's missions that are
-    /// their own ask, laid at the next refresh; true when either moved, so
-    /// the caller refreshes.
-    pub(crate) fn note_tools(
+    /// Takes the connection requests that wait, by the core's machine, laid
+    /// as `note_desk_asks` lays threads; true when they moved.
+    pub(crate) fn note_connection_requests(
         &mut self,
-        tools: Vec<(String, String)>,
-        asks: BTreeMap<String, Vec<String>>,
+        requests: BTreeMap<String, Vec<ConnectionRequestLine>>,
     ) -> bool {
-        if self.tools == tools && self.tool_asks == asks {
+        if self.connection_requests == requests {
             return false;
         }
-        self.tools = tools;
-        self.tool_asks = asks;
+        self.connection_requests = requests;
+        true
+    }
+
+    /// Takes the paired machines' failed updates (`failed`: each machine's
+    /// device id, name and how it ended) on the core's machine `device`, at
+    /// `now`: a line that stood already keeps its time while it ends the same
+    /// way. True when they moved.
+    pub(crate) fn note_peer_updates(
+        &mut self,
+        device: &str,
+        now: u64,
+        failed: Vec<(String, String, crate::peer_machines::PeerUpdate)>,
+    ) -> bool {
+        let before = self.peer_updates.get(device);
+        let lines: Vec<PeerUpdateLine> = failed
+            .into_iter()
+            .map(|(device_id, name, update)| {
+                let since_unix_ms = before
+                    .and_then(|lines| {
+                        lines
+                            .iter()
+                            .find(|line| line.device_id == device_id && line.update == update)
+                    })
+                    .map_or(now, |line| line.since_unix_ms);
+                PeerUpdateLine {
+                    device_id,
+                    name,
+                    update,
+                    since_unix_ms,
+                }
+            })
+            .collect();
+        let mut next = BTreeMap::new();
+        if !lines.is_empty() {
+            next.insert(device.to_owned(), lines);
+        }
+        if self.peer_updates == next {
+            return false;
+        }
+        self.peer_updates = next;
         true
     }
 
@@ -1582,6 +1489,15 @@ impl Cache {
         }
         for asks in self.desk_asks.values() {
             with_desk_asks(&mut overall, asks);
+        }
+        for reads in self.desk_reads.values() {
+            with_desk_reads(&mut overall, reads);
+        }
+        for requests in self.connection_requests.values() {
+            with_connection_requests(&mut overall, requests);
+        }
+        for lines in self.peer_updates.values() {
+            with_peer_updates(&mut overall, lines);
         }
         let mut changed = false;
         overall.needs_you_lines = 0;
@@ -1604,6 +1520,15 @@ impl Cache {
             if let Some(asks) = self.desk_asks.get(&device.id) {
                 with_desk_asks(&mut next, asks);
             }
+            if let Some(reads) = self.desk_reads.get(&device.id) {
+                with_desk_reads(&mut next, reads);
+            }
+            if let Some(requests) = self.connection_requests.get(&device.id) {
+                with_connection_requests(&mut next, requests);
+            }
+            if let Some(lines) = self.peer_updates.get(&device.id) {
+                with_peer_updates(&mut next, lines);
+            }
             next.needs_you_lines = next
                 .raised
                 .iter()
@@ -1617,21 +1542,6 @@ impl Cache {
         }
         changed |= snapshot.navigator.agent_scope != overall;
         snapshot.navigator.agent_scope = overall;
-        let tools: Vec<ToolCell> = self
-            .output
-            .tools
-            .iter()
-            .map(|cell| {
-                let mut cell = cell.clone();
-                if let Some(asks) = self.tool_asks.get(&cell.connection) {
-                    cell.turn += asks.len();
-                    cell.mission_asks.clone_from(asks);
-                }
-                cell
-            })
-            .collect();
-        changed |= snapshot.navigator.tools != tools;
-        snapshot.navigator.tools = tools;
         let workspaces = snapshot.navigator.workspaces.iter_mut().chain(
             snapshot
                 .status
@@ -1697,6 +1607,27 @@ fn with_desk_asks(scope: &mut Scope, asks: &[u64]) {
     scope.desk_asks.extend(asks.iter().copied());
 }
 
+/// Counts the Hide Bot threads with a finished reply not read with the
+/// finished agents to read, never in Needs You (mission-132 bot-reads).
+fn with_desk_reads(scope: &mut Scope, reads: &[u64]) {
+    count_own(scope, OWN_GROUPS.desk_reads, reads.len());
+    scope.desk_reads.extend(reads.iter().copied());
+}
+
+/// Counts the connection requests that wait with the agents that are Needs
+/// You, as a Hide Bot thread's ask is counted.
+fn with_connection_requests(scope: &mut Scope, requests: &[ConnectionRequestLine]) {
+    count_own(scope, OWN_GROUPS.connection_requests, requests.len());
+    scope.connection_requests.extend(requests.iter().cloned());
+}
+
+/// Counts the paired machines' failed updates with the agents that are
+/// Needs You, as a connection request is counted.
+fn with_peer_updates(scope: &mut Scope, lines: &[PeerUpdateLine]) {
+    count_own(scope, OWN_GROUPS.peer_updates, lines.len());
+    scope.peer_updates.extend(lines.iter().cloned());
+}
+
 /// Counts `lines` own lines in `group`, the Overview's Needs You with the
 /// group's when it is Needs You.
 fn count_own(scope: &mut Scope, group: AgentGroup, lines: usize) {
@@ -1720,6 +1651,9 @@ impl Scope {
             (groups.automation_asks, self.automation_asks.len()),
             (groups.automation_looks, self.automation_looks.len()),
             (groups.desk_asks, self.desk_asks.len()),
+            (groups.desk_reads, self.desk_reads.len()),
+            (groups.connection_requests, self.connection_requests.len()),
+            (groups.peer_updates, self.peer_updates.len()),
         ]
         .into_iter()
         .filter(|(own, _)| *own == group)
@@ -1769,25 +1703,64 @@ mod own_group_tests {
         with_automation_asks(&mut scope, &["a".into()]);
         with_automation_looks(&mut scope, &["once".into(), "again".into()]);
         with_desk_asks(&mut scope, &[7]);
+        with_desk_reads(&mut scope, &[8]);
+        with_connection_requests(
+            &mut scope,
+            &[ConnectionRequestLine {
+                id: "r".into(),
+                line: "r".into(),
+                name: "claude-code".into(),
+                bot: None,
+                since_unix_ms: 1,
+            }],
+        );
+        with_peer_updates(
+            &mut scope,
+            &[PeerUpdateLine {
+                device_id: "mini".into(),
+                name: "Mac mini".into(),
+                update: crate::peer_machines::PeerUpdate::UpdateDownloadFailed,
+                since_unix_ms: 1,
+            }],
+        );
         assert_eq!(
             (
                 scope.groups.needs_you,
                 scope.groups.done,
                 scope.overview_needs_you
             ),
-            (3, 2, 3)
+            (5, 3, 5)
         );
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 3);
-        assert_eq!(scope.own_lines_in(AgentGroup::Done), 2);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 5);
+        assert_eq!(scope.own_lines_in(AgentGroup::Done), 3);
         let wire = serde_json::to_value(&scope).unwrap();
         assert_eq!(
             wire["own_groups"],
             serde_json::json!({
                 "mission_asks": "needs_you", "automation_asks": "needs_you",
                 "automation_looks": "done", "desk_asks": "needs_you",
+                "desk_reads": "done", "connection_requests": "needs_you",
+                "peer_updates": "needs_you",
             })
         );
         scope.own_groups.automation_looks = AgentGroup::NeedsYou;
-        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 5);
+        assert_eq!(scope.own_lines_in(AgentGroup::NeedsYou), 7);
+    }
+
+    /// with-hide/hide#3786: a paired machine's failed update keeps the time
+    /// it was first read while it ends the same way, and takes a new one
+    /// when it ends another way.
+    #[test]
+    fn a_failed_peer_update_keeps_its_time_while_it_ends_the_same_way() {
+        use crate::peer_machines::PeerUpdate;
+        let mut cache = Cache::default();
+        let failed = |update| vec![("mini".to_owned(), "Mac mini".to_owned(), update)];
+        assert!(cache.note_peer_updates("here", 10, failed(PeerUpdate::UpdateNoneNewer)));
+        assert!(!cache.note_peer_updates("here", 20, failed(PeerUpdate::UpdateNoneNewer)));
+        assert_eq!(cache.peer_updates["here"][0].since_unix_ms, 10);
+        assert!(cache.note_peer_updates("here", 30, failed(PeerUpdate::UpdateDownloadFailed)));
+        assert_eq!(cache.peer_updates["here"][0].since_unix_ms, 30);
+        assert!(cache.note_peer_updates("here", 40, Vec::new()));
+        assert!(cache.peer_updates.is_empty());
     }
 }

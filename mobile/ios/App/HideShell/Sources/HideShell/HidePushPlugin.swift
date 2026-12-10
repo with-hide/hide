@@ -250,8 +250,10 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let self else { return }
             let ids = NoticeCleanup.identifiers(of: shown.map(DeliveredNotice.init), room: room, closing: close)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
-            // Only a computer whose notices this phone opens counts.
-            if let count, (try? self.keychain.read(room: room)) != nil { try? self.counts.set(room: room, count: count) }
+            // Only a computer whose notices this phone opens counts; a count refused at the records' cap leaves the number.
+            if let count, (try? self.keychain.read(room: room)) != nil, let rooms = try? self.keychain.rooms() {
+                do { try self.counts.set(room: room, count: count, keeping: rooms) } catch { CAPLog.print("notice count not kept: \((error as? PushKeychainError)?.code ?? "keychain_failed")") }
+            }
             self.showNumber()
             call.resolve(["closed": ids.count])
         }
@@ -260,9 +262,6 @@ open class HidePushPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Sets the icon number to every computer's 내 차례 count added. With the number not allowed, iOS draws none.
     private func showNumber() {
         guard let rooms = try? keychain.rooms() else { return }
-        // The counts of computers no longer paired go, so the records stay as few as the computers; the number reads each
-        // paired computer's own and does not wait on it.
-        do { try counts.prune(keeping: rooms) } catch { CAPLog.print("notice count cleanup failed") }
         guard let number = try? counts.total(rooms: rooms) else { return }
         if #available(iOS 16.0, *) {
             center().setBadgeCount(number) { _ in }

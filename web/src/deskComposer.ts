@@ -9,8 +9,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
-import { markedMention, type DeskMention } from "./desk";
-import { attachedOf } from "./mobile/sentReplies";
+import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
 import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
 
@@ -142,17 +141,6 @@ export function pickMention(draft: DeskDraft, at: { start: number; query: string
   const text = draft.text.slice(0, at.start) + word + after;
   const known = draft.mentions.some((one) => one.kind === mention.kind && one.id === mention.id);
   return { draft: { text, mentions: known ? draft.mentions : [...draft.mentions, mention] }, caret: at.start + token.length + 1 };
-}
-
-/**
- * `대화창에 @로 넣기` (PRD Hide Bot 2 B13): a thread's or a session's chip at the end of a box's words, after a space,
- * named once however often it is put in.
- */
-export function appendMention(draft: DeskDraft, mention: DeskMention): DeskDraft {
-  const token = markedMention(mention);
-  const lead = draft.text === "" || /\s$/.test(draft.text) ? "" : " ";
-  const known = draft.mentions.some((one) => one.kind === mention.kind && one.id === mention.id);
-  return { text: `${draft.text}${lead}${token} `, mentions: known ? draft.mentions : [...draft.mentions, mention] };
 }
 
 /**
@@ -468,8 +456,9 @@ export function useComposerTray(keep: string | null = null, device: string | nul
 const SENT_KEPT = 32;
 const sentFiles = new Map<string, { name: string; preview: string | null }>();
 
-export function keepSent(stage: string, name: string, image: Blob | null): void {
-  sentFiles.set(stage, { name, preview: image ? URL.createObjectURL(image) : null });
+export function keepSent(stage: string, name: string, image: Blob | string | null): void {
+  // A picture already at an address (a scene's own) is kept as it is; letting it go later revokes nothing.
+  sentFiles.set(stage, { name, preview: typeof image === "string" ? image : image ? URL.createObjectURL(image) : null });
   while (sentFiles.size > SENT_KEPT) {
     const [oldest, kept] = sentFiles.entries().next().value!;
     if (kept.preview) URL.revokeObjectURL(kept.preview);
@@ -499,8 +488,41 @@ export function sentAttachment(path: string, size: number | null = null): SentAt
   return { name: kept?.name ?? staged?.[2] ?? base, size, preview: kept?.preview ?? null, stored: stage ? base : null };
 }
 
-/** An operator's words in a session's record and the files a composer put before them as quoted paths, read as the phone reads them (`attachedOf`). */
+/**
+ * The files an operator's message attached, read from the front of its words: each a path in double quotes, as the computer types an
+ * attached file, then the words, with each file's path as written. A message that does not start with one is all words.
+ */
+export function attachedOf(text: string): { paths: string[]; words: string } {
+  const paths: string[] = [];
+  let rest = text;
+  for (;;) {
+    const match = /^"((?:[^"\\]|\\.)*)"(?: |$)/.exec(rest);
+    if (!match) break;
+    const path = match[1]!.replace(/\\(.)/g, "$1");
+    if (!/^(?:\/|[A-Za-z]:[\\/])/.test(path)) break;
+    paths.push(path);
+    rest = rest.slice(match[0].length);
+  }
+  return { paths, words: paths.length > 0 ? rest : text };
+}
+
+/** An operator's words in a session's record and the files a composer put before them as quoted paths (`attachedOf`). */
 export function sentWords(text: string): { files: SentAttachment[]; words: string } {
   const { paths, words } = attachedOf(text);
   return { files: paths.map((path) => sentAttachment(path)), words };
+}
+
+/**
+ * The files an operator's line sent: the quoted paths a composer typed before its words, then each file the record names by its
+ * path with no picture in it (what a phone is sent of a picture its agent recorded beside the words, as Codex does); where it
+ * names none, one `photo` for each picture the record holds that this page was not sent the bytes of (a phone is sent a
+ * picture's type alone), a picture the record left out for its size drawing nothing.
+ */
+export function lineFiles(line: { text: string; images: readonly AcpContentBlock[] }, photo: string): { files: SentAttachment[]; words: string } {
+  const typed = sentWords(line.text);
+  const named = line.images.flatMap((block) => (block.type === "image" && !block.data && block.uri ? [sentAttachment(block.uri)] : []));
+  const files = [...typed.files, ...named];
+  // A picture the record left out for its size is no one's to draw, here or anywhere (`_meta.hide.truncated`).
+  const unsent = files.length > 0 ? [] : line.images.flatMap((block) => (block.type === "image" && !block.data && !block.uri && !block._meta?.hide?.truncated ? [{ name: photo, size: null, preview: null, stored: null }] : []));
+  return { files: [...files, ...unsent], words: typed.words };
 }

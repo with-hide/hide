@@ -20,6 +20,7 @@ import { holdsCommandKey } from "./host";
 import { fieldLabel } from "./shortcutLabels";
 import { useInterfaceTranslation } from "./i18n/client";
 import { composingKey } from "./keys";
+import { leftSession } from "./deskRoom";
 
 // The file and diff palettes (PRD B12, B13) on the System command palette: a
 // query field, a list cmdk's own arrow keys and Enter walk, and Escape closes
@@ -116,7 +117,7 @@ const hitKey = (hit: FileHit) => `${hit.device_id}:${hit.root_path}:${hit.path}`
 function FilePalette({ actions, desk }: { actions: Actions; desk: boolean }) {
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((s) => s.rest);
-  const session = useUiStore((s) => s.deskRoom.session);
+  const session = useUiStore((s) => leftSession(s.deskRoom));
   // On Hide Bot the project the thread open at the right named last comes first.
   const thread = useUiStore((s) => s.deskRoom.thread);
   const items = shownThreadItems(thread);

@@ -469,11 +469,11 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       if (event.kind === "state") {
         notePageState(event);
         const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
-        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.state.url, event.state.title, event.load, event.state.loading, event.state.failure, true);
+        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.state.url, event.state.title, event.load, event.state.loading, event.state.failure, true, event.shown === true, event.loads ?? null);
       } else if (event.kind === "gone") {
         noteBrowserAttachment(event);
         const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
-        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.url, "", event.load, false, null, false);
+        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.url, "", event.load, false, null, false, false, null);
       } else if (event.kind === "attached") {
         noteBrowserAttachment(event);
       } else if (event.kind === "open") {

@@ -4,7 +4,7 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadStopped } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
@@ -13,11 +13,18 @@ export type AskWay = "choice" | "direct";
 /** A call on the threads, exactly one kind. `stages` are the box's staged uploads, committed by hided only once the core admitted the message; `kept` the paths a cancelled post gave back; `intent` keys a new post, so one sent again makes one thread (B52). */
 export type DeskThreadCall =
   | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay } }
-  | { read: { thread: number; before?: number } | { pane: string; before?: number } }
-  | { list: { before: number; bot?: string } }
+  /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
+  | { read: { thread: number; before?: number; through?: number } | { pane: string; before?: number } }
+  /** `through` reaches back at least to that thread number, a find's hit on an older post. */
+  | { list: { before: number; bot?: string; through?: number } }
   | { cancel: { thread: number } }
-  /** `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's. */
-  | { delete: { thread: number } }
+  /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
+  | { stop: { thread: number } }
+  /**
+   * `스레드 지우기…`: the thread and its conversation go for good; the sessions it started run on as the operator's,
+   * or with `end_sessions` (`세션도 끝내기`) the ones its row's `ending` lists end in the same call (issue 3784).
+   */
+  | { delete: { thread: number; end_sessions?: boolean } }
   /** Which of `threads` have no thread now, at most `DESK_THREAD_GONE_MAX` a call (review round 3, C3). */
   | { gone: { threads: number[] } }
   | { bot_create: DeskBotEdit }
@@ -36,6 +43,8 @@ export type DeskBotEdit = {
   agent?: DeskAgentId | null;
   model?: string | null;
   effort?: string | null;
+  /** The agent's profile by id, `default` or null for its built-in one (mission-132). */
+  profile?: string | null;
   project?: string | null;
   words?: string;
   memory?: boolean;
@@ -50,6 +59,8 @@ type Answer<C> = C extends { send: unknown }
       ? DeskThreadListPage
       : C extends { cancel: unknown }
         ? DeskThreadCancelled
+        : C extends { stop: unknown }
+        ? DeskThreadStopped
         : C extends { delete: unknown }
           ? { thread: number }
           : C extends { gone: unknown }

@@ -388,10 +388,27 @@ fn send_written(
         bell_failure: None,
         bell_ended: Some(0),
         core_id: None,
+        return_acknowledged_at_unix_ms: None,
     };
     ledger.letters.push(letter.clone());
     crate::coordination::turn_end::note_said(ledger, &letter);
     Ok(letter)
+}
+
+/// Marks letter `id` as one sent with `--now`, and with `--force` when
+/// `force`, and answers it as it then stands. A forced letter whose bells are
+/// spent gets its next round, since its sender asks for it to be typed now.
+fn urge(ledger: &mut Ledger, id: &str, force: bool) -> Option<Letter> {
+    let stored = ledger.letters.iter_mut().find(|stored| stored.id == id)?;
+    stored.immediate = true;
+    stored.forced = force;
+    if force {
+        stored.renew_bell_round();
+    }
+    let letter = stored.clone();
+    // A forced progress letter rings, so it is a word too.
+    crate::coordination::turn_end::note_said(ledger, &letter);
+    Some(letter)
 }
 
 pub fn apply(
@@ -436,7 +453,11 @@ pub fn apply_in(
         // A send names its recipient as the target: for a repeated send,
         // the recipient of the letter the core judged it repeats.
         Command::Send {
-            intent, kind, body, ..
+            intent,
+            kind,
+            body,
+            force,
+            ..
         } => {
             if let Some(letter) = retried_send(
                 ledger,
@@ -448,6 +469,19 @@ pub fn apply_in(
                 |stored| target.is_some_and(|target| target.same_identity(stored)),
                 now,
             ) {
+                // `--force` on the retry of a waiting letter forces that
+                // letter, its composer read as a new forced send's is
+                // (`Prepared::forced_through`); no second letter is made.
+                // One forced already is left as it is, so retries give it no
+                // further bells.
+                if *force && letter.waits_for_intake() && !letter.forced {
+                    let id = letter.id.clone();
+                    let forced = urge(ledger, &id, true).ok_or("letter_unavailable")?;
+                    crate::diagnostic!(json!({"component":"delivery",
+                        "kind":"delivery.forced_on_retry","letter_id":id,
+                        "pane_id":forced.recipient.pane_id}));
+                    return Ok(json!(forced.read_by(actor.pane_reader())));
+                }
                 return Ok(json!(letter.read_by(actor.pane_reader())));
             }
         }
@@ -492,16 +526,9 @@ pub fn apply_in(
                 now,
             )?;
             if (*immediate || *force)
-                && let Some(stored) = ledger
-                    .letters
-                    .iter_mut()
-                    .find(|stored| stored.id == letter.id)
+                && let Some(urged) = urge(ledger, &letter.id, *force)
             {
-                stored.immediate = true;
-                stored.forced = *force;
-                letter = stored.clone();
-                // A forced progress letter rings, so it is a word too.
-                crate::coordination::turn_end::note_said(ledger, &letter);
+                letter = urged;
             }
             Ok(json!(letter.read_by(actor.pane_reader())))
         }
@@ -567,7 +594,13 @@ pub fn apply_in(
         }
         Command::Ack { id } | Command::Cancel { id } => {
             let original = authorized(ledger, actor, id)?;
-            if matches!(command, Command::Ack { .. }) && !original.recipient.same_identity(actor) {
+            let sender_acks_returned = matches!(command, Command::Ack { .. })
+                && original.sender.same_identity(actor)
+                && came_back(original);
+            if matches!(command, Command::Ack { .. })
+                && !original.recipient.same_identity(actor)
+                && !sender_acks_returned
+            {
                 return Err("recipient_required".into());
             }
             if matches!(command, Command::Cancel { .. }) && !original.sender.same_identity(actor) {
@@ -578,7 +611,10 @@ pub fn apply_in(
                 .iter_mut()
                 .find(|letter| letter.id == *id)
                 .ok_or("letter_unavailable")?;
-            let ended = if matches!(command, Command::Ack { .. }) {
+            let ended = if sender_acks_returned {
+                letter.return_acknowledged_at_unix_ms.get_or_insert(now);
+                None
+            } else if matches!(command, Command::Ack { .. }) {
                 acknowledge(letter, now)
             } else {
                 letter.state = State::Cancelled;
@@ -947,7 +983,9 @@ fn operator_prompt_intake(ledger: &Ledger, actor: &Actor) -> Result<Intake, Stri
         .count();
     let mut intake = Intake::default();
     if waiting > 0 && prompt_hook(&actor.kind) {
-        intake.context = format!("Hide letters waiting: {waiting}, delivered after this turn\n");
+        intake.context = format!(
+            "Hide letters waiting: {waiting}, delivered after this turn. Read them with hide inbox.\n"
+        );
     }
     Ok(intake)
 }
@@ -1394,8 +1432,14 @@ fn bundle_token(ids: &[&str]) -> Option<String> {
 /// Whether a letter came back to its sender: it ended with no agent to take
 /// it (`no_recipient`, B7), or, for a letter an older build wrote, expired
 /// undelivered.
-fn returned(letter: &Letter) -> bool {
+fn came_back(letter: &Letter) -> bool {
     matches!(letter.state, State::NoRecipient | State::Expired)
+}
+
+/// Whether a returned letter still waits for its sender to see it in
+/// `hide inbox` (`returned`) and `legacy_inbox`.
+fn returned(letter: &Letter) -> bool {
+    came_back(letter) && letter.return_acknowledged_at_unix_ms.is_none()
 }
 
 /// `hide inbox`: the caller's pending letters as one bundle, as a handover
@@ -1868,6 +1912,46 @@ mod tests {
                 .waiting_answer
         );
         assert_eq!(ledger.letters.len(), 4);
+    }
+
+    /// with-hide/hide#3760: a retry that forces a letter whose three bells
+    /// are spent gives it its next three; one its recipient was handed, or
+    /// forced already, is answered as it stands.
+    #[test]
+    fn a_forced_retry_renews_spent_bells_only_as_it_forces_the_letter() {
+        for (handed, forced_before, forced, bells) in [
+            (false, false, true, 0),
+            (true, false, false, 3),
+            (false, true, true, 3),
+        ] {
+            let mut ledger = Ledger::default();
+            let a = actor("a");
+            let b = actor("b");
+            send(&mut ledger, &a, &b, "first", "work", "request", None, 1).unwrap();
+            ledger.letters[0].bell_attempts = Some(3);
+            ledger.letters[0].bell_ended = Some(3);
+            ledger.letters[0].handed = handed;
+            ledger.letters[0].forced = forced_before;
+            let retry = apply(
+                &mut ledger,
+                &a,
+                Some(&b),
+                &Command::Send {
+                    target: "b".into(),
+                    intent: "first".into(),
+                    body: "work".into(),
+                    kind: "request".into(),
+                    now: false,
+                    force: true,
+                },
+                2,
+            )
+            .unwrap();
+            let case = (handed, forced_before);
+            assert_eq!(retry["forced"], forced, "{case:?}");
+            assert_eq!(retry["bell_attempts"], bells, "{case:?}");
+            assert_eq!(ledger.letters.len(), 1);
+        }
     }
 
     /// B30: a reply under the intent of an earlier send of its sender is a
@@ -2450,7 +2534,7 @@ mod tests {
         assert!(operator.ids.is_empty(), "nothing to confirm");
         assert_eq!(
             operator.context.trim(),
-            "Hide letters waiting: 2, delivered after this turn"
+            "Hide letters waiting: 2, delivered after this turn. Read them with hide inbox."
         );
         assert!(!operator.context.contains("body-"));
         let bell = pull_for(&mut ledger, &recipient, &format!("{LINE}\n"));
@@ -2722,7 +2806,7 @@ mod tests {
         assert!(operator.ids.is_empty());
         assert_eq!(
             operator.context.trim(),
-            "Hide letters waiting: 1, delivered after this turn"
+            "Hide letters waiting: 1, delivered after this turn. Read them with hide inbox."
         );
         ledger.letters[2].bell_attempts = Some(3);
         let operator = pull_for(&mut ledger, &recipient, "operator");
@@ -2746,7 +2830,7 @@ mod tests {
         let operator = pull_for(&mut ledger, &conductor, "operator");
         assert_eq!(
             operator.context.trim(),
-            "Hide letters waiting: 1, delivered after this turn"
+            "Hide letters waiting: 1, delivered after this turn. Read them with hide inbox."
         );
         ring(&mut ledger, 1, LINE);
         let bell = pull_for(&mut ledger, &conductor, &format!("{LINE}\n"));
@@ -4625,5 +4709,230 @@ mod tests {
         );
         apply(&mut ledger, &recipient, None, &confirm, 2).unwrap();
         assert!(pull(&ledger, &recipient).unwrap().ids.is_empty());
+    }
+
+    /// with-hide/hide#3717: a sender can acknowledge its own returned letter
+    /// (`no_recipient` or `expired`) to clear it from `hide inbox`'s `returned`
+    /// list (and legacy inbox) while keeping its returned state; an unrelated
+    /// agent is refused, the recipient cannot clear it for the sender, a
+    /// sender still cannot acknowledge a pending letter, and a recipient's
+    /// normal ack is unchanged.
+    #[test]
+    fn sender_acknowledges_returned_letter_without_changing_state_and_others_are_refused() {
+        for returned_state in [State::NoRecipient, State::Expired] {
+            let mut ledger = Ledger::default();
+            let sender = actor("sender");
+            let recipient = actor("recipient");
+            let bystander = actor("bystander");
+            let letter = send(
+                &mut ledger,
+                &sender,
+                &recipient,
+                "went-back",
+                "please check",
+                "request",
+                None,
+                10,
+            )
+            .unwrap();
+            let pending = send(
+                &mut ledger,
+                &sender,
+                &recipient,
+                "still-pending",
+                "still waiting",
+                "request",
+                None,
+                11,
+            )
+            .unwrap();
+            match returned_state {
+                State::NoRecipient => {
+                    assert!(ledger.end_letter(&letter.id, 20));
+                }
+                State::Expired => {
+                    let stored = ledger
+                        .letters
+                        .iter_mut()
+                        .find(|l| l.id == letter.id)
+                        .unwrap();
+                    stored.state = State::Expired;
+                    stored.waiting_answer = false;
+                    stored.finished_at_unix_ms = Some(20);
+                }
+                _ => unreachable!(),
+            }
+            let expected_state = match returned_state {
+                State::NoRecipient => "no_recipient",
+                State::Expired => "expired",
+                _ => unreachable!(),
+            };
+
+            // Before ack: sender sees it under `returned` and in legacy inbox.
+            let before = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Inbox { bundle: true },
+                25,
+            )
+            .unwrap();
+            assert_eq!(before["returned"].as_array().unwrap().len(), 1);
+            assert_eq!(before["returned"][0]["id"], letter.id.as_str());
+            assert_eq!(before["returned"][0]["state"], expected_state);
+            assert!(
+                before["returned"][0]
+                    .get("return_acknowledged_at_unix_ms")
+                    .is_none()
+            );
+            let legacy_before = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Inbox { bundle: false },
+                25,
+            )
+            .unwrap();
+            assert_eq!(legacy_before.as_array().unwrap().len(), 1);
+
+            // An agent that is neither sender nor recipient is refused.
+            assert_eq!(
+                apply(
+                    &mut ledger,
+                    &bystander,
+                    None,
+                    &Command::Ack {
+                        id: letter.id.clone(),
+                    },
+                    26,
+                )
+                .unwrap_err(),
+                "letter_unavailable"
+            );
+
+            // The sender still cannot acknowledge a pending letter.
+            assert_eq!(
+                apply(
+                    &mut ledger,
+                    &sender,
+                    None,
+                    &Command::Ack {
+                        id: pending.id.clone(),
+                    },
+                    27,
+                )
+                .unwrap_err(),
+                "recipient_required"
+            );
+
+            // The recipient acknowledging a returned letter leaves it in the
+            // sender's `returned` list and does not record recipient intake.
+            let recipient_ack = apply(
+                &mut ledger,
+                &recipient,
+                None,
+                &Command::Ack {
+                    id: letter.id.clone(),
+                },
+                28,
+            )
+            .unwrap();
+            assert_eq!(recipient_ack["state"], expected_state);
+            assert_eq!(recipient_ack["hook_confirmed"], false);
+            assert!(
+                recipient_ack
+                    .get("return_acknowledged_at_unix_ms")
+                    .is_none()
+            );
+            let still_returned = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Inbox { bundle: true },
+                29,
+            )
+            .unwrap();
+            assert_eq!(still_returned["returned"].as_array().unwrap().len(), 1);
+
+            // Sender acknowledges its returned letter: keeps returned state,
+            // records return_acknowledged_at_unix_ms, never sets hook_confirmed,
+            // and removes it from both bundle and legacy inbox.
+            let acked = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Ack {
+                    id: letter.id.clone(),
+                },
+                30,
+            )
+            .unwrap();
+            assert_eq!(acked["state"], expected_state);
+            assert_eq!(acked["hook_confirmed"], false);
+            assert_eq!(acked["return_acknowledged_at_unix_ms"], 30);
+            ledger.validate().unwrap();
+
+            let after = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Inbox { bundle: true },
+                31,
+            )
+            .unwrap();
+            assert_eq!(after["returned"], json!([]));
+            let legacy_after = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Inbox { bundle: false },
+                31,
+            )
+            .unwrap();
+            assert_eq!(legacy_after, json!([]));
+
+            // Show still keeps the returned state and acknowledgement time.
+            let shown = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Show {
+                    id: letter.id.clone(),
+                },
+                32,
+            )
+            .unwrap();
+            assert_eq!(shown["state"], expected_state);
+            assert_eq!(shown["return_acknowledged_at_unix_ms"], 30);
+
+            // A second ack from the sender is idempotent and keeps the first time.
+            let again = apply(
+                &mut ledger,
+                &sender,
+                None,
+                &Command::Ack {
+                    id: letter.id.clone(),
+                },
+                40,
+            )
+            .unwrap();
+            assert_eq!(again["state"], expected_state);
+            assert_eq!(again["return_acknowledged_at_unix_ms"], 30);
+
+            // Recipient's normal ack on a pending letter is unchanged.
+            let normal = apply(
+                &mut ledger,
+                &recipient,
+                None,
+                &Command::Ack {
+                    id: pending.id.clone(),
+                },
+                45,
+            )
+            .unwrap();
+            assert_eq!(normal["state"], "acknowledged");
+            assert_eq!(normal["hook_confirmed"], true);
+            assert!(normal.get("return_acknowledged_at_unix_ms").is_none());
+        }
     }
 }

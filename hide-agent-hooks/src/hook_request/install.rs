@@ -95,8 +95,17 @@ pub struct PaneRequest {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "ask", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AccessAsk {
-    /// `hide bot request --name <name>`.
-    Request { name: String, key: String },
+    /// `hide bot request --name <name> (--bot <id|name> | --full)`: what
+    /// the tool asks for (PRD external-connections D-13), which a key the
+    /// core already knows needs no more.
+    Request {
+        name: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        full: bool,
+    },
     /// `hide bot join <code>`: the bot the operator made with this
     /// one-time code becomes this key's connection.
     Join { code: String, key: String },

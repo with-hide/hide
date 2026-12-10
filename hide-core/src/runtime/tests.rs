@@ -13,6 +13,8 @@ mod access_letters;
 mod account_reports;
 #[path = "tests/add_project.rs"]
 mod add_project;
+#[path = "tests/agent_adopt.rs"]
+mod agent_adopt;
 mod agent_areas;
 #[path = "tests/agent_asks.rs"]
 mod agent_asks;
@@ -46,6 +48,7 @@ mod beside_spawn;
 mod birth_cwd;
 #[path = "tests/blocked_children.rs"]
 mod blocked_children;
+mod bot_week;
 mod checkout_git;
 #[path = "tests/child_ends.rs"]
 mod child_ends;
@@ -56,6 +59,7 @@ mod core_letters;
 mod desk_glance;
 mod desk_group;
 mod desk_own_desk;
+mod desk_thread_missions;
 mod desk_thread_projects;
 mod desk_views;
 #[path = "tests/detail.rs"]
@@ -132,6 +136,8 @@ mod look_table;
 mod memory;
 #[path = "tests/mission_letters.rs"]
 mod mission_letters;
+#[path = "tests/mission_names.rs"]
+mod mission_names;
 #[path = "tests/mission_worker_item.rs"]
 mod mission_worker_item;
 #[path = "tests/mission_worker_sleep.rs"]
@@ -144,6 +150,8 @@ mod named_tab;
 mod node_agent_areas;
 #[path = "tests/node_issues.rs"]
 mod node_issues;
+#[path = "tests/notice_table.rs"]
+mod notice_table;
 #[path = "tests/open_asks.rs"]
 mod open_asks;
 #[path = "tests/operator_focus.rs"]
@@ -156,6 +164,7 @@ mod own_screen;
 mod pane_geometry;
 pub(super) mod pane_move;
 mod pane_viewing;
+mod peer_catalog;
 #[path = "tests/phone_task_list.rs"]
 mod phone_task_list;
 #[path = "tests/phone_viewing.rs"]
@@ -171,7 +180,7 @@ mod project_open;
 mod project_settings;
 #[path = "tests/projects.rs"]
 mod projects;
-mod ps;
+pub(crate) mod ps;
 #[path = "tests/pull_requests.rs"]
 mod pull_requests;
 #[path = "tests/read_on_look.rs"]

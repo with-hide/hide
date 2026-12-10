@@ -12,6 +12,7 @@ import { DecisionBanner } from "./MissionDecision";
 import { attentionReasonText, awaitsOperator, heldLettersText, mergePull, pullsByNumber, safetyNetLine, safetyNetUnsettledText, type TurnItem, turnItems } from "./missions";
 import { MissionTakeOver } from "./MissionTakeOver";
 import { useWorkerEscalation, useWorkerHumanTurn } from "./missionWorkers";
+import { useMissionListed } from "./notices";
 import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./snapshot";
 
 // What only the operator can do in a mission now, above its map (PRD
@@ -30,20 +31,26 @@ import type { Mission, MissionHeldNode, MissionNode, MissionSafetyNet } from "./
 export function MissionTurn({ mission, device, actions, onSelect }: { mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   const escalationOf = useWorkerEscalation();
+  const listed = useMissionListed(mission.id);
   // A mission no Conductor holds says so on its Conductor row, with 지휘 다시 열기 there (PRD mission-tool B13), unless raises stand: then the safety net card says it.
   const items = turnItems(mission, escalationOf).filter((item) => item.kind !== "takeover" || item.net !== null);
   if (items.length === 0) return null;
   // `내 차례 N` counts only what waits on the operator; an answered decision alone, on its way to the Conductor, is no one's turn of theirs, so its banner stands with no head (B3).
-  const owed = items.filter(awaitsOperator).length;
+  // The head stands while the core's notice list holds the mission in 내 차례: one the operator put away keeps its items here to answer, with no head (notice map hole 3).
+  const owed = listed ? items.filter(awaitsOperator).length : 0;
   return (
     <section aria-label={owed > 0 ? t("mission.turn", { count: owed }) : undefined} className="flex min-w-0 flex-col gap-xs px-md pb-sm" data-mission-turn={items.map((item) => item.kind).join(" ")}>
       {owed > 0 ? <h3 className="text-caption font-semibold text-mission-hold" data-mission-turn-head="turn">{t("mission.turn", { count: owed })}</h3> : null}
-      {items.map((item, index) => <Item key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
+      {items.map((item, index) => <MissionTurnItem key={`${item.kind}-${index}`} item={item} mission={mission} device={device} actions={actions} onSelect={onSelect} />)}
     </section>
   );
 }
 
-function Item({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
+/**
+ * One thing the mission asks, drawn as the map's 내 차례 draws it; a Hide Bot thread's mission card draws the same rows
+ * for what is not its decision (with-hide/hide issue 3802), so a gate, a merge or a held raise is answered alike in both.
+ */
+export function MissionTurnItem({ item, mission, device, actions, onSelect }: { item: TurnItem; mission: Mission; device: string | null; actions: Actions; onSelect: (key: string) => void }) {
   const { t } = useInterfaceTranslation();
   const conversation = (
     <Button size="sm" variant="ghost" onClick={() => actions.openAgent(mission.conductor.pane_id)} data-mission-conversation="true">

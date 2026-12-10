@@ -836,7 +836,7 @@ impl Runtime {
                     }
                     .to_owned(),
                     range: if own.is_empty() {
-                        node.plan.title.clone()
+                        node.title().to_owned()
                     } else {
                         own.join("; ")
                     },

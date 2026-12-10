@@ -71,6 +71,21 @@ impl CoreLink for Wire {
         read.run(ask)
     }
 
+    /// The other core's catalog as its daemon answers once its own wait
+    /// for a model read is over.
+    fn catalog(&self, _: &str, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        there.lock().unwrap().core_catalog(&self.here, true)
+    }
+
+    fn project(&self, _: &str, path: &str, _: Duration) -> Result<Value, String> {
+        let there = self.there.upgrade().ok_or("machine_unavailable")?;
+        there
+            .lock()
+            .unwrap()
+            .core_project(&self.here, &json!({ "path": path }))
+    }
+
     /// The other core's store, read by its kit worker, which the test
     /// stands in for with the export it set (`Wire::exports`).
     fn store(&self, _: &str, within: Duration) -> Result<Vec<u8>, String> {
@@ -827,27 +842,16 @@ fn a_letter_between_machines_names_registrations_and_no_pane() {
     assert_eq!(letters(&pair.mac).len(), 1, "kept once");
 }
 
-/// A bot writes to no agent of another machine. One held to its own work
-/// is refused as for any agent it did not start, on the reading of the key
-/// every command shares; one of the whole Hide as every identity that is
-/// no agent is. Neither keeps a letter.
+/// A full connection writes to no agent of another machine, as every
+/// identity that is no agent does not, and keeps no letter.
 #[test]
-fn a_bot_writes_to_no_agent_of_another_machine_in_either_mode() {
+fn a_full_connection_writes_to_no_agent_of_another_machine() {
     use crate::access::Mode;
     let pair = Pair::start();
     let there = agent_there(MINI, &pair.mini.ids["worker"]);
-    let own = pair
-        .mac
-        .connect_as("own", &"a".repeat(64), "00000000000000a1", Mode::Own);
     let whole = pair
         .mac
-        .connect_as("whole", &"b".repeat(64), "00000000000000b2", Mode::All);
-    assert_eq!(
-        pair.mac
-            .tool(&own, send(&there, "ask", "request"))
-            .unwrap_err(),
-        crate::access::NOT_OWN_WORK
-    );
+        .connect_as("whole", &"b".repeat(64), "00000000000000b2", Mode::Full);
     assert_eq!(
         pair.mac
             .tool(&whole, send(&there, "ask", "request"))

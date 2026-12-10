@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { AlertDialog, AlertDialogContent } from "./alert-dialog";
 import { useOutsidePressSurface, useReturnFocus } from "./layer";
 import { Popover, PopoverAnchor, PopoverContent } from "./popover";
 
@@ -69,6 +70,24 @@ it("does not take the keyboard back once a newer layer opened and closed after i
   expect(event.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(document.body);
   settingsButton.remove();
+});
+
+it("is not kept from the keyboard by a closed confirmation that mounts after its layer closed", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // A bot's `＋ 새 자동화` dialog closes on 만들기, and the new automation's row, with its closed remove confirmation,
+  // arrives before the dialog's hand-back runs.
+  const add = holder("add");
+  let handback: Handback = () => {};
+  const close = mountLayer((next) => { handback = next; });
+  (document.activeElement as HTMLElement).blur();
+  close();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() => root.render(<AlertDialog open={false}><AlertDialogContent /></AlertDialog>));
+  handBack(handback);
+  expect(document.activeElement).toBe(add);
+  act(() => root.unmount());
 });
 
 it("counts a layer that replaces another in one commit as opened after the other closed", () => {

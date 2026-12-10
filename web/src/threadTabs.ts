@@ -2,6 +2,7 @@ import type { AgentGroup } from "./agentLayout";
 import { catalogWorkspaces, checkoutOfPane, type Checkout, type DeskBot, type DeskJob, type DeskJobsSection, type DeskThreadRow, type DeskThreadsSection, type SnapshotRest } from "./snapshot";
 import { useMemo } from "react";
 import { useShellStore } from "./store";
+import { threadListed, type Notices } from "./notices";
 
 /**
  * A bot's group: the reserved group its thread tabs stand in (`role` desk), named after the bot by the core. It is
@@ -77,12 +78,17 @@ export function threadTabTitle(tab: Pick<ThreadTab, "title">, row: Pick<DeskThre
   return tab.title ?? row?.title ?? null;
 }
 
-/** Whether one of a bot group's threads stands in 내 차례 and its ask is not read: the group's dot, which a folded group keeps showing. */
-export function botGroupTurn(group: Pick<AgentGroup, "threads">, section: DeskThreadsSection | null | undefined): boolean {
-  return (group.threads ?? []).some((entry) => {
-    const row = threadRowOf(section, entry.thread);
-    return row?.mark === "turn" && !row.mark_read;
-  });
+/**
+ * The mark a thread tab's head wears, the core's for its thread (`desk_threads.rows[].mark`), and none while the thread
+ * rests on the quiet ring: a head says a state the thread has, never that it has none (final.html ⑤, operator 2026-12-06).
+ */
+export function threadTabMark(row: Pick<DeskThreadRow, "mark"> | null): DeskThreadRow["mark"] | null {
+  return row && row.mark !== "quiet" ? row.mark : null;
+}
+
+/** Whether one of a bot group's threads stands in 내 차례, as the notice list says: the group's dot, which a folded group keeps showing; never while Hide Bot is off. */
+export function botGroupTurn(group: Pick<AgentGroup, "threads">, notices: Notices): boolean {
+  return (group.threads ?? []).some((entry) => threadListed(notices, entry.thread));
 }
 
 /**

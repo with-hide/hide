@@ -120,7 +120,8 @@ export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, le
 
 /**
  * A call's head (B25): its kind's mark, its one-line name (`callName`: a command as the command itself, a search with
- * its term), `+n −m` after an edit, `실행 중` with how long it has run while a command runs, and `실패` after it failed.
+ * its term), `+n −m` after an edit, `실행 중` with how long it has run while a command runs (never once its turn was cut
+ * short, `cut`), and `실패` after it failed.
  * `live`, the call under the owl, is its name's first line with no `실행 중`, since the owl's line says it runs and for
  * how long (operator decision 2026-12-05).
  */
@@ -129,7 +130,7 @@ export function ToolHead({ line, live = false }: { line: ToolLine; live?: boolea
   const { added, removed } = diffCounts(line.diffs);
   const title = callName(line);
   const shown = live ? (title.trim().split("\n", 1)[0] ?? "") : title;
-  const running = !live && (line.status === "in_progress" || line.status === "pending");
+  const running = !live && !line.cut && (line.status === "in_progress" || line.status === "pending");
   const clock = useRunningClock(running && line.toolKind === "execute" ? line.startedAtMs : null);
   return (
     <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
@@ -227,7 +228,7 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
       {opens && open ? (
         <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">
           {end.kind === "subagent" ? (
-            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground [overflow-wrap:anywhere]">{line.output}</p>
+            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground">{line.output}</p>
           ) : (
             <>
               {line.command ? (

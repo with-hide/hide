@@ -218,7 +218,7 @@ test("a task taller than the window stays in its own box wide and folds to four 
     expect(await box.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     expect({ bar: await top(bar), facts: await top(facts), runs: await top(runs) }).toEqual(before);
 
-    // A narrow screen is one column: the task cut to four lines with `전체 보기`, the runs right after it.
+    // A narrow screen is one column: the task cut to four lines with `더 보기`, the runs right after it.
     await page.setViewportSize({ width: 900, height: 800 });
     const toggle = page.locator("[data-automation-task-toggle]");
     await expect(toggle).toHaveAttribute("data-automation-task-toggle", "folded");

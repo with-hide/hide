@@ -107,7 +107,7 @@ async fn shoot(mobile: &Arc<Mobile>, view: &LookView, image_cap: u64) -> Result<
             return Err("not_a_page".to_owned());
         }
         control
-            .display_still(&listed, &display, image_cap)
+            .display_still(&listed, &display, image_cap, false)
             .map_err(|(reason, _)| reason.to_owned())?
     })
     .await

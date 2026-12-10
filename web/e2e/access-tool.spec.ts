@@ -6,7 +6,6 @@
 // same letter again, types into the agent's pane and ends it.
 
 import { expect, test } from "@playwright/test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,41 +13,9 @@ import { startFixture } from "./engine-fixture";
 import { connectControl, useControl } from "./hided-control.mjs";
 import { startHided, type Daemon } from "./hided-fixture";
 import { claudeProjects, writeFixtureTranscript } from "./pane-fixture";
-import { fixtureExecutable } from "./platform-fixture";
+import { ok, toolRunner, type Listed } from "./outside-tool";
 
 test.describe.configure({ timeout: 240_000 }); // wait-ok: a fixture with agent panes and a daemon, started and stopped whole
-
-type Answer = { ok: boolean; value?: Record<string, unknown>; error?: { code?: string; message?: string } };
-type Listed = { id: string; pane?: string; origin_tool?: string; runtime?: string };
-
-/**
- * The built `hide` as a tool runs it: in its own home, with that home as
- * HOME, no `HIDE_*` of this process but the daemon's state folder, and so no
- * pane to run as.
- */
-function toolRunner(daemon: Daemon, home: string): (args: string[]) => Answer {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.toUpperCase().startsWith("HIDE_") && key !== "XDG_STATE_HOME") env[key] = value;
-  }
-  // The home the platform names: `USERPROFILE` on Windows.
-  Object.assign(env, { [process.platform === "win32" ? "USERPROFILE" : "HOME"]: home, HIDE_STATE_DIR: daemon.stateDir });
-  const hide = path.resolve("..", "target", "debug", fixtureExecutable("hide"));
-  return (args) => {
-    const ran = spawnSync(hide, args, { cwd: home, env, encoding: "utf8", timeout: 30_000 }); // wait-ok: one hide command's answer, bounded so a hung daemon fails the spec
-    const line = `${ran.stdout ?? ""}`.trim().split("\n").at(-1) ?? "";
-    try {
-      return JSON.parse(line) as Answer;
-    } catch {
-      return { ok: false, error: { code: `exit ${ran.status}`, message: `${ran.stdout}${ran.stderr}` } };
-    }
-  };
-}
-
-function ok(answer: Answer, what: string): Record<string, unknown> {
-  expect(answer.ok, `${what}: ${JSON.stringify(answer)}`).toBe(true);
-  return answer.value as Record<string, unknown>;
-}
 
 // @platform: the tool's home (`USERPROFILE` on Windows), its owner-only key file and the
 // local stream it reaches the daemon over are written per system (`hide-platform`).
@@ -62,13 +29,13 @@ test("a tool outside Hide's panes is approved at Act, starts an agent, writes to
     const tool = toolRunner(live, home);
 
     // B1-B4, D-56: a request put up without waiting is pending, the window approves it, and the tool's next command holds the key.
-    const asked = ok(tool(["access", "request", "--name", "nightly", "--no-wait", "--json"]), "request");
+    const asked = ok(tool(["access", "request", "--name", "nightly", "--full", "--no-wait", "--json"]), "request");
     expect(asked.state).toBe("pending");
     await useControl(await connectControl({ origin: live.origin, token: live.token, clientKind: "web" }), async (window) => {
-      window.send("access_approve", { id: asked.id as string, mode: { kind: "all" } });
+      window.send("access_approve", { id: asked.id as string });
       await expect.poll(() => tool(["access", "status", "--json"]).value?.state, { message: "the tool connected", timeout: 20_000 }).toBe("connected"); // wait-ok: the window's approval reached the core; the tool's next status reads it
     });
-    expect(ok(tool(["access", "status", "--json"]), "status")).toMatchObject({ state: "connected", mode: { kind: "all" } });
+    expect(ok(tool(["access", "status", "--json"]), "status")).toMatchObject({ state: "connected", mode: { kind: "full" } });
 
     // B21: an agent with no parent, its pane in the fixture's checkout, on a session the stand-in resumes.
     const repo = fs.realpathSync(path.join(fixture.root, "fixture"));

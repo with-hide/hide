@@ -1,5 +1,5 @@
-// Settings' Desk switch and the app menu (PRD session-docs-and-assistant
-// D-76, B41): Desk's row follows its switch, while Conversation ⇄ terminal
+// Settings › 봇's Hide Bot switch and the app menu (PRD session-docs-and-assistant
+// D-76, B41; external-connections D-42, B43: on from the start): the bot's row follows its switch, while Conversation ⇄ terminal
 // stays available (pane-conversation-toggle B10), on a private native stack.
 
 import { expect, type ElectronApplication, type Page } from "@playwright/test";
@@ -14,7 +14,7 @@ const deskItem = (app: ElectronApplication) =>
 
 async function switchDesk(page: Page, on: boolean) {
   await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="labs"]').click();
+  await page.locator('[data-settings-tab="bots"]').click();
   const use = page.locator("[data-desk-use]");
   if ((await use.getAttribute("data-desk-use")) !== String(on)) await use.click();
   await expect(use).toHaveAttribute("data-desk-use", String(on));
@@ -29,16 +29,16 @@ test("the View menu keeps Conversation ⇄ terminal and its chord while Settings
     app = launched.app;
     const page = launched.page;
     await enterWorkspace(page, "fixture");
-    await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toBeVisible();
     const command = { accelerator: process.platform === "darwin" ? "Command+J" : "Control+Shift+J" };
     expect(await deskItem(app)).toEqual(command);
 
-    await switchDesk(page, true);
-    await expect(page.locator('[data-sidebar-bot="hide"]')).toBeVisible();
-    await expect.poll(() => deskItem(app!)).toEqual(command);
-
     await switchDesk(page, false);
     await expect(page.locator('[data-sidebar-bot="hide"]')).toHaveCount(0);
+    await expect.poll(() => deskItem(app!)).toEqual(command);
+
+    await switchDesk(page, true);
+    await expect(page.locator('[data-sidebar-bot="hide"]')).toBeVisible();
     await expect.poll(() => deskItem(app!)).toEqual(command);
   } finally {
     await app?.close().catch(() => undefined);

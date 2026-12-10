@@ -57,7 +57,7 @@ function NotificationSwitch({ row, hint, checked, disabled, change, children }: 
         <span id="phone-notifications-label" className="min-w-0 flex-1 text-title text-foreground">{t("mobile.settings.receiveNotifications")}</span>
         <Switch aria-labelledby="phone-notifications-label" checked={checked} disabled={disabled} onCheckedChange={change} />
       </div>
-      <p className="break-keep pl-xl text-body leading-relaxed text-muted-foreground wrap-anywhere" role={row === "failed" ? "alert" : "status"}>{hint}</p>
+      <p className="break-keep pl-xl text-body leading-relaxed text-muted-foreground" role={row === "failed" ? "alert" : "status"}>{hint}</p>
       {children}
     </div>
   );
@@ -107,7 +107,7 @@ export function SettingsScreen({ openSheet = null, onBack }: { /** The gallery's
     <main className="flex min-h-full flex-col" data-phone-settings="true">
       <PageHead back={{ label: t("common.back"), onClick: onBack, tag: "settings" }} title={t("mobile.settings.title")} />
       <Section title={t("mobile.settings.computers")} data-phone-settings-section="computers" note={demo ? t("mobile.demo.panelNote") : undefined}>
-        {demo ? <DemoHostRows /> : <HostList t={t} card choose={(host) => openAddress(hostLink(host))} activeRoom={room} machines={devices} active={{ online: connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
+        {demo ? <DemoHostRows /> : <HostList t={t} card demo choose={(host) => openAddress(hostLink(host))} activeRoom={room} machines={devices} active={{ online: connected, lastSeen: null, needs: local?.needs_you, working: local?.working }} />}
       </Section>
       <Section title={t("mobile.settings.notifications")} data-phone-settings-section="notifications">
         {inApp ? appPushAvailable() ? <AppNotifications />

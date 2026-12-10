@@ -8,24 +8,39 @@
 // The fields no section carries (marked `wire gap` below) are a thread's
 // own, which the threads node reads from the session record.
 
+import { BUILT_IN_PROFILE, itemLeft, ownAgentUsage } from "./agentProfiles";
+import type { AgentUsage } from "./generated/hided-ws";
 import { sentenceIn } from "./markdownPlain";
-import type { AgentRow, DeskAgent, DeskAgentState, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskSessionChip, DeskStepKind, PlanView, PrState, RowMark } from "./snapshot";
+import type { AgentRow, DeskAgent, DeskAgentId, DeskAgentState, DeskProfileRefusal, DeskAnswered, DeskAskKind, DeskItem, DeskOption, DeskOptionKind, DeskJob, DeskJobsSection, DeskMoved, DeskRecord, DeskMention as WireMention, DeskMission, DeskMissionMention, DeskNotice, DeskOutput, DeskOutputKind, DeskSection, DeskLiveTurn, DeskSessionChip, DeskStepKind, DeskThreadRow, PlanView, PrState, RowMark } from "./snapshot";
 
 export type { DeskAgent, DeskAgentId, DeskRecord, DeskAgentState, DeskApprovalState, DeskChoice, DeskItem, DeskJob, DeskJobFailure, DeskJobState, DeskLive, DeskLocation, DeskMission, DeskMissionMention, DeskOption, DeskOptionKind, DeskOutput, DeskOutputKind, DeskPermission, DeskQueuedMessage, DeskTurnLine, DeskCompaction } from "./snapshot";
 
 export type DeskSelection = DeskSection["selection"];
 
-/** Whether Desk is switched on in Settings › Labs › Desk (D-76, B41); before the section arrives it is not. */
+/** Whether Desk is switched on in Settings › 봇 (D-76, B41); before the section arrives it is not. */
 export function deskOn(desk: DeskSection | null | undefined): boolean {
   return desk?.settings.enabled === true;
 }
 export type DeskSettings = DeskSection["settings"];
+
+/** The most a typed conversation cap takes: every thread a store keeps (the core's `DESK_THREADS_CAP_MAX`, mission-135). */
+export const DESK_THREADS_CAP_MAX = 1000;
+
+/** The conversation cap the operator typed after `직접 입력`: a whole number from 1 to the most, else none, which keeps the cap as it was. */
+export function typedThreadsCap(text: string): number | null {
+  const typed = /^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
+  return Number.isInteger(typed) && typed >= 1 && typed <= DESK_THREADS_CAP_MAX ? typed : null;
+}
 export type DeskNoticeKind = DeskNotice;
 /** What an asking job waits on, each said with its own verb (B20): a question, a terminal's permission, a mission's decision, a plan to review, a call that stopped. */
 export type DeskAsk = DeskAskKind;
 
-/** A mention as a chip draws it: the wire's, and for a session its status and agent, so its chip reads as a session does everywhere. */
-export type DeskMention = WireMention & { mark?: RowMark | null; agent_kind?: string | null };
+/**
+ * A mention as a chip draws it: the wire's, and for a session its status and agent, so its chip reads as a session does
+ * everywhere; `spelt`, for a thread read from the reference a pane was given (`threadReference`), is how the words spell
+ * it in place of `@thread(<n> <title>)`.
+ */
+export type DeskMention = WireMention & { mark?: RowMark | null; agent_kind?: string | null; spelt?: string };
 
 /** A session a reply names, as its chip draws it: the token is its pane, as the reply's text spells it. */
 export function chipMention(chip: DeskSessionChip): DeskMention {
@@ -149,12 +164,13 @@ function rowSession(row: AgentRow): DeskSessionRef {
 }
 
 /**
- * The job states that end a job for Desk: no pane is coming for it, until a
- * failed or cancelled one is started again, or its tab left Desk. Desk's room
- * passes over such a job for the turn's next session, and its card is dimmed
- * while its agent is not at work or asking (`jobDimmed`).
+ * The job states that end a job for Desk: its session ended, or no pane is
+ * coming for it until a failed or cancelled one is started again, or its tab
+ * left Desk. Desk's room passes over such a job for the turn's next session,
+ * a thread's list dims it with `×`, and its card is dimmed while its agent is
+ * not at work or asking (`jobDimmed`).
  */
-export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["failed", "cancelled", "closed", "moved_out", "archived"]);
+export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["state"]>(["ended", "failed", "cancelled", "closed", "moved_out", "archived"]);
 
 /**
  * Whether a job's agent is at work as Desk counts it: its row says it works,
@@ -163,31 +179,6 @@ export const ENDED_JOB_STATES: ReadonlySet<DeskJob["state"]> = new Set<DeskJob["
  */
 export function jobWorking(job: DeskJob): boolean {
   return job.activity === "working";
-}
-
-/** Where a session stands in 한눈에: waiting on the operator, at work, or idle (its agent done or asleep, or its job ended with nothing at work), shown as 끝남. */
-export type GlanceGroup = "turn" | "working" | "idle";
-
-export function glanceGroup(job: DeskJob): GlanceGroup {
-  if (job.activity === "asking") return "turn";
-  if (job.state === "queued" || job.state === "starting" || jobWorking(job)) return "working";
-  return "idle";
-}
-
-const GLANCE_ORDER: Readonly<Record<GlanceGroup, number>> = { turn: 0, working: 1, idle: 2 };
-
-/**
- * 한눈에's sessions as cards (`desk_jobs.glance.sessions`, newest first): 내
- * 차례 first, then at work, then ended, each newest first; a pane with no
- * card is left out.
- */
-export function glanceSessions(panes: readonly string[], cards: readonly DeskJob[]): DeskJob[] {
-  const byPane = new Map(cards.filter((card) => card.pane_id !== null).map((card) => [card.pane_id!, card]));
-  const listed = panes.flatMap((pane) => {
-    const card = byPane.get(pane);
-    return card ? [card] : [];
-  });
-  return listed.map((card, at) => ({ card, at })).sort((a, b) => GLANCE_ORDER[glanceGroup(a.card)] - GLANCE_ORDER[glanceGroup(b.card)] || a.at - b.at).map(({ card }) => card);
 }
 
 /** Whether a job card is dimmed: an ended job's, but a failed one's (see `ENDED_JOB_STATES`) and one whose agent still works or asks. */
@@ -389,6 +380,7 @@ export type AcpContentBlock =
  */
 export type AcpMeta = {
   hide?: {
+    /** `interrupted`: an older computer's or device's mark for a turn the operator stopped, read as that turn's end. */
     origin?: "letter" | "interrupted";
     from?: string;
     kind?: string;
@@ -402,6 +394,8 @@ export type AcpMeta = {
     background_start?: BackgroundStart;
     /** Where the agent compacted its conversation (`Thread::compacted`), on a `tool_call_update` of its own. */
     compaction?: true;
+    /** Where a turn was cut short and why (`Thread::turn_cut`), on a `tool_call_update` of its own. */
+    turn_end?: { reason: TurnEndReason };
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
   };
@@ -425,6 +419,9 @@ export type BackgroundEnd = {
 };
 
 export type BackgroundKind = "command" | "subagent" | "monitor";
+
+/** The background work a call started, as its start said it, and whether its end was read since (`ThreadLine` `tool`). */
+export type ToolBackground = { kind: BackgroundKind | null; description: string | null; ended: boolean };
 
 /**
  * Where an agent's background work started, as its reader read it (`Thread::background_started`): an update of the
@@ -507,6 +504,10 @@ export type ThreadHidePart = (
   target: string;
 };
 
+/** Why a turn was cut short, in the core's words for a session's end (`SessionEndKind`): the operator's stop, an error, a usage limit. */
+/** A session's end words for a turn cut short; `exited` only on a bot reply whose program ended under it. */
+export type TurnEndReason = "interrupted" | "error" | "limit" | "exited";
+
 /** One drawn line of a thread, after chunks are joined and call updates folded into their call. */
 export type ThreadLine =
   /**
@@ -514,7 +515,7 @@ export type ThreadLine =
    * `letterKind` is the kind, and `summary` the first line a
    * doorbell's line names (the line itself is `text`); `end` the session end Hide's own doorbell line tells.
    */
-  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter" | "interrupted"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
+  | { kind: "user"; id: string; message: string | null; text: string; images: AcpContentBlock[]; origin: "operator" | "letter"; from?: string; peer: DeskSessionRef | null; letterKind: LetterKind | null; summary: string | null; end: SessionEnd | null; atMs: number | null }
   /** `atMs` is when its record was written, when the record says (its first piece's time); a user line's too. */
   | { kind: "agent"; id: string; message: string | null; text: string; atMs: number | null; progress?: boolean }
   | { kind: "thought"; id: string; message: string | null; text: string }
@@ -525,8 +526,10 @@ export type ThreadLine =
    * (a search's term, a file's path), whatever the agent's title says;
    * `awaitingInput` is a call whose agent sent its input empty, as an input still streaming starts
    * (claude-agent-acp titles such a command `Terminal`), until the input comes.
+   * `background` is the work the call moved to the background, when the record says it started (`BackgroundStart`), and
+   * whether the record has said it ended in the pages read; the input box's `도는 중` tray lists what is still running.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean; background?: ToolBackground }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
@@ -547,7 +550,12 @@ export type ThreadLine =
    * Where the agent compacted its conversation, at the place its record says: a divider between messages, the messages
    * before it kept as they were. `atMs` is when its record was written, when the record says.
    */
-  | { kind: "compaction"; id: string; at: string; atMs: number | null };
+  | { kind: "compaction"; id: string; at: string; atMs: number | null }
+  /**
+   * Where a turn was cut short (operator 2026-12-06): the operator stopped it, or an error or the usage limit refused it,
+   * as the agent recorded it. `atMs` is when its record says the turn ended, `null` where it says nothing of it (agy).
+   */
+  | { kind: "turn_end"; id: string; at: string; reason: TurnEndReason; atMs: number | null };
 
 /** One question of a question call, as the question line draws it. */
 export type ThreadQuestion = { text: string; choices: string[]; answer: string | null };
@@ -672,6 +680,12 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
     switch (update.sessionUpdate) {
       case "user_message_chunk": {
         const hide = update._meta?.hide;
+        // A computer or a device from before the end mark sends the stop as the agent's own words marked
+        // `interrupted`: it is the same turn's end, never the operator's message.
+        if (hide?.origin === "interrupted") {
+          lines.push({ kind: "turn_end", id: `turn_end:${id}`, at: id, reason: "interrupted", atMs: hide.at_ms ?? null });
+          return;
+        }
         const origin = hide?.origin ?? "operator";
         const from = hide?.from ?? undefined;
         if (last?.kind === "user" && last.origin === origin && last.message === message && last.from === from) {
@@ -708,6 +722,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           const callId = recorded.call ?? started?.start.call;
           const end = { ...recorded, kind, call: callId, description: recorded.description ?? started?.start.description };
           const call = callId === undefined ? undefined : calls.get(callId);
+          if (call) call.background = { kind, description: end.description ?? null, ended: true };
           const endedAt = update._meta?.hide?.at_ms;
           const startedAt = call?.startedAtMs ?? started?.atMs;
           const durationMs = end.duration_ms ?? (endedAt != null && startedAt != null && endedAt >= startedAt ? endedAt - startedAt : null);
@@ -744,9 +759,17 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           lines.push({ kind: "compaction", id: update.toolCallId, at: id, atMs: update._meta.hide.at_ms ?? null });
           return;
         }
+        // A turn's cut is an update of no call too, so a screen that does not know the mark draws nothing for it.
+        const cut = update._meta?.hide?.turn_end;
+        if (cut) {
+          lines.push({ kind: "turn_end", id: update.toolCallId, at: id, reason: cut.reason, atMs: update._meta?.hide?.at_ms ?? null });
+          return;
+        }
         const start = update._meta?.hide?.background_start;
         if (start) {
           starts.set(update.toolCallId, { start, atMs: update._meta?.hide?.at_ms ?? null });
+          const call = start.call === undefined ? undefined : calls.get(start.call);
+          if (call && !call.background?.ended) call.background = { kind: start.kind ?? null, description: start.description ?? null, ended: false };
           return;
         }
         const asked = questions.get(update.toolCallId);
@@ -818,17 +841,23 @@ export function mentionParts(text: string, mentions: readonly DeskMention[], tok
  * from a closed set, Desk's by what its newest call does (`DeskStepKind`), and a
  * session's by its newest line.
  */
-export type WorkingPhase = "thinking" | "answering" | "editing" | DeskStepKind;
+export type WorkingPhase = "loading" | "waiting" | "thinking" | "answering" | "editing" | DeskStepKind;
+
+/** A Hide Bot thread's working line: its word, the place in the seat line it says, and when its time counts from. */
+export type ThreadTurnLine = { phase: WorkingPhase; since: number | null; place?: number };
 
 /**
- * Whether Desk's conversation keeps its foot in view after a scroll from `before` to `now` (scrollTop): reaching
- * the foot holds it, and only a move up away from it lets go. A scroll the browser makes itself while the
- * content grows (scroll anchoring moves it down) arrives before the resize that pins the foot, so a far foot
- * alone never lets go.
+ * What a Hide Bot thread's working line says (mission-132), counted from when its message was sent: `불러오는 중` while
+ * its seat's process opens or it is about to take a seat, `대기 n번째` while it waits in the seat line, then what its
+ * agent does; nothing while a card asks the operator, its agent cannot take the message (`blocked`), or nothing runs.
+ * `sent` is when the message that waits was sent, null when no message waits.
  */
-export function holdsFoot(held: boolean, before: number, now: number, distance: number, near: number): boolean {
-  if (distance < near) return true;
-  return now < before ? false : held;
+export function threadTurnLine(live: DeskLiveTurn | null, row: Pick<DeskThreadRow, "state" | "wait" | "blocked">, asks: boolean, sent: number | null): ThreadTurnLine | null {
+  if (asks) return null;
+  if (live) return { phase: live.loading ? "loading" : deskPhase(live.step, live.text || null), since: live.sent_at_ms ?? live.started_at_ms };
+  if (row.state === "waiting" && row.blocked === null) return row.wait !== null ? { phase: "waiting", since: sent, place: row.wait } : { phase: "loading", since: sent };
+  if (row.state === "thinking") return { phase: "thinking", since: null };
+  return null;
 }
 
 /** Desk's turn as the working line says it: the step its newest call does, else answering once it has written, else thinking. */
@@ -839,8 +868,8 @@ export function deskPhase(step: DeskStepKind | null | undefined, text: string | 
 /** A mission mention as a Desk answer's text holds it. */
 export const markedMission = (mission: DeskMissionMention) => `@mission(${mission.id} ${mission.title})`;
 
-/** A mention as a Desk message's text holds it. */
-export const markedMention = (mention: DeskMention) => `@${mention.kind}(${mention.id} ${mention.name})`;
+/** A mention as a Desk message's text holds it, or as the words it was read from spell it (`spelt`). */
+export const markedMention = (mention: DeskMention) => mention.spelt ?? `@${mention.kind}(${mention.id} ${mention.name})`;
 
 /** A mention as a session's own words say it. */
 export const namedMention = (mention: DeskMention) => `@${mention.name}`;
@@ -868,30 +897,48 @@ function markedName(kind: string, inside: string): string {
   return space < 0 ? inside : inside.slice(space + 1);
 }
 
-/** A code span holding one session's or project's mention and nothing else, as an agent quotes the token it was taught. */
-const QUOTED_MENTION = /`(@(?:session|project)\([^)`\n]*\))`/g;
+/** A code span holding one session's, project's or thread's mention and nothing else, as an agent quotes the token it was taught. */
+const QUOTED_MENTION = /`(@(?:session|project|thread)\([^)`\n]*\))`/g;
 
-/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``) unquoted, so it is drawn as its chip. */
+/** `text` with each mention an agent quoted as code (`` `@session(<id> <name>)` ``, `` `@thread(<n> <title>)` ``) unquoted, so it is drawn as its chip. */
 export function unquotedMentions(text: string): string {
   return text.replace(QUOTED_MENTION, "$1");
 }
 
 /**
- * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
- * session or project token its words hold, read from the token alone (`markedName`), so words that came with no list
- * of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a session
- * Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04).
+ * A Hide Bot thread's reference as a pane is given it (`threadReference`, `@<bot> #<n> <title> (thread <n>, device
+ * <id>)`): the number its name says, the title after it, the number and the device its address says.
  */
-export function textMentions(text: string, own: readonly DeskMention[]): DeskMention[] {
+const THREAD_REFERENCE = /@[^@\n]*?#(\d+)(?: ([^\n]*?))? \(thread (\d+), device ([^\s()]+)\)/g;
+
+/**
+ * The mentions a text names (`markedMention`): the line's own, which know a session's state and agent, then each other
+ * session, project or thread token its words hold, read from the token alone (`markedName`), so words that came with
+ * no list of mentions (an agent's text, a letter's body, a reply whose list missed one) still draw their chips; a
+ * session Hide cannot place is its name alone, as its chip draws one it does not know (operator 2026-12-04). A thread's
+ * reference (`THREAD_REFERENCE`) is its chip too when its device is `here`, this window's machine, whose core keeps
+ * that number; one of another device keeps its words, since the same number there is another thread (mission-132).
+ */
+export function textMentions(text: string, own: readonly DeskMention[], here: string | null = null): DeskMention[] {
   const seen = new Set(own.map(markedMention));
   const found = [...own];
   for (const match of text.matchAll(MARKED)) {
     const [token, kind, inside] = [match[0], match[1]!, match[2]!];
     // A mission's and an automation's chips are drawn from the reply's own lists (`DeskReply`).
-    if ((kind !== "session" && kind !== "project") || seen.has(token)) continue;
+    if ((kind !== "session" && kind !== "project" && kind !== "thread") || seen.has(token)) continue;
     seen.add(token);
     const name = markedName(kind, inside);
-    found.push({ kind, id: name === inside ? inside : inside.slice(0, inside.length - name.length - 1), name });
+    const id = name === inside ? inside : inside.slice(0, inside.length - name.length - 1);
+    // A thread is named by its number; other words in its brackets are not one.
+    if (kind === "thread" && !/^\d+$/.test(id)) continue;
+    found.push({ kind, id, name });
+  }
+  if (!here) return found;
+  for (const match of text.matchAll(THREAD_REFERENCE)) {
+    const [spelt, named, title, number, device] = [match[0], match[1]!, match[2] ?? "", match[3]!, match[4]!];
+    if (named !== number || device !== here || seen.has(spelt)) continue;
+    seen.add(spelt);
+    found.push({ kind: "thread", id: number, name: title, spelt });
   }
   return found;
 }
@@ -909,8 +956,46 @@ export function agentPickable(agent: DeskAgent): boolean {
   return agent.state !== "off";
 }
 
+/**
+ * One line of a bot box's agent menu (mission-132), what the start panel's agent menu lists for a pane (`StartItem`,
+ * PRD agent-profiles-phase2 D-01): an agent with one of its profiles on this machine, `default` its built-in one,
+ * `name` the profile's name (null for the built-in one), `left` the weekly percent left of its account (null where it
+ * is not known), `refused` why a bot cannot take it now, the core's one judgment.
+ */
+export type DeskAgentLine = { agent: DeskAgentId; profile: string; name: string | null; left: number | null; refused: DeskProfileRefusal | null };
+
+/**
+ * The agent menu's lines (mission-132): each agent with its built-in line first, then the profiles this machine lists
+ * for it, in its order, as the start panel's menu lists them (`startItems`); `showLeft` is false while no agent has a
+ * profile of its own, when the menu is the agents alone, as before profiles. `usage` is this machine's read, which a
+ * bot runs on (D-08).
+ */
+export function deskAgentLines(agents: readonly DeskAgent[], usage: { nodes: { agents: AgentUsage[] }[] } | null, now = Date.now()): { lines: DeskAgentLine[]; showLeft: boolean } {
+  const lines = agents.flatMap((agent): DeskAgentLine[] => {
+    const row = ownAgentUsage(usage, agent.id);
+    const builtIn: DeskAgentLine = { agent: agent.id, profile: BUILT_IN_PROFILE, name: null, left: itemLeft(row, BUILT_IN_PROFILE, now), refused: null };
+    return [builtIn, ...(agent.profiles ?? []).map((profile) => ({ agent: agent.id, profile: profile.id, name: profile.name, left: itemLeft(row, profile.id, now), refused: profile.refused }))];
+  });
+  return { lines, showLeft: lines.some((line) => line.name !== null) };
+}
+
+/** A picked line's profile as a selection keeps it: null for the built-in one. */
+export function keptProfile(profile: string): string | null {
+  return profile === BUILT_IN_PROFILE ? null : profile;
+}
+
+/** The menu value of an agent's line: the agent and its profile, the built-in one for a selection that names none. */
+export function deskLineKey(agent: DeskAgentId, profile: string | null | undefined): string {
+  return `${agent}/${profile ?? BUILT_IN_PROFILE}`;
+}
+
 /** What the agent bar says beside an agent (D-81, B44): a ready agent's sign-in as Settings › Agents reads it, nothing while that is unread; otherwise its state. */
 export type DeskAgentWord = Exclude<DeskAgentState, "ready"> | "signed_in" | "signed_out";
+
+/** Whether the core takes a message to an agent in `state`: a ready one, or one whose adapter the message fetches and waits for (PRD external-connections B44); the core's `desk_takes_message`. */
+export function deskTakesMessage(state: DeskAgentState | undefined): boolean {
+  return state === "ready" || state === "not_fetched" || state === "preparing" || state === "install_failed" || state === "node_missing";
+}
 
 export function deskAgentWord(agent: DeskAgent): DeskAgentWord | null {
   if (agent.state !== "ready") return agent.state;
@@ -950,7 +1035,8 @@ export type AskSentence = { from: number; to: number };
  * turn's answer messages together; when none holds it as the core read it (a
  * reader that writes the message a little differently), the newest of them,
  * lit whole. A question kept before its sentence was goes to the newest of
- * them with nothing lit.
+ * them with no sentence lit. What is lit is measured in the words as drawn
+ * (`unquotedMentions`), so a quoted mention before it moves nothing.
  */
 export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: number; quote?: string }, { olderLeft, settled }: { olderLeft: boolean; settled: boolean }):
   | { state: "found"; line: Extract<ThreadLine, { kind: "agent" }>; sentence: AskSentence | null }
@@ -960,10 +1046,10 @@ export function askPlace(turns: readonly WordsOfTurn[], ask: { at_unix_ms: numbe
   if (newest) {
     if (!ask.quote) return { state: "found", line: newest, sentence: null };
     for (const line of answers) {
-      const sentence = sentenceIn(line.text, ask.quote);
+      const sentence = sentenceIn(unquotedMentions(line.text), ask.quote);
       if (sentence) return { state: "found", line, sentence };
     }
-    return { state: "found", line: newest, sentence: wholeOf(newest.text) };
+    return { state: "found", line: newest, sentence: wholeOf(unquotedMentions(newest.text)) };
   }
   return { state: olderLeft || !settled ? "unknown" : "gone" };
 }

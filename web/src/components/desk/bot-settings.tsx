@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
-import type { DeskSelection } from "../../desk";
+import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
 import type { BotDraft } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { botConnections } from "../../externalTools";
 import { useShellStore } from "../../store";
 import { cn } from "../../lib/utils";
 import type { DeskAgent, DeskAgentId, DeskBot } from "../../snapshot";
@@ -33,7 +34,7 @@ const NO_PROJECT = "none";
  * action. A refusal is said under the fields; they stay until the core takes the save. Drawn from props: the caller
  * owns the core calls (`BotSettingsPanel`).
  */
-export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack, onAgentSettings }: {
+export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack }: {
   /** The bot whose settings these are; null makes a new one. */
   bot: DeskBot | null;
   /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
@@ -51,7 +52,6 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   onDelete: () => void;
   /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go; absent in a window, which has its own title and ✕. */
   onBack?: () => void;
-  onAgentSettings: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
@@ -69,7 +69,8 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
   // What keeps Memory from working, said while the switch is on: one condition for the note's words and its tone.
   const memoryProblem = draft.memory ? (bot?.memory_problem ?? null) : null;
   const chars = [...draft.name].length;
-  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort };
+  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort, profile: draft.profile };
+  const usage = useShellStore((s) => s.usage);
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
   const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
@@ -119,11 +120,10 @@ export function BotSettings({ bot, rename = false, draft, agents, projects, busy
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
-              <DeskAgentBar agents={agents} selection={selection}
-                onAgent={(agent: DeskAgentId) => set({ agent, model: null, effort: null })}
+              <DeskAgentBar agents={agents} selection={selection} usage={usage}
+                onAgent={(agent: DeskAgentId, profile: string) => set(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
                 onModel={(model) => set({ model })}
-                onEffort={(effort) => set({ effort })}
-                onAgentSettings={onAgentSettings} />
+                onEffort={(effort) => set({ effort })} />
             </div>
             <Note>{t("deskBots.settings.agentNote")}</Note>
           </section>
@@ -180,6 +180,8 @@ export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot:
   const { t } = useInterfaceTranslation();
   // The automations that write to it stop, each until another bot is chosen (PRD bot-automation D-14).
   const automations = useShellStore((s) => (bot ? (s.automations?.items ?? []).filter((automation) => automation.bot?.id === bot.id).length : 0));
+  // Its outside connections end with it (PRD external-connections B29); the sentence ends as the others do.
+  const connections = useShellStore((s) => (bot ? botConnections(s.access, bot.id).connections.length : 0));
   return (
     <AlertDialog open={bot !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
       {bot ? (
@@ -190,6 +192,7 @@ export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot:
               {t("deskBots.delete.body", { count: bot.threads })}
               {bot.running > 0 ? <> {t("deskBots.delete.running", { count: bot.running })}</> : null}
               {automations > 0 ? <> {t("deskBots.delete.automations", { count: automations })}</> : null}
+              {connections > 0 ? <> <span data-bot-delete-connections={connections}>{t("externalTools.overview.deleteBot", { count: connections })}</span></> : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error ? <Note tone="error" data-bot-delete-error="true">{error}</Note> : null}

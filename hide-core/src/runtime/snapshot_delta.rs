@@ -201,6 +201,9 @@ impl Runtime {
         // The external tools' section counts the missions their agents
         // conduct, so it follows the book.
         self.refresh_access();
+        // A mission a Hide Bot thread's session conducts asks as that
+        // thread's line, so the threads read what the missions ask first.
+        self.refresh_desk_mission_calls();
         // A mission no row carries is its device's own Needs You item, in
         // the same count as its agents (B14).
         self.publish_mission_asks();
@@ -210,6 +213,12 @@ impl Runtime {
         self.publish_automation_asks();
         // A Hide Bot thread that asks is its own Needs You line (D-29).
         self.publish_desk_asks();
+        // A connection request is its own Needs You line until the operator
+        // answers it (PRD external-connections B21).
+        self.publish_connection_requests();
+        // A bot's week counts its threads and replies, so it follows Desk's
+        // threads section, not only the ledger's reports.
+        self.refresh_bot_weeks();
         // The open mission's events, sent for that mission only.
         self.refresh_mission_events();
         // A pane's plan follows its session and the plan book.
@@ -224,6 +233,8 @@ impl Runtime {
         self.refresh_pane_floor();
         // Every published row names its machine and its own pane id.
         self.stamp_row_addresses();
+        // The one notice list, from the scopes and sections laid above.
+        self.agent_scope_cache.notices.publish(&mut self.snapshot);
         self.note_snapshot_sent();
         if self.delta.usage_edit != self.usage_edit {
             self.delta.revision += 1;

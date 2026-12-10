@@ -162,6 +162,7 @@ pub(super) fn groups(
                 let group = on_phone(placed.group);
                 agent.group = wire_id(group).to_owned();
                 agent.emphasized = matches!(group, TaskGroup::NeedsYou | TaskGroup::Done);
+                agent.standing = Some(placed.standing.key());
                 sections
                     .entry(group)
                     .or_default()
@@ -179,6 +180,7 @@ pub(super) fn groups(
             Cow::Owned(format!("{since:013}")),
         );
         session.group = wire_id(TaskGroup::Resting).to_owned();
+        session.standing = Some(standing.key());
         sections
             .entry(TaskGroup::Resting)
             .or_default()
@@ -378,7 +380,7 @@ pub(crate) mod fixture {
                     Some("resting") if read => {
                         fact("/revisit/since_unix_ms").or_else(|| fact("/last_prompt_at_unix_ms"))
                     }
-                    Some("resting") => fact("/last_prompt_at_unix_ms"),
+                    Some("resting" | "working" | "waiting") => fact("/last_prompt_at_unix_ms"),
                     _ => None,
                 };
                 json!({
@@ -729,6 +731,40 @@ mod tests {
         );
     }
 
+    /// mission-135 tray-phone: a row carries what the tray over its
+    /// conversation's box reads on the desktop, its session's open questions
+    /// and how many of its direct children still run, and nothing for a row
+    /// with neither, so an older phone reads nothing new.
+    #[test]
+    fn a_row_carries_its_open_questions_and_running_children_for_the_tray() {
+        let projection = projected(vec![
+            agent(
+                "asking",
+                "working",
+                10,
+                json!({
+                    "open_asks": {"session": {"device_id": "d", "agent": "claude", "session_id": "s"},
+                        "items": [{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?"},
+                                  {"id": "q2", "text": "키를 바꿀까요?", "at_unix_ms": 6}]},
+                    "direct_child_counts": {"error": 0, "approval": 0, "question": 0, "working": 2, "done": 1},
+                }),
+            ),
+            agent("quiet", "working", 9, json!({})),
+        ]);
+        let asking = serde_json::to_value(top(&projection, "working", "asking")).unwrap();
+        assert_eq!(
+            asking["open_asks"],
+            json!([{"id": "q1", "text": "배포할까요?", "at_unix_ms": 5, "quote": "배포해도 될까요?"},
+                   {"id": "q2", "text": "키를 바꿀까요?", "at_unix_ms": 6}])
+        );
+        assert_eq!(asking["children_working"], json!(2));
+        let quiet = serde_json::to_value(top(&projection, "working", "quiet")).unwrap();
+        assert!(
+            quiet.get("open_asks").is_none() && quiet.get("children_working").is_none(),
+            "{quiet}"
+        );
+    }
+
     #[test]
     fn a_parent_opens_only_while_a_descendant_asks() {
         let projection = projected(vec![
@@ -807,18 +843,61 @@ mod tests {
             asked("ask-new", 50, 100),
             starred("star-new", 70, 900),
             starred("star-old", 20, 100),
+            // 작업 중 stands by the latest request, a wait as a working row.
             agent(
                 "waits",
                 "working",
                 900,
-                json!({"task": ["working", "waiting"]}),
+                json!({"task": ["working", "waiting"], "last_prompt_at_unix_ms": 50}),
             ),
-            agent("works", "working", 100, json!({})),
+            agent(
+                "works",
+                "working",
+                100,
+                json!({"last_prompt_at_unix_ms": 60}),
+            ),
         ]);
         let order = |name: &str| panes(&group(&projection, name).rows);
         assert_eq!(order("needs_you"), ["ask-new", "ask-old"]);
         assert_eq!(order("revisit"), ["star-old", "star-new"]);
         assert_eq!(order("working"), ["works", "waits"]);
+    }
+
+    /// mission-131: a row carries the times its desktop 태스크 row counts
+    /// from, its ask's start and its wait in 다시 볼 것, so the phone shows
+    /// the same time; a row with neither carries none.
+    #[test]
+    fn a_row_carries_the_times_its_task_row_counts_from() {
+        let projection = projected(vec![
+            agent(
+                "asks",
+                "needs_you",
+                900,
+                json!({"state": {"tree_rank": 2, "request_since": 40}}),
+            ),
+            agent(
+                "star",
+                "seen",
+                900,
+                json!({"task": ["revisit", "revisit"],
+                "revisit": {"starred": true, "read_ask": false, "since_unix_ms": 70}}),
+            ),
+            agent("works", "working", 100, json!({})),
+        ]);
+        let asks = top(&projection, "needs_you", "asks");
+        assert_eq!(
+            (asks.request_since_unix_ms, asks.revisit_since_unix_ms),
+            (Some(40), None)
+        );
+        assert_eq!(
+            top(&projection, "revisit", "star").revisit_since_unix_ms,
+            Some(70)
+        );
+        let works = top(&projection, "working", "works");
+        assert_eq!(
+            (works.request_since_unix_ms, works.revisit_since_unix_ms),
+            (None, None)
+        );
     }
 
     /// B5, B7: as the desktop's 태스크 list, an open group lists every row
@@ -899,11 +978,26 @@ mod tests {
     /// state and its counts, which add up to the groups' counts.
     #[test]
     fn the_devices_of_the_mac_carry_state_and_counts() {
+        // 내 차례 as the core's one notice list stands it (mission-135 peer):
+        // each machine counts what the phone's 알림 tab counts there, a
+        // mission's line with its agents', and neither a connection request,
+        // which stays on the Mac, nor a paired machine's own line.
+        let item =
+            |kind: &str, place: Value| json!({"kind": kind, "place": place, "group": "needs_you"});
+        let pane =
+            |device: &str, pane: &str| json!({"kind": "pane", "device": device, "pane_id": pane});
         let rest = json!({
             "navigator": {"agents": [
                 agent("l1", "needs_you", 3, json!({})),
                 agent("l2", "working", 2, json!({})),
-            ], "devices": [{"id": "mini", "label": "Mac mini"}, {"id": "old", "label": "Old box"}]},
+            ], "devices": [{"id": "mini", "label": "Mac mini"}, {"id": "old", "label": "Old box"}],
+            "notices": {"items": [
+                item("agent_turn", pane("local", "l1")),
+                item("mission_ask", json!({"kind": "mission", "device": "local", "id": "m1"})),
+                item("connection_request", json!({"kind": "request", "device": "local", "id": "r1"})),
+                item("device_agent_turn", pane("mini", "remote:mini:pane:w1:p1")),
+                item("peer_own_line", json!({"kind": "peer_line", "device": "mini", "line": "mission", "id": "m2"})),
+            ], "tiles": []}},
             "status": {"remote": [
                 {"target_id": "mini", "state": "connected", "session": {"agents": [
                     agent("remote:mini:pane:w1:p1", "needs_you", 5, json!({})),
@@ -933,7 +1027,7 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("local", None, true, true, 1, 1),
+                ("local", None, true, true, 2, 1),
                 ("mini", Some("Mac mini"), false, true, 1, 2),
                 ("old", Some("Old box"), false, false, 0, 0),
             ]

@@ -4,6 +4,7 @@ import type { Actions } from "./actions";
 import type { ProjectStatus } from "./agentScope";
 import { agentProductName } from "./agentAdapters";
 import { PrMark } from "./components/pr-mark";
+import { AmountList } from "./components/week-parts";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { readsHere } from "./devices";
@@ -234,25 +235,6 @@ function HideAiLine({ microUsd }: { microUsd: number }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   return <p className="text-micro text-muted-foreground" data-cost-hide-ai={microUsd}>{t("projectTool.cost.hideAi", { cost: usd(microUsd, language) })}</p>;
-}
-
-function AmountList({ title, rows, kind }: { title: string; rows: { key: string; name: string; note: string | null; microUsd: number }[]; kind: string }) {
-  const { i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  if (rows.length === 0) return <span />;
-  return (
-    <section className="min-w-0 space-y-xs">
-      <h3 className="font-medium text-subtle-foreground">{title}</h3>
-      <ul className="flex flex-col" data-cost-amounts={kind}>
-        {rows.map((row) => (
-          <li key={row.key} className="flex min-w-0 items-center gap-sm border-b border-border py-xs">
-            <span className="min-w-0 flex-1 truncate" title={row.note ? `${row.name} · ${row.note}` : row.name}><span className="text-foreground">{row.name}</span>{row.note ? <span className="text-muted-foreground"> · {row.note}</span> : null}</span>
-            <span className="shrink-0 font-mono tabular-nums">{usd(row.microUsd, language)}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 }
 
 /**

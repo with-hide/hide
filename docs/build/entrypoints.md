@@ -32,6 +32,7 @@ Scoped modes accept at most 128 arguments and refuse `--target-dir`, `--manifest
 The sealed `test`, `lint`, `release` and `cli` invocations keep their existing behavior.
 `verify-web.sh install [--ignore-scripts]` locks dependency installation; `verify-web.sh <web|desktop> <typecheck|lint|test|build>` runs one package step.
 `web build` includes its typecheck before Vite bundles, so the no-argument gate and CI's web checks run it once before lint and unit tests, with no separate web typecheck over the same inputs.
+The web typecheck gives `tsc` a 4 GiB heap in `web/package.json`'s `typecheck` script, the same on every system: it needed about 2.3 GB of heap on 2026-12-05 (`--extendedDiagnostics` 2.24 GB at main `2a13fb3a50`, 2.30 GB at `7f3067ad04`, growing with the shell rather than in one change; it fails under a 2048 MB limit and passes under 2304 MB), past the heap Node sizes for itself on the 7 GB macOS package runner, where `package / compile (macos)` ran out of it.
 Desktop build uses esbuild without typechecking, so its separate typecheck remains required.
 Standalone package `build` and `e2e` commands keep their preparation: web build typechecks, web package e2e builds the shell, and desktop e2e builds the host.
 The desktop packager also runs the web build with its typecheck by default, for local builds and standalone CI calls alike.

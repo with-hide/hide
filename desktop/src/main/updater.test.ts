@@ -325,9 +325,40 @@ describe("the updater's states (D-17 to D-21)", () => {
     updates.restart();
     updater.emit("error", new Error("pkexec dismissed"));
     expect(updates.status().phase).toEqual({ kind: "ready", version: "0.5.0" });
+    expect(updates.status().installFailed).toBe("0.5.0");
     expect(events.at(-1)).toEqual(["update.install_failed", { detail: "pkexec dismissed" }]);
     updates.restart();
     expect(updater.installs).toHaveLength(2);
+  });
+
+  it("says a failed install until another attempt begins or another version is ready (issue 3786)", async () => {
+    const { updates, updater, seen, setReleases } = harness({ releases: [release("v0.5.0")] });
+    updater.available = "0.5.0";
+    let check = updates.check("operator");
+    await settle(() => updater.download !== null);
+    updater.download!.resolve([]);
+    await check;
+    expect(updates.status().installFailed).toBeNull();
+    updates.restart();
+    updater.emit("error", new Error("installer exited with 1"));
+    expect(seen.at(-1)).toMatchObject({ phase: { kind: "ready", version: "0.5.0" }, installFailed: "0.5.0" });
+    // An error with no install under way is not a failed install.
+    updater.emit("error", new Error("network"));
+    expect(updates.status().installFailed).toBe("0.5.0");
+    // The next restart is a new attempt, said at once.
+    updates.restart();
+    expect(seen.at(-1)).toMatchObject({ phase: { kind: "ready", version: "0.5.0" }, installFailed: null });
+    updater.emit("error", new Error("installer exited with 1"));
+    expect(updates.status().installFailed).toBe("0.5.0");
+    // A newer release replaces the ready one: the failure was the older one's.
+    setReleases([release("v0.6.0"), release("v0.5.0")]);
+    updater.download = null;
+    updater.available = "0.6.0";
+    check = updates.check("operator");
+    await settle(() => updater.download !== null);
+    expect(updates.status()).toMatchObject({ phase: { kind: "downloading", version: "0.6.0" }, installFailed: null });
+    updater.download!.resolve([]);
+    await check;
   });
 
   it("reads a test feed in place of GitHub (D-29), and says so in the log at start", async () => {

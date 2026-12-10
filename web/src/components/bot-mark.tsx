@@ -28,6 +28,7 @@ const SIZE = {
   app: "size-(--size-mobile-app-icon) rounded-xl",
   tile: "size-(--size-icon-button-standard) rounded-md",
   face: "size-(--size-bot-face-tile) rounded-lg",
+  phone: "size-(--size-bot-face-phone) rounded-xl",
   row: "size-(--size-icon-lg) rounded-sm",
   line: "size-(--size-icon) rounded-xs",
   badge: "size-(--size-hide-badge) rounded-xs",
@@ -55,8 +56,8 @@ type BotFaceProps = {
  * looks the same wherever it is drawn; a Hide Bot (`bot`) wears Hide's own
  * icon when it is the default bot, else the picture it was given, else the
  * animal and colour picked or read from its name (`deskBotFace`). Given a
- * mode, a bot in `all` mode, which works as the operator, wears a person in
- * the face's lower corner; a bot in its own space none. Decorative: its name
+ * kind, a full connection, which works as the operator, wears a person in
+ * the face's lower corner; a bot connection none. Decorative: its name
  * is always beside it or in the control's accessible name.
  */
 /**
@@ -92,15 +93,15 @@ export function BotFace({ name, bot, size, mode, agent = null, className }: BotF
   const face = bot ? deskBotFace(bot) : { kind: "look" as const, look: botLook(name) };
   const drawn =
     face.kind === "hide" ? (
-      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "all" && className)}>
+      <span aria-hidden="true" data-bot-face="hide" className={cn("flex shrink-0 overflow-hidden", SIZE[size], mode !== "full" && className)}>
         <HideBotFace className="size-full rounded-none" />
       </span>
     ) : face.kind === "photo" ? (
-      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "all" ? className : undefined} />
+      <BotPhoto photo={face.photo} look={bot?.look ?? botLook(bot?.name ?? "")} size={size} className={mode !== "full" ? className : undefined} />
     ) : (
-      <LookFace look={face.look} size={size} className={mode !== "all" ? className : undefined} />
+      <LookFace look={face.look} size={size} className={mode !== "full" ? className : undefined} />
     );
-  if (mode !== "all") return drawn;
+  if (mode !== "full") return drawn;
   return (
     <span aria-hidden="true" className={cn("relative flex shrink-0", CORNER.person, className)}>
       <span className="flex badge-hole-bottom" data-bot-face-hole="person">{drawn}</span>
@@ -153,13 +154,38 @@ export function MyFace({ className }: { className?: string }) {
 }
 
 /**
- * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): the repeat mark on the
- * quiet tile `나` stands on, so the post reads as the automation's, not the operator's. Decorative: its name stands beside it.
+ * An automation's face where its post stands in a bot's room (PRD bot-automation B9, Doop ①): the repeat mark in the
+ * foreground colour on an outlined tile, where `나` stands on a filled one, so a scheduled post stands apart from the
+ * operator's at a glance (operator 2026-12-06). It takes no colour: the automation colour (`--automation-once`) says
+ * an automation runs once, and a room's post may come from a repeating one. Decorative: its name stands beside it.
  */
 export function AutomationFace({ className }: { className?: string }) {
   return (
-    <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md bg-secondary text-subtle-foreground", className)}>
+    <span aria-hidden="true" data-automation-face="true" className={cn("flex size-(--size-control) shrink-0 items-center justify-center rounded-md border border-border text-foreground", className)}>
       <RepeatIcon className="size-(--size-icon)" />
+    </span>
+  );
+}
+
+/**
+ * An outside connection's face (PRD external-connections D-34, B11; final3.html ①, ③): the first letter of its name on a
+ * dashed tile, in the slot an automation's face takes, so a post, a row or a request reads as the connection's, never
+ * the operator's, and a tile that is no Hide bot. `size` is a thread's message face (`message`), a settings or phone
+ * row's (`tile`), or an overview row's (`row`). Decorative: the name stands beside it.
+ */
+export function ConnectionFace({ name, size = "message", className }: { name: string; size?: "message" | "tile" | "row"; className?: string }) {
+  const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+  return (
+    <span
+      aria-hidden="true"
+      data-connection-face="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center border border-dashed border-muted-foreground font-semibold text-subtle-foreground",
+        size === "message" ? "size-(--size-control) rounded-md text-caption" : size === "tile" ? "size-(--size-icon-button-standard) rounded-md text-caption" : "size-(--size-icon-lg) rounded-sm text-micro",
+        className,
+      )}
+    >
+      {letter}
     </span>
   );
 }
@@ -219,5 +245,34 @@ export function BotFaceWithDot({ face, badge, agent, size = "tile", className }:
         </span>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * A small mark (an icon, a file's kind) wearing a dot on its upper-right corner, cut out of the mark the way a bot's face
+ * wears its dot (`badge-corner-reply-dot`, `badge-hole-top`), so the dot never covers the glyph: a Hide Bot thread's panel
+ * toggle and its list's 볼 것 lines (operator, mission-141 gate d1). `dot` is the mark drawn there (a `StatusMark`), sized
+ * by the corner; none draws the mark alone.
+ */
+export function MarkWithCornerDot({ dot, children, className }: { dot: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <span className={cn("relative flex shrink-0", dot ? CORNER.replyDot : null, className)} data-corner-dot={dot ? "true" : undefined}>
+      <span className={cn("flex", dot ? "badge-hole-top" : null)}>{children}</span>
+      {dot ? <span className="absolute -top-(--badge-top-out) -right-(--badge-top-out) flex size-(--badge-top-size) items-center justify-center [&>*]:size-full">{dot}</span> : null}
+    </span>
+  );
+}
+
+/**
+ * The default Hide Bot's face as a line glyph, at an icon's size in the text colour: the rounded head and its two eyes, drawn as a
+ * lucide icon is, so it stands among them, as the phone bar's 봇 tab does (mission-131, operator 2026-12-05). Decorative.
+ */
+export function BotFaceGlyph({ className }: { className?: string; "aria-hidden"?: "true" }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className={className} data-bot-face-glyph="">
+      <path d="M5 9.5a7 7 0 0 1 14 0V15a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z" />
+      <circle cx="9.3" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="14.7" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
   );
 }

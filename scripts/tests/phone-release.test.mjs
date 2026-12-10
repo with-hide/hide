@@ -236,12 +236,12 @@ test('unsafe inventory paths, excessive retained files and reused asset names ar
   }
   const next = await fixture(t);
   const manifest = JSON.parse(next.state.previous.get('phone-site.json'));
-  for (let i = 0; i < 4096; i++) manifest.files[`assets/${i}.js`] = manifest.files['p/1/index.html'];
+  for (let i = 0; i < 8192; i++) manifest.files[`assets/${i}.js`] = manifest.files['p/1/index.html'];
   next.state.previous.set('phone-site.json', JSON.stringify(manifest));
   await assert.rejects(next.prepare(), /Invalid phone site inventory/);
-  // Root assets share the documented 16 MiB file and 256 MiB site limits.
+  // Root assets share the documented 16 MiB file and 512 MiB site limits.
   for (const [count, size, reason] of [[1, 16 * 1024 * 1024 + 1, /Invalid phone site entry/],
-    [17, 16 * 1024 * 1024, /exceeds 256 MiB/]]) {
+    [33, 16 * 1024 * 1024, /exceeds 512 MiB/]]) {
     const oversized = await fixture(t);
     const manifest = JSON.parse(oversized.state.previous.get('phone-site.json'));
     for (let i = 0; i < count; i++) manifest.files[`assets/large-${i}.wasm`] = { ...manifest.files['p/1/index.html'], size };

@@ -43,6 +43,11 @@ export const conversationEnglish = {
   "conversation.letter.kind.block": "Blocked",
   "conversation.letter.kind.watch": "Watch",
   "conversation.letter.kind.letter": "Letter",
+  "conversation.notice.from": "Hide {{kind}}",
+  "conversation.notice.many_one": "{{count}} Hide notice",
+  "conversation.notice.many_other": "{{count}} Hide notices",
+  "conversation.notice.run_one": "{{count}} notice from Hide, one after another",
+  "conversation.notice.run_other": "{{count}} notices from Hide, one after another",
   "conversation.question.asked": "Question",
   "conversation.question.waiting": "Waiting for an answer",
   "conversation.question.unanswered": "Not answered",
@@ -52,6 +57,9 @@ export const conversationEnglish = {
   "conversation.compacted": "Conversation summarized",
   "conversation.end.reason.error": "error",
   "conversation.end.reason.limit": "usage limit",
+  "conversation.end.interrupted": "Interrupted",
+  "conversation.end.worked": "worked {{time}}",
+  "conversation.end.steps": "What the turn did",
 };
 
 const ko: Catalog<typeof conversationEnglish> = {
@@ -94,6 +102,11 @@ const ko: Catalog<typeof conversationEnglish> = {
   "conversation.letter.kind.block": "막힘",
   "conversation.letter.kind.watch": "감시",
   "conversation.letter.kind.letter": "편지",
+  "conversation.notice.from": "Hide {{kind}}",
+  "conversation.notice.many_one": "Hide 알림 {{count}}개",
+  "conversation.notice.many_other": "Hide 알림 {{count}}개",
+  "conversation.notice.run_one": "연달아 온 Hide 알림 {{count}}개",
+  "conversation.notice.run_other": "연달아 온 Hide 알림 {{count}}개",
   "conversation.question.asked": "질문",
   "conversation.question.waiting": "답을 기다리는 중",
   "conversation.question.unanswered": "답하지 않음",
@@ -103,6 +116,9 @@ const ko: Catalog<typeof conversationEnglish> = {
   "conversation.compacted": "대화를 요약함",
   "conversation.end.reason.error": "오류",
   "conversation.end.reason.limit": "사용 한도",
+  "conversation.end.interrupted": "중단됨",
+  "conversation.end.worked": "{{time}} 일함",
+  "conversation.end.steps": "이 차례에 한 일",
 };
 
 const zh: Catalog<typeof conversationEnglish> = {
@@ -145,6 +161,11 @@ const zh: Catalog<typeof conversationEnglish> = {
   "conversation.letter.kind.block": "受阻",
   "conversation.letter.kind.watch": "监视",
   "conversation.letter.kind.letter": "信",
+  "conversation.notice.from": "Hide {{kind}}",
+  "conversation.notice.many_one": "Hide 通知 {{count}} 条",
+  "conversation.notice.many_other": "Hide 通知 {{count}} 条",
+  "conversation.notice.run_one": "Hide 接连发来的 {{count}} 条通知",
+  "conversation.notice.run_other": "Hide 接连发来的 {{count}} 条通知",
   "conversation.question.asked": "提问",
   "conversation.question.waiting": "等待回答",
   "conversation.question.unanswered": "未回答",
@@ -154,6 +175,9 @@ const zh: Catalog<typeof conversationEnglish> = {
   "conversation.compacted": "已总结对话",
   "conversation.end.reason.error": "出错",
   "conversation.end.reason.limit": "用量上限",
+  "conversation.end.interrupted": "已中断",
+  "conversation.end.worked": "工作 {{time}}",
+  "conversation.end.steps": "这一回合做的事",
 };
 
 const ja: Catalog<typeof conversationEnglish> = {
@@ -196,6 +220,11 @@ const ja: Catalog<typeof conversationEnglish> = {
   "conversation.letter.kind.block": "ブロック",
   "conversation.letter.kind.watch": "監視",
   "conversation.letter.kind.letter": "手紙",
+  "conversation.notice.from": "Hide {{kind}}",
+  "conversation.notice.many_one": "Hide 通知 {{count}}件",
+  "conversation.notice.many_other": "Hide 通知 {{count}}件",
+  "conversation.notice.run_one": "Hide から続けて届いた通知 {{count}}件",
+  "conversation.notice.run_other": "Hide から続けて届いた通知 {{count}}件",
   "conversation.question.asked": "質問",
   "conversation.question.waiting": "回答待ち",
   "conversation.question.unanswered": "未回答",
@@ -205,6 +234,9 @@ const ja: Catalog<typeof conversationEnglish> = {
   "conversation.compacted": "会話を要約",
   "conversation.end.reason.error": "エラー",
   "conversation.end.reason.limit": "使用上限",
+  "conversation.end.interrupted": "中断",
+  "conversation.end.worked": "{{time}} 作業",
+  "conversation.end.steps": "このターンでしたこと",
 };
 
 export const conversationCatalogs = { en: conversationEnglish, ko, "zh-CN": zh, ja } satisfies Catalogs<typeof conversationEnglish>;

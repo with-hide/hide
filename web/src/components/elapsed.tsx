@@ -1,6 +1,7 @@
 import { useSyncExternalStore, type HTMLAttributes } from "react";
+import type { TFunction } from "i18next";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { formatUnit } from "../i18n/format";
+import { formatRelativeTime, formatUnit } from "../i18n/format";
 import { requireInterfaceLanguage, type InterfaceLanguage } from "../i18n/locale";
 
 // Time since a core-owned reference, counted on one clock for the
@@ -86,6 +87,27 @@ const still = () => () => {};
 /** How long something has run since `since` on the same clock, ticking each second; `null`, and no clock, without a start. */
 export function useRunningClock(since: number | null | undefined): string | null {
   return useSyncExternalStore(since == null ? still : subscribe, () => (since == null ? null : formatRunning((timer === null ? Date.now() : now) - since)));
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long ago `atMs` was at `nowMs`, in the words a phone's last seen and a reply bar both say it: `방금` under a
+ * minute, and for a moment from the future, then `12분 전`, `3시간 전` and `3일 전` in the interface language.
+ */
+export function formatAgo(language: InterfaceLanguage, t: TFunction<"translation">, atMs: number, nowMs: number): string {
+  const ago = Math.max(0, nowMs - atMs);
+  if (ago < 60_000) return t("mobileSetup.justNow");
+  if (ago < 3_600_000) return formatRelativeTime(language, -Math.floor(ago / 60_000), "minute");
+  if (ago < DAY_MS) return formatRelativeTime(language, -Math.floor(ago / 3_600_000), "hour");
+  return formatRelativeTime(language, -Math.floor(ago / DAY_MS), "day");
+}
+
+/** How long ago `at` was on the same clock (`formatAgo`), re-rendering only when its words change. */
+export function useAgo(at: number): string {
+  const { t, i18n } = useInterfaceTranslation();
+  const language = requireInterfaceLanguage(i18n.language);
+  return useSyncExternalStore(subscribe, () => formatAgo(language, t, at, timer === null ? Date.now() : now));
 }
 
 /** Now on the same clock, to the minute, so a time axis re-renders once a minute rather than every second. */

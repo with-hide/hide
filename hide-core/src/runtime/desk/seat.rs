@@ -8,7 +8,9 @@
 //!
 //! Ownership (process.md): the worker starts at most one runner per seat
 //! and is its one owner; the runner is the one owner of its process and of
-//! the thread that follows its record. The process ends on `End` (its seat
+//! the thread that follows its record. A process opens for a message
+//! (`Send`) or ahead of one, while its box is written in (`Open`,
+//! mission-132). The process ends on `End` (its seat
 //! closed or was taken), when its turn crosses its cap, when it dies, and
 //! with the runner, which ends on `Shutdown`, when the worker drops it (on
 //! `Off` and with the worker) and when the runtime is gone; hided's own end
@@ -47,6 +49,11 @@ const MAX_ANNOUNCED: usize = 256;
 /// An order for one seat's process.
 pub(super) enum SeatOrder {
     Send(Send),
+    /// Opens the process and its session ahead of a message, while its box
+    /// is written in (mission-132), sending nothing: the message that
+    /// follows for the same thread, agent, profile and bot finds it open,
+    /// and a new post's thread takes a process its bot's box opened.
+    Open(Box<Open>),
     /// Ends the turn under way.
     Cancel,
     /// Answers a permission request with `outcome`.
@@ -75,6 +82,20 @@ pub(super) enum SeatOrder {
     Background {
         tag: u64,
         line: Value,
+    },
+    /// The work the record of the process `grant` says its agent started
+    /// and has not ended, oldest first, each time it changes
+    /// ([`super::record::Record::running`]).
+    Running {
+        grant: u64,
+        work: Vec<super::record::Started>,
+        unlisted: super::record::Unlisted,
+    },
+    /// What the record of the process `grant` says its session ran with,
+    /// each time it changes ([`super::record::Record::choice`]).
+    Choice {
+        grant: u64,
+        choice: hide_session::thread::SessionChoice,
     },
     /// The runner ends, and its process with it.
     Shutdown,
@@ -146,6 +167,12 @@ pub(super) enum SeatReport {
         tag: u64,
         line: Value,
     },
+    /// The work the agent of the process `grant` still runs in the
+    /// background, named by the call that started it.
+    Running {
+        grant: u64,
+        work: crate::model::DeskRunningWork,
+    },
     TurnEnded {
         tag: u64,
         outcome: TurnOutcome,
@@ -183,6 +210,14 @@ pub(super) enum SeatReport {
         grant: u64,
         thread: u64,
         usage: Usage,
+    },
+    /// What the model and the effort of the session the process `grant`
+    /// runs for `thread` are, as its records name them and its replies prove
+    /// them.
+    Choice {
+        grant: u64,
+        thread: u64,
+        choice: hide_session::thread::SessionChoice,
     },
     /// The process `grant` ended, and why. `turn` is the turn that ends
     /// with it and how, told here and nowhere else, so no order between two
@@ -286,6 +321,7 @@ impl Runner {
                 self.ends.fetch_add(1, Ordering::SeqCst);
             }
             SeatOrder::Send(send) => send.ends = self.ends.load(Ordering::SeqCst),
+            SeatOrder::Open(open) => open.ends = self.ends.load(Ordering::SeqCst),
             // One measure answers every one asked before it.
             SeatOrder::Measure if self.measuring.swap(true, Ordering::SeqCst) => return Ok(()),
             _ => {}
@@ -363,7 +399,11 @@ pub(super) struct Send {
     pub retell: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// Where Settings › Labs › Desk puts each task's work (B19).
+    /// The agent and the profile its thread's session opens in
+    /// (mission-132), resolved as a pane's start is
+    /// (`crate::launch::resolve`) when the process opens.
+    pub profile: Box<crate::launch::Request>,
+    /// Where Settings › Bots puts each task's work (B19).
     pub placement: hide_desk::Placement,
     /// Whether the message runs one of the agent's commands, which goes
     /// with nothing before it; the core decides it from the agent's list.
@@ -382,8 +422,50 @@ pub(super) struct Send {
     pub bot: Box<SeatBot>,
 }
 
+impl Send {
+    /// What its process opens with when none runs for it.
+    fn opening(&self) -> Open {
+        Open {
+            tag: self.tag,
+            thread: Some(self.thread),
+            adapter: self.adapter,
+            carried: self.carried.clone(),
+            recent: self.recent.clone(),
+            resume: self.resume.clone(),
+            retell: self.retell,
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            profile: self.profile.clone(),
+            node: Arc::clone(&self.node),
+            ends: self.ends,
+            bot: self.bot.clone(),
+        }
+    }
+}
+
+/// What a seat's process opens its session with, for a message's turn
+/// ([`Send::opening`]) or ahead of one (`SeatOrder::Open`, mission-132), as
+/// [`Send`]'s fields of the same names say.
+pub(super) struct Open {
+    pub tag: u64,
+    /// The thread whose session opens; none for a new post's, whose thread
+    /// is made when it is sent and takes the process then.
+    pub thread: Option<u64>,
+    pub adapter: AdapterId,
+    pub carried: Option<String>,
+    pub recent: hide_desk::Recent,
+    pub resume: Option<String>,
+    pub retell: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub profile: Box<crate::launch::Request>,
+    pub node: Arc<dyn crate::node_access::NodeLink>,
+    pub ends: u64,
+    pub bot: Box<SeatBot>,
+}
+
 /// What a turn takes from its thread's bot.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct SeatBot {
     /// The made bot whose own folder its sessions open in, made here if it
     /// is not there yet and refused when it is not the bot's own
@@ -398,7 +480,7 @@ pub(super) struct SeatBot {
 
 /// The bot's Memory a new session reads (PRD Hide Bot 2 B25): its folder as
 /// a Memory project, in the store at `database`.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct SeatMemory {
     pub database: PathBuf,
     pub node: crate::node::NodeId,
@@ -469,25 +551,28 @@ impl SeatMemory {
 
 /// What a report answers, which the runtime checks against its seat first.
 pub(super) enum Answers {
-    /// The turn with this tag.
-    Turn(u64),
+    /// The open ordered for the turn with this tag, or by a preload with
+    /// this tag (`Seat::opening`).
+    Open(u64),
     /// The process that took this grant.
     Process(u64),
 }
 
 impl SeatReport {
-    /// The turn or process the report answers; none for a report of a
+    /// The turn, open or process the report answers; none for a report of a
     /// turn's words or end, which its own arm matches against the turn (a
     /// `Background` line also against the turns that just ended).
     pub(super) fn answers(&self) -> Option<Answers> {
         match self {
             SeatReport::Starting { tag }
             | SeatReport::Bound { tag, .. }
-            | SeatReport::Opened { tag, .. } => Some(Answers::Turn(*tag)),
-            SeatReport::OpenFailed { turn, .. } => Some(Answers::Turn(*turn)),
+            | SeatReport::Opened { tag, .. } => Some(Answers::Open(*tag)),
+            SeatReport::OpenFailed { turn, .. } => Some(Answers::Open(*turn)),
             SeatReport::Permission { grant, .. }
             | SeatReport::Measured { grant, .. }
             | SeatReport::Usage { grant, .. }
+            | SeatReport::Choice { grant, .. }
+            | SeatReport::Running { grant, .. }
             | SeatReport::Ended { grant, .. } => Some(Answers::Process(*grant)),
             _ => None,
         }
@@ -531,6 +616,81 @@ fn first_line(words: &str) -> Option<String> {
     Some(line.chars().take(MAX_REASON_CHARS).collect())
 }
 
+/// The work of each kind a thread's row names at most; the rest it counts
+/// (`DeskRunningWork`), so the row stays small whatever the record holds.
+const MAX_NAMED_RUNNING: usize = 64;
+
+/// The work still running, counted and named as a pane row counts and names
+/// its subagents (`crate::sidebar::running_subagents`): a subagent by what
+/// it was asked to do and the agent's name for its kind, a command or a
+/// watch by its command, each from the call that started it while the
+/// session remembers it, else from what the record says of it; subagents and
+/// the rest apart, as the tray's line counts them, each counted whole and
+/// named oldest first up to [`MAX_NAMED_RUNNING`], and the work the record
+/// counts unlisted counted with its kind.
+fn running_work(
+    work: &[super::record::Started],
+    unlisted: super::record::Unlisted,
+    announced: &HashMap<String, Value>,
+) -> crate::model::DeskRunningWork {
+    use hide_agent_hooks::report::{SUBAGENT_KIND_LIMIT, SUBAGENT_TASK_LIMIT, subagent_words};
+    // What the record counts and lists nowhere is counted here too, named
+    // by no row.
+    let mut named = crate::model::DeskRunningWork {
+        subagents: unlisted.subagents,
+        background: unlisted.other,
+        ..Default::default()
+    };
+    for started in work {
+        let call = started.call.as_deref().and_then(|id| announced.get(id));
+        let input = |key: &str| {
+            call.and_then(|call| call.pointer(&format!("/rawInput/{key}")))
+                .and_then(Value::as_str)
+        };
+        let title = call
+            .and_then(|call| call.get("title"))
+            .and_then(Value::as_str);
+        let subagent = started.kind.as_deref() == Some("subagent");
+        let words = if subagent {
+            [
+                input("description"),
+                started.description.as_deref(),
+                input("prompt"),
+                title,
+            ]
+        } else {
+            [
+                input("command"),
+                started.description.as_deref(),
+                input("description"),
+                title,
+            ]
+        };
+        let row = crate::model::SubagentRowSnapshot {
+            id: started.id.clone(),
+            kind: subagent
+                .then(|| input("subagent_type"))
+                .flatten()
+                .and_then(|kind| subagent_words(kind, SUBAGENT_KIND_LIMIT)),
+            task: words
+                .into_iter()
+                .flatten()
+                .find_map(|text| subagent_words(text, SUBAGENT_TASK_LIMIT)),
+            started_unix_ms: started.at_ms,
+        };
+        let (count, rows) = if subagent {
+            (&mut named.subagents, &mut named.subagent_rows)
+        } else {
+            (&mut named.background, &mut named.background_rows)
+        };
+        *count = count.saturating_add(1);
+        if rows.len() < MAX_NAMED_RUNNING {
+            rows.push(row);
+        }
+    }
+    named
+}
+
 /// An open the agent refused, as Desk reads it: one from an agent that
 /// said it is signed out is a sign-in refusal (B6), whatever it answered.
 fn open_refusal(error: OpenError, signed_out: bool) -> OpenError {
@@ -546,8 +706,14 @@ struct Running {
     /// The identity this process acts as (`hide:desk:<grant>`).
     grant: u64,
     adapter: AdapterId,
-    /// The thread whose session runs.
-    thread: u64,
+    /// The profile the process runs with, as its start named it.
+    profile: hide_agent_adapter::ProfileId,
+    /// The thread whose session runs; none for a process its bot's box
+    /// opened for a new post, until that post's thread takes it.
+    thread: Option<u64>,
+    /// The made bot whose folder and brief it opened with; none for the
+    /// default bot.
+    made: Option<String>,
     session_id: String,
     credential: DeskCredential,
     /// The tool calls the session announced, by id.
@@ -607,6 +773,11 @@ impl SeatWorker {
     fn handle(&mut self, order: SeatOrder) -> bool {
         match order {
             SeatOrder::Send(send) => self.send(send),
+            SeatOrder::Open(open) => {
+                if !self.given_up(open.ends) {
+                    self.ready(&open);
+                }
+            }
             SeatOrder::Cancel => {
                 if let Some(running) = &self.running
                     && running.turn.running().is_some()
@@ -648,6 +819,37 @@ impl SeatWorker {
             SeatOrder::Background { tag, line } => {
                 self.tell(SeatReport::Background { tag, line });
             }
+            SeatOrder::Running {
+                grant,
+                work,
+                unlisted,
+            } => {
+                // A list of a process the seat already ended is no one's.
+                let Some(running) = self
+                    .running
+                    .as_ref()
+                    .filter(|running| running.grant == grant)
+                else {
+                    return true;
+                };
+                let work = running_work(&work, unlisted, &running.announced);
+                self.tell(SeatReport::Running { grant, work });
+            }
+            SeatOrder::Choice { grant, choice } => {
+                // A choice of a process the seat already ended is no one's.
+                if let Some(thread) = self
+                    .running
+                    .as_ref()
+                    .filter(|running| running.grant == grant)
+                    .and_then(|running| running.thread)
+                {
+                    self.tell(SeatReport::Choice {
+                        grant,
+                        thread,
+                        choice,
+                    });
+                }
+            }
         }
         true
     }
@@ -657,13 +859,14 @@ impl SeatWorker {
         self.reporter.report(Report::Seat(self.seat, report));
     }
 
-    /// Whether an end was asked of the runner after `send` was handed to it.
-    fn given_up(&self, send: &Send) -> bool {
-        self.ends.load(Ordering::SeqCst) != send.ends
+    /// Whether an end was asked of the runner after an order stamped with
+    /// `ends` was handed to it.
+    fn given_up(&self, ends: u64) -> bool {
+        self.ends.load(Ordering::SeqCst) != ends
     }
 
     fn send(&mut self, send: Send) {
-        if self.given_up(&send) {
+        if self.given_up(send.ends) {
             return;
         }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
@@ -674,34 +877,7 @@ impl SeatWorker {
             });
             return;
         }
-        // A process runs one thread's session of one agent; it never
-        // deletes a session, so the thread it leaves loads it again (D-08).
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|running| running.adapter != send.adapter || running.thread != send.thread)
-        {
-            self.end_process();
-        }
-        if self.running.is_none() {
-            self.tell(SeatReport::Starting { tag: send.tag });
-            match self.open(&send) {
-                Ok((running, resume_failed, choices)) => {
-                    if !self.start_opened(&send, running, resume_failed, choices) {
-                        return;
-                    }
-                }
-                Err(error) => {
-                    self.tell(SeatReport::OpenFailed {
-                        adapter: send.adapter,
-                        error,
-                        turn: send.tag,
-                    });
-                    return;
-                }
-            }
-        }
-        if self.given_up(&send) {
+        if !self.ready(&send.opening()) || self.given_up(send.ends) {
             return;
         }
         let Some(running) = &mut self.running else {
@@ -746,17 +922,53 @@ impl SeatWorker {
         }
     }
 
-    /// Makes the process `open` started for `send` the running one and
-    /// tells the runtime, unless an end was asked after `send` was handed
+    /// Makes a process run for `open`, as its first message or ahead of it;
+    /// whether one does. A process runs one thread's session of one agent
+    /// in one profile for one bot; it never deletes a session, so the
+    /// thread it leaves loads it again (D-08), and a thread switched to
+    /// another profile opens a new one in that profile's account
+    /// (mission-132). A process its bot's box opened for a new post, before
+    /// its thread was made, is that thread's once the thread's first
+    /// message comes.
+    fn ready(&mut self, open: &Open) -> bool {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|running| !running.serves(open))
+        {
+            self.end_process();
+        }
+        if let Some(running) = &mut self.running {
+            running.thread = running.thread.or(open.thread);
+            return true;
+        }
+        self.tell(SeatReport::Starting { tag: open.tag });
+        match self.open(open) {
+            Ok((running, resume_failed, choices)) => {
+                self.start_opened(open, running, resume_failed, choices)
+            }
+            Err(error) => {
+                self.tell(SeatReport::OpenFailed {
+                    adapter: open.adapter,
+                    error,
+                    turn: open.tag,
+                });
+                false
+            }
+        }
+    }
+
+    /// Makes the process `open` started the running one and tells the
+    /// runtime, unless an end was asked after `open`'s order was handed
     /// over: then it ends at once, told and prompted nothing.
     fn start_opened(
         &mut self,
-        send: &Send,
+        send: &Open,
         mut running: Running,
         resume_failed: bool,
         choices: Choices,
     ) -> bool {
-        if self.given_up(send) {
+        if self.given_up(send.ends) {
             self.running = Some(running);
             self.end_process();
             return false;
@@ -798,16 +1010,41 @@ impl SeatWorker {
 
     /// Starts the seat's process for `send.adapter` and opens its session,
     /// then applies the chosen model and effort.
-    fn open(&mut self, send: &Send) -> Result<(Running, bool, Choices), OpenError> {
+    fn open(&mut self, send: &Open) -> Result<(Running, bool, Choices), OpenError> {
         let adapter = send.adapter;
         let places = self.platform.places();
         let grant = self.grants.fetch_add(1, Ordering::SeqCst) + 1;
+        // The thread's profile as its machine answers for it now, by the
+        // one reading a pane's start takes (`launch::resolve`): a profile
+        // gone, being removed or refused there stops the turn with why,
+        // never opening in another account (mission-132).
+        let resolved =
+            crate::launch::resolve(Some(send.node.as_ref()), &send.profile).map_err(|refusal| {
+                // A pane's refusal advises another start; a thread's way out
+                // is another profile in its own box.
+                OpenError::Failed(match send.profile.profile() {
+                    Some((_, name)) if refusal.code == crate::launch::PROFILE_GONE => format!(
+                        "{}'s profile {name} is gone; pick another profile in this thread's box",
+                        adapter.label()
+                    ),
+                    _ => refusal.detail,
+                })
+            })?;
+        // The account the profile runs in, whose folder its session's record
+        // is written to.
+        let account = crate::launch::LaunchProfile::account_of(resolved.record().as_ref());
+        let profiled = resolved.desk_run().map_err(OpenError::Failed)?;
         let credential = self.platform.issue(grant).map_err(OpenError::Failed)?;
-        let launch = match launch_for(adapter, &places, Some(&credential.reference)) {
+        let launch = match launch_for(
+            adapter,
+            &places,
+            Some(&credential.reference),
+            profiled.as_ref(),
+        ) {
             Ok((launch, _)) => launch,
             Err(error) => {
                 self.platform.revoke(&credential);
-                return Err(OpenError::Failed(error));
+                return Err(error);
             }
         };
         self.signed_out.store(false, Ordering::SeqCst);
@@ -880,9 +1117,10 @@ impl SeatWorker {
             adapter,
             &opened.session_id,
             &hide_platform::path::to_wire_lossy(&work),
+            account,
         )
         .and_then(|record| {
-            super::record::Follow::start(record, self.orders.clone())
+            super::record::Follow::start(record, self.orders.clone(), grant)
                 .inspect_err(|error| {
                     crate::diagnostic!(json!({
                         "component": "desk",
@@ -897,7 +1135,9 @@ impl SeatWorker {
                 host,
                 grant,
                 adapter,
+                profile: send.profile.target.profile.clone(),
                 thread: send.thread,
+                made: send.bot.made.clone(),
                 session_id: opened.session_id,
                 credential,
                 announced: HashMap::new(),
@@ -1036,11 +1276,15 @@ impl SeatWorker {
                         commands: hide_desk::commands::read(adapter, &update),
                         read: None,
                     }),
-                    Update::Usage(usage) => self.tell(SeatReport::Usage {
-                        grant,
-                        thread,
-                        usage,
-                    }),
+                    Update::Usage(usage) => {
+                        if let Some(thread) = thread {
+                            self.tell(SeatReport::Usage {
+                                grant,
+                                thread,
+                                usage,
+                            });
+                        }
+                    }
                     Update::Text { .. } | Update::Break | Update::Info(_) | Update::Other => {}
                 }
                 if let Some((tag, text)) = text {
@@ -1074,9 +1318,10 @@ impl SeatWorker {
                     .as_ref()
                     .zip(result.as_ref().ok())
                     .and_then(|(windows, answer)| Usage::of_answer(answer, windows))
-                    .map(|usage| SeatReport::Usage {
+                    .zip(running.thread)
+                    .map(|(usage, thread)| SeatReport::Usage {
                         grant: running.grant,
-                        thread: running.thread,
+                        thread,
                         usage,
                     });
                 let answered = running.turn.end(tag);
@@ -1350,6 +1595,21 @@ impl SeatWorker {
 }
 
 impl Running {
+    /// Whether this process is the one `open` would open: the same agent,
+    /// profile and bot, and its thread's session, or a new post's process
+    /// for a thread that loads no session yet.
+    fn serves(&self, open: &Open) -> bool {
+        self.adapter == open.adapter
+            && self.profile == open.profile.target.profile
+            && self.made == open.bot.made
+            && match (self.thread, open.thread) {
+                (Some(running), Some(wanted)) => running == wanted,
+                (None, Some(_)) => open.resume.is_none(),
+                (None, None) => true,
+                (Some(_), None) => false,
+            }
+    }
+
     /// Keeps the call `id` the session announced or moved and answers the
     /// running turn's step when it moved: an id seen for the first time
     /// becomes the turn's newest call, whatever update kind carried it, and an update moves the step only for that newest call
@@ -1592,7 +1852,9 @@ pub(super) mod tests {
                 host,
                 grant,
                 adapter,
-                thread: 1,
+                profile: hide_agent_adapter::ProfileId::default_profile(),
+                thread: Some(1),
+                made: None,
                 session_id: "s1".into(),
                 credential: DeskCredential {
                     reference: PathBuf::new(),
@@ -1835,7 +2097,7 @@ pub(super) mod tests {
         let mut opened = worker.running.take().unwrap();
         opened.grant = held.unwrap() + 1;
         let process = (opened.host.pid(), opened.host.started());
-        assert!(!worker.start_opened(&three, opened, false, Choices::default()));
+        assert!(!worker.start_opened(&three.opening(), opened, false, Choices::default()));
         assert!(worker.running.is_none());
         assert!(gone(process));
         let runtime = runtime.lock().unwrap();
@@ -1879,6 +2141,123 @@ pub(super) mod tests {
             .expect("the message handed over after the end opened");
         drop(after_end);
         assert!(!after(&runtime).0, "the refused open ended its turn");
+    }
+
+    /// Mission-132 (review round 1, O3): a process a bot's box opened ahead
+    /// of a new post, before its thread was made, is that thread's once its
+    /// first message comes, the same process with nothing opened again; a
+    /// message of another bot's or another profile's ends it and opens its
+    /// own (refused here: this test's platform issues no identity).
+    #[test]
+    fn a_process_opened_ahead_of_a_post_serves_its_thread_and_not_another_bot_s_or_profile_s() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        worker.platform = Arc::new(Issues(Mutex::new(issued)));
+        let first = the_next_message(&runtime, &received, one).opening();
+        let fresh = |thread: u64| Open {
+            tag: first.tag,
+            thread: Some(thread),
+            adapter: first.adapter,
+            carried: None,
+            recent: first.recent.clone(),
+            resume: None,
+            retell: false,
+            model: first.model.clone(),
+            effort: first.effort.clone(),
+            profile: first.profile.clone(),
+            node: Arc::clone(&first.node),
+            ends: first.ends,
+            bot: first.bot.clone(),
+        };
+        let process = {
+            let running = worker.running.as_mut().unwrap();
+            // Opened ahead of a post: no thread yet.
+            running.thread = None;
+            (running.host.pid(), running.host.started())
+        };
+        assert!(worker.ready(&fresh(7)));
+        assert_eq!(worker.running.as_ref().unwrap().thread, Some(7));
+        assert!(!gone(process), "the same process serves the new thread");
+        assert!(issues.try_recv().is_err(), "nothing opened again");
+
+        let mut other = fresh(7);
+        other.bot.made = Some("b1".into());
+        assert!(!worker.ready(&other));
+        assert!(gone(process), "another bot's message ends it");
+        assert!(issues.try_recv().is_ok(), "and opens its own");
+    }
+
+    /// Mission-132 (review round 1, O3): an open ahead of a post that was
+    /// handed over before an end is never opened: the box was left before
+    /// the runner reached it.
+    #[test]
+    fn an_open_handed_over_before_an_end_opens_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let platform: Arc<dyn DeskPlatform> = Arc::new(Issues(Mutex::new(issued)));
+        let (runner, process, _) = idle_runner(&runtime, root.path(), 0, one, platform);
+        let mut open = the_next_message(&runtime, &received, one).opening();
+        // Another thread's session, which the running process does not hold.
+        open.thread = Some(9);
+        open.resume = Some("s9".into());
+        assert!(runner.send(SeatOrder::Open(Box::new(open))).is_ok());
+        assert!(runner.send(SeatOrder::End).is_ok());
+        drop(runner);
+        assert!(gone(process));
+        assert!(issues.try_recv().is_err(), "the given-up open opened");
+    }
+
+    /// mission-132, c2: a thread switched to another profile ends the
+    /// process its seat holds in the old one, and the new profile is asked
+    /// of its machine as a pane's start asks it (`launch::resolve`): one the
+    /// machine refuses stops the turn with its reason, and nothing opens in
+    /// the built-in default instead.
+    #[test]
+    fn a_thread_in_another_profile_ends_the_old_process_and_never_opens_in_the_default() {
+        use super::super::profiles::tests::{listed, profile};
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (issued, issues) = mpsc::channel();
+        let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
+        worker.platform = Arc::new(Issues(Mutex::new(issued)));
+        let host = &worker.running.as_ref().unwrap().host;
+        let process = (host.pid(), host.started());
+        {
+            let mut guard = runtime.lock().unwrap();
+            // The machine lists the profile; its node, asked when the seat
+            // opens, keeps no profiles (no state folder in this test).
+            listed(
+                &mut guard,
+                vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+            );
+            assert!(event(
+                &mut guard,
+                "desk_select",
+                json!({"thread": 1, "profile": "p-work"})
+            ));
+        }
+        let next = the_next_message(&runtime, &received, one);
+        assert_eq!(next.profile.target.profile.0, "p-work");
+        worker.handle(SeatOrder::Send(next));
+        assert!(gone(process), "the old profile's process still runs");
+        assert!(worker.running.is_none());
+        assert!(issues.try_recv().is_err(), "a process was started");
+        let runtime = runtime.lock().unwrap();
+        let said = super::super::tests::items(&runtime)
+            .into_iter()
+            .rev()
+            .find_map(|item| match item {
+                crate::model::DeskItem::Notice { detail, .. } => detail,
+                _ => None,
+            });
+        assert!(
+            said.as_deref()
+                .is_some_and(|detail| detail.contains("does not support profiles")),
+            "{said:?}"
+        );
     }
 
     /// S2, from the worker: a turn the agent answered past its cap ends
@@ -2367,8 +2746,15 @@ pub(super) mod tests {
         let running = worker.running.as_mut().unwrap();
         running.record = Some(
             super::super::record::Follow::start(
-                super::super::record::Record::of(AdapterId::CLAUDE, "s1", "/desk").unwrap(),
+                super::super::record::Record::of(
+                    AdapterId::CLAUDE,
+                    "s1",
+                    "/desk",
+                    Default::default(),
+                )
+                .unwrap(),
                 worker.orders.clone(),
+                running.grant,
             )
             .unwrap(),
         );
@@ -2673,7 +3059,7 @@ pub(super) mod tests {
         two.bot.memory = Some(memory);
         let opened = worker.running.take().unwrap();
         let session = opened.session_id.clone();
-        assert!(worker.start_opened(&two, opened, false, Choices::default()));
+        assert!(worker.start_opened(&two.opening(), opened, false, Choices::default()));
         worker.send(two);
 
         let stale = |store: &mut hide_memory::MemoryStore| {
@@ -2706,5 +3092,87 @@ pub(super) mod tests {
         let card = store.item_by_number(&project.id, 1).unwrap().unwrap();
         assert_eq!(card.aging, hide_memory::Aging::Fresh);
         worker.end_process();
+    }
+
+    /// The work still running is named as a pane row names its subagents:
+    /// a command by its command's first line, a subagent by what it was
+    /// asked and the agent's name for its kind, from the call that started
+    /// it; one whose call the session no longer remembers by what the
+    /// record says of it; subagents apart from the rest, each oldest first.
+    #[test]
+    fn running_work_is_named_by_the_call_that_started_it() {
+        use crate::model::SubagentRowSnapshot;
+        let announced = HashMap::from([
+            (
+                "toolu_1".to_owned(),
+                json!({"title": "Bash", "rawInput": {"command": "npm test\n--watch", "description": "Run the tests"}}),
+            ),
+            (
+                "toolu_2".to_owned(),
+                json!({"title": "Task", "rawInput": {"description": "Find the cap", "prompt": "Read every file", "subagent_type": "Explore"}}),
+            ),
+        ]);
+        let started = |id: &str, kind: &str, call: &str, description: Option<&str>, at: u64| {
+            super::super::record::Started {
+                id: id.into(),
+                kind: Some(kind.into()),
+                description: description.map(str::to_owned),
+                call: Some(call.into()),
+                at_ms: Some(at),
+            }
+        };
+        let work = running_work(
+            &[
+                started("bg:b1", "command", "toolu_1", None, 10),
+                started("bg:b2", "subagent", "toolu_2", None, 20),
+                started("bg:b3", "monitor", "toolu_gone", Some("Watch the log"), 30),
+            ],
+            super::super::record::Unlisted::default(),
+            &announced,
+        );
+        let row = |id: &str, kind: Option<&str>, task: &str, at: u64| SubagentRowSnapshot {
+            id: id.into(),
+            kind: kind.map(str::to_owned),
+            task: Some(task.into()),
+            started_unix_ms: Some(at),
+        };
+        assert_eq!(
+            work.background_rows,
+            [
+                row("bg:b1", None, "npm test", 10),
+                row("bg:b3", None, "Watch the log", 30)
+            ]
+        );
+        assert_eq!(
+            work.subagent_rows,
+            [row("bg:b2", Some("Explore"), "Find the cap", 20)]
+        );
+        assert_eq!((work.subagents, work.background), (1, 2));
+    }
+
+    /// Past [`MAX_NAMED_RUNNING`] of a kind the row counts the rest and
+    /// names the oldest, and counts what the record counts unlisted with its
+    /// kind, so nothing still running reads as ended.
+    #[test]
+    fn running_work_past_its_named_cap_is_counted_whole() {
+        let work: Vec<_> = (0..MAX_NAMED_RUNNING as u64 + 6)
+            .map(|at| super::super::record::Started {
+                id: format!("bg:b{at}"),
+                kind: Some("command".into()),
+                description: Some(format!("job {at}")),
+                call: None,
+                at_ms: Some(at),
+            })
+            .collect();
+        let unlisted = super::super::record::Unlisted {
+            subagents: 2,
+            other: 3,
+        };
+        let named = running_work(&work, unlisted, &HashMap::new());
+        assert_eq!(named.background, MAX_NAMED_RUNNING as u32 + 6 + 3);
+        assert_eq!(named.background_rows.len(), MAX_NAMED_RUNNING);
+        assert_eq!(named.background_rows[0].id, "bg:b0");
+        assert_eq!(named.subagents, 2);
+        assert!(named.subagent_rows.is_empty());
     }
 }

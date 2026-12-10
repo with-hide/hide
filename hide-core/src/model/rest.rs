@@ -67,7 +67,7 @@ macro_rules! section {
     // snapshot makes one the section does not list a compile error, where
     // it used to be a value no window ever got: a field serde leaves out
     // while it is empty is missing from both sides of a comparison of keys
-    // (the external tools' cells, then the paired machines).
+    // (the paired machines).
     (whole $name:ident, $source:ident, $s:ident,
      { $($field:ident: $ty:ty => $value:expr),* $(,)? }) => {
         section!($name, $source, $s, { $($field: $ty => $value),* }, {});
@@ -131,6 +131,7 @@ struct SectionWire<'a, T> {
 
 section!(whole NavigatorSections, NavigatorSnapshot, s, {
     agent_scope: crate::agent_state::Scope => s.agent_scope,
+    notices: crate::agent_state::Notices => s.notices,
     siblings_shown: usize => s.siblings_shown,
     root_path: Option<String> => s.root_path,
     changes_root_path: Option<String> => s.changes_root_path,
@@ -139,6 +140,7 @@ section!(whole NavigatorSections, NavigatorSnapshot, s, {
     focused_checkout_id: Option<String> => s.focused_checkout_id,
     devices: Vec<DeviceSnapshot> => s.devices,
     peers: Vec<crate::peer_machines::PeerMachine> => s.peers,
+    own_updates: Option<crate::peer_machines::OwnUpdates> => s.own_updates,
     guest_panes: Vec<crate::guest_panes::GuestPanes> => s.guest_panes,
     peer_work: Vec<crate::peer_work::PeerWork> => s.peer_work,
     workspaces: Vec<WorkspaceSnapshot> => s.workspaces,
@@ -147,7 +149,6 @@ section!(whole NavigatorSections, NavigatorSnapshot, s, {
     hide_ai_checkouts: Vec<HideAiCheckoutSnapshot> => s.hide_ai_checkouts,
     sleeping_sessions: Vec<crate::agent_sleep::SleepingSessionSnapshot> => s.sleeping_sessions,
     archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot> => s.archived_sessions,
-    tools: Vec<crate::agent_state::ToolCell> => s.tools,
 });
 
 section!(whole TerminalSections, TerminalSnapshot, s, {
@@ -164,6 +165,7 @@ section!(whole StatusSections, StatusSnapshot, s, {
     server_discovery: ServerDiscoverySnapshot => s.server_discovery,
     tab_rename: Option<TabRenameSnapshot> => s.tab_rename,
     session_rename: Option<SessionRenameSnapshot> => s.session_rename,
+    mission_rename: Option<MissionRenameSnapshot> => s.mission_rename,
     engine: ProviderStatusSnapshot => s.engine,
     herdr_import: Option<HerdrImportSnapshot> => s.herdr_import,
     herdr_import_devices: Vec<HerdrImportSnapshot> => s.herdr_import_devices,

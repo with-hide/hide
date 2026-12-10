@@ -1,23 +1,28 @@
-import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
-import { AutomationFace, BotFace, HideBotFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
+import { ChevronDownIcon, ChevronUpIcon, CircleHelpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, FileTextIcon, FolderPlusIcon, HouseIcon, LockIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { sameData, useSteady } from "../../steady";
+import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
+import { AuthorFace, AuthorName, authorKey, type PostAuthor } from "./post-author";
 import type { ApprovalButton, ApprovalWord, DeskAgent, DeskApproval, DeskItem, DeskJob, DeskMention, DeskMissionMention, DeskNoticeKind, WorkingPhase, DeskQueuedMessage, DeskSessionRef, DeskTurnLine, DeskCompaction } from "../../desk";
 import { answeredLine, approvalButtons, chipMention, deskSessionEnd, DESK_REFUSAL_MAX, failureReason, handedSession, letterKindOf, markedMention, markedMission, mentionParts, namedMention, refuses, textMentions, unquotedMentions } from "../../desk";
-import { sentAttachment } from "../../deskComposer";
-import { splitQuote } from "../../deskQuote";
+import { sentAttachment, type SentAttachment } from "../../deskComposer";
+import { splitQuote, type SentQuote } from "../../deskQuote";
 import { EntryContextMenu } from "../entry-menu";
 import { fileEntries, PostMenu, PostTools, QuoteBlock, type DeskPostMenu, type FileAction, type PostAction, type QuotedPost } from "./post-menu";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { AskWay } from "../../deskThreadCall";
 import type { DeskAttachment, DeskAutomationMention, DeskSessionChip } from "../../snapshot";
-import { AutomationMentionChip } from "./glance-automations";
+import { AutomationMentionChip, type MentionedAutomation } from "./glance-automations";
 import type { MessageKey } from "../../i18n/catalogs";
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
-import { MarkdownText, type MarkdownChip } from "../../MarkdownText";
+import { LIT_CLASS, MarkdownText, type MarkdownChip, type MarkdownMark } from "../../MarkdownText";
+import { WebLink, wordsLinks, type WordsLink } from "../../mobile/markdown";
 import type { CopyText } from "../human-turn-copy";
+import { PROJECT_EXAMPLES, START_EXAMPLES } from "../../deskExamples";
 import { MentionChip } from "../mention-chip";
-import { MissionChipOf } from "../mission-chip";
+import { MissionChipOf, type ChipMission, type ChipSize } from "../mission-chip";
+import { useMissionListed } from "../../notices";
 import { useShellStore } from "../../store";
 import { localDeviceId } from "../../snapshot";
 import type { AnswerPlace, FoundAnswerPath } from "../../answerPaths";
@@ -35,16 +40,20 @@ import { messagePictures, PicturePreview, useOpenPicture } from "../conversation
 import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
 import { CompactionLine } from "../conversation/compaction-line";
+import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink } from "../conversation/rail";
-import { useSentPictures } from "../../sentPictures";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
+import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
-import { deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
+import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { DeskBotAskCard } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
+import { bringToMiddle } from "../conversation/bring-to-middle";
+import { FoundWash } from "../conversation/found-wash";
+import { scrollAnchor, scrollToItem } from "../../conversationScroll";
 
 /**
  * Words with their mentions drawn as chips (B18, B26): a session and a
@@ -63,13 +72,100 @@ const NO_MENTIONS: readonly DeskMention[] = [];
 export type MentionPress = (mention: DeskMention) => (() => void) | undefined;
 
 /**
- * Words that may name sessions and projects the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
+ * Words that may name sessions, projects and threads the way Desk spells them (`@session(<id> <name>)`, `markedMention`), each
  * drawn as its chip whether or not the line came with its list of mentions (`textMentions`), and one an agent quoted as
  * code too (`unquotedMentions`): a letter's body, the operator's post.
  */
-export function MarkedText({ text, mentions = NO_MENTIONS, pressOf }: { text: string; mentions?: readonly DeskMention[]; pressOf?: MentionPress }) {
+export function MarkedText({ text, mentions = NO_MENTIONS, pressOf, found = null }: { text: string; mentions?: readonly DeskMention[]; pressOf?: MentionPress; /** A find's term, lit where it first stands outside a chip. */ found?: string | null }) {
   const shown = unquotedMentions(text);
-  return <>{mentionParts(shown, textMentions(shown, mentions), markedMention).map((part, index) => (typeof part === "string" ? part : <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />))}</>;
+  return <MarkedWords words={shown} mentions={mentions} pressOf={pressOf} mark={found === null ? null : foundMark(shown, found)} />;
+}
+
+/**
+ * Unquoted words with each session or project they mark drawn as its chip, each web address they hold drawn as an
+ * answer's link (`wordsLinks`, `WebLink`), opened as a press on an answer's link opens it, and the stretch `mark`
+ * covers lit where it falls outside a chip, inside a link's words too, as a find lights the words it found
+ * (`foundMark`): the one drawing every conversation's operator words take, a session's and a Hide Bot thread's alike,
+ * on the desktop and on the phone.
+ */
+export function MarkedWords({ words, mentions = NO_MENTIONS, mark = null, pressOf }: { words: string; mentions?: readonly DeskMention[]; mark?: MarkdownMark | null; pressOf?: MentionPress }) {
+  const here = useHere();
+  const links = useMemo(() => wordsLinks(words), [words]);
+  let at = 0;
+  return (
+    <>
+      {mentionParts(words, textMentions(words, mentions, here), markedMention).map((part, index) => {
+        if (typeof part !== "string") {
+          at += markedMention(part).length;
+          return <DeskMentionChip key={index} mention={part} onPress={pressOf?.(part)} />;
+        }
+        const from = at;
+        at += part.length;
+        return <LinkedStretch key={index} text={part} from={from} links={links} mark={mark} />;
+      })}
+    </>
+  );
+}
+
+/**
+ * A run of plain words that starts at `from` in the words `links` and `mark` count in: each link wholly inside it drawn
+ * as `WebLink` around its own letters, the rest as plain words, and the lit stretch lit across both.
+ */
+function LinkedStretch({ text, from, links, mark }: { text: string; from: number; links: readonly WordsLink[]; mark: MarkdownMark | null }) {
+  const lit = (start: number, end: number) => <LitStretch text={text.slice(start - from, end - from)} mark={mark && { from: mark.from - start, to: mark.to - start }} />;
+  const to = from + text.length;
+  const out: ReactNode[] = [];
+  let at = from;
+  for (const link of links) {
+    if (link.from < at || link.to > to) continue;
+    if (link.from > at) out.push(<Fragment key={at}>{lit(at, link.from)}</Fragment>);
+    out.push(<WebLink key={link.from} href={link.href}>{lit(link.from, link.to)}</WebLink>);
+    at = link.to;
+  }
+  if (at < to || out.length === 0) out.push(<Fragment key={at}>{lit(at, to)}</Fragment>);
+  return <>{out}</>;
+}
+
+/** This window's machine, whose threads a pane's thread reference names as a chip (`textMentions`). */
+function useHere(): string {
+  return useShellStore((s) => localDeviceId(s.rest));
+}
+
+/** Plain words with the stretch `mark` covers lit, as a find lights its term (`MarkedWords`); a stretch outside them lights nothing. */
+export function LitStretch({ text, mark }: { text: string; mark: MarkdownMark | null }) {
+  if (!mark || mark.to <= 0 || mark.from >= text.length) return <>{text}</>;
+  const [start, end] = [Math.max(mark.from, 0), Math.min(mark.to, text.length)];
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark className={cn(LIT_CLASS, "text-inherit")} data-markdown-lit="true">{text.slice(start, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
+}
+
+/**
+ * Plain words with each web address drawn as an answer's link and a find's term lit where it first stands
+ * (`foundMark`), as `MarkedWords` draws them; `term` null lights nothing. `cut` says the words were cut short, shown
+ * with `…` after them, so an address that runs to their end may be only part of one and is no link.
+ */
+export function FoundWords({ text, term, cut = false }: { text: string; term: string | null; cut?: boolean }) {
+  const links = useMemo(() => wordsLinks(text).filter((link) => !cut || link.to < text.length), [text, cut]);
+  return (
+    <>
+      <LinkedStretch text={text} from={0} links={links} mark={term === null ? null : foundMark(text, term)} />
+      {cut ? "…" : null}
+    </>
+  );
+}
+
+/** Where `term` first stands in `text`, in any case, for a find's hit to light; null when it does not, or when changing the case moved the letters. */
+export function foundMark(text: string, term: string): MarkdownMark | null {
+  const needle = term.toLowerCase();
+  const haystack = text.toLowerCase();
+  if (!needle || haystack.length !== text.length) return null;
+  const from = haystack.indexOf(needle);
+  return from < 0 ? null : { from, to: from + needle.length };
 }
 
 /**
@@ -79,8 +175,9 @@ export function MarkedText({ text, mentions = NO_MENTIONS, pressOf }: { text: st
 export function useMentionChips(text: string, mentions: readonly DeskMention[], pressOf?: MentionPress): { text: string; chips: MarkdownChip[] } {
   const bridge = useSessionChipBridge();
   const shown = useMemo(() => unquotedMentions(text), [text]);
+  const here = useHere();
   // Kept while the words name the same mentions, so a live answer's chunk that names none anew rebuilds no chip.
-  const found = useSameList(textMentions(shown, mentions), markedMention);
+  const found = useSameList(textMentions(shown, mentions, here), markedMention);
   const chips = useMemo(() => found.map((mention) => ({ token: markedMention(mention), node: bridge(<DeskMentionChip mention={mention} onPress={pressOf?.(mention)} />) })), [found, pressOf, bridge]);
   return { text: shown, chips };
 }
@@ -95,9 +192,9 @@ export function DeskMentionChip({ mention, onPress }: { mention: DeskMention; on
   const { t } = useInterfaceTranslation();
   const gone = useContext(GoneThreads);
   if (mention.kind === "thread") {
-    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, its number and title; one the core no longer keeps is dimmed and opens nothing.
+    // A thread chip (PRD hide-bot-threads D-14, B19, B20): Hide Bot's face, `#n` and its title; one the core no longer keeps is dimmed and opens nothing.
     const lead = <HideBotFace className="size-(--size-icon-sm)" />;
-    const name = `${mention.id} ${mention.name}`;
+    const name = mention.name ? `#${mention.id} ${mention.name}` : `#${mention.id}`;
     return onPress && !gone.has(Number(mention.id))
       ? <MentionChip kind="thread" name={name} lead={lead} label={t("desk.mention.open", { name: mention.name })} onPress={onPress} />
       : <span className={cn(gone.has(Number(mention.id)) && "opacity-(--opacity-secondary)")} title={gone.has(Number(mention.id)) ? t("desk.mention.threadGone") : undefined} data-desk-thread-chip-gone={gone.has(Number(mention.id)) ? "true" : undefined}><MentionChip kind="thread" name={name} lead={lead} /></span>;
@@ -129,28 +226,48 @@ export function SentFiles({ attachments, small, more, row = false, menu }: {
 }) {
   const { t } = useInterfaceTranslation();
   const [place, onScreen] = useOnScreen<HTMLDivElement>();
-  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes), name: file.name })), [attachments]);
-  const files = useSentPictures(sent, null, row ? { read: onScreen, later: true } : undefined);
+  const sent = useMemo(() => attachments.map((file) => ({ ...sentAttachment(file.path, file.bytes >= 0 ? file.bytes : null), name: file.name })), [attachments]);
+  const phone = useContext(ChatSize) === "phone" && !small;
+  const pick = (index: number, action: PostAction | FileAction, open: (index: number) => void, preview: boolean) => {
+    if (!menu) return;
+    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
+    // A picture opens large here; any other file goes to its default application.
+    if (action === "open" && preview) return open(index);
+    menu.actions.onFile(attachments[index]!, action);
+  };
+  const around = menu ? (index: number, face: ReactNode, open: (index: number) => void, preview: boolean) => (
+    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, preview)} onSelect={(action) => pick(index, action, open, preview)} data-desk-file-menu={attachments[index]?.name ?? ""}>
+      {face}
+    </EntryContextMenu>
+  ) : undefined;
+  const list = <SentFileList files={sent} device={null} reads={row ? { read: onScreen, later: true } : undefined} small={small} size={phone ? "phone" : undefined} more={more} menu={around} />;
+  return row ? <div ref={place}>{list}</div> : list;
+}
+
+/**
+ * A message's sent files (`SentAttachment`), each a picture or its name: a picture this page holds no thumbnail of is read
+ * back by the name Hide kept it under, from `device`'s files (the core's machine when null), and opens large under the nearest
+ * `PicturePreview`; the rest are `SentAttachments`'. Hide Bot's messages draw it through `SentFiles`, and a session's on the
+ * phone directly (`size="phone"`).
+ */
+export function SentFileList({ files: sent, device, reads, small, size, more, menu }: {
+  files: readonly SentAttachment[];
+  device: string | null;
+  reads?: PictureReads;
+  small?: boolean;
+  size?: "phone";
+  more?: number;
+  /** Wraps a file's face with its menu, given how to open the pictures and whether this one is drawn. */
+  menu?: (index: number, face: ReactNode, open: (index: number) => void, preview: boolean) => ReactNode;
+}) {
+  const files = useSentPictures(sent, device, reads);
   const pictures = useMemo(() => messagePictures(files, [], ""), [files]);
   const openPicture = useOpenPicture();
   const open = (index: number) => {
     const at = pictures.files[index];
     if (openPicture && at != null) openPicture(pictures.images, at);
   };
-  const pick = (index: number, action: PostAction | FileAction) => {
-    if (!menu) return;
-    if (action === "copy" || action === "quote") return menu.actions.onPost(menu.post, action);
-    // A picture opens large here; any other file goes to its default application.
-    if (action === "open" && files[index]?.preview) return open(index);
-    menu.actions.onFile(attachments[index]!, action);
-  };
-  const around = menu ? (index: number, face: ReactNode) => (
-    <EntryContextMenu label={t("deskBots.post.menu")} items={() => fileEntries(t, menu.actions.files, Boolean(files[index]?.preview))} onSelect={(action) => pick(index, action)} data-desk-file-menu={attachments[index]?.name ?? ""}>
-      {face}
-    </EntryContextMenu>
-  ) : undefined;
-  const list = <SentAttachments files={files} small={small} more={more} onOpen={openPicture ? open : undefined} menu={around} />;
-  return row ? <div ref={place}>{list}</div> : list;
+  return <SentAttachments files={files} small={small} size={size} more={more} onOpen={openPicture ? open : undefined} menu={menu ? (index, face) => menu(index, face, open, Boolean(files[index]?.preview)) : undefined} />;
 }
 
 /**
@@ -158,25 +275,27 @@ export function SentFiles({ attachments, small, more, row = false, menu }: {
  * column as every message is, the words whole and then their files; the message's frame draws `나` and the time. A
  * message offers no `복사` of its own (operator decision 2026-11-27): its post tools and right-click copy it.
  */
-export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind }: {
+export function DeskUserMessage({ text, mentions, attachments = [], queued, onMention, menu, onFind, found = null }: {
   text: string;
   /** The chips its words hold, each spelt as the box wrote it (`@thread(7 old)`, `markedMention`), the first post's too. */
   mentions: readonly DeskMention[];
   attachments?: readonly DeskAttachment[];
   /** A reply waiting for the turn before it (frame ④): dimmed where it will stand, with `답을 다 쓰면 보내요` and `취소`. */
-  queued?: { onCancel: () => void };
+  queued?: { onCancel?: () => void };
   onMention?: (mention: DeskMention) => void;
   /** The thread's post it is, whose right-click copies or quotes it and its files (PRD Hide Bot 2 B12). */
   menu?: { post: QuotedPost; actions: DeskPostMenu };
-  /** The quote it starts with pressed: the conversation finds the quoted post (B14); absent, the quote is drawn and does nothing. */
-  onFind?: (item: number) => void;
+  /** The quote it starts with pressed: the conversation finds the quoted post (B14), or opens another thread it quotes; absent, the quote is drawn and does nothing. */
+  onFind?: (quote: SentQuote) => void;
+  /** A find's term, lit in its words while the find shows this message. */
+  found?: string | null;
 }) {
   const { t } = useInterfaceTranslation();
   const { quote, words } = splitQuote(text);
   const body = text ? (
-    <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground [overflow-wrap:anywhere]" data-desk-user-words="true">
-      {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote.item) : undefined} /> : null}
-      {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} /> : null}
+    <div className="min-w-0 whitespace-pre-wrap break-keep text-subhead leading-relaxed text-foreground" data-desk-user-words="true">
+      {quote ? <QuoteBlock quote={quote} onFind={onFind ? () => onFind(quote) : undefined} /> : null}
+      {words ? <MarkedText text={words} mentions={mentions} pressOf={onMention ? (mention) => () => onMention(mention) : undefined} found={found} /> : null}
     </div>
   ) : null;
   return (
@@ -189,7 +308,7 @@ export function DeskUserMessage({ text, mentions, attachments = [], queued, onMe
         <p className="flex items-center gap-xs text-caption text-muted-foreground">
           <StatusMark mark="quiet" read />
           {t("desk.panel.queuedBubble")}
-          <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button>
+          {queued.onCancel ? <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-queued-cancel="true" onClick={queued.onCancel}>{t("desk.list.cancel")}</Button> : null}
         </p>
       ) : null}
     </div>
@@ -208,6 +327,49 @@ function DeskMissionMention({ mention }: { mention: DeskMissionMention }) {
       <span className="truncate font-semibold text-foreground">{title}</span>
     </span>
   );
+}
+
+/**
+ * Where a reply's chips read the values they draw, each a hook over one store (mission-135): the window's (`WINDOW_CHIPS`),
+ * or the phone's, whose screen provides its own; the chips themselves are the desktop's (`MissionChipOf`,
+ * `AutomationMentionChip`) on every screen. `useHeld` gives the ids of the missions it holds as one string, so a mission
+ * changing, or one an answer does not name, never redraws the answer; `useOpens` says whether a `@` chip opens anything there.
+ */
+export type ReplyChipSource = {
+  /** The size its screen draws the chips at (`ChipSize`), the desktop's own with none. */
+  size?: ChipSize;
+  useHeld: (ids: readonly string[]) => string;
+  useMission: (id: string) => ChipMission | null;
+  useMissionListed: (id: string) => boolean;
+  useAutomation: (id: string) => MentionedAutomation | null;
+  useZone: () => string | undefined;
+  useOpens: () => (mention: DeskMention) => boolean;
+};
+
+const OPENS_ALL = () => true;
+
+/** The window's store, which every desktop screen's reply reads. */
+const WINDOW_CHIPS: ReplyChipSource = {
+  useHeld: (ids) => useShellStore((s) => ids.filter((id) => s.rest?.missions?.items.some((one) => one.id === id)).join(" ")),
+  useMission: (id) => useShellStore((s) => s.rest?.missions?.items.find((one) => one.id === id) ?? null),
+  useMissionListed,
+  useAutomation: (id) => useShellStore((s) => s.automations?.items.find((one) => one.id === id) ?? null),
+  useZone: () => useShellStore((s) => s.automations?.zone),
+  useOpens: () => OPENS_ALL,
+};
+
+export const ReplyChips = createContext<ReplyChipSource>(WINDOW_CHIPS);
+
+/** A mission a reply names, as its screen's store holds it now, on one line in its name's place. */
+function ReplyMissionChip({ id, source, onOpen }: { id: string; source: ReplyChipSource; onOpen: (id: string) => void }) {
+  const mission = source.useMission(id);
+  const listed = source.useMissionListed(id);
+  return mission ? <MissionChipOf mission={mission} listed={listed} lines={1} size={source.size} onOpen={onOpen} /> : null;
+}
+
+/** An automation a reply names, as its screen's store holds it now. */
+function ReplyAutomationChip({ mention, source, onOpen }: { mention: DeskAutomationMention; source: ReplyChipSource; onOpen?: (id: string) => void }) {
+  return <AutomationMentionChip mention={mention} automation={source.useAutomation(mention.id)} zone={source.useZone()} size={source.size} onOpen={onOpen} />;
 }
 
 /** A reply's defaults, one array each, so a live answer that names nothing keeps the same chips while its words stream. */
@@ -234,15 +396,26 @@ type DeskReplyWordsProps = {
   automations?: readonly DeskAutomationMention[];
   onMention?: (mention: DeskMention) => void;
   onMission?: (missionId: string) => void;
-  /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
+  /** An automation a reply names, pressed: its detail, at the bot's right in a bot's room (mission-135), else on the automation screen (PRD bot-automation B7). */
   onAutomation?: (id: string) => void;
   /** A file path the answer names, pressed (feedback 2 frame M [2]); without it paths stay words. */
   onFile?: (file: FoundAnswerPath, external: boolean) => void;
   copy?: CopyText;
+  /** A find's term, lit where it first stands while the find shows these words. */
+  found?: string | null;
 };
 
-/** Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. */
-function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention, onMission, onAutomation, onFile, copy, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
+/**
+ * Render the agent's Markdown with the same session, mission and file links on the rail and in the reply. Drawn again
+ * only when its words, chips or find change (`sameData`), not when the conversation around it is drawn again, and its
+ * handlers are read when pressed, so its chips and code blocks keep their roots (mission-132 bot-typing).
+ */
+const DeskReplyWords = memo(function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, missions = NO_REPLY_MISSIONS, automations = NO_REPLY_AUTOMATIONS, onMention: givenMention, onMission: givenMission, onAutomation: givenAutomation, onFile: givenFile, copy: givenCopy, found = null, size = "chat" }: DeskReplyWordsProps & { size?: "body" | "chat" }) {
+  const onMention = useSteady(givenMention);
+  const onMission = useSteady(givenMission);
+  const onAutomation = useSteady(givenAutomation);
+  const onFile = useSteady(givenFile);
+  const copy = useSteady(givenCopy);
   // Each chip is drawn in a root of its own inside the Markdown, so the screen's chip source is bridged to it.
   const bridge = useSessionChipBridge();
   // Desk runs on the core's own machine, in a folder of its own that is no project: its relative paths are read under
@@ -253,33 +426,35 @@ function DeskReplyWords({ text, live = false, mentions = NO_REPLY_MENTIONS, miss
   const files = useFilePathChips(text, place, live, onFile ?? noFile);
   // A mission the app does not hold keeps the answer's title with no chip. The selector returns the ids of this answer's held
   // missions as one string, so a mission changing, or one this answer does not name, never redraws the answer (its text selection stays).
-  const heldIds = useShellStore((s) => missions.filter((mission) => s.rest?.missions?.items.some((one) => one.id === mission.id)).map((mission) => mission.id).join(" "));
-  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => () => onMention(mention) : undefined), [onMention]);
+  const source = useContext(ReplyChips);
+  const heldIds = source.useHeld(missions.map((mission) => mission.id));
+  const opens = source.useOpens();
+  const pressOf = useMemo<MentionPress | undefined>(() => (onMention ? (mention) => (opens(mention) ? () => onMention(mention) : undefined) : undefined), [onMention, opens]);
   const named = useMentionChips(text, mentions, pressOf);
   const chips = useMemo<MarkdownChip[]>(() => [
     ...named.chips,
     ...missions.map((mission) => ({
       token: markedMission(mission),
-      node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? <MissionChipOf id={mission.id} lines={1} onOpen={onMission} /> : <DeskMissionMention mention={mission} />),
+      node: bridge(onMission && heldIds.split(" ").includes(mission.id) ? <ReplyMissionChip id={mission.id} source={source} onOpen={onMission} /> : <DeskMissionMention mention={mission} />),
     })),
     ...automations.map((automation) => ({
       token: `@automation(${automation.id} ${automation.name})`,
-      node: bridge(<AutomationMentionChip mention={automation} onOpen={onAutomation} />),
+      node: bridge(<ReplyAutomationChip mention={automation} source={source} onOpen={onAutomation} />),
     })),
     ...files,
-  ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files]);
-  return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} />;
-}
+  ], [named.chips, missions, automations, heldIds, onMission, onAutomation, bridge, files, source]);
+  const mark = useMemo(() => (found === null ? null : foundMark(named.text, found)), [found, named.text]);
+  return <MarkdownText text={named.text} size={size} chips={chips} copyCode={copy} mark={mark} />;
+}, sameData);
 
-/** A stopped reply keeps its words. A finished command with no words shows that it finished. */
-export function DeskReply({ stopped = false, ...words }: DeskReplyWordsProps & { stopped?: boolean }) {
+/** A reply's words; a finished command with no words shows that it finished. Where a turn stopped is its own end line (`TurnEndLine`). */
+export function DeskReply(words: DeskReplyWordsProps) {
   const { t } = useInterfaceTranslation();
   const { text, live = false } = words;
   return (
-    <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : stopped ? "stopped" : "done"}>
+    <div className="flex min-w-0 flex-col gap-xxs" data-desk-item="reply" data-desk-reply={live ? "live" : "done"}>
       {text === "" ? null : <DeskReplyWords {...words} />}
-      {text === "" && !live && !stopped ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
-      {stopped ? <span className="text-micro text-muted-foreground">{t("desk.reply.stopped")}</span> : null}
+      {text === "" && !live ? <span className="text-body text-subtle-foreground" data-desk-reply-command-done="true">{t("desk.reply.commandDone")}</span> : null}
     </div>
   );
 }
@@ -288,6 +463,7 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   preparing: "desk.notice.preparing",
   install_failed: "desk.notice.install_failed",
   login_needed: "desk.notice.login_needed",
+  profile_login_needed: "desk.notice.profile_login_needed",
   host_stopped: "desk.notice.host_stopped",
   resume_failed: "desk.notice.resume_failed",
   turn_failed: "desk.notice.turn_failed",
@@ -302,6 +478,7 @@ const NOTICE_ACTION: Partial<Record<DeskNoticeKind, DeskNoticeAction>> = {
   install_failed: "reinstall",
   host_stopped: "restart",
   login_needed: "restart",
+  profile_login_needed: "restart",
   turn_failed: "retry",
 };
 
@@ -317,18 +494,19 @@ const ACTION_WORDS: Record<DeskNoticeAction, MessageKey> = {
  * failure in the failed colour. A sign-in notice carries the command to run,
  * copyable; the words the operator sent stay in the composer. A failed turn
  * names the agent's own reason in plain words when it gave one and the reply
- * above did not already say it (`reason`); once a newer turn ran or a message waits
- * (`settled`) its `다시 시도` is gone, since the answer to it was given; the
- * notice that stopped a held line (`restartable`) offers `다시 시작`, which frees it.
+ * above did not already say it (`reason`); once it is answered (`settled`,
+ * `noticeSettled`) its action is gone and a `받는 중` no longer pulses, reading as
+ * plain grey words; the notice that stopped a held line (`restartable`) offers
+ * `다시 시작`, which frees it.
  */
-export function DeskNotice({ item, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; reason?: string | null; settled?: boolean; restartable?: boolean; onAction: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
+export function DeskNotice({ item, reason = failureReason(item.detail, null), settled = false, restartable = false, onAction, onCopy }: { item: Extract<DeskItem, { kind: "notice" }>; reason?: string | null; settled?: boolean; restartable?: boolean; /** Absent where the notice's answer is the desktop's (the phone): no action is offered. */ onAction?: (action: DeskNoticeAction) => void; onCopy: CopyText }) {
   const { t } = useInterfaceTranslation();
   const turn = item.notice === "turn_failed";
   // The failed colour is the failed turn's alone, as Doop's DeskNotice draws it; a stopped host is neutral words, as its `stopped`.
-  const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? "animate-pulse text-muted-foreground" : "text-subtle-foreground";
+  const tone = turn ? "text-destructive" : item.notice === "install_failed" ? "text-warning" : item.notice === "preparing" ? cn("text-muted-foreground", !settled && "animate-pulse") : "text-subtle-foreground";
   const failed = turn || item.notice === "install_failed";
   // The notice that stopped a held line always offers the restart that frees it, whatever its kind.
-  const action = settled ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
+  const action = settled || !onAction ? undefined : NOTICE_ACTION[item.notice] ?? (restartable ? "restart" : undefined);
   const key = turn && reason ? "desk.notice.turn_failed_why" : NOTICE[item.notice];
   const words = t(key, { agent: item.agent ? agentProductName(item.agent) : t("desk.name"), detail: turn ? (reason ?? "") : (item.detail ?? "") });
   return (
@@ -343,7 +521,7 @@ export function DeskNotice({ item, reason = failureReason(item.detail, null), se
           </Hint>
         </span>
       ) : null}
-      {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction(action)}>{t(item.notice === "login_needed" && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
+      {action ? <Button variant="text-link" size="inline" className="text-caption" data-desk-notice-action={action} onClick={() => onAction!(action)}>{t((item.notice === "login_needed" || item.notice === "profile_login_needed") && action === "restart" ? "desk.action.signedIn" : ACTION_WORDS[action])}</Button> : null}
     </p>
   );
 }
@@ -428,7 +606,7 @@ const BUTTON_WORD: Record<ApprovalWord, MessageKey> = {
  * button names the agent's own option on hover. Once answered it folds to one
  * dim line: how it was answered and the command's start.
  */
-export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal. */ onAnswer: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string }) {
+export function DeskApprovalCard({ item, onAnswer, defaultRefusal, hideOnly = false }: { item: DeskApproval; /** The agent's option pressed, or null for Hide's own `거절…`, with `거절…`'s line for a refusal; absent where the card is answered on the desktop (the phone), which a line says in place of the buttons. */ onAnswer?: (option: string | null, text?: string) => void; /** Opens with `거절…`'s line already open and holding these words, for the gallery. */ defaultRefusal?: string; /** An outside connection reads the thread: one line says only Hide answers the card (PRD external-connections B13). */ hideOnly?: boolean }) {
   const { t } = useInterfaceTranslation();
   const buttons = approvalButtons(item.options);
   const firstReject = buttons.find(refuses) ?? null;
@@ -446,6 +624,19 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
       </p>
     );
   }
+  // Answered on the desktop (the phone): the card shows what it asks and says where it waits, with no buttons.
+  if (!onAnswer) {
+    return (
+      <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state} data-desk-approval-elsewhere="true">
+        <p className="flex min-w-0 items-baseline gap-sm">
+          <span className="shrink-0 text-micro font-semibold text-warning" data-desk-approval-kind-label={item.card}>{t(APPROVAL_CARD[item.card])}</span>
+          <span className="min-w-0 truncate font-medium text-foreground">{t("desk.approval.title")}</span>
+        </p>
+        <ApprovalCommand command={item.command} />
+        <p className="break-keep text-caption text-subtle-foreground" data-desk-approval-desktop="true">{t("desk.approval.onDesktop")}</p>
+      </section>
+    );
+  }
   const refuse = ({ option }: ApprovalButton) => onAnswer(option?.id ?? null, line.trim() || undefined);
   return (
     <section className="flex min-w-0 flex-col gap-xs rounded-lg border border-warning/50 bg-warning/10 px-md py-sm" aria-label={t(APPROVAL_CARD[item.card])} data-desk-item="approval" data-desk-approval={item.state}>
@@ -461,7 +652,13 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
           <span className="min-w-0 truncate font-mono text-subtle-foreground" title={item.folder}>{item.folder}</span>
         </p>
       ) : null}
-      {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground [overflow-wrap:anywhere]">{item.reason}</p> : null}
+      {item.reason ? <p className="min-w-0 whitespace-normal break-keep text-caption text-subtle-foreground">{item.reason}</p> : null}
+      {hideOnly ? (
+        <p className="flex min-w-0 items-start gap-xs text-caption text-warning" data-desk-approval-hide-only="true">
+          <LockIcon aria-hidden="true" className="mt-xxs size-(--size-icon-sm) shrink-0" />
+          <span className="min-w-0 break-keep">{t("desk.approval.hideOnly")}</span>
+        </p>
+      ) : null}
       {refusing ? (
         <div className="flex min-w-0 flex-col gap-xs pt-xxs">
           <Input
@@ -506,21 +703,48 @@ export function DeskApprovalCard({ item, onAnswer, defaultRefusal }: { item: Des
 
 export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
-  onApproval: (id: number, option: string | null, text?: string) => void;
+  /** Absent where the card is answered elsewhere (the phone, which is not sent the agent's options): the card says so in place of its buttons. */
+  onApproval?: (id: number, option: string | null, text?: string) => void;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
-  onNoticeAction: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
+  /** Absent where a notice's answer is the desktop's (the phone): the notice says what happened and offers nothing. */
+  onNoticeAction?: (action: DeskNoticeAction, notice: Extract<DeskItem, { kind: "notice" }>) => void;
   /** Puts words on the clipboard: a sign-in command, a message, a code block. */
   onCopy: CopyText;
   onMention: (mention: DeskMention) => void;
-  onHanded: (paneId: string) => void;
-  /** An automation a reply names, pressed: its page on the automation screen (PRD bot-automation B7). */
+  /** A session a line names, pressed: its pane; absent where the screen opens no session (the phone, B40), so its name is words. */
+  onHanded?: (paneId: string) => void;
+  /** An automation a reply names, pressed: its detail, at the bot's right in a bot's room (mission-135), else on the automation screen (PRD bot-automation B7). */
   onAutomation?: (id: string) => void;
   /** A file path an answer names, pressed: a project's file opens on Desk's desk, an outside one shows in the file manager. */
   onFile?: (file: FoundAnswerPath, external: boolean) => void;
 };
 
 const noFile = () => undefined;
+
+/**
+ * The size the conversation's rail is drawn at (`RailSize`): the desktop's, or the phone's, whose steps read at its
+ * text size and whose presses reach a finger's height (DESIGN_GUIDE, The phone). `DeskChat` sets it for every row.
+ */
+const ChatSize = createContext<RailSize>("desktop");
+
+/** The press that opens session `pane`; none where the screen opens no session (the phone, B40) or the line names no pane. */
+function sessionPress(onOpen: ((paneId: string) => void) | undefined, pane: string): (() => void) | undefined {
+  return onOpen && pane ? () => onOpen(pane) : undefined;
+}
+
+/**
+ * Whether a notice is answered, one rule for every kind: a later item of the
+ * thread speaks after it (the operator's message, the agent's reply, or a newer
+ * notice that says where things stand now), or, for a failed turn, a message
+ * already waits to go. A settled notice offers no action and no longer moves
+ * (S1: a `받는 중` and a `받지 못했어요 · 다시 받기` above the answer a
+ * successful `다시 받기` brought).
+ */
+export function noticeSettled(items: readonly DeskItem[], index: number, waiting: boolean): boolean {
+  if (waiting && items[index]?.kind === "notice" && items[index].notice === "turn_failed") return true;
+  return items.slice(index + 1).some((later) => later.kind === "user" || later.kind === "reply" || later.kind === "notice");
+}
 
 function replyBefore(items: readonly DeskItem[], index: number): string | null {
   const before = items[index - 1];
@@ -549,16 +773,17 @@ function receivedLetter(item: Extract<DeskItem, { kind: "letter" }>): Letter {
  * changes no state, the session's chip, which opens it beside the thread, and the words typed or chosen, else what its
  * keys did, never a key's name (operator 2026-12-04), so what the bot approved stays in the thread.
  */
-function DeskAnswered({ item, onOpen, link, words: drawn }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen: (paneId: string) => void; link: RailLink; words: (text: string) => ReactNode }) {
+function DeskAnswered({ item, onOpen, link, words: drawn }: { item: Extract<DeskItem, { kind: "answered" }>; onOpen?: (paneId: string) => void; link: RailLink; words: (text: string) => ReactNode }) {
   const { t } = useInterfaceTranslation();
+  const size = useContext(ChatSize);
   const session: DeskSessionRef = { name: item.name, mark: null, agent_kind: null, pane_id: item.pane_id };
   const line = answeredLine(item);
   if (!line) return null;
   const words = "words" in line ? line.words : t(`desk.answered.${line.answer}`);
   return (
-    <RailItem mark="step" link={link} data-desk-item="answered">
+    <RailItem mark="step" link={link} size={size} data-desk-item="answered">
       <p className="flex min-w-0 items-baseline gap-xs">
-        <span className="min-w-0 max-w-2/5 shrink-0 truncate font-semibold text-subtle-foreground"><SessionChip session={session} look="plain" status onPress={() => onOpen(item.pane_id)} /></span>
+        <span className="min-w-0 max-w-2/5 shrink-0 truncate font-semibold text-subtle-foreground"><SessionChip session={session} look="plain" status onPress={sessionPress(onOpen, item.pane_id)} /></span>
         <span className="shrink-0">{t("desk.botAnswered")}</span>
         <span aria-hidden="true">·</span>
         <span className="min-w-0 truncate" title={words} data-desk-answered={"answer" in line ? line.answer : "words"}>{"words" in line ? drawn(words) : words}</span>
@@ -577,12 +802,13 @@ function markedWords(onMention: (mention: DeskMention) => void): (text: string) 
  * B): its envelope on the answer's rail, → the session's chip (pressed, it opens that session beside Desk), the kind,
  * whether the session took it in (`읽음`, `안 읽음`) and its first line; pressed, it opens to the whole letter.
  */
-function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen: (paneId: string) => void; onMention: (mention: DeskMention) => void; link: RailLink }) {
+function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: { item: Extract<DeskItem, { kind: "handed" }>; letter: Letter; open: boolean; onToggle: () => void; onOpen?: (paneId: string) => void; onMention: (mention: DeskMention) => void; link: RailLink }) {
   const { t } = useInterfaceTranslation();
+  const size = useContext(ChatSize);
   const peer = letter.peer ?? handedSession(item);
   return (
     <div data-desk-item="handed" data-desk-handed={item.letter_kind === "request" ? "request" : "letter"} data-desk-handed-read={item.read ? "true" : "false"}>
-      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} name={<SessionChip session={peer} look="plain" status onPress={() => onOpen(item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
+      <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} size={size} name={<SessionChip session={peer} look="plain" status onPress={sessionPress(onOpen, item.pane_id)} />} trail={t(item.read ? "desk.handed.read" : "desk.handed.unread")} words={markedWords(onMention)} />
     </div>
   );
 }
@@ -594,11 +820,12 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
  * and the one thing to do at the line's end (`StartTrail`).
  */
 function DeskStartLine({ job, actions, link }: { job: DeskJob; actions: DeskChatActions; link: RailLink }) {
+  const size = useContext(ChatSize);
   const session: DeskSessionRef = { name: job.title, mark: job.mark, agent_kind: job.agent_kind, pane_id: job.pane_id, nameIsLabel: true };
   // The press, its › and where it goes read one pane: the one the screen knows the session by, which an old pane id moved to.
   const target = sessionTarget(session, useSessionFacts(session));
   const open = target ? () => (job.activity === "asking" ? actions.onAnswer({ ...job, pane_id: target }) : actions.onOpen({ ...job, pane_id: target })) : undefined;
-  return <NewSessionLine name={<SessionChip session={session} look="marked" status onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
+  return <NewSessionLine name={<SessionChip session={session} look="marked" status onPress={open} />} label={job.title} project={job.project.label || null} onPress={open} link={link} size={size} trail={<StartTrail job={job} actions={actions} />} data-desk-item="job" data-desk-job={job.state} data-desk-job-id={job.id} />;
 }
 
 /** Whether one of Desk's own items stands on its answer's rail: a letter it sent or got, a session it started or that ended, and what it answered in a session's prompt. */
@@ -613,6 +840,7 @@ function itemOnRail(item: DeskItem): boolean {
     case "user":
     case "reply":
     case "model":
+    case "profile":
     case "approval":
     case "notice":
     case "ask":
@@ -636,10 +864,12 @@ type RowContext = {
   open: ReadonlySet<string>;
   onToggle: (key: string) => void;
   items: DeskRowItems;
-  working: { phase: WorkingPhase; since: number | null } | null;
+  working: { phase: WorkingPhase; since: number | null; place?: number } | null;
   actions: DeskChatActions;
   /** A kept reply's post by its turn's key (`r<id>`), with the menu its words carry; none in a conversation with no post menu. */
   post: (key: string) => { post: QuotedPost; actions: DeskPostMenu } | undefined;
+  /** The row of words a find's hit lights, by its key, and the term found; none while no find shows a reply. */
+  found: { row: string; term: string } | null;
 };
 
 /**
@@ -654,28 +884,28 @@ function turnRowOnRail(row: ConversationRow, items: DeskRowItems): boolean {
 
 /** One row of a Desk turn, drawn with the parts a session's conversation is drawn with (mockup v3 section 8), on its answer's rail by `link`. */
 function TurnRow({ row, segment, context, link }: { row: ConversationRow; segment: DeskSegment; context: RowContext; link: RailLink }) {
+  const size = useContext(ChatSize);
   const { source } = segment;
   const { actions } = context;
   switch (row.kind) {
     case "progress":
-      return <RailProgress link={link}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} /></RailProgress>;
+      return <RailProgress link={link} size={size}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
-      const last = row.key === segment.lastWords;
       const menu = context.post(source.key);
       const words = (
         <div className="min-w-0 text-subhead leading-relaxed" data-conversation-text="true" data-desk-turn-words={row.key}>
-          <DeskReply text={row.line.text} live={source.live} stopped={last && source.stopped} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} />
+          <DeskReply text={row.line.text} live={source.live} mentions={source.mentions} missions={source.missions} automations={source.automations} onMention={actions.onMention} onMission={actions.onMission} onAutomation={actions.onAutomation} onFile={actions.onFile} copy={source.live ? undefined : actions.onCopy} found={context.found?.row === row.key ? context.found.term : null} />
         </div>
       );
       return menu ? <PostMenu post={menu.post} menu={menu.actions}>{words}</PostMenu> : words;
     }
     case "run": {
       const first = row.key === segment.firstRun;
-      return <RailRun run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} link={link} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
+      return <RailRun run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} link={link} size={size} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
     }
     case "work":
       return (
-        <RailItem mark="none" link={link} data-desk-thread-work="true">
+        <RailItem mark="none" link={link} size={size} data-desk-thread-work="true">
           {row.line.kind === "tool" ? <ToolLineView line={row.line} /> : row.line.kind === "thought" ? <ThoughtLineView text={row.line.text} /> : null}
         </RailItem>
       );
@@ -689,14 +919,14 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "background":
       return (
-        <RailItem mark="step" link={link}>
+        <RailItem mark="step" link={link} size={size}>
           <BackgroundEndLine line={row.line} open={row.open} onToggle={() => context.onToggle(row.key)} lead={false} />
         </RailItem>
       );
     case "foot":
       return context.working ? (
         <div className="flex min-w-0 flex-col" data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} owl={false} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       ) : null;
@@ -715,10 +945,12 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
  * the cards and the notices where they came, in the bot's message; a model change a line between messages. `live` is
  * the answer still arriving; `working`, when given, is the owl at the foot with the call running now under it.
  */
-export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, ...actions }: {
+export function DeskChat({ items, jobs, agents, queued = [], held = false, live = null, working = null, posts, first = null, bot = null, earlier = null, found: hit = null, goTo = null, onGoEnd, outsideReaches = false, size = "desktop", ...actions }: {
   items: readonly DeskItem[];
+  /** The phone draws the conversation at its size (`RailSize`). */
+  size?: RailSize;
   /** The thread's first post, drawn whole above its replies with `답글 N` under it. */
-  first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** The automation that wrote it, whose name it stands under (PRD bot-automation B9); none for the operator's. */ automation?: string | null } | null;
+  first?: { item: number; text: string; mentions: readonly DeskMention[]; attachments: readonly DeskAttachment[]; at_ms: number; replies: number; /** Who wrote it: an automation or an outside connection stands under its name (PRD bot-automation B9, external-connections B11); none is the operator's. */ author?: PostAuthor } | null;
   /** The bot the replies are written as: its face, its name, and the agent a message names none of runs on; Hide's when absent. */
   bot?: { face: DeskBotFaceOf; name: string; agent: string | null } | null;
   /** The way to replies older than the page, between the first post and them. */
@@ -735,7 +967,17 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   /** The answer being written, after the last item. */
   live?: DeskLiveAnswer | null;
   /** The turn under way, which the working line says (feedback 1 c3): what it does now and when it started; none once it ends or while it waits on the operator. */
-  working?: { phase: WorkingPhase; since: number | null } | null;
+  working?: { phase: WorkingPhase; since: number | null; place?: number } | null;
+  /** A find's hit the conversation holds: kept lit while the find shows it, each step bringing it to the middle. */
+  found?: DeskFound | null;
+  /**
+   * An item pressed from outside the conversation (a tray's question, where running work started), which it holds:
+   * each press brings the row drawing it to the middle and lights it once, as a quote does, then calls `onGoEnd`.
+   */
+  goTo?: { item: number; press: number } | null;
+  onGoEnd?: () => void;
+  /** An outside connection can read this bot's threads, so an approval card says only Hide answers it (PRD external-connections B13). */
+  outsideReaches?: boolean;
 } & DeskChatActions) {
   const { t } = useInterfaceTranslation();
   const hover = useMessageHover();
@@ -755,17 +997,52 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
   const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
-  // A reply's quote pressed: the quoted post's row comes into view and lights once (B14).
+  // A reply's quote pressed, or an item gone to from outside (`goTo`): the row drawing it comes to the middle and
+  // lights once (B14), by its key (`deskItemRow`), since a card the bot asked with inside its answer is one of the
+  // answer's rows.
   const list = useRef<HTMLOListElement>(null);
-  const [found, setFound] = useState<number | null>(null);
+  const [found, setFound] = useState<{ key: string; press: number } | null>(null);
+  const light = (key: string) => setFound((now) => ({ key, press: (now?.press ?? 0) + 1 }));
   // The posts a quote can find: the replies drawn, and the first post at the head (review round 1, C7).
   const shownIds = useMemo(() => new Set([...items.map((item) => item.id), ...(first ? [first.item] : [])]), [items, first]);
+  const rowOf = (item: number) => (first?.item === item ? String(item) : deskItemRow(built.rows, item));
+  const anchored = (key: string) => (list.current ? scrollAnchor(list.current, key) : null);
   const find = (item: number) => {
-    const row = list.current?.querySelector<HTMLElement>(`[data-scroll-anchor="${item}"]`);
-    if (!row) return;
-    row.scrollIntoView({ block: "center" });
-    setFound(item);
+    const key = rowOf(item);
+    const row = key === null ? null : anchored(key);
+    if (key === null || !row) return;
+    scrollToItem(row, { block: "center" });
+    light(key);
   };
+  const goPress = goTo?.press ?? null;
+  // The row a go from outside lit, until its fill ends: the go ends with it however it ends, faded, taken over by a
+  // quote or another go lighting another row, or gone when the row is no longer drawn (a live answer's card keyed
+  // anew once the answer is kept), so the caller's tray row never stays lit.
+  const going = useRef<string | null>(null);
+  const drawn = (key: string) => key === (first ? String(first.item) : null) || built.rows.some((row) => row.key === key);
+  useEffect(() => {
+    if (found !== null && !drawn(found.key)) {
+      setFound(null);
+      return;
+    }
+    if (going.current === null || found?.key === going.current) return;
+    going.current = null;
+    onGoEnd?.();
+  }, [found, built.rows]);
+  useEffect(() => {
+    if (!goTo) return undefined;
+    const key = rowOf(goTo.item);
+    if (key === null) {
+      // The caller hands only an item the conversation holds, so one no row draws is a broken drawing, not a gone item.
+      useShellStore.getState().noteDiagnostic(`desk chat: no row draws item ${goTo.item} to go to`);
+      onGoEnd?.();
+      return undefined;
+    }
+    going.current = key;
+    light(key);
+    return bringToMiddle(() => anchored(key));
+  }, [goPress]);
+  const foundEnd = (key: string) => setFound((now) => (now?.key === key ? null : now));
   const replyPosts = useMemo(() => {
     const byKey = new Map<string, { post: QuotedPost; actions: DeskPostMenu }>();
     if (!posts) return byKey;
@@ -774,13 +1051,21 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     }
     return byKey;
   }, [items, posts]);
-  const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions, post: (key) => replyPosts.get(key) };
+  // A hit on a reply lights the first of its rows of words that holds the term, and the row of the list it stands in.
+  const lit = useMemo(() => (hit ? foundIn(built.rows, hit) : null), [built.rows, hit]);
+  const context: RowContext = { jobs, open, onToggle, items: built.items, working, actions, post: (key) => replyPosts.get(key), found: lit?.words && hit ? { row: lit.words, term: hit.term } : null };
+  const hitAt = hit?.at ?? null;
+  useEffect(() => {
+    if (hitAt === null) return undefined;
+    const box = list.current;
+    return bringToMiddle(() => box?.querySelector<HTMLElement>("[data-desk-found] [data-markdown-lit]") ?? box?.querySelector<HTMLElement>("[data-desk-found]") ?? null);
+  }, [hitAt]);
   const writer = bot ?? { face: HIDE_FACE, name: t("desk.name"), agent: null };
   const replyOf = useMemo(() => new Map<string, Extract<DeskItem, { kind: "reply" }>>(items.flatMap((item) => (item.kind === "reply" ? [[`r${item.id}`, item] as const] : []))), [items]);
   // Each row's writer: mine, or the bot's with the agent it answered on; an answer's calls, sessions, letters, cards
   // and notices stand in the bot's message, and a model change and where the agent compacted are lines between messages.
-  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null }) | null => {
-    if (row.kind === "compaction") return null;
+  const writerOf = (row: DeskRow): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
+    if (row.kind === "compaction" || row.kind === "turn_end") return null;
     if (row.kind !== "item") {
       const turn = row.kind === "segment" ? row.segment.source.key : row.source.key;
       const reply = replyOf.get(turn);
@@ -791,11 +1076,12 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     const answer = row.turn === undefined ? undefined : replyOf.get(row.turn);
     return own && row.turn !== undefined ? { ...own, agent: answer?.agent ?? own.agent, message: row.turn, messageAt: answer?.at_ms } : own;
   };
-  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null }) | null => {
+  const itemWriter = (item: DeskItem): (MessageWriter & { agent: string | null; author?: PostAuthor }) | null => {
     switch (item.kind) {
       case "user":
-        return { key: "me", at: item.at_ms, agent: null };
+        return { key: authorKey(item.author), at: item.at_ms, agent: null, author: item.author };
       case "model":
+      case "profile":
         return null;
       case "session_end":
         // A session the thread started that ended stands in the bot's message, as its letter does (option B).
@@ -825,8 +1111,10 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const linkList = railLinks(units);
   let linkAt = 0;
   const links = built.rows.map((row) => linkList.slice(linkAt, (linkAt += row.kind === "segment" ? row.segment.rows.length : 1)));
-  const faceOf = (by: { key: string; agent: string | null }) => (by.key === "me" ? <MyFace /> : <BotFace bot={writer.face} size="message" agent={by.agent} />);
-  const nameOf = (by: { key: string }) => (by.key === "me" ? t("desk.list.me") : writer.name);
+  // A post's writer is its author (the operator, an automation, an outside connection); every other row is the bot's.
+  const posted = (by: { key: string }) => by.key !== "bot";
+  const faceOf = (by: { key: string; agent: string | null; author?: PostAuthor }) => (posted(by) ? <AuthorFace author={by.author} /> : <BotFace bot={writer.face} size="message" agent={by.agent} />);
+  const nameOf = (by: { key: string; author?: PostAuthor }) => (posted(by) ? <AuthorName author={by.author} /> : writer.name);
   const quoteTools = (post: QuotedPost, menu: DeskPostMenu) => <PostTools onAction={(action) => menu.onPost(post, action)} />;
   const toolsOf = (row: DeskRow): ReactNode => {
     if (!posts) return null;
@@ -835,12 +1123,16 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     return reply ? quoteTools(reply.post, reply.actions) : null;
   };
   const head = first ? { item: first.item, who: null, at_ms: first.at_ms, text: first.text, mentions: first.mentions } : null;
+  // A first post that quotes another thread (`인용해 말하기`) opens that thread when its quote is pressed, as its chip does.
+  const openQuoted = first && splitQuote(first.text).quote?.thread != null
+    ? (quote: SentQuote) => actions.onMention({ kind: "thread", id: String(quote.thread), name: quote.head })
+    : undefined;
   const own = (item: DeskItem, index: number, link: RailLink): ReactNode => {
     switch (item.kind) {
       case "user": {
         const quoted = splitQuote(item.text).quote;
         const menu = posts ? { post: { item: item.id, who: null, at_ms: item.at_ms, text: item.text, mentions: item.mentions }, actions: posts } : undefined;
-        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && shownIds.has(quoted.item) ? find : undefined} />;
+        return <DeskUserMessage text={item.text} mentions={item.mentions} attachments={item.attachments} onMention={actions.onMention} menu={menu} onFind={quoted && quoted.thread === null && shownIds.has(quoted.item) ? (one) => find(one.item) : undefined} found={hit?.item === item.id ? hit.term : null} />;
       }
       case "model":
         // A line between messages that changes no state: the model changed (B8, B9).
@@ -850,10 +1142,18 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             <span className="truncate">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</span>
           </RuleLine>
         );
+      case "profile":
+        // A line between messages: the thread's profile changed, and its next turn opens in that account (mission-132).
+        return (
+          <RuleLine align="center" className="px-lg py-sm" data-desk-item="profile">
+            <SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+            <span className="truncate">{t("desk.profile", { profile: item.name ?? t("agentProfiles.builtIn") })}</span>
+          </RuleLine>
+        );
       case "approval":
-        return <DeskApprovalCard item={item} onAnswer={(option, text) => actions.onApproval(item.id, option, text)} />;
+        return <DeskApprovalCard item={item} hideOnly={outsideReaches} onAnswer={actions.onApproval ? (option, text) => actions.onApproval!(item.id, option, text) : undefined} />;
       case "notice":
-        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={(queued.length > 0 && item.notice === "turn_failed") || items.slice(index + 1).some((later) => later.kind === "user")} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={(action) => actions.onNoticeAction(action, item)} onCopy={actions.onCopy} />;
+        return <DeskNotice item={item} reason={failureReason(item.detail, replyBefore(items, index))} settled={noticeSettled(items, index, queued.length > 0)} restartable={held && !items.slice(index + 1).some((later) => later.kind === "notice")} onAction={actions.onNoticeAction ? (action) => actions.onNoticeAction!(action, item) : undefined} onCopy={actions.onCopy} />;
       case "handed": {
         const letter = sentLetter(item);
         return <DeskLetter item={item} letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} onOpen={actions.onHanded} onMention={actions.onMention} link={link} />;
@@ -862,7 +1162,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const letter = receivedLetter(item);
         return (
           <div data-desk-item="letter" data-desk-letter-kind={item.letter_kind}>
-            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" status onPress={() => actions.onHanded(item.pane_id)} />} words={markedWords(actions.onMention)} />
+            <RailLetter letter={letter} open={open.has(letter.key)} onToggle={() => onToggle(letter.key)} link={link} size={size} at={item.at_ms} name={<SessionChip session={handedSession(item)} look="plain" status onPress={sessionPress(actions.onHanded, item.pane_id)} />} words={markedWords(actions.onMention)} />
           </div>
         );
       }
@@ -870,14 +1170,14 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const end = deskSessionEnd(item);
         return (
           <div data-desk-item="session_end">
-            <RailEnd end={end} link={link} name={<SessionChip session={end.session} look="plain" status onPress={() => actions.onHanded(item.pane_id)} />} />
+            <RailEnd end={end} link={link} size={size} name={<SessionChip session={end.session} look="plain" status onPress={sessionPress(actions.onHanded, item.pane_id)} />} />
           </div>
         );
       }
       case "answered":
         return <DeskAnswered item={item} onOpen={actions.onHanded} link={link} words={markedWords(actions.onMention)} />;
       case "ask":
-        return <DeskBotAskCard item={item} who={posts?.bot || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} />;
+        return <DeskBotAskCard item={item} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
       case "reply":
@@ -886,13 +1186,15 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
     }
   };
   return (
+    <ChatSize.Provider value={size}>
     <PicturePreview>
     <ol ref={list} className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col py-sm text-subhead" aria-label={t("desk.name")} data-desk-chat={items.length}>
       {first && head ? (
         <>
-          <li className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found === first.item ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            <ThreadMessage face={first.automation ? <AutomationFace /> : <MyFace />} name={first.automation ?? t("desk.list.me")} at={first.at_ms} grouped={false} ends tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.automation ? "automation" : "me"}>
-              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} />
+          <li className="relative isolate flex min-w-0 flex-col rounded-md" data-scroll-anchor={String(first.item)} data-desk-thread-first={first.item} data-desk-quoted={found?.key === String(first.item) ? "true" : undefined} data-desk-found={hit?.item === first.item || undefined}>
+            {found?.key === String(first.item) ? <FoundWash press={found.press} onEnd={() => foundEnd(String(first.item))} /> : null}
+            <ThreadMessage face={<AuthorFace author={first.author} />} name={<AuthorName author={first.author} />} at={first.at_ms} grouped={false} ends size={size === "phone" ? "phone" : undefined} tools={posts ? quoteTools(head, posts) : null} data-desk-message={first.author && first.author.kind !== "operator" ? first.author.kind : "me"}>
+              <DeskUserMessage text={first.text} mentions={first.mentions} attachments={first.attachments} onMention={actions.onMention} menu={posts ? { post: head, actions: posts } : undefined} onFind={openQuoted} found={hit?.item === first.item ? hit.term : null} />
             </ThreadMessage>
           </li>
           {first.replies > 0 ? (
@@ -916,47 +1218,101 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             );
           })
           : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
-          : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
-          : <DeskReply text={row.source.text} stopped={row.source.stopped} />;
+          : row.kind === "turn_end" && row.source.end ? (
+            <div className="px-lg py-sm">
+              <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
+                {row.steps.map((line) => (line.kind === "tool" ? <ToolLineView key={line.at} line={line} /> : line.kind === "thought" ? <ThoughtLineView key={line.id} text={line.text} /> : null))}
+              </TurnEndLine>
+            </div>
+          )
+          : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} size={size} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+          : <DeskReply text={row.source.text} />;
         return (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
           // carry their own gaps.
-          <li key={row.key} className="flex min-w-0 flex-col rounded-md data-[desk-quoted=true]:animate-quote-found" data-scroll-anchor={row.key} data-desk-quoted={found !== null && row.key === String(found) ? "true" : undefined} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setFound(null); }}>
-            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
+          <li key={row.key} className="relative isolate flex min-w-0 flex-col rounded-md" data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
+            {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
+            {by === null ? body : <ThreadMessage face={faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={size === "phone" ? "phone" : undefined} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}</ThreadMessage>}
           </li>
         );
       })}
     </ol>
     </PicturePreview>
+    </ChatSize.Provider>
   );
 }
 
 const NO_OPEN: ReadonlySet<string> = new Set();
+
+/** A find's hit in a Hide Bot thread's conversation: the item it is (a reply or the operator's words, the first post too), the term found, and which step brought it, so each step brings it into view again. */
+export type DeskFound = { item: number; term: string; at: string };
+
+/**
+ * Where a find's hit stands in the conversation's rows: the row of the list it is in (`list`), and for a reply the row
+ * of its words the term first stands in (`words`), its first row of words when no row holds it whole (the term across
+ * two of them). Null when the rows do not hold the item.
+ */
+export function foundIn(rows: readonly DeskRow[], hit: DeskFound): { list: string; words: string | null } | null {
+  const reply = `r${hit.item}`;
+  let first: { list: string; words: string } | null = null;
+  for (const row of rows) {
+    if (row.kind === "item" && row.item.id === hit.item && row.item.kind === "user") return { list: row.key, words: null };
+    if (row.kind !== "segment" || row.segment.source.key !== reply) continue;
+    for (const one of row.segment.rows) {
+      if (one.kind !== "text" && one.kind !== "progress") continue;
+      if (foundMark(unquotedMentions(one.line.text), hit.term)) return { list: row.key, words: one.key };
+      first ??= { list: row.key, words: one.key };
+    }
+  }
+  return first;
+}
 /** The face replies stand under in a conversation that names no bot: the default bot's, Hide's. */
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
+/** Each example's mark, by the example (`deskExamples.ts`). */
+const EXAMPLE_MARKS: Record<(typeof START_EXAMPLES | typeof PROJECT_EXAMPLES)[number]["id"], typeof SearchIcon> = {
+  help: CircleHelpIcon,
+  agents: SearchIcon,
+  add_project: FolderPlusIcon,
+  automation: RepeatIcon,
+  summary: FileTextIcon,
+  find_three: SearchIcon,
+  fix: WrenchIcon,
+};
+
 /**
- * Hide Bot with no thread yet (D-68, B2; hide-bot-threads B5): what it does
- * in a line and three examples as plain rows a press posts. It counts no
+ * A bot's room with no thread yet (D-68, B2; hide-bot-threads B5; Doop page
+ * gXHqHAqJfg ③): the room's bot's face, what to hand it and what it does,
+ * centred, over four first tasks that are safe to press, two to a row and one
+ * where the column is narrow: while Hide has no project, ones that need none,
+ * and once it has, ones about a project, which the caller names in the post
+ * (`deskExamples.ts`). A press posts the example's words. It counts no
  * session: a question stands in 내 차례, where it is pressed.
  */
-export function DeskEmpty({ onExample }: { onExample: (text: string) => void }) {
+export function DeskEmpty({ bot, project, onExample }: { bot: DeskBotFaceOf | null; project: boolean; onExample: (words: string) => void }) {
   const { t } = useInterfaceTranslation();
-  const examples = [t("desk.empty.example1"), t("desk.empty.example2"), t("desk.empty.example3")];
+  const examples = project ? PROJECT_EXAMPLES : START_EXAMPLES;
   return (
-    <div className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-1 flex-col justify-center gap-xs px-lg" data-desk-empty="true">
-      <h2 className="text-title font-semibold text-foreground">{t("desk.empty.title")}</h2>
-      <p className="whitespace-normal break-keep text-caption text-muted-foreground">{t("desk.empty.body")}</p>
-      <ul className="mt-sm flex w-full min-w-0 flex-col">
-        {examples.map((example) => (
-          <li key={example}>
-            <RowButton className="group/example rounded-md px-sm py-xs text-subhead text-subtle-foreground hover:text-foreground" data-desk-example="true" onClick={() => onExample(example)}>
-              <span className="min-w-0 flex-1 truncate">{example}</span>
-              <CornerDownLeftIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground opacity-0 group-hover/example:opacity-100 group-focus-visible/example:opacity-100" />
-            </RowButton>
-          </li>
-        ))}
+    <div className="@container/empty mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-1 flex-col items-center justify-center px-lg text-center" data-desk-empty={project ? "project" : "start"}>
+      <BotFace bot={bot ?? HIDE_FACE} size="large" />
+      <h2 className="mt-md text-headline font-semibold text-foreground">{t("desk.empty.title")}</h2>
+      <p className="mt-xs whitespace-normal break-keep text-body text-muted-foreground">{t(project ? "desk.empty.body" : "desk.empty.bodyStart")}</p>
+      <ul className="mt-xl grid w-full min-w-0 grid-cols-1 gap-sm @lg/empty:grid-cols-2">
+        {examples.map((example) => {
+          const Mark = EXAMPLE_MARKS[example.id];
+          return (
+            <li key={example.id} className="flex min-w-0">
+              <RowButton className="items-start gap-sm rounded-md border border-border px-md py-sm text-body text-subtle-foreground hover:text-foreground" data-desk-example={example.id} onClick={() => onExample(t(example.text))}>
+                <span className="flex h-lh shrink-0 items-center"><Mark aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span>
+                <span className="flex min-w-0 flex-1 flex-col gap-xxs">
+                  <span className="whitespace-normal break-keep" data-desk-example-words="true">{t(example.text)}</span>
+                  <span className="text-micro text-muted-foreground">{example.readOnly ? `${t(example.kind)} · ${t("desk.empty.readOnly")}` : t(example.kind)}</span>
+                </span>
+              </RowButton>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

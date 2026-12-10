@@ -161,7 +161,6 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("access_approve", OwnWindow),
     ("access_call", OwnWindow),
     ("access_invite_cancel", OwnWindow),
-    ("access_mode", OwnWindow),
     ("access_refuse", OwnWindow),
     ("access_revoke", OwnWindow),
     ("add_project_folder_set", Screen),
@@ -251,9 +250,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_restart", Screen),
     ("desk_select", Screen),
     ("desk_settings_set", Screen),
-    ("desk_stop", Screen),
     ("desk_thread_call", Screen),
     ("desk_thread_seen", Screen),
+    ("desk_typing", Screen),
     ("desk_view_open", Screen),
     ("desktop_activity", Desktop),
     ("desktop_notices", Desktop),
@@ -345,6 +344,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("mission_handover", Screen),
     ("mission_material", Screen),
     ("mission_put_away", Screen),
+    ("mission_rename", Screen),
     ("mission_reopen", Screen),
     ("mission_shown", Screen),
     ("mission_view_reopen", Screen),
@@ -353,8 +353,17 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("overview_open_result", Screen),
     ("overview_open_section", Screen),
     ("overview_refresh", Screen),
+    // How this machine's own Hide takes an update (with-hide/hide#3786).
+    ("own_updates", Daemon),
     ("pair_view", Screen),
     ("pair_view_desk", Screen),
+    // Where the desktop app's own updates stand, which only it knows: what
+    // this machine tells a machine that may update it (with-hide/hide#3786).
+    ("pairing_app_update", Desktop),
+    // This machine's own choice to keep itself matched, which a paired
+    // machine's view of it may change, as a machine that holds a grant here
+    // may over the connection (with-hide/hide#3786).
+    ("pairing_auto_match_here", Window),
     // A window's answer to an agent's ask, as a phone's (PRD desk-2-ui B14).
     ("pane_ask", Screen),
     ("pane_choice", Screen),
@@ -634,6 +643,9 @@ mod tests {
             // The view's own keyboard, which is that view's and never this
             // machine's windows' (`remote_screen`, ADR 0063).
             "window_focus",
+            // This machine's own choice to keep itself matched, which the
+            // machine that opens it may change from its view of it.
+            "pairing_auto_match_here",
         ] {
             assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
         }
@@ -650,6 +662,9 @@ mod tests {
             "remove_device",
             "rename_device",
             "pairing_rename",
+            // Asking a third machine, as this one's operator, stays this
+            // machine's own windows'.
+            "pairing_auto_match",
             "remote_control",
             "open_external",
             "reveal_path",
@@ -722,6 +737,7 @@ mod tests {
             for kind in [
                 "ui_attached",
                 "peer_machines",
+                "own_updates",
                 "device_switch",
                 "guest_panes",
                 "peer_work",
@@ -735,6 +751,23 @@ mod tests {
         assert_eq!(
             admit("desktop_notices", Client::Window { desktop: false }),
             Err(Refused::NotHere)
+        );
+        // Only this machine's desktop app knows how it updates: a browser
+        // tab, another machine's view and a tool cannot say it for it.
+        for client in [
+            Client::Window { desktop: false },
+            Client::Remote,
+            Client::Tool,
+        ] {
+            assert_eq!(
+                admit("pairing_app_update", client),
+                Err(Refused::NotHere),
+                "{client:?}"
+            );
+        }
+        assert_eq!(
+            admit("pairing_app_update", Client::Window { desktop: true }),
+            Ok(())
         );
         assert_eq!(admit("window_focus", Client::Tool), Err(Refused::NotHere));
         assert_eq!(admit("window_screen", Client::Tool), Err(Refused::NotHere));

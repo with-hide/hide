@@ -569,10 +569,14 @@ pub fn open_own_file(path: &Path, create: bool) -> io::Result<fs::File> {
         || !handle_owned_by_current_user(&file)?
         || super::identity::link_count(&file)? != 1
     {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the file is not the account's own regular file with one name",
-        ));
+        let why = if sys::owned_by_administrators(&file)? {
+            // Only a token that is not elevated refuses what its account's
+            // elevated processes made, which the Administrators group owns.
+            "a process running as administrator made the file, and this one does not run as administrator"
+        } else {
+            "the file is not the account's own regular file with one name"
+        };
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
     }
     Ok(file)
 }
@@ -745,6 +749,11 @@ mod sys {
     pub(super) fn handle_owned_by_current_user(handle: &impl Handle) -> io::Result<bool> {
         let metadata = crate::fs::duplicate(handle)?.metadata()?;
         Ok(metadata.uid() == current_user())
+    }
+
+    /// Unix has no group that owns what an elevated process makes.
+    pub(super) fn owned_by_administrators(_: &impl Handle) -> io::Result<bool> {
+        Ok(false)
     }
 
     pub(super) fn inspect_directory_entry(path: &Path) -> io::Result<InspectionDirectory> {
@@ -1546,6 +1555,13 @@ mod sys {
 
     pub(super) fn handle_owned_by_current_user(handle: &impl Handle) -> io::Result<bool> {
         owned(&security_of_handle(handle)?)
+    }
+
+    /// Whether the Administrators group owns the open file, as it owns what
+    /// an elevated process makes by default.
+    pub(super) fn owned_by_administrators(handle: &impl Handle) -> io::Result<bool> {
+        let security = security_of_handle(handle)?;
+        Ok(Sid::well_known(WinBuiltinAdministratorsSid)?.same_as(security.owner))
     }
 
     pub(super) fn inspect_directory_entry(path: &Path) -> io::Result<InspectionDirectory> {

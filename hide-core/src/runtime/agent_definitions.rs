@@ -10,7 +10,9 @@
 //! row in Settings.
 
 use super::*;
-use crate::model::{AgentDefinitionsSnapshot, RejectedDefinitionSnapshot};
+use crate::model::{
+    AgentDefinitionsSnapshot, CopiedDefinitionSnapshot, RejectedDefinitionSnapshot,
+};
 use hide_agent_adapter::definition::Catalog;
 
 pub(super) struct AgentDefinitions {
@@ -72,6 +74,17 @@ impl Runtime {
                 })
                 .collect(),
             unreadable: unreadable.clone(),
+            copies: catalog
+                .definitions
+                .iter()
+                .filter_map(|definition| {
+                    Some(CopiedDefinitionSnapshot {
+                        id: definition.id.clone(),
+                        name: definition.name.clone(),
+                        based_on: definition.based_on.clone()?,
+                    })
+                })
+                .collect(),
         });
         self.agent_definitions = Some(AgentDefinitions {
             home,
@@ -157,6 +170,11 @@ pub(crate) fn settle_and_hand_off(
         return false;
     };
     let changed = guard.settle_agent_definitions(home, read);
+    // The whole table at once, from the read just settled: which kinds are
+    // copies of a built-in agent here (`hide_agent_adapter::adapter`).
+    if let Some(state) = guard.agent_definitions.as_ref() {
+        hide_agent_adapter::replace_copies(&state.catalog.definitions);
+    }
     let handoff = guard.agent_definitions_for_engine();
     drop(guard);
     if let Some((engines, catalog)) = handoff {

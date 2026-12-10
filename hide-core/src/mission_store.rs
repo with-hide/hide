@@ -439,6 +439,10 @@ pub(crate) struct MissionFiles {
     index: Option<Vec<u8>>,
     /// Each loaded mission's file on disk, by a hash of its bytes.
     written: HashMap<String, u64>,
+    /// The node pictures each mission's file on disk names, by mission: what
+    /// a start read, and each file's own once it is written; a file deleted,
+    /// or one the index no longer names, names none.
+    stills: HashMap<String, BTreeSet<String>>,
 }
 
 impl MissionFiles {
@@ -450,6 +454,14 @@ impl MissionFiles {
             dir,
             index: None,
             written: HashMap::new(),
+            stills: read
+                .map(|book| {
+                    book.missions
+                        .iter()
+                        .map(|mission| (mission.id.clone(), mission.still_names()))
+                        .collect()
+                })
+                .unwrap_or_default(),
         };
         if let Some(book) = read {
             files.index = encode_index(book).ok();
@@ -460,6 +472,13 @@ impl MissionFiles {
             }
         }
         files
+    }
+
+    /// The node pictures the files on disk may name: exactly those of the
+    /// files written or read, so never more than the files hold, however
+    /// many writes failed partway.
+    pub(crate) fn stills_on_disk(&self) -> BTreeSet<String> {
+        self.stills.values().flatten().cloned().collect()
     }
 
     /// Writes what changed since the last save: `leaving`, the missions
@@ -533,6 +552,8 @@ impl MissionFiles {
             }
             let mission = leaving.remove(at);
             self.written.remove(&mission.id);
+            self.stills
+                .insert(mission.id.clone(), mission.still_names());
         }
         for mission in &book.missions {
             let Ok(bytes) = encode_mission(mission) else {
@@ -543,6 +564,8 @@ impl MissionFiles {
             if self.written.get(&mission.id) != Some(&hash) {
                 self.replace(&format!("{}.json", mission.id), &bytes)?;
                 self.written.insert(mission.id.clone(), hash);
+                self.stills
+                    .insert(mission.id.clone(), mission.still_names());
             }
         }
         let index = if refused.is_empty() {
@@ -581,6 +604,10 @@ impl MissionFiles {
         }
         self.written
             .retain(|id, _| book.missions.iter().any(|mission| mission.id == *id));
+        // A file the index no longer names is read by no start.
+        self.stills.retain(|id, _| {
+            book.missions.iter().any(|mission| mission.id == *id) || book.shelf(id).is_some()
+        });
         for id in gone {
             match std::fs::remove_file(hide_kit::layout::mission_file(&self.dir, &id)) {
                 Ok(()) => {}

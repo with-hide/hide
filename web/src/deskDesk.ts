@@ -7,6 +7,7 @@
 // rest carries the desk in front (`desk_view`), which the window names.
 
 import { catalogWorkspaces, checkoutAtRoot, checkoutPlaces, localDeviceId, type DeskOutput, type DeskViewSnapshot, type DetailItem, type SnapshotRest } from "./snapshot";
+import type { ExternalKind } from "./host";
 import type { ViewWorkspace } from "./viewLayout";
 
 /** The folder the room's own desk goes by on the wire, and before a thread's number a thread's (`DeskSlot::path` in `hide-core/src/desk.rs`). */
@@ -78,12 +79,16 @@ export function deskTabCount(view: DeskViewSnapshot | null): number {
  * B39): a file of a checkout, an output a session opened, or one of Hide's
  * cards (a mission's map, a pull request). `project` is the project of the
  * session whose output it is, where a pull request the catalog does not list
- * is looked for.
+ * is looked for. `listed` says the core lists the output as a View of its own
+ * (a Hide Bot thread's `made`), so it opens by its id though no card the
+ * window holds lists it now.
  */
 export type DeskOpen =
   | { kind: "file"; device_id: string; root: string; path: string }
-  | { kind: "output"; output: DeskOutput; project?: string | null }
-  | { kind: "card"; card: DetailItem };
+  | { kind: "output"; output: DeskOutput; project?: string | null; listed?: true }
+  | { kind: "card"; card: DetailItem }
+  /** A file outside every checkout, as this computer's desktop host granted it: the grant, never the path. */
+  | { kind: "outside"; grant: string; name: string; file_kind: ExternalKind };
 
 /** A `desk_view_open` payload, a page to open outside Hide, or why nothing opens (the log's). */
 export type DeskOpenSend =
@@ -105,6 +110,8 @@ export type DeskOpenOptions = { preview?: boolean; beside?: boolean; source?: bo
 
 export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOpen, listed: (output: DeskOutput) => boolean, options: DeskOpenOptions = {}): DeskOpenSend {
   if (open.kind === "card") return { send: { kind: "card", card: open.card }, focus: { card: open.card } };
+  // The core places it under a display id the window cannot know ahead, and names it in the open's receipt.
+  if (open.kind === "outside") return { send: { kind: "outside", grant: open.grant, name: open.name, file_kind: open.file_kind }, focus: { receipt: true } };
   if (open.kind === "file") return fileSend(rest, open.device_id, open.root, open.path, options);
   const output = open.output;
   if (output.kind === "pr") {
@@ -118,7 +125,7 @@ export function deskOpenSend(rest: SnapshotRest | null | undefined, open: DeskOp
     }
     return url ? { link: url } : { refused: "desk open: a pull request with no address" };
   }
-  if (output.device_id !== null && output.checkout !== null && listed(output)) {
+  if (output.device_id !== null && output.checkout !== null && (open.listed || listed(output))) {
     // The core places it under a display id the window cannot know ahead,
     // and names it in the open's receipt, which the keyboard follows.
     return { send: { kind: "output", device_id: output.device_id, checkout: output.checkout, id: output.id }, focus: { receipt: true } };

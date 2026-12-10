@@ -1,6 +1,6 @@
 # Terminal lines, links and image attachments
 
-- Code: `web/src/terminals.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
+- Code: `web/src/terminals.ts`, `web/src/inputMethodEdits.ts`, `web/src/terminalBellLines.ts`, `web/src/terminalLinks.ts`, `web/src/terminalLinkProvider.ts`, `web/src/linkOpen.ts`, `web/src/attachments.ts`, `hide-core/src/runtime/attachments.rs`, `hide-host/src/attachments.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ### Input while a device is offline
@@ -14,6 +14,12 @@ The composed text goes first, followed in typed order by every waiting input, wh
 A new local pane's creation request accepts text even while the old device pane still holds browser focus and is offline.
 The link-drop window and command input still require the node's existing holds and refusals.
 The phone retains its existing offline input error because it does not show this device-canvas band.
+
+### Text an input method changes outside a composition
+
+A key an input method takes with no composition open (keyCode 229) reaches the program as the keys that make its change: a DEL, the byte Backspace sends, for each character it took away, then the characters it wrote.
+Right after an input source switch the macOS Korean input method commits the first jamo on its own and replaces it with the syllable on the next key, so `ㄹ` then `로` reaches the program as `ㄹ`, DEL, `로`, never the line typed so far again (with-hide/hide issue 3788).
+`web/src/inputMethodEdits.ts` takes such a key from xterm, whose own read of it sent the whole hidden textarea when a change was not an addition; a composition stays xterm's to send, with what a key adds right after it.
 
 ### The doorbell's lines in a terminal
 
@@ -59,7 +65,7 @@ With Settings › General › Opening set to `기본 브라우저` a web address
 A click opens it in the front Workspace: a URL or an HTML file (`.html`, `.htm` or `.xhtml`, case-insensitive) as a browser display, another file in View at its line (an ordinary tab, not a preview), a folder revealed in the Explorer.
 A file in another registered checkout opens the same way in the front Workspace and moves no checkout: the pane that printed it stays on screen, the Explorer keeps its tree and selection, and the file stays that checkout's document, so its own Workspace shows the same text and closing one view leaves the other.
 A folder in another registered checkout brings that checkout forward to show it in its Explorer, as does any path while the Overview is on screen, on any machine: a checkout on a node or device comes forward once that machine's engine has moved there, and the file opens then; with no Workspace in front a URL goes to the default browser.
-In a bot's room a click never leaves the room: a URL, an HTML file and a checkout's file open on Hide Bot's desk as they open in a Workspace, and a folder or a file outside every checkout, which that desk cannot hold, goes to the system as ⌘-click sends it.
+In a bot's room a click never leaves the room: a URL, an HTML file, a checkout's file and a file outside every checkout open on Hide Bot's desk as they open in a Workspace, and a folder, which that desk cannot hold, goes to the system as ⌘-click sends it.
 Right-clicking a URL offers Open in Hide, Open in default browser and Copy link above the terminal's ordinary editing and pane actions.
 Right-clicking an existing path offers Open, Open in default application, the host's Reveal in Finder/File Explorer/file manager and Copy path; an HTML file in a registered checkout, or outside every checkout where the window opens outside files, offers Open in browser and Open source instead of Open.
 Open source opens that HTML file in View at the line its link names, turning its page's tab into its source where the file has one.
@@ -79,7 +85,7 @@ A text file of 16 MiB to 256 MiB shows the too-large notice a checkout text file
 While the Overview is on screen the pane that printed the path brings its Workspace forward and the tab opens there.
 The tab lasts as long as the operator keeps it: it survives a reload of the window, and it is gone after the app quits or hided restarts, when a click opens it again.
 Another window, a browser tab of the web shell, the phone, or a window on another machine, opens no outside file: a click there goes to the operating system as before, and the tab another window opened shows dimmed with its name and the hint that only the window that opened it shows it, never its contents or its path.
-An HTML file is the one exception: another computer's screen of this machine loads its page from this machine, through the window that granted it ([BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md#a-page-in-another-computers-screen), Its outside files).
+A clicked file stays so in another computer's screen of this machine too, an HTML page's included; only an outside file an agent of this machine opened itself (`hide file open`, `hide browser open`) shows there, read from this machine through the window that granted it ([BROWSER_DISPLAYS.md](../BROWSER_DISPLAYS.md#a-page-in-another-computers-screen), Its outside files).
 A program, an application bundle and an installer are only revealed; audio, a folder, a file over 256 MiB and any other binary go to the operating system on a plain click, as does a click past the 32 outside files the app holds at once.
 An agent on the core's machine opens the same tab with `hide file open <path>` (an HTML file as a page, `--source` for its text) or `hide browser open <path>` (an HTML file as a page): it lands in the active View area of the agent's own checkout as that agent's open, waits in Needs You as 볼 것 until the operator looks at it, and `hide view list` and `hide view show` show it as `external` with who opened it and nothing of the file.
 What a click hands the operating system the agent is refused instead, with a reason and its next step (`file_missing`, `file_unavailable`, `unsupported_kind`, `not_html`, `outside_files_full`, `outside_file_no_window` without a desktop window); an agent on a connected device is refused `outside_file_on_device` and copies the file into its checkout.

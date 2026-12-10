@@ -261,8 +261,10 @@ impl Runtime {
 
     pub(crate) fn ingest_ledger(&mut self, value: Publication) -> bool {
         self.ledger_spends = value.projects.built;
+        self.ledger_sessions = value.projects.sessions;
         self.ledger_own = value.own;
         let mut changed = self.publish_project_tasks();
+        changed |= self.publish_bot_weeks();
         changed |= self.price_automation_runs();
         let own = &mut self.snapshot.usage.nodes[0];
         changed |= own.history != value.history

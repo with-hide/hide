@@ -1,6 +1,7 @@
 import type { Actions } from "../actions";
 import { AgentRowMark } from "../AgentRowMark";
 import { agentProductName } from "../agentAdapters";
+import { QUIET_LINE_TONE } from "../agentRow";
 import { useInterfaceTranslation } from "../i18n/client";
 import type { SleepingSession } from "../snapshot";
 import { sleepingCaption } from "../sleeping-session";
@@ -36,7 +37,7 @@ export function SleepingSessionRow({ session, actions, inset = "var(--spacing-xs
         <SessionRowBody
           mark={<><StatusMark mark="asleep" data-agent-status-mark="asleep" /><AgentRowMark kind={session.kind} /></>}
           head={<span className="min-w-0 flex-1 truncate leading-(--size-sidebar-line) text-subtle-foreground">{session.identity_label}<span className="sr-only">{`, ${[agentProductName(session.kind), lineShown ? null : caption, waiting].filter(Boolean).join(", ")}`}</span></span>}
-          detail={lineShown ? <span className="truncate text-subtle-foreground" data-sleeping-line={session.phase} aria-busy={session.checking || pending || undefined}>{caption}</span> : null}
+          detail={lineShown ? <span className={`truncate ${QUIET_LINE_TONE}`} data-sleeping-line={session.phase} aria-busy={session.checking || pending || undefined}>{caption}</span> : null}
         />
         </span>
       </Hint>

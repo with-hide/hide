@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{
-    DESK_CAP_MAX, DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection,
-    DeskSettings, DeskTurnLine,
+    DeskChoiceSnapshot, DeskCompaction, DeskItem, DeskNotice, DeskSelection, DeskSettings,
+    DeskTurnLine,
 };
 
 pub(crate) mod bots;
@@ -940,6 +940,12 @@ impl Conversation {
             .unwrap_or_default()
     }
 
+    /// The number an item is given when it is accepted, which it keeps. A
+    /// number names an item and never orders it, since a message that waited
+    /// is placed after replies numbered later: anything a connection reads
+    /// on from an item reads by where items stand
+    /// ([`crate::desk::thread_store::ThreadBody::placed_after`]), and a read
+    /// mark compares only numbers given at placement.
     pub(crate) fn next_id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
@@ -1117,7 +1123,9 @@ impl Conversation {
         for item in self.items.iter().rev() {
             let line = match item {
                 DeskItem::User { text, .. } => format!("Operator: {text}"),
-                DeskItem::Reply { agent, text, .. } => format!("{}: {text}", agent.label()),
+                DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
+                    format!("{}: {text}", agent.label())
+                }
                 _ => continue,
             };
             if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
@@ -1148,6 +1156,7 @@ pub(crate) struct KnownChoices {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Stored {
     pub selection: DeskSelection,
+    #[serde(with = "crate::model::settings_file")]
     pub settings: DeskSettings,
     /// Empty since its conversation moved to thread 1 (ADR 0066, D-17), and
     /// written whole so an older Hide still reads the store; what an older
@@ -1521,12 +1530,16 @@ impl Stored {
     /// recent end, taking the new session if it changed. Only the newest
     /// [`MAX_NAMED_SESSIONS`] chipped are kept, and past the cap the one named
     /// least recently that no chip names goes, so an entry in use is never
-    /// dropped and the same chips do not churn the store. Whether a session
+    /// dropped and the same chips do not churn the store. Where a session's
+    /// thread is read is the session's own: a pass that cannot see it (its
+    /// agent gone from the engine's listing before its sleep record holds
+    /// it) keeps the one an earlier pass kept for that session, so its
+    /// conversation still reads once its pane is gone. Whether a session
     /// changed, for a save; an order alone saves nothing.
     pub(crate) fn keep_named(&mut self, mut chipped: Vec<NamedSession>) -> bool {
         chipped.truncate(MAX_NAMED_SESSIONS);
         let mut changed = false;
-        for named in chipped.iter().rev() {
+        for mut named in chipped.into_iter().rev() {
             match self
                 .named
                 .iter()
@@ -1534,11 +1547,14 @@ impl Stored {
             {
                 Some(at) => {
                     let kept = self.named.remove(at);
-                    changed |= kept != *named;
+                    if named.thread.is_none() && kept.session == named.session {
+                        named.thread.clone_from(&kept.thread);
+                    }
+                    changed |= kept != named;
                 }
                 None => changed = true,
             }
-            self.named.push(named.clone());
+            self.named.push(named);
         }
         // The chipped, at most the cap, now stand at the recent end, so the
         // oldest past the cap are never ones a chip names.
@@ -1758,11 +1774,24 @@ struct File {
 }
 
 fn encode(stored: &Stored) -> Result<Vec<u8>, String> {
+    let mut stored = stored.clone();
+    leave_out_outside_files(&mut stored);
     serde_json::to_vec(&File {
         schema_version: SCHEMA_VERSION,
-        stored: stored.clone(),
+        stored,
     })
     .map_err(|error| format!("could not be encoded: {error}"))
+}
+
+/// Takes every outside file's tab off Desk's desks, as a Workspace's stored
+/// Views leave them out (`workspace_views::save`): its grant lives in the
+/// desktop host that made it, and a stored one has none behind it. Answers
+/// how many went.
+fn leave_out_outside_files(stored: &mut Stored) -> usize {
+    std::iter::once(&mut stored.views)
+        .chain(stored.thread_views.iter_mut().map(|desk| &mut desk.views))
+        .map(|layout| layout.remove_external(|_| false))
+        .sum()
 }
 
 /// Leaves out of a stored Desk, read as JSON, what names an agent this build
@@ -1830,6 +1859,14 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         ));
     }
     let mut stored = file.stored;
+    let outside = leave_out_outside_files(&mut stored);
+    if outside > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk_store.outside_files_left_out",
+            "views": outside,
+        }));
+    }
     // A notice this build no longer makes is never shown again.
     stored.conversation.items.retain(|item| {
         !matches!(
@@ -1841,7 +1878,6 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         )
     });
     stored.conversation.trim();
-    stored.settings.cap = stored.settings.cap.clamp(1, DESK_CAP_MAX);
     stored.sessions.truncate(AdapterId::all().count());
     stored.queue.truncate(MAX_QUEUE);
     // A start is a fact of the thread running it, which no hided before
@@ -2014,6 +2050,25 @@ impl DeskStore {
 mod tests {
     use super::*;
     use crate::model::{DeskMention, DeskReplyState};
+
+    /// PRD external-connections B43: settings saved off stay off whatever
+    /// the default, and a store written before the switch existed reads
+    /// as the off it was then.
+    #[test]
+    fn hide_bots_saved_switch_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("desk.json");
+        let mut stored = Stored::default();
+        stored.settings.enabled = false;
+        std::fs::write(&path, encode(&stored).unwrap()).unwrap();
+        assert!(!DeskStore::new(path.clone()).restore().settings.enabled);
+
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["settings"].as_object_mut().unwrap().remove("enabled");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(!DeskStore::new(path).restore().settings.enabled);
+    }
 
     /// PRD desk-own-desk B29, B30: Desk's desk is read on its own. A tree this
     /// build cannot read is an empty desk and the conversation stays; a
@@ -2613,6 +2668,8 @@ mod tests {
             at_ms: 0,
             mentions: Vec::<DeskMention>::new(),
             attachments: Vec::new(),
+            author: Default::default(),
+            intent: None,
         }
     }
 
@@ -3139,6 +3196,7 @@ mod tests {
 
     fn reply(id: u64, lines: Vec<DeskTurnLine>) -> DeskItem {
         DeskItem::Reply {
+            end: None,
             id,
             agent: AdapterId::CLAUDE,
             text: "done".into(),
@@ -3152,6 +3210,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         }
     }
 
@@ -3367,6 +3426,7 @@ mod tests {
     fn a_reply_still_carries_zero_step_counts_for_a_screen_from_before_its_lines() {
         let mut conversation = Conversation::default();
         conversation.push(DeskItem::Reply {
+            end: None,
             id: 1,
             agent: AdapterId::CLAUDE,
             text: "done".into(),
@@ -3383,6 +3443,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         let sent = serde_json::to_value(&conversation.items[0]).unwrap();
         assert_eq!(
@@ -3398,6 +3459,7 @@ mod tests {
     fn a_saved_line_past_the_one_line_cap_is_dropped_and_counted() {
         let mut conversation = Conversation::default();
         conversation.items.push(DeskItem::Reply {
+            end: None,
             id: 1,
             agent: AdapterId::CLAUDE,
             text: "done".into(),
@@ -3420,6 +3482,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         conversation.trim();
         let DeskItem::Reply {
@@ -3444,6 +3507,7 @@ mod tests {
         conversation.push(user(1, &"old ".repeat(MAX_CARRIED_BYTES / 4)));
         conversation.push(user(2, "what runs now?"));
         conversation.push(DeskItem::Reply {
+            end: None,
             id: 3,
             agent: AdapterId::CODEX,
             text: "two sessions".into(),
@@ -3457,6 +3521,7 @@ mod tests {
             mentions: Vec::new(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
         assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
@@ -3541,6 +3606,55 @@ mod tests {
         assert!(decode(bytes).is_err());
         let stored = Stored::default();
         assert_eq!(decode(&encode(&stored).unwrap()).unwrap(), stored);
+    }
+
+    /// mission-135: an older Hide requires its sessions cap and reads the
+    /// conversation cap as 1..8, so no limit and a number past eight are
+    /// written there as eight, its most; this build reads its own value
+    /// back, and a store an older Hide wrote reads its default eight as no
+    /// limit and a smaller number as that number.
+    #[test]
+    fn the_conversation_cap_reads_back_and_an_older_hide_reads_it_within_one_to_eight() {
+        for (cap, older, own) in [
+            (None, 8, serde_json::json!("none")),
+            (Some(12), 8, serde_json::json!(12)),
+            (Some(8), 8, serde_json::json!(8)),
+            (Some(3), 3, serde_json::json!(3)),
+        ] {
+            let mut stored = Stored::default();
+            stored.settings.threads_cap = cap;
+            let bytes = encode(&stored).unwrap();
+            let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let settings = &written["settings"];
+            assert_eq!(
+                (
+                    &settings["cap"],
+                    &settings["threads_cap"],
+                    &settings["threads_limit"]
+                ),
+                (&serde_json::json!(8), &serde_json::json!(older), &own),
+                "{cap:?}"
+            );
+            assert_eq!(decode(&bytes).unwrap().settings.threads_cap, cap);
+        }
+        assert_eq!(
+            Stored::default().settings.threads_cap,
+            None,
+            "no limit by default"
+        );
+        for (older, read) in [(8, None), (3, Some(3)), (1, Some(1))] {
+            let mut written: serde_json::Value =
+                serde_json::from_slice(&encode(&Stored::default()).unwrap()).unwrap();
+            let settings = written["settings"].as_object_mut().unwrap();
+            settings.remove("threads_limit");
+            settings.insert("threads_cap".into(), older.into());
+            let bytes = serde_json::to_vec(&written).unwrap();
+            assert_eq!(
+                decode(&bytes).unwrap().settings.threads_cap,
+                read,
+                "{older}"
+            );
+        }
     }
 
     #[test]
@@ -3824,7 +3938,7 @@ mod tests {
             .collect();
         let mut stored = Stored::default();
         stored.conversation.push(user(1, "what runs now?"));
-        stored.settings.cap = 3;
+        stored.settings.threads_cap = Some(3);
         stored.queue.push(QueuedJob {
             intent: "desk:1".into(),
             command: crate::coordination::Command::Spawn {
@@ -4016,6 +4130,39 @@ mod restart_tests {
         );
     }
 
+    /// Where a session's thread is read stays with the session: a pass that
+    /// names the same session without it (its agent gone from the engine's
+    /// listing before its sleep record holds it) keeps the one kept, and a
+    /// new session in the pane takes none of the old one's.
+    #[test]
+    fn a_pass_that_cannot_see_a_sessions_thread_keeps_the_one_kept_for_it() {
+        let named = |session: &str, thread: bool| NamedSession {
+            pane_id: "p1".into(),
+            session: crate::links::ledger::SessionIdentity {
+                device_id: "node".into(),
+                agent: "claude".into(),
+                session_id: session.into(),
+            },
+            agent_kind: "claude".into(),
+            thread: thread.then(|| {
+                serde_json::from_value(serde_json::json!({
+                    "agent": "claude", "account": "default", "reference_kind": "id",
+                    "reference_value": session, "cwd": "/repo",
+                }))
+                .unwrap()
+            }),
+        };
+        let mut stored = Stored::default();
+        assert!(stored.keep_named(vec![named("s1", true)]));
+        assert!(
+            !stored.keep_named(vec![named("s1", false)]),
+            "nothing changed"
+        );
+        assert_eq!(stored.named, [named("s1", true)]);
+        assert!(stored.keep_named(vec![named("s2", false)]));
+        assert_eq!(stored.named, [named("s2", false)]);
+    }
+
     /// A full list makes room by its oldest ended session, not by its
     /// oldest one; with room left, or none ended, nothing goes.
     #[test]
@@ -4123,6 +4270,8 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            author: Default::default(),
+            intent: None,
         });
         file["conversation"] = serde_json::to_value(&kept.conversation).unwrap();
         let read = decode(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -4139,6 +4288,8 @@ mod restart_tests {
             at_ms: 0,
             mentions: Vec::new(),
             attachments: Vec::new(),
+            author: Default::default(),
+            intent: None,
         });
         let known = serde_json::json!({
             "pane_id": "p1",
@@ -4188,6 +4339,8 @@ mod restart_tests {
             attachments: Vec::new(),
             once: false,
             to_agent: None,
+            author: Default::default(),
+            intent: None,
         };
         let mut stored = Stored::default();
         stored
@@ -4221,6 +4374,8 @@ mod restart_tests {
             attachments: vec![file("shot.png"), file("install.log")],
             once: false,
             to_agent: None,
+            author: Default::default(),
+            intent: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4230,6 +4385,8 @@ mod restart_tests {
             attachments: vec![file("only.png")],
             once: false,
             to_agent: None,
+            author: Default::default(),
+            intent: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

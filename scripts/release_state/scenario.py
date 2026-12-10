@@ -724,6 +724,48 @@ class Scenario:
         self.wait(kept, "Hide Bot's room keeping dev-a's session")
         return f"Hide Bot's room keeps dev-a's {pane} beside it, a quick view out of thread {self.desk_thread}"
 
+    def connections(self):
+        """Two outside connections, each a program outside Hide's panes that
+        asked with the release's own `hide` and that the operator approved
+        in Settings (`access_approve`): one for the whole Hide and one for
+        its own work. The access store keeps each with its mode and its
+        key's hash; a later build keeps the first as a full connection and
+        ends the second, which asks again (PRD external-connections D-14).
+        A release before outside connections, or before the two modes, has
+        nothing of the kind to keep."""
+        made = []
+        for name, mode in (("rs-whole", "all"), ("rs-own", "own")):
+            home = HOME / f"tool-{name}"
+            home.mkdir(exist_ok=True)
+            env = {key: value for key, value in os.environ.items() if not key.upper().startswith("HIDE_")}
+            env.update(HOME=str(home), HIDE_STATE_DIR=str(STATE))
+
+            def ask():
+                done = subprocess.run([HIDE, "bot", "request", "--name", name, "--no-wait", "--json"], env=env,
+                                      cwd=home, text=True, capture_output=True, timeout=COMMAND)
+                lines = [line for line in done.stdout.splitlines() if line.startswith("{")]
+                if not lines:
+                    raise NotInRelease(f"`hide bot request` answered {done.stdout[-300:]} {done.stderr[-300:]}")
+                return json.loads(lines[-1])
+
+            asked = ask()
+            value = asked.get("value") or {}
+            if value.get("state") != "pending":
+                raise Stop(f"{name}'s request answered {asked}")
+            self.send("access_approve", {"id": value["id"], "mode": {"kind": mode}})
+            end = time.monotonic() + WAIT
+            while True:
+                answer = ask().get("value") or {}
+                if answer.get("state") == "connected":
+                    break
+                if time.monotonic() > end:
+                    raise Stop(f"{name} was not connected: {answer}")
+                time.sleep(1)
+            if (answer.get("mode") or {}).get("kind") != mode:
+                raise NotInRelease(f"{name} connected as {answer.get('mode')}")
+            made.append(f"{name} ({mode})")
+        return "connected " + ", ".join(made)
+
     def project_settings(self):
         """Project settings saved for a core and a device project, as the
         Project settings sheet saves them: the record a project default
@@ -864,6 +906,7 @@ class Scenario:
             self.step("pair view of a device agent's tab", self.pair)
             self.step("a Hide Bot thread's desk with a device page", self.thread_desk)
             self.step("a bot room's device session at its right", self.bot_room_side)
+            self.step("outside connections", self.connections)
             self.step("sleeping device agent", self.sleep)
             self.step("Pi on the core asleep with its pane closed", self.dormant)
             self.step("agent started from the start panel", self.start_panel)

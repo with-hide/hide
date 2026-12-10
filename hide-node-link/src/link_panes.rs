@@ -499,6 +499,9 @@ impl PaneHolders for LinkPanes {
             });
         }
         issued.0 = recovery.owner;
+        // The owner may have numbered for an earlier link already; a number
+        // it took is never issued again.
+        issued.1 = issued.1.max(recovery.last_request);
         Ok(recovery)
     }
 
@@ -620,5 +623,45 @@ mod tests {
             Err(HolderError::Unreachable { .. })
         ));
         assert_eq!(new.read("p1", 10).unwrap(), (BODY.to_owned(), false));
+    }
+
+    /// A node's recovery answer, as written by its build.
+    struct Recovered(serde_json::Value);
+
+    impl NodeLink for Recovered {
+        fn call(&self, call: Call, _: Duration) -> Result<LinkAnswer, LinkError> {
+            match call {
+                Call::Pane {
+                    call: PaneCall::Recovered { .. },
+                } => Ok(json!({ "Ok": self.0 }).into()),
+                other => panic!("expected the recovery, got {other:?}"),
+            }
+        }
+    }
+
+    /// A link to a node whose owner already numbered for an earlier link
+    /// numbers after what it took; an older node's answer, which names no
+    /// number, is read and numbered from one, as before.
+    #[test]
+    fn a_link_numbers_its_requests_after_those_its_owner_took() {
+        let link = |answer| LinkPanes::new(Arc::new(Recovered(answer)), Arc::new(drop));
+        let lists = json!({ "closed": [], "ended": [], "present": [], "recoverable": [] });
+        let mut answer = lists.clone();
+        answer["owner"] = json!(7);
+        answer["last_request"] = json!(5);
+        let linked = link(answer);
+        linked.recovered(BUDGET).unwrap();
+        assert_eq!(
+            linked.request().unwrap(),
+            HolderRequest {
+                owner: 7,
+                number: 6
+            }
+        );
+        let mut older = lists;
+        older["owner"] = json!(7);
+        let linked = link(older);
+        assert_eq!(linked.recovered(BUDGET).unwrap().last_request, 0);
+        assert_eq!(linked.request().unwrap().number, 1);
     }
 }

@@ -310,9 +310,8 @@ fn a_usage_store_that_cannot_open_reports_the_costs_failed() {
     assert_eq!(
         report.projects,
         ProjectCosts {
-            built: None,
             failed: true,
-            hide_ai_micro_usd: None,
+            ..ProjectCosts::default()
         }
     );
     drop(worker);
@@ -444,10 +443,23 @@ fn the_report_carries_the_named_projects_costs() {
             roots: vec!["/work/quiet".into()],
         },
     ]);
+    let unnamed = engine.report(true, &Arc::default()).projects;
     assert_eq!(
-        engine.report(true, &Arc::default()).projects,
-        ProjectCosts::default(),
-        "no project named yet: no cost is known, not zero (B33)"
+        (unnamed.built, unnamed.failed),
+        (None, false),
+        "no project named yet: no project's cost is known, not zero (B33)"
+    );
+    // mission-134: the sessions' weeks need no project, so a bot's week is
+    // read before any project is named.
+    assert_eq!(
+        unnamed
+            .sessions
+            .unwrap()
+            .weeks
+            .iter()
+            .map(|week| week.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture"]
     );
     let report = engine.report(true, &projects);
     let built = report.projects.built.clone().unwrap();
@@ -695,6 +707,9 @@ impl CoreLink for OtherCore {
     fn settings(&self, _: &str, _: Duration) -> Result<serde_json::Value, String> {
         unreachable!("the ledger asks for usage only")
     }
+    fn project(&self, _: &str, _: &str, _: Duration) -> Result<serde_json::Value, String> {
+        unreachable!("the ledger asks for usage only")
+    }
     fn store(&self, _: &str, _: Duration) -> Result<Vec<u8>, String> {
         unreachable!("the ledger asks for usage only")
     }
@@ -710,6 +725,10 @@ impl CoreLink for OtherCore {
         let answer = peer_days::answer(&self.rows, &[], "mini", ask.since.as_deref()).unwrap();
         Ok(serde_json::to_value(answer).unwrap())
     }
+    fn catalog(&self, _: &str, _: Duration) -> Result<serde_json::Value, String> {
+        Err("unused".into())
+    }
+
     fn outbox_moved(&self) {}
 }
 

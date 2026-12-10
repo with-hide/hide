@@ -105,6 +105,8 @@ impl Runtime {
         let changed =
             self.expire_dormant_confirmation(now_unix_ms) | self.fail_unstarted_wakes(now_unix_ms);
         let changed = self.decide_agent_sleep(None, now_unix_ms) | changed | woke;
+        // Hide Bot's seats rest by the same setting (mission-132).
+        let changed = self.desk_sleep_seats(now_unix_ms) | changed;
         // A node at work long enough with no push warns its Conductor
         // (with-hide/hide-private#552).
         let changed = self.warn_missions(now_unix_ms) | changed;
@@ -923,13 +925,18 @@ impl Runtime {
         session: &str,
         except: &str,
     ) -> Option<String> {
-        let kind = hide_agent_adapter::canonical_kind(kind);
+        // One conversation has one writer, whichever of the runtime's copies
+        // holds it, so the kinds are compared as runtimes.
+        let runtime = |kind: &str| {
+            hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind)).to_owned()
+        };
+        let kind = runtime(kind);
         self.machine_agents(device)
             .iter()
             .find(|agent| {
                 agent.pane_id != except
                     && agent.sleep.is_none()
-                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == kind
+                    && runtime(&agent.agent_kind) == kind
                     && agent.session_id.as_deref() == Some(session)
             })
             .map(|agent| agent.pane_id.clone())

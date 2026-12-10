@@ -7,6 +7,7 @@ The architecture, UI behavior, design workflow, and verification guides own thei
 - Send one typed event for one user intent through `src/actions.ts`. Do not make a component's optimistic view a second authority for a core-owned decision.
 - Keep wire shapes aligned with `contracts/hided-ws.schema.json`. Generate declared frame types with `pnpm --dir web gen:types`; extend the existing `src/snapshot.ts` boundary for schema gaps rather than defining competing shapes in components.
 - Put reusable interaction rules in a focused `.ts` module beside the screen that uses them. Keep components responsible for rendering and local interaction; reuse `src/components/ui/` and the generated tokens for visual work.
+- `src/mobile` draws what the desktop shows with the desktop's parts from `src/components`, at the phone's size through the `size` a part takes, and never a copy of them ([CODE_REVIEW.md, Fragmentation](../docs/CODE_REVIEW.md#2-fragmentation)).
 - Put focused `.test.ts` or `.test.tsx` tests beside the module they cover, and browser flows in `web/e2e/` on its private fixtures. Read [TESTING.md](../docs/TESTING.md) before writing or changing a test, and [VERIFICATION.md](../docs/VERIFICATION.md) for the lane that runs it.
 - Run `bash scripts/verify-web.sh` from the repository root for web and desktop TypeScript checks. Read [CONTRIBUTING.md](../CONTRIBUTING.md) before delivery for the full gates.
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::Lines;
 use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
-    Origin, Outcome, Part, Step, Thread,
+    Origin, Outcome, Part, Step, Thread, TurnCut,
 };
 use crate::claude_attachment::Attachment;
 use crate::turns::wake::{TaskEnd, TaskStart, TaskStatus, task_ends, task_start, usage_number};
@@ -56,15 +56,31 @@ fn record(record: &Value, thread: &mut Thread) {
     // Each reply names the model that wrote it and the effort it ran at.
     // A synthetic assistant record was written by the program itself.
     if role == "assistant" {
+        // A turn the provider refused: Claude Code writes the line it shows
+        // as a synthetic reply marked `isApiErrorMessage`, with its kind in
+        // `error` (`rate_limit` for a usage limit, as `StopFailure` names
+        // it); the line is the turn's end, not the agent's words.
+        if record["isApiErrorMessage"] == true {
+            let cut = if record["error"] == "rate_limit" {
+                TurnCut::Limit
+            } else {
+                TurnCut::Error
+            };
+            let at = thread.at_ms().unwrap_or_default().to_string();
+            thread.turn_cut(cut, record["uuid"].as_str().unwrap_or(&at));
+            return;
+        }
         if message["model"] == "<synthetic>" {
             thread.skip("program_notice");
             return;
         }
-        if let Some(model) = message["model"].as_str() {
-            thread.named_model(model);
+        match message["model"].as_str() {
+            Some(model) => thread.named_model(model),
+            None => thread.model_unnamed(),
         }
-        if let Some(effort) = record["effort"].as_str() {
-            thread.named_effort(effort);
+        match record["effort"].as_str() {
+            Some(effort) => thread.named_effort(effort),
+            None => thread.effort_unnamed(),
         }
     }
     let cwd = record["cwd"].as_str().unwrap_or_default();

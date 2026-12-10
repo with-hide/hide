@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { answeredLine, glanceSessions, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, holdsFoot, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { answeredLine, agentPickable, approvalButtons, askPlace, deskAgentWord, failureReason, deskPhase, markedMention, mentionParts, mentionWords, outputKindOf, sessionFacts, livePane, textMentions, threadTurnLine, ENDED_JOB_STATES, jobDimmed, threadLines, type AcpSessionUpdate, type DeskAgent, type DeskJob, type DeskOption } from "./desk";
+import { threadReference } from "./agentReference";
 import type { AgentRow, DeskRecord } from "./snapshot";
 import { conversationTurns } from "./components/conversation/rows";
 
@@ -81,12 +82,51 @@ describe("what the working line says (feedback 1 c3)", () => {
   });
 });
 
+// Mission-132: from the moment a bot thread's message is sent, its line counts from that send through loading, a place
+// in the seat line, then what its agent does.
+describe("a Hide Bot thread's working line (mission-132)", () => {
+  const live = { text: "", started_at_ms: 2_000, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] };
+  const quiet = { state: "done", wait: null, blocked: null } as const;
+  it("counts from the send through loading, then thinking and the agent's step", () => {
+    expect(threadTurnLine({ ...live, sent_at_ms: 1_000, loading: true }, quiet, false, null)).toEqual({ phase: "loading", since: 1_000 });
+    expect(threadTurnLine({ ...live, sent_at_ms: 1_000 }, quiet, false, null)).toEqual({ phase: "thinking", since: 1_000 });
+    expect(threadTurnLine({ ...live, sent_at_ms: 1_000, step: "other" }, quiet, false, null)).toEqual({ phase: "other", since: 1_000 });
+    expect(threadTurnLine(live, quiet, false, null), "a core before sent_at_ms counts from the turn's start").toEqual({ phase: "thinking", since: 2_000 });
+  });
+  it("says the place in the seat line while a message waits for a seat, and loading when it is about to take one", () => {
+    expect(threadTurnLine(null, { state: "waiting", wait: 2, blocked: null }, false, 900)).toEqual({ phase: "waiting", since: 900, place: 2 });
+    expect(threadTurnLine(null, { state: "waiting", wait: null, blocked: null }, false, 900)).toEqual({ phase: "loading", since: 900 });
+  });
+  it("says nothing while a card asks, while its agent cannot take the message, or while nothing runs", () => {
+    expect(threadTurnLine({ ...live, loading: true }, quiet, true, null)).toBeNull();
+    expect(threadTurnLine(null, { state: "waiting", wait: null, blocked: "signed_out" }, false, 900)).toBeNull();
+    expect(threadTurnLine(null, quiet, false, null)).toBeNull();
+  });
+});
+
 describe("a Desk message's mentions (B18)", () => {
   it("reads each mention by its own marked token, so a path or a name with spaces stays whole", () => {
     const project = { kind: "project" as const, id: "~/work/my app", name: "my app" };
     const session = { kind: "session" as const, id: "agent-7", name: "mention 버튼 정리" };
     const parts = mentionParts("@project(~/work/my app my app) 정리하고 @session(agent-7 mention 버튼 정리)에 알려줘 @me", [project, session], markedMention);
     expect(parts).toEqual([project, " 정리하고 ", session, "에 알려줘 @me"]);
+  });
+});
+
+describe("the threads words name (mission-132)", () => {
+  it("reads a thread's token by its number, and a token whose id is no number as words", () => {
+    expect(textMentions("이어서 @thread(18 커리큘럼 정리), 그리고 @thread(x 7)", [])).toEqual([{ kind: "thread", id: "18", name: "커리큘럼 정리" }]);
+  });
+
+  it("reads a pane's thread reference as its chip only on the machine it names", () => {
+    const reference = threadReference("Hide", 18, "커리큘럼 (2차) 정리", "mac-a");
+    const text = `${reference} 이거 이어서 해 줘`;
+    const [chip] = textMentions(text, [], "mac-a");
+    expect(chip).toEqual({ kind: "thread", id: "18", name: "커리큘럼 (2차) 정리", spelt: reference });
+    expect(mentionParts(text, [chip!], markedMention)).toEqual([chip, " 이거 이어서 해 줘"]);
+    expect(textMentions(text, [], "mac-b"), "another machine's thread of the same number").toEqual([]);
+    expect(textMentions(text, []), "no machine known").toEqual([]);
+    expect(textMentions("@Hide #18 정리 (thread 19, device mac-a)", [], "mac-a"), "a name and an address that disagree").toEqual([]);
   });
 });
 
@@ -265,41 +305,15 @@ describe("a chip's session (D-86, B50)", () => {
   });
 });
 
-describe("holdsFoot", () => {
-  it("keeps the foot when the browser nudges the view down while the content grows below it", () => {
-    // Scroll anchoring moved 3065 to 3066 as a reply grew by 314 px; the resize that pins the foot comes after.
-    expect(holdsFoot(true, 3065, 3066, 314, 48)).toBe(true);
-  });
-
-  it("lets go once the operator scrolls up, and holds again when they reach the foot", () => {
-    expect(holdsFoot(true, 3386, 2486, 900, 48)).toBe(false);
-    expect(holdsFoot(false, 2486, 2600, 786, 48)).toBe(false);
-    expect(holdsFoot(false, 2600, 3380, 6, 48)).toBe(true);
-  });
-
-  it("stays held when content shrinking under the foot pulls the view up", () => {
-    expect(holdsFoot(true, 3386, 3350, 0, 48)).toBe(true);
-  });
-});
-
 // The audit's 사소 3: one set of ended job states for Desk's room and its job card.
 describe("an ended job", () => {
   it("is every state no pane comes for, and its card is dimmed unless it failed or its agent still works or asks", () => {
-    expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "failed", "moved_out"]);
+    expect([...ENDED_JOB_STATES].sort()).toEqual(["archived", "cancelled", "closed", "ended", "failed", "moved_out"]);
     const states = ["queued", "starting", "working", "asking", "done", "sleeping", "failed", "cancelled", "closed", "moved_out", "archived"] as const;
     expect(states.filter((state) => jobDimmed(job(state, state)))).toEqual(["cancelled", "closed", "moved_out", "archived"]);
     // Moved out of Desk's group, a session goes on: dimmed only once its agent rests.
     const moved = (activity: DeskJob["activity"]) => jobDimmed(job("m", "moved_out", { activity }));
     expect([moved("working"), moved("asking"), moved("done"), moved(null)]).toEqual([false, false, true, true]);
-  });
-});
-
-describe("glanceSessions", () => {
-  // 한눈에: 내 차례 first, then at work, then ended, each newest first as the core lists them; a pane with no card is left out.
-  it("orders 한눈에's sessions by whose turn it is, keeping the core's newest-first order inside each group", () => {
-    const cards = [job("a", "done", { pane_id: "p1" }), job("b", "working", { pane_id: "p2" }), job("c", "asking", { pane_id: "p3" }), job("d", "starting", { pane_id: "p4" }), job("e", "sleeping", { pane_id: "p5" })];
-    const order = glanceSessions(["p5", "p4", "p3", "gone", "p2", "p1"], cards).map((card) => card.pane_id);
-    expect(order).toEqual(["p3", "p4", "p2", "p5", "p1"]);
   });
 });
 

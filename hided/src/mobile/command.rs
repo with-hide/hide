@@ -94,13 +94,13 @@ pub fn next_action(code: &str) -> &'static str {
 }
 
 impl Ask {
-    /// What a bot's mode has to grant for this ask (mission-87): reading the
-    /// phones is the whole Hide's, as `hide device list` is; pairing and
+    /// What a connection's kind has to grant for this ask: reading the
+    /// phones is a full connection's, as `hide device list` is; pairing and
     /// removing one is the operator's alone, as adding or removing a machine
     /// is, and so is the code a pairing shows.
     fn bot_need(&self) -> hide_core::access::Need {
         match self {
-            Self::List | Self::Language => hide_core::access::Need::All,
+            Self::List | Self::Language => hide_core::access::Need::Full,
             _ => hide_core::access::Need::Operator,
         }
     }
@@ -116,7 +116,7 @@ impl Mobile {
             // The bootstrap socket names no other screen; one that did would
             // be refused here, as `crate::pairing` refuses it.
             Caller::OtherScreen => return refused("device_from_other_screen"),
-            Caller::Bot(mode) => {
+            Caller::Bot(ref mode) => {
                 if let Err(code) = hide_core::access::admit(mode, ask.bot_need()) {
                     return refused(code);
                 }
@@ -418,27 +418,30 @@ mod tests {
         assert!(mobile.lock().pairing.is_none());
     }
 
-    /// mission-87: a bot reads the phones in the whole Hide's mode, and
-    /// pairs or removes none in either mode, with the bot's own refusal.
+    /// A full connection reads the phones, a bot connection does not, and
+    /// neither pairs or removes one, each with its own refusal.
     #[tokio::test]
-    async fn a_bot_lists_phones_and_pairs_or_removes_none() {
-        use hide_core::access::{Mode, NOT_OWN_WORK, OPERATOR_ONLY};
+    async fn a_full_connection_lists_phones_and_pairs_or_removes_none() {
+        use hide_core::access::{BOT_TALK_ONLY, Mode, OPERATOR_ONLY};
         let directory = tempfile::tempdir().unwrap();
         let mobile = mobile(directory.path());
         let (code, _) = exposed_code(&mobile);
         mobile.pair(&code, "iPhone").unwrap();
         let (_, id) = exposed_code(&mobile);
 
-        let listed = mobile.answer_cli(Ask::List, Caller::Bot(Mode::All)).await;
+        let bot = Mode::Bot {
+            bot: "bot-2".into(),
+        };
+        let listed = mobile.answer_cli(Ask::List, Caller::Bot(Mode::Full)).await;
         assert_eq!(listed["ok"], true);
         assert_eq!(listed["phones"][0]["name"], "iPhone");
-        let own = mobile.answer_cli(Ask::List, Caller::Bot(Mode::Own)).await;
-        assert_eq!(own["reason"], NOT_OWN_WORK);
+        let talks = mobile.answer_cli(Ask::List, Caller::Bot(bot.clone())).await;
+        assert_eq!(talks["reason"], BOT_TALK_ONLY);
         assert_eq!(
-            own["next_action"],
-            hide_core::access::NOT_OWN_WORK_NEXT_ACTION
+            talks["next_action"],
+            hide_core::access::BOT_TALK_ONLY_NEXT_ACTION
         );
-        for mode in [Mode::All, Mode::Own] {
+        for (mode, refused) in [(Mode::Full, OPERATOR_ONLY), (bot, BOT_TALK_ONLY)] {
             for ask in [
                 Ask::Pair,
                 Ask::Remove {
@@ -455,8 +458,8 @@ mod tests {
                     code_id: id.clone(),
                 },
             ] {
-                let answer = mobile.answer_cli(ask, Caller::Bot(mode)).await;
-                assert_eq!(answer["reason"], OPERATOR_ONLY, "{mode:?}");
+                let answer = mobile.answer_cli(ask, Caller::Bot(mode.clone())).await;
+                assert_eq!(answer["reason"], refused, "{mode:?}");
             }
         }
         // The phone is still paired and the shown code still stands.

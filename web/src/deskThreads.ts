@@ -5,10 +5,10 @@
 // which thread a count press opens next, which rows the center list draws
 // and what the replies tab's chip line gathers.
 
-import type { DeskJob, DeskOutput } from "./desk";
+import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
+import { markdownPlainText } from "./markdownPlain";
 import type { MessageKey } from "./i18n/catalogs";
-import { rowPulls } from "./prMark";
-import type { AgentRow, DeskGlanceFile, DeskMission, DeskThreadRow, DeskThreadsSection, DeskThreadState, SessionPull } from "./snapshot";
+import type { DeskThreadMade, DeskThreadRow, DeskThreadsSection, DeskThreadState } from "./snapshot";
 
 /** How a thread's state reads in words (D-11): its colour and its word; its mark is the core's (`DeskThreadRow.mark`). */
 export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: MessageKey }> = {
@@ -19,6 +19,18 @@ export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: Message
   working: { tone: "text-status-working", word: "desk.threadState.working" },
   done: { tone: "text-muted-foreground", word: "desk.threadState.done" },
 };
+
+/**
+ * The wash a room's post stands on (with-hide/hide issue 3819, operator 2026-12-10): read from its thread's dot, the
+ * core's one judgment (`DeskThreadRow.mark`), green while that dot says a finished reply waits to be read (`done`) and
+ * yellow while it says a question is not read yet (`turn`, filled); none for any other dot, a reply to read in the
+ * foreground colour (`unread`, a stopped or cut one) included, so opening the thread takes the wash away as it dims the dot.
+ */
+export function threadWash(row: Pick<DeskThreadRow, "mark" | "mark_read">): "wash-done" | "wash-turn" | null {
+  if (row.mark === "done") return "wash-done";
+  if (row.mark === "turn" && !row.mark_read) return "wash-turn";
+  return null;
+}
 
 /** A state's word: a waiting thread names its place in line only when the core sent one. */
 export function threadStateWord(state: DeskThreadState, wait: number | null, t: (key: MessageKey, values?: Record<string, unknown>) => string): string {
@@ -84,9 +96,10 @@ export function sameDay(a: number, b: number): boolean {
 /** How close two posts by one writer stand to read as one group (Doop page `가독성 (Slack처럼) 12-03`, RoomPost and ThreadMsg `cont`). */
 export const GROUP_MS = 5 * 60 * 1000;
 
-/** Who wrote a post, as the room groups posts: the operator, or one automation by its id (PRD bot-automation B9). */
+/** Who wrote a post, as the room groups posts: the operator, or one automation or outside connection by its id (PRD bot-automation B9, external-connections B11). */
 export function writerOf(row: Pick<DeskThreadRow, "opener">): string {
-  return row.opener?.kind === "automation" ? `automation:${row.opener.id}` : "operator";
+  const opener = row.opener;
+  return opener && opener.kind !== "operator" ? `${opener.kind}:${opener.id}` : "operator";
 }
 
 /**
@@ -97,17 +110,6 @@ export function writerOf(row: Pick<DeskThreadRow, "opener">): string {
 export function groupsWith(before: number, at: number): boolean {
   return Math.abs(at - before) < GROUP_MS && sameDay(before, at);
 }
-
-/** What a thread's replies tab gathers under its head (PRD Hide Bot 2 D-43, B47), and whose each one is. */
-export type ThreadShelf = {
-  missions: DeskMission[];
-  outputs: DeskOutput[];
-  pulls: SessionPull[];
-  /** The pane whose pull request each is, by its address: a press opens it as that session's tab would. */
-  pullPane: ReadonlyMap<string, string>;
-  /** The project each View's session works in, by `outputKey`; a View the bot opened has none. */
-  outputProject: ReadonlyMap<string, string>;
-};
 
 /** One View wherever it is listed: its id on its machine and checkout. */
 export const outputKey = (output: DeskOutput) => `${output.device_id}:${output.checkout}:${output.id}`;
@@ -132,38 +134,56 @@ export function oneRowPerShown<T extends DeskOutput>(items: readonly T[]): T[] {
 }
 
 /**
- * The replies tab's chips (D-43, B47): every mission the thread's sessions lead, each once; the Views each session
- * opened and the ones the bot opened in this thread (`glance.files` naming it), each once; and each session's pull
- * requests with its descendants', a mission's workers' among them (`rowPulls`), each once.
+ * The Views of what thread's sessions made (`DeskThreadRow.made`, the core's one decision) that the operator has not
+ * looked at, as a session's 볼 것 chip names its own (mission-132 bot-reads): the first of them, the newest a session's
+ * card or 개요 lists, the project it opens in, and how many there are; none while every View was looked at.
  */
-export function threadShelf(thread: number, cards: readonly DeskJob[], rows: ReadonlyMap<string, AgentRow>, files: readonly DeskGlanceFile[]): ThreadShelf {
-  const missions: DeskMission[] = [];
-  const outputs: DeskOutput[] = [];
-  const pulls: SessionPull[] = [];
-  const pullPane = new Map<string, string>();
-  const outputProject = new Map<string, string>();
-  const add = (output: DeskOutput, project: string | null) => {
-    const shown = shownKey(output);
-    const at = outputs.findIndex((one) => shownKey(one) === shown);
-    // Listed already by another opener: one row, not looked at while either View is not.
-    if (at >= 0) {
-      if (outputs[at]!.seen && !output.seen) outputs[at] = { ...outputs[at]!, seen: false };
-      return;
-    }
-    outputs.push(output);
-    if (project) outputProject.set(outputKey(output), project);
-  };
-  for (const card of cards) {
-    if (card.mission && !missions.some((one) => one.id === card.mission?.id)) missions.push(card.mission);
-    for (const output of card.outputs) add(output, card.project.workspace_id);
-    const row = card.pane_id ? rows.get(card.pane_id) : undefined;
-    for (const pull of row ? rowPulls(row) : []) {
-      if (pullPane.has(pull.url)) continue;
-      pullPane.set(pull.url, card.pane_id!);
-      pulls.push(pull);
-    }
-  }
-  for (const file of files) if (file.thread === thread) add(file, null);
-  return { missions, outputs, pulls, pullPane, outputProject };
+export function threadToLook(made: DeskThreadMade | undefined): { output: DeskOutput; project: string | null; count: number } | null {
+  const toLook = (made?.outputs ?? []).filter((output) => !output.seen);
+  const first = toLook[0];
+  if (!first) return null;
+  const { output, project } = madeView(first);
+  return { output, project, count: toLook.length };
 }
 
+/**
+ * One View of a thread's made as a View opens: the View alone, the project of the session that opened it (none for the
+ * bot's), and that the core lists it, so it opens by its id though the cards the window holds no longer list it.
+ */
+export function madeView(listed: MadeView): { output: DeskOutput; project: string | null; listed: true } {
+  const { project, ...output } = listed;
+  return { output, project: project ?? null, listed: true };
+}
+
+/** One View of what a thread's sessions made (`DeskThreadMade.outputs`). */
+export type MadeView = NonNullable<DeskThreadMade["outputs"]>[number];
+
+/**
+ * A reply's first line with words once its Markdown marks are dropped (`markdownPlainText`) and its mentions read as
+ * their names (`mentionWords`), read over the preview's
+ * first 200 characters so a line of marks alone (a code fence's opening) gives way to the words after it; a reply of
+ * marks alone and no words shows its first line as written, the only thing it has to show.
+ */
+function firstWords(reply: string): string {
+  const text = mentionWords(reply);
+  return markdownPlainText(text).split("\n")[0] || text.split("\n").find((line) => line.trim())?.trim() || text;
+}
+
+/**
+ * A thread's last reply as one line (B7, D-30): Hide AI's summary of it, else its first line without Markdown marks,
+ * else the session its reply started, else the letter it handed.
+ */
+export function previewText(row: Pick<DeskThreadRow, "preview" | "summary">, jobs: Readonly<Record<string, DeskJob>>, t: (key: MessageKey, options?: Record<string, unknown>) => string): { text: string; summary: boolean } | null {
+  const preview = row.preview;
+  if (!preview) return null;
+  switch (preview.kind) {
+    case "text":
+      return row.summary !== null ? { text: row.summary, summary: true } : { text: firstWords(preview.text), summary: false };
+    case "job": {
+      const title = jobs[preview.job_id]?.title;
+      return title ? { text: title, summary: false } : null;
+    }
+    case "handed":
+      return { text: t("desk.list.handed", { name: preview.name, line: preview.line }), summary: false };
+  }
+}

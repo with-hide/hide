@@ -410,3 +410,118 @@ describe("native browser attachment facts", () => {
     expect(latestEpoch()).not.toBe(mountedEpoch);
   });
 });
+
+function box(left: number, top: number, width: number, height: number): DOMRect {
+  return { x: left, y: top, left, top, width, height, right: left + width, bottom: top + height, toJSON: () => ({}) };
+}
+
+describe("inline shell layers over a page", () => {
+  it("hides an overlapping page when an inline dialog opens inside the app root and shows it again when it closes", async () => {
+    const slot = document.createElement("div");
+    container.append(slot);
+    vi.spyOn(slot, "getBoundingClientRect").mockReturnValue(box(500, 40, 400, 600));
+    const unregister = registerBrowserSlot("d1", slot);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(box(300, 40, 300, 120));
+    try {
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(true);
+      expect(frames).toHaveLength(0);
+
+      // Mounted inside the app container (not a direct child of document.body), as StartPanel is.
+      container.append(dialog);
+      await Promise.resolve();
+      expect(frames.length).toBeGreaterThan(0);
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(false);
+
+      dialog.remove();
+      await Promise.resolve();
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(true);
+    } finally {
+      dialog.remove();
+      unregister();
+      flush();
+      slot.remove();
+    }
+  });
+
+  it("hides a page for an inline overlay mounted inside its slot and leaves a non-overlapping dialog live", async () => {
+    const slot = document.createElement("div");
+    container.append(slot);
+    vi.spyOn(slot, "getBoundingClientRect").mockReturnValue(box(500, 40, 400, 600));
+    const unregister = registerBrowserSlot("d1", slot);
+    const asideDialog = document.createElement("div");
+    asideDialog.setAttribute("role", "dialog");
+    vi.spyOn(asideDialog, "getBoundingClientRect").mockReturnValue(box(40, 40, 200, 120));
+    const noteOverlay = document.createElement("div");
+    noteOverlay.setAttribute("data-slot", "view-note-overlay");
+    vi.spyOn(noteOverlay, "getBoundingClientRect").mockReturnValue(box(500, 40, 400, 600));
+    try {
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(true);
+
+      container.append(asideDialog);
+      await Promise.resolve();
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(true);
+      asideDialog.remove();
+      await Promise.resolve();
+      flush();
+
+      // Mounted inside the slot itself, as PageNoteLayer is, with no manual noteShellLayer call.
+      slot.append(noteOverlay);
+      await Promise.resolve();
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(false);
+
+      noteOverlay.remove();
+      await Promise.resolve();
+      flush();
+      expect(sent.at(-1)?.displays[0]?.visible).toBe(true);
+    } finally {
+      asideDialog.remove();
+      noteOverlay.remove();
+      unregister();
+      flush();
+      slot.remove();
+    }
+  });
+
+  it("ignores unrelated DOM churn inside the app root and stops watching once the last page slot unmounts", async () => {
+    const slot = document.createElement("div");
+    container.append(slot);
+    vi.spyOn(slot, "getBoundingClientRect").mockReturnValue(box(500, 40, 400, 600));
+    const unregister = registerBrowserSlot("d1", slot);
+    const span = document.createElement("span");
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    try {
+      flush();
+      expect(frames).toHaveLength(0);
+
+      // Streaming terminal or editor leaf nodes must not schedule a browser sync.
+      container.append(span);
+      span.textContent = "output line";
+      span.remove();
+      await Promise.resolve();
+      expect(frames).toHaveLength(0);
+
+      unregister();
+      flush();
+      expect(frames).toHaveLength(0);
+
+      container.append(dialog);
+      await Promise.resolve();
+      expect(frames).toHaveLength(0);
+    } finally {
+      span.remove();
+      dialog.remove();
+      unregister();
+      flush();
+      slot.remove();
+    }
+  });
+});

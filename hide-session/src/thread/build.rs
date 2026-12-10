@@ -48,8 +48,6 @@ pub(crate) enum Origin {
     Injected,
     /// A Hide letter delivered as a prompt.
     Letter,
-    /// The record of an interrupted turn.
-    Interrupted,
 }
 
 impl Origin {
@@ -60,7 +58,27 @@ impl Origin {
             // with a mark.
             Self::Injected => None,
             Self::Letter => Some("letter"),
-            Self::Interrupted => Some("interrupted"),
+        }
+    }
+}
+
+/// How a turn was cut short, as the agent recorded it, in the core's words
+/// for a delegated session's end (`hide_core::model::SessionEnd`): the
+/// operator stopped it, the provider failed or refused it, or the account's
+/// usage limit refused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnCut {
+    Interrupted,
+    Error,
+    Limit,
+}
+
+impl TurnCut {
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Interrupted => "interrupted",
+            Self::Error => "error",
+            Self::Limit => "limit",
         }
     }
 }
@@ -330,8 +348,9 @@ pub(crate) struct Thread {
     /// a command is written when the command ends: one that ends after its
     /// turn did ran on in the background (Codex's).
     ended_turns: BTreeSet<String>,
-    /// The model and the effort this page's records last named.
-    choice: hide_agent_adapter::LaunchChoice,
+    /// The model and the effort this page's records last named, and where
+    /// the agent's replies fell against them (`choice.rs`).
+    naming: super::choice::Naming,
     /// Whether a record that should hold conversation could not be read.
     unreadable: bool,
     /// When the record being read was written, in Unix milliseconds: a
@@ -354,23 +373,50 @@ impl Thread {
         (self.updates, self.skipped)
     }
 
-    /// The model and the effort the page's records last named.
-    pub fn choice(&self) -> &hide_agent_adapter::LaunchChoice {
-        &self.choice
+    /// The model and the effort the page's records last named, and where
+    /// its replies fell against them.
+    pub fn naming(&self) -> (hide_agent_adapter::LaunchChoice, super::choice::Replies) {
+        (self.naming.choice.clone(), self.naming.replies)
     }
 
     /// The model the record read now says the session runs with; a later
-    /// record's replaces it.
+    /// record's replaces it. A value that is no name is counted and names
+    /// nothing.
     pub fn named_model(&mut self, model: &str) {
-        if let Some(model) = super::choice_value(model) {
-            self.choice.model = Some(model);
-        }
+        self.name(super::choice::Field::Model, model);
     }
 
     /// The effort the record read now says the session runs with.
     pub fn named_effort(&mut self, effort: &str) {
-        if let Some(effort) = super::choice_value(effort) {
-            self.choice.effort = Some(effort);
+        self.name(super::choice::Field::Effort, effort);
+    }
+
+    /// The record read now should name the model and names none: the
+    /// model is unknown until a record names it again, and the page says so.
+    pub fn model_unnamed(&mut self) {
+        self.unnamed(super::choice::Field::Model);
+    }
+
+    /// The record read now should name the effort and names none.
+    pub fn effort_unnamed(&mut self) {
+        self.unnamed(super::choice::Field::Effort);
+    }
+
+    /// The record read now says the session runs the effort its agent
+    /// chooses, which it does not name (Codex CLI 0.175.0's turn context
+    /// with no effort set): unknown, and no fault of the records.
+    pub fn effort_unknown(&mut self) {
+        self.naming.lose(super::choice::Field::Effort);
+    }
+
+    fn unnamed(&mut self, field: super::choice::Field) {
+        self.naming.lose(field);
+        self.skip(super::choice::missing_reason(field));
+    }
+
+    fn name(&mut self, field: super::choice::Field, value: &str) {
+        if !self.naming.name(field, value) {
+            self.skip(super::choice::invalid_reason(field));
         }
     }
 
@@ -458,6 +504,37 @@ impl Thread {
         ));
     }
 
+    /// Where a turn was cut short (`cut`): one `tool_call_update` of its
+    /// own, `turn_end:<record>` named by the record that says it (its id, its
+    /// turn or its step), marked `_meta.hide.turn_end` with why, in the core's
+    /// words (`interrupted`, `error`, `limit`), and `at_ms` with when the
+    /// record says the turn ended, when it says. A screen draws it as the
+    /// turn's end line; one that does not know the mark draws nothing for an
+    /// update of a call it never saw. An agent that writes one stop twice
+    /// (an older Codex's note beside its event) draws it once: a cut right
+    /// after another of the same kind is the same one.
+    pub fn turn_cut(&mut self, cut: TurnCut, record: &str) {
+        let same_cut = matches!(
+            self.updates.last(),
+            Some(SessionUpdate::ToolCallUpdate(update))
+                if update.tool_call_id.0.starts_with(TURN_END)
+                    && update.meta.as_ref().is_some_and(|meta| meta["hide"]["turn_end"]["reason"] == cut.word())
+        );
+        if same_cut {
+            self.skip("turn_end_repeat");
+            return;
+        }
+        let marks = self
+            .at_ms
+            .map(|at| ("at_ms", json!(at)))
+            .into_iter()
+            .chain([("turn_end", json!({ "reason": cut.word() }))]);
+        self.updates.push(SessionUpdate::ToolCallUpdate(
+            ToolCallUpdate::new(format!("{TURN_END}{record}"), ToolCallUpdateFields::new())
+                .meta(hide_meta(marks)),
+        ));
+    }
+
     /// How many questions call `id` asked, when this page saw it ask.
     pub fn questions_asked(&self, id: &str) -> Option<usize> {
         self.asked.get(id).map(Vec::len)
@@ -525,15 +602,19 @@ impl Thread {
                         }
                         None => text,
                     };
+                    // A record of an interrupted turn (Claude Code's
+                    // `[Request interrupted`, an older Codex's
+                    // `<turn_aborted>` note) is the turn's end, never a
+                    // message; whatever the agent wrote about it stays out.
+                    if origin == Origin::Operator && crate::is_interruption(text) {
+                        let record = message.map_or_else(
+                            || self.at_ms.map_or_else(String::new, |at| at.to_string()),
+                            str::to_owned,
+                        );
+                        self.turn_cut(TurnCut::Interrupted, &record);
+                        continue;
+                    }
                     let origin = classify(origin, text);
-                    // An interruption is one short line whatever the agent
-                    // wrote about it, as Claude Code writes its own: Codex's
-                    // note is for the model, in English, in tags.
-                    let text = if origin == Origin::Interrupted {
-                        INTERRUPTED
-                    } else {
-                        text
-                    };
                     if origin == Origin::Injected || (text.is_empty() && had_text) {
                         self.skip("injected");
                         continue;
@@ -608,6 +689,7 @@ impl Thread {
             part => media_block(part),
         };
         if let Some(block) = block {
+            self.naming.replied();
             self.chunk(
                 SessionUpdate::AgentMessageChunk,
                 message,
@@ -623,6 +705,7 @@ impl Thread {
         if text.trim().is_empty() {
             return;
         }
+        self.naming.replied();
         let block = text_block(text, None);
         self.chunk(
             SessionUpdate::AgentThoughtChunk,
@@ -633,6 +716,7 @@ impl Thread {
     }
 
     pub fn call(&mut self, mut call: Call) {
+        self.naming.replied();
         if call.question.is_empty()
             && let Some(asked) = call
                 .input
@@ -899,7 +983,9 @@ impl Thread {
         ));
     }
 
+    /// The agent's plan, which its model wrote, so a reply too.
     pub fn plan(&mut self, steps: impl IntoIterator<Item = Step>) {
+        self.naming.replied();
         let entries = steps
             .into_iter()
             .map(|step| {
@@ -963,18 +1049,13 @@ impl Thread {
     }
 }
 
-/// The line an interrupted turn is drawn as, in every agent's thread. It
-/// replaces the text of every message read as an interruption on purpose,
-/// Claude Code's variants (`[Request interrupted by user for tool use]`)
-/// included: the thread says that the turn stopped, not why.
-const INTERRUPTED: &str = "[Request interrupted by user]";
+/// The id prefix of a turn's cut (`Thread::turn_cut`).
+const TURN_END: &str = "turn_end:";
 
 /// What the text itself says the message is, unless metadata already said.
 fn classify(origin: Origin, text: &str) -> Origin {
     if origin != Origin::Operator {
         origin
-    } else if crate::is_interruption(text) {
-        Origin::Interrupted
     } else if crate::is_letter(text) {
         Origin::Letter
     } else {

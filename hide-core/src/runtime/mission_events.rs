@@ -19,8 +19,8 @@ use super::missions::AnswerHold;
 use crate::delivery::Actor;
 use crate::mission_events::{AnswerSource, EventKind, History, MissionEvent};
 use crate::missions::{
-    Answer, AnswerFailure, Mission, MissionEnd, MissionStatus, Node, NodeState, Question,
-    WakeEvent, answer_text,
+    Answer, AnswerFailure, Mission, MissionEnd, MissionStatus, Node, NodeState, NodeStatus,
+    Question, WakeEvent, answer_text,
 };
 use crate::model::DetailItem;
 
@@ -249,6 +249,17 @@ impl Runtime {
         }
         if fresh.is_empty() {
             return;
+        }
+        // New work retires the capture owner at the shared event boundary,
+        // including gate/defect reopens and CI returning a node to work.
+        // Replayed events and the bounded reopen history are not identities.
+        for event in &fresh {
+            if (event.kind == EventKind::Reopened
+                || (event.kind == EventKind::Node && event.status == Some(NodeStatus::Working)))
+                && let Some(node) = &event.node
+            {
+                self.missions.stills.reopen_node(mission, node);
+            }
         }
         let before = log.dropped;
         for event in &fresh {
@@ -496,7 +507,22 @@ impl Runtime {
             if self.mission_stale(mission) {
                 return Err("mission_device_disconnected".into());
             }
-            return self.answer_gate(id, &node, (option, text), via);
+            let given = match (option, text.as_deref()) {
+                (Some(choice), _) => mission
+                    .question
+                    .as_ref()
+                    .and_then(|question| question.options.get(usize::from(choice).checked_sub(1)?))
+                    .cloned(),
+                (None, Some(text)) => answer_text(text),
+                _ => None,
+            };
+            let answered = self.answer_gate(id, &node, (option, text), via);
+            if answered == Ok(true)
+                && let Some(given) = given
+            {
+                self.desk_note_mission_answer(id, &given, now);
+            }
+            return answered;
         }
         let answered = mission.answer.as_ref().filter(|answer| answer.key == key);
         // Sending again is the operator's own choice for an answer typed
@@ -557,7 +583,7 @@ impl Runtime {
         super::mission_criteria::note_decided(target, key, node.as_deref());
         target.answer = Some(Answer {
             key,
-            text,
+            text: text.clone(),
             option,
             at_unix_ms: now,
             delivered: false,
@@ -569,6 +595,9 @@ impl Runtime {
             "mission": id, "key": key,
         }));
         self.save_missions();
+        // A thread that records the mission keeps the answer, which the
+        // mission forgets once it reached the Conductor (with-hide/hide#3802).
+        self.desk_note_mission_answer(id, &text, now);
         Ok(true)
     }
 

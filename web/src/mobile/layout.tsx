@@ -1,5 +1,5 @@
 // The phone's shared layout parts (docs/DESIGN_GUIDE.md, The phone): a list
-// screen's head, a page's one-line head, the two-line row every list draws,
+// screen's head, a list section's head, a page's one-line head, the two-line row of a list that is no session's,
 // the state strip under a page's head, the line at the foot of a
 // conversation that says what the agent does now, and the field a reply is
 // written in. Each screen composes these; none draws its own copy.
@@ -19,59 +19,73 @@ export const ROW_INSET = "pl-[calc(var(--size-agent-mark)+var(--spacing-sm))]";
 
 type DataProps = Record<`data-${string}`, string | number | boolean | undefined>;
 
-/** A list screen's head (Doop 01, 13, 15): the big title, one line under it, and its action at the right. */
+/**
+ * A list screen's head (Doop 01, 13, 15): the big title with its action at the right, and one line under them the head's width, so
+ * what folds open there (the device line, mission-131) spans the screen.
+ */
 export function ScreenHead({ title, line, action, ...data }: { title: ReactNode; line?: ReactNode; action?: ReactNode } & DataProps) {
   return (
-    <header className="phone-safe-top flex min-w-0 items-start gap-md px-xl pb-sm" {...data}>
-      <div className="min-w-0 flex-1 pt-lg">
-        <h1 className="min-w-0 break-keep text-headline font-semibold text-foreground wrap-anywhere">{title}</h1>
-        {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
+    <header className="phone-safe-top min-w-0 px-xl pb-sm" {...data}>
+      <div className="flex min-w-0 items-start gap-md">
+        <h1 className="min-w-0 flex-1 break-keep pt-lg text-headline font-semibold text-foreground">{title}</h1>
+        {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
       </div>
-      {action ? <div className="flex shrink-0 items-center pt-md">{action}</div> : null}
+      {line ? <div className="mt-xxs min-w-0 text-subhead text-muted-foreground">{line}</div> : null}
     </header>
   );
 }
 
 /**
- * A page's head (Doop 02, 11, 14, 16): back, the marks that lead the title (`lead`), the title and one line under it, and an
- * action at the right; what the page keeps under its head (tabs, cells, buttons) comes as `children`. `back.tag` marks the back
- * press for tests and names the list it returns to.
+ * A list section's head (a group of the agent list, the 에이전트 tab's bot section): its title and how many it holds, 내 차례's in
+ * the warning colour. One part draws every head of a list, so none folds or reads apart from the others.
  */
-export function PageHead({ back, lead, title, titleEnd, line, lineEnd, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; lineEnd?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
+export function SectionHead({ title, count, warning = false }: { title: ReactNode; count: number; warning?: boolean }) {
+  return (
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
+      <span>{title}</span>
+      <span className="font-mono" data-phone-group-count={count}>{count}</span>
+    </h2>
+  );
+}
+
+/** Where a page head's second line starts: under the marks, past the back button that leads the first. */
+const HEAD_INSET = "pl-[calc(var(--size-touch-target)-var(--spacing-md)-var(--spacing-sm)+var(--spacing-xs))]";
+
+/**
+ * A page's head, in the desktop pane head's order (mission-131, docs/ui-behavior/agent-panes.md): on the first line back, the marks
+ * that lead the title (`lead`, an agent's status mark and logo), the title on one line cut with `…`, and an action at the right;
+ * on the second, from under the marks, one line (`line`, an agent's project · branch) and then what never shrinks after it
+ * (`titleEnd`, an agent's chips); what the page keeps under its head (tabs, cells, buttons) comes as `children`, a third line only
+ * where a page has one. `back.tag` marks the back press for tests and names the list it returns to.
+ */
+export function PageHead({ back, lead, title, titleEnd, line, action, children, ...data }: { back: { label: string; onClick: () => void; tag: string }; lead?: ReactNode; title: ReactNode; titleEnd?: ReactNode; line?: ReactNode; action?: ReactNode; children?: ReactNode } & DataProps) {
   return (
     <header className="phone-safe-top shrink-0 border-b border-border bg-background px-lg pb-sm" {...data}>
-      <div className="flex min-w-0 items-center gap-sm pt-sm">
-        <Button variant="ghost" size="icon" aria-label={back.label} className="-ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
+      <div className="flex min-w-0 items-center gap-xs pt-sm">
+        <Button variant="ghost" size="icon" aria-label={back.label} className="-mr-sm -ml-md size-(--size-touch-target) shrink-0 text-foreground" data-phone-back={back.tag} onClick={back.onClick}>
           <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-        {/* One title line tall, so the marks sit on the title's first line however the title wraps. */}
-        {lead ? <span className="flex h-lh shrink-0 items-center gap-xs self-start text-title">{lead}</span> : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* What never shrinks after the title (an agent's chips) shares its line only, so the line under it keeps the full width. */}
-          <div className="flex min-w-0 items-start gap-sm">
-            <h1 className="min-w-0 flex-1 break-keep text-title font-semibold text-foreground wrap-anywhere">{title}</h1>
-            {titleEnd ? <div className="flex min-h-lh shrink-0 items-center text-title">{titleEnd}</div> : null}
-          </div>
-          {line || lineEnd ? (
-            // What sits at the right of the line under the title (an agent's tabs) never shrinks; the line gives up its width first.
-            <div className={cn("flex min-w-0 items-center gap-sm", lineEnd && "mt-xs")}>
-              <div className={cn("flex min-w-0 flex-1 items-center gap-x-xs text-body text-muted-foreground", !lineEnd && "flex-wrap")}>{line}</div>
-              {lineEnd ? <div className="shrink-0">{lineEnd}</div> : null}
-            </div>
-          ) : null}
-        </div>
+        {lead ? <span className="flex shrink-0 items-center gap-xs text-title" data-phone-head-lead="">{lead}</span> : null}
+        <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" data-phone-head-title="">{title}</h1>
         {action ? <div className="shrink-0">{action}</div> : null}
       </div>
+      {line || titleEnd ? (
+        // The line gives up its width first; the chips after it never shrink, so a narrow phone cuts the project, not a chip.
+        <div className={cn("flex min-w-0 items-center gap-sm", HEAD_INSET)} data-phone-head-line="">
+          {line ? <div className="flex min-w-0 flex-wrap items-center gap-x-xs text-body text-muted-foreground">{line}</div> : null}
+          {titleEnd ? <div className="flex shrink-0 items-center">{titleEnd}</div> : null}
+        </div>
+      ) : null}
       {children}
     </header>
   );
 }
 
 /**
- * A row of every phone list (Doop 01, 13-16): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined`
- * leaves it out), the head (a title with what never shrinks after it), the time at the right, and under them the second line,
- * from the title's column, then `foot`, a line of its own under everything else (the gathered view's computer chip). The caller
- * makes it a press.
+ * A row of a phone list that is no session's (an automation, a run, a mission step; a session's row is the desktop's
+ * `SessionRowBody` at `size="phone"`): the lead column (a status mark, a dot; `null` keeps the column empty, `undefined` leaves it
+ * out), the head (a title with what never shrinks after it), the time at the right; under them, from the title's column, the
+ * second line, what the row says now, and `foot`, the third. A line with nothing in it is not drawn. The caller makes it a press.
  */
 export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; head: ReactNode; end?: ReactNode; line?: ReactNode; foot?: ReactNode }) {
   const column = lead !== undefined;
@@ -82,8 +96,8 @@ export function TwoLineRow({ lead, head, end, line, foot }: { lead?: ReactNode; 
         <span className="flex min-w-0 flex-1 items-center gap-sm">{head}</span>
         {end ? <span className="shrink-0 font-mono text-body text-muted-foreground">{end}</span> : null}
       </span>
-      {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body", column && ROW_INSET)}>{line}</span> : null}
-      {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body", column && ROW_INSET)}>{foot}</span> : null}
+      {line ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)}>{line}</span> : null}
+      {foot ? <span className={cn("flex min-w-0 items-center gap-sm text-body empty:hidden", column && ROW_INSET)} data-phone-row-foot="">{foot}</span> : null}
     </span>
   );
 }
@@ -131,7 +145,7 @@ const COMPOSER_LINES = 4;
 
 /**
  * The field a reply is written in (Doop 02, 06, 11, 14): one rounded line with the round send at its end. With `lines` it takes new
- * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box.
+ * lines (the keyboard's return key writes one; only the send sends) and grows to four lines, its corners then those of a box; past one line the words take the frame's whole width and the `+`, context share and send move to a row beneath.
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
@@ -159,7 +173,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   const field = "min-w-0 flex-1 rounded-none border-none bg-transparent px-none text-title text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 disabled:opacity-100";
   return (
     // The rounded frame is the field: it takes the field's over-limit mark, and its focus ring when asked, as `Input` draws them on its own border.
-    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "items-end rounded-xl" : "rounded-full", lead ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
+    <form data-phone-composer={ring ? "ring" : "quiet"} className={cn("flex min-w-0 items-center gap-xs border border-border bg-input py-xxs pr-xxs has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-destructive", ring && "focus-within:border-ring focus-within:ring-1 focus-within:ring-ring", tall.grown ? "flex-wrap rounded-xl" : "rounded-full", lead || tall.grown ? "pl-xxs" : "pl-lg", disabled && "opacity-(--opacity-disabled)")} onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
       {lead}
       {lines ? (
         <Textarea
@@ -173,7 +187,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
           disabled={disabled}
           enterKeyHint="enter"
           autoComplete="off"
-          className={cn(field, "py-sm leading-normal")}
+          className={cn(field, "py-sm leading-normal", tall.grown && "order-first basis-full px-lg")}
         />
       ) : (
         <Input
@@ -188,15 +202,17 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
           className={cn(field, "h-(--size-touch-target)")}
         />
       )}
-      {trail}
-      {onStop ? (
-        <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
-          <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
+      <div className="ml-auto flex shrink-0 items-center gap-xs">
+        {trail}
+        {onStop ? (
+          <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
+            <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
+          </Button>
+        ) : null}
+        <Button {...send} variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
+          <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
-      ) : null}
-      <Button {...send} variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
-        <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-      </Button>
+      </div>
     </form>
   );
 }
@@ -217,7 +233,9 @@ function useGrowingField(value: string | null) {
     field.style.height = "auto";
     const content = field.scrollHeight - padding;
     field.style.height = `${Math.min(content, line * COMPOSER_LINES) + padding}px`;
-    setGrown(line > 0 && content > line * 1.5);
-  }, [value]);
+    // Once the field has taken its own row it stays there until it is emptied: measured full-width, a line and a half may fit one line, and the field would flip between the two layouts.
+    // Measured again once the field has moved rows, so its height is that of its words at its new width.
+    setGrown((was) => (value === "" ? false : was || (line > 0 && content > line * 1.5)));
+  }, [value, grown]);
   return { ref, grown };
 }

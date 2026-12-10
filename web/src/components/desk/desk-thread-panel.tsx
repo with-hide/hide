@@ -1,12 +1,15 @@
 // A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16,
-// B21, B31, B52; final.html ⑥⑦, operator 2026-12-05): its two-row head, which
-// leads to the Workspace where its sessions live, and under it the replies with
+// B21, B31, B52; final.html ⑥⑦, operator 2026-12-05; operator decision
+// 2026-12-09, thread #66): its head, one row in the window, which opens the
+// left with the thread's list and leads to the Workspace where its sessions
+// live, and under it the replies with
 // the thread's own box. The thread's body is read by
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
-import { ArrowUpRightIcon, FolderIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ENDED_JOB_STATES, textMentions } from "../../desk";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -17,6 +20,8 @@ import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { FilesButton } from "./desk-session";
+import { UnseenMark } from "./desk-job-card";
+import { MarkWithCornerDot } from "../bot-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Elapsed } from "../elapsed";
@@ -44,7 +49,8 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
  * `thread_not_found` (B45). A read, newest or earlier, that answers after
- * the thread changed is dropped. Each read names the threads its page's
+ * the thread changed is dropped; `reach` reads every reply back to an older
+ * one, a find's hit, in one read. Each read names the threads its page's
  * chips point to that are gone (`gone_threads`), and a thread once gone
  * stays gone, so the held page keeps every read's.
  *
@@ -59,7 +65,7 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * another thread drops it. An earlier read asked before a sweep
  * is dropped when it answers after it, and the next scroll up asks again.
  */
-export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
+export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; reach: (through: number) => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
   // Once earlier replies were loaded, a re-read keeps every item older than the new page, the ones that slid off the
   // newest page between two reads too.
@@ -119,20 +125,26 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
-      const first = answer.value.items[0]?.id ?? Infinity;
+      const first = answer.value.items[0]?.id;
+      const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {
-        const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
+        // The earlier items kept are those held before the newest page's first, by where they stand: a message keeps the number it was taken with, so the order of the numbers is not the thread's.
+        const shown = now.page?.items ?? [];
+        const at = shown.findIndex((item) => item.id === first);
+        const kept = earlierLoaded.current ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
         return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
     resume();
   }, [thread, rev, sweep]);
-  const earlier = useCallback(() => {
+  // The replies before the held ones, or every reply back to `through` (a find's hit on an older page) in one read.
+  const readEarlier = useCallback((through?: number) => {
     const before = held.page?.items[0]?.id;
-    if (before === undefined) return;
+    // A find's hit already held needs no read: by the item, since a number does not say where it stands.
+    if (before === undefined || (through !== undefined && (held.page?.items ?? []).some((item) => item.id === through))) return;
     const round = sweeps.current;
-    void callDeskThreads({ read: { thread, before } }).then((answer) => {
+    void callDeskThreads({ read: through === undefined ? { thread, before } : { thread, before, through } }).then((answer) => {
       // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.
       if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
       setHeld((now) => {
@@ -146,13 +158,14 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       resume();
     });
   }, [held.page, thread]);
+  const earlier = useCallback(() => readEarlier(), [readEarlier]);
   useEffect(() => {
     // The first post is the page's head, not an item; it names projects as a reply does.
     const head = held.page ? ({ kind: "user", id: 0, text: held.page.head.text, at_ms: held.page.head.at_unix_ms, mentions: held.page.head.mentions } as DeskItem) : null;
     noteShownThread(thread, held.page && head ? [head, ...held.page.items] : null);
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
-  return { ...held, earlier };
+  return { ...held, earlier, reach: readEarlier };
 }
 
 /** The threads the chips of a held page name, each once, less the ones it already knows are gone. */
@@ -166,7 +179,11 @@ function namedThreads(page: DeskThreadPage): number[] {
     }
   };
   take(page.head.mentions);
-  for (const item of page.items) if (item.kind === "user") take(item.mentions);
+  for (const item of page.items) {
+    if (item.kind === "user") take(item.mentions);
+    // A reply names threads in its words alone (`@thread(<n> <title>)`, mission-132).
+    else if (item.kind === "reply") take(textMentions(item.text, []));
+  }
   for (const message of page.queued) take(message.mentions);
   return [...named];
 }
@@ -179,8 +196,6 @@ function goneOf(held: { gone_threads: readonly number[] }, read: { gone_threads:
 /** A session the thread started (D-15, D-28): its card, its pane once it has one, ended or not. */
 export type ThreadSession = { job: string; pane: string | null; card: DeskJob | null };
 
-const ENDED: ReadonlySet<string> = new Set(["failed", "cancelled", "closed", "archived", "moved_out"]);
-
 /** Every session the thread started, in the order it started them (D-15, D-28). */
 export function threadSessions(page: DeskThreadPage | null, cards: Readonly<Record<string, DeskJob>>): ThreadSession[] {
   return (page?.spawned ?? []).map((one) => ({ job: one.job_id, pane: cards[one.job_id]?.pane_id ?? one.pane_id, card: cards[one.job_id] ?? one.card }));
@@ -188,10 +203,10 @@ export function threadSessions(page: DeskThreadPage | null, cards: Readonly<Reco
 
 /** The sessions of the thread still standing somewhere, awake or asleep, each of which `작업공간 ↗` wears a status mark for. */
 export function standingSessions(sessions: readonly ThreadSession[]): ThreadSession[] {
-  return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED.has(one.card.state));
+  return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED_JOB_STATES.has(one.card.state));
 }
 
-/** A session in the list under the workspace marks: its mark, its name and its state in the words its sidebar row says. */
+/** A session in the list under the workspace marks: its mark, its name and its state in the task list's words. */
 export type ThreadSessionLine = { session: ThreadSession; name: string; words: string };
 
 /** A project the thread's sessions went to, as the replies tab's `파일` lists it: its name and its home checkout's folder. */
@@ -255,52 +270,111 @@ export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, o
   );
 }
 
-/**
- * The thread's head (final.html ⑥⑦, operator 2026-12-05): two rows, as a pane's head is, with no session tabs, since a
- * session the thread started lives in the Workspace alone. The first row says which thread this is: its bot's face,
- * `#n <its first post's title>`, `파일` for the projects it worked in, and `✕`, which goes back to 개요. The second
- * starts with the way to the Workspace (`작업공간 ↗`, `WorkspaceChip`), then what the thread's sessions made in the pane
- * head's order (`뷰 N`, missions, pull requests), and at its right `답글 n · <time since its newest reply>`. A session's
- * pane head starts its second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
- */
-export function ThreadHead({ thread, title, face, replies, at, workspace, made, files, onClose }: {
+/** What both sizes of the head carry. */
+type HeadBase = {
   thread: number;
   /** The first line of its first post. */
   title: string;
+  /** `작업공간 ↗` and the sessions it marks; null while the thread has no session standing anywhere and no tab. */
+  workspace: WorkspaceChipProps | null;
+  /** `파일`; null for a thread with no project listed. */
+  files: ReactNode;
+  onClose: () => void;
+};
+
+/** The window's head: one row (operator decision 2026-12-09, thread #66, frame 1). */
+type DesktopHead = HeadBase & {
+  size?: "desktop";
+  /** The panel toggle at its left end (`ThreadPanelToggle`). */
+  panel: ReactNode;
+  /** The mission chips and the PR chip, each opening the left's list at its item. */
+  chips: ReactNode;
+};
+
+/**
+ * The phone's page head (operator 2026-12-07): two rows at its text size under the notch, `‹` leading the first row
+ * where the window's ✕ ends it, since a phone page goes back rather than closes, and each press a finger's height.
+ */
+type PhoneHead = HeadBase & {
+  size: "phone";
   face: ReactNode;
   replies: number;
   /** When its newest reply came, else its post; the time the second row ends with. */
   at: number;
-  /** `작업공간 ↗` and the sessions it marks; null while the thread has no session standing anywhere and no tab. */
-  workspace: WorkspaceChipProps | null;
   /** `뷰 N`, the missions and the pull requests its sessions made; null when they made none. */
   made: ReactNode;
-  /** `파일`; null for a thread with no project listed. */
-  files: ReactNode;
-  onClose: () => void;
-}) {
+};
+
+/**
+ * The thread's head. In the window it is one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
+ * rDxwRPDU0I, frame 1): at its left end the panel toggle, which opens and folds the left with the thread's list, and
+ * `파일`, which turns that list's column into the file tree and back, both at the edge the left opens at; then
+ * `#n <its first post's title>`; then the mission and PR chips, which open the left at their line of the list; then
+ * `작업공간 ↗` and `✕`, which goes back to 개요. On the phone it keeps its two rows: `‹`, the bot's face, the title and
+ * `파일`, then `작업공간 ↗`, what the sessions made and `답글 n · <time>`. A session's pane head starts its second row
+ * with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
+ */
+export function ThreadHead(props: DesktopHead | PhoneHead) {
   const { t } = useInterfaceTranslation();
+  const { thread, title, workspace, files, onClose } = props;
+  const name = threadTabName(thread, title);
+  if (props.size === "phone") {
+    return (
+      <header className="phone-safe-top flex shrink-0 flex-col border-b border-border bg-background pb-sm" data-desk-thread-top={thread} data-desk-thread-size="phone">
+        <div className="flex min-w-0 items-center gap-xs pt-sm pr-lg pl-xs" data-desk-thread-head-row="1">
+          <Button variant="ghost" size="icon" aria-label={t("common.back")} className="size-(--size-touch-target) shrink-0 text-foreground" data-desk-thread-close="back" onClick={onClose}>
+            <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+          </Button>
+          {props.face}
+          <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h1>
+          {files}
+        </div>
+        <div className="flex min-w-0 items-center gap-sm pr-lg pl-[calc(var(--size-touch-target)+var(--spacing-xs))] text-body text-muted-foreground" data-desk-thread-head-row="2">
+          {workspace ? <WorkspaceChip {...workspace} /> : null}
+          {/* A narrow phone wraps what the sessions made, as an agent's detail wraps its chips, rather than cut one. */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-xs gap-y-xxs" data-desk-shelf-made="true">{props.made}</div>
+          <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={props.replies}>
+            {t("desk.panel.replies", { count: props.replies })}
+            <span aria-hidden="true">·</span>
+            <Elapsed since={props.at} />
+          </span>
+        </div>
+      </header>
+    );
+  }
   return (
-    <header className="flex shrink-0 flex-col border-b border-border bg-sidebar text-caption" data-desk-thread-top={thread}>
-      <div className="flex h-(--size-tab-strip) min-w-0 items-center gap-xs pl-md pr-xs" data-desk-thread-head-row="1">
-        {face}
-        <h2 className="min-w-0 flex-1 truncate font-semibold text-foreground" title={threadTabName(thread, title)} data-desk-thread-title={thread}>{threadTabName(thread, title)}</h2>
-        {files}
-        <Hint label={t("desk.panel.close")}>
-          <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
-        </Hint>
-      </div>
-      <div className="@container/pane flex h-(--size-pane-header) min-w-0 items-center gap-xs border-t border-border pl-md pr-sm text-muted-foreground" data-desk-thread-head-row="2">
-        {workspace ? <WorkspaceChip {...workspace} /> : null}
-        {/* What the sessions made gives way at a narrow width, the pane head's container, so a mission chip takes its narrow forms. */}
-        <div className="flex min-w-0 flex-1 items-center gap-xs overflow-hidden" data-desk-shelf-made="true">{made}</div>
-        <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={replies}>
-          {t("desk.panel.replies", { count: replies })}
-          <span aria-hidden="true">·</span>
-          <Elapsed since={at} />
-        </span>
-      </div>
+    <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
+      {props.panel}
+      {files}
+      <h2 className="min-w-0 flex-1 truncate pl-xxs font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h2>
+      {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
+      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
+      {workspace ? <WorkspaceChip {...workspace} /> : null}
+      <Hint label={t("desk.panel.close")}>
+        <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
+      </Hint>
     </header>
+  );
+}
+
+/**
+ * The head's panel toggle (operator decision 2026-12-09, thread #66, frame 1): `PanelLeftOpen` while the left is folded,
+ * `PanelLeftClose` while it shows, and how many lines the thread's list holds; an orange dot while the thread waits on
+ * the operator (its row's mark, as its line in 내 차례 reads it), else a green one while a View it opened is not looked at.
+ */
+export function ThreadPanelToggle({ open, count, asks, unseen, onToggle }: { open: boolean; count: number; asks: boolean; unseen: boolean; onToggle: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const Icon = open ? PanelLeftCloseIcon : PanelLeftOpenIcon;
+  const label = [t(open ? "desk.opened.shut" : "desk.opened.open"), asks ? t("desk.opened.waits") : unseen ? t("desk.outputs.unseen") : null].filter(Boolean).join(" · ");
+  return (
+    <Hint label={label}>
+      <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control-compact) shrink-0 gap-xxs px-xs font-mono text-caption tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-toggle={open ? "open" : "closed"} data-desk-thread-toggle-dot={asks ? "turn" : unseen ? "look" : undefined}>
+        <MarkWithCornerDot dot={asks ? <StatusMark mark="turn" /> : unseen ? <UnseenMark /> : null}>
+          <Icon aria-hidden="true" className="size-(--size-icon-sm)" />
+        </MarkWithCornerDot>
+        {count}
+      </Button>
+    </Hint>
   );
 }
 
@@ -316,7 +390,7 @@ type WorkspaceChipProps = {
 /**
  * `작업공간 ↗`, led by one status mark per session of the thread standing somewhere (final.html ⑦), the mark its sidebar
  * row wears (`StatusMark`), so how many run and whose move is next read at a glance. The marks under the pointer list
- * each session's name and state in its sidebar row's words, a line pressed going to that session's pane, and a press
+ * each session's name and state in the task list's words (쉬는 중, 내 차례, 잠듦), a line pressed going to that session's pane, and a press
  * on the marks themselves goes to the one session there is, or opens that list. The words go to the Workspace.
  */
 function WorkspaceChip({ lines, onOpen, onSession }: WorkspaceChipProps) {

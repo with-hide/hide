@@ -1,0 +1,55 @@
+// What a Hide Bot box decides before and after a send, read alike by the desktop's box (`DeskScreen`) and the
+// phone's (`mobile/BotBox.tsx`), so both say the same thing at the same moment (operator 2026-12-07, mission-135):
+// which agent a post goes to, a box with none asking for one before a send, and a refusal in words.
+
+import type { TFunction } from "i18next";
+import { refusalText } from "./attachments";
+import { deskTakesMessage } from "./desk";
+import type { DeskAgent, DeskSection } from "./snapshot";
+
+/**
+ * The agent a box's next post goes to: the one its selection names among the agents the box offers, else none. A
+ * box with none asks for one under it before anything is sent, since the core refuses that post (`no_agent`).
+ */
+export function deskChosenAgent(selection: DeskSection["selection"], agents: readonly DeskAgent[]): DeskAgent | undefined {
+  return selection.agent === null ? undefined : agents.find((one) => one.id === selection.agent);
+}
+
+/**
+ * Whether a box sends to its agent now: one chosen that the core takes a message to (`deskTakesMessage`). Otherwise send
+ * waits, the agent bar saying why beside the agent, as the core would refuse the post (`agent_not_ready`, `no_agent`).
+ */
+export function deskBoxSends(agent: DeskAgent | null | undefined): boolean {
+  return deskTakesMessage(agent?.state);
+}
+
+const PROFILE_REFUSED_HINT = {
+  profile_gone: "desk.profileRefusedHint.gone",
+  profile_removing: "desk.profileRefusedHint.removing",
+  profile_signed_out: "desk.profileRefusedHint.signed_out",
+  profile_program: "desk.profileRefusedHint.program",
+} as const;
+
+/** What a box says when the core refused a post, a reply or a card's answer (PRD hide-bot-threads B22, B23, B32): its words stay. */
+export function deskSendRefusal(code: string, agent: string | null, t: TFunction<"translation">): string {
+  switch (code) {
+    case "desk_posts_full":
+    case "desk_queued_full":
+    case "desk_thread_blocked":
+    case "desk_threads_unreadable":
+    case "desk_ask_not_waiting":
+      return t(`desk.send.${code}`);
+    case "desk_command_left_out":
+      return t("desk.send.desk_command_left_out", { agent: agent ?? "" });
+    case "no_agent":
+      return t("desk.composer.pickAgent");
+    // A profile a bot cannot take says why, as its line in the agent menu does (mission-132).
+    case "profile_gone":
+    case "profile_removing":
+    case "profile_signed_out":
+    case "profile_program":
+      return t(PROFILE_REFUSED_HINT[code]);
+    default:
+      return refusalText(code, t) ?? t("desk.send.failed");
+  }
+}

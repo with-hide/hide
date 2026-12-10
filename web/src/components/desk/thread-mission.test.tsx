@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { createActions } from "../../actions";
+import { clientI18n } from "../../i18n/translator";
+import type { Mission, SnapshotRest } from "../../snapshot";
+import { useShellStore } from "../../store";
+import { useUiStore } from "../../ui";
+import { TooltipProvider } from "../ui/tooltip";
+import { useThreadMission } from "./thread-mission";
+
+// The take-over button's module chain loads xterm; answer its canvas probe at the browser boundary before it imports.
+const browserCanvas = vi.hoisted(() => {
+  const original = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = () => null;
+  return { restore: () => { HTMLCanvasElement.prototype.getContext = original; } };
+});
+afterAll(() => browserCanvas.restore());
+
+// with-hide/hide issue 3802 and its approved drawing ① ②: the mission a thread's
+// session conducts asks in the thread, over its box; a choice pressed there is
+// the operator's own answer, sent to the mission and never to the bot, the
+// card goes and the answer stands at the conversation's foot; `직접 답하기`
+// answers in words; the mission's end leaves its completion card.
+
+const roots: Root[] = [];
+
+afterEach(async () => {
+  await act(async () => roots.splice(0).forEach((root) => root.unmount()));
+  await clientI18n.changeLanguage("en");
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
+
+function mission(extra: Partial<Mission> = {}): Mission {
+  return { id: "mission-140", title: "Reports", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, asks: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
+}
+
+const LONG = "에이전트가 연 파일만 보여 주고, 같은 폴더의 다른 파일은 운영자가 직접 열 때까지 감춰 두는 쪽으로 정해 주세요";
+const asking = mission({
+  decision: "바깥 파일을 어디까지 보여 줄까요?",
+  question: { key: 3, why: null, options: [LONG, "같은 폴더까지"], recommend: 1, node: null, asked_at_unix_ms: Date.now() },
+  asks: [{ kind: "decision", since_unix_ms: Date.now() }],
+});
+
+type Answers = { mission: string; text: string; at_unix_ms: number }[];
+function Harness({ actions, asking = ["mission-140"], made = ["mission-140"], answers = [] }: { actions: ReturnType<typeof createActions>; asking?: string[]; made?: string[]; answers?: Answers }) {
+  const { ask, foot } = useThreadMission(7, asking, made, answers, actions);
+  return <TooltipProvider><div data-ask="">{ask}</div><div data-foot="">{foot}</div></TooltipProvider>;
+}
+
+async function mount(one: Mission | Mission[], lists: { asking?: string[]; made?: string[]; answers?: Answers } = {}): Promise<{ sent: unknown[]; host: HTMLElement; root: Root; actions: ReturnType<typeof createActions> }> {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  await clientI18n.changeLanguage("ko");
+  useShellStore.setState({ rest: { missions: { items: Array.isArray(one) ? one : [one] } } as unknown as SnapshotRest, connection: "live" });
+  const sent: unknown[] = [];
+  const actions = createActions((event) => sent.push(event));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(<Harness actions={actions} {...lists} />));
+  return { sent, host, root, actions };
+}
+
+it("asks the mission's question over the box, and a pressed choice is the operator's answer to the mission", async () => {
+  const { sent, host } = await mount(asking);
+  const card = host.querySelector("[data-thread-mission-ask='mission-140']")!;
+  expect(card.textContent).toContain("미션이 묻는 것");
+  expect(card.textContent).toContain("M140");
+  expect(card.querySelector("[data-thread-mission-recommended]")?.textContent).toContain("추천");
+  expect(card.querySelector("[data-thread-mission-option='1']")?.textContent).toContain(LONG);
+
+  await act(async () => (card.querySelector("[data-thread-mission-option='1']") as HTMLButtonElement).click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-140", key: 3, option: 1 } }]);
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  const answered = host.querySelector("[data-thread-mission-answered]")!;
+  expect(answered.textContent).toContain("미션에 답함");
+  expect(answered.textContent).toContain(LONG);
+});
+
+it("answers in words from the card's own field", async () => {
+  const { sent, host } = await mount(asking);
+  await act(async () => (host.querySelector("[data-thread-mission-write]") as HTMLButtonElement).click());
+  const field = host.querySelector("[data-thread-mission-input]") as HTMLInputElement;
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    set.call(field, "  둘 다 아니고 폴더 하나만  ");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_answer", payload: { mission: "mission-140", key: 3, text: "둘 다 아니고 폴더 하나만" } }]);
+});
+
+it("leaves the completion card when the mission ends, with its report and pull requests", async () => {
+  const node = (key: string, pr: number, state: "merged" | "mergeable") => ({ key, title: key, kind: "change", depends_on: [], status: "done", pr, pr_state: state, prs: [{ number: pr, state, url: null }] }) as unknown as Mission["nodes"][number];
+  // Delivered and done: the mission forgot the answer (`settle_answered`), the thread's record of it stands (verify round 1 F1).
+  const { sent, host } = await mount(mission({ status: "done", nodes: [node("a", 11, "merged"), node("b", 12, "mergeable")], answer: null }), { answers: [{ mission: "mission-140", text: "같은 폴더까지", at_unix_ms: 1 }] });
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  const end = host.querySelector("[data-thread-mission-end='done']")!;
+  expect(end.textContent).toContain("미션 완료 · 2/2");
+  expect(end.textContent).toContain("머지를 기다리는 PR이 1개 있어요");
+  expect(end.querySelector("[data-thread-mission-pulls='2']")).not.toBeNull();
+  expect(host.querySelector("[data-thread-mission-answered='settled']")?.textContent).toContain("같은 폴더까지");
+  await act(async () => (end.querySelector("[data-thread-mission-report]") as HTMLButtonElement).click());
+  expect(sent.length).toBeGreaterThan(0);
+});
+
+it("shows a press only on the mission it was made on, never on the next one in the slot", async () => {
+  // Review R4: A pressed, then A takes its question down and B asks with the same key: B's card stands, A's answer is not B's.
+  const a = { ...asking, id: "mission-1" };
+  const b = { ...asking, id: "mission-2", decision: "다른 질문인가요?" };
+  const { host, root, actions } = await mount([a, b], { asking: ["mission-1", "mission-2"], made: ["mission-1", "mission-2"] });
+  await act(async () => (host.querySelector("[data-thread-mission-option='2']") as HTMLButtonElement).click());
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  const settled = { ...a, decision: null, question: null, asks: [] };
+  useShellStore.setState({ rest: { missions: { items: [settled, b] } } as unknown as SnapshotRest });
+  await act(async () => root.render(<Harness actions={actions} asking={["mission-2"]} made={["mission-1", "mission-2"]} />));
+  expect(host.querySelector("[data-thread-mission-ask='mission-2']")?.textContent).toContain("다른 질문인가요?");
+  expect(host.querySelector("[data-thread-mission-answered]")).toBeNull();
+});
+
+it("keeps a finished mission's completion card while another mission runs in the thread", async () => {
+  const done = mission({ id: "mission-1", status: "done", closed_at_unix_ms: 2 });
+  const { host } = await mount([done, { ...asking, id: "mission-2" }], { asking: ["mission-2"], made: ["mission-1", "mission-2"] });
+  expect(host.querySelector("[data-thread-mission-ask='mission-2']")).not.toBeNull();
+  expect(host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']")).not.toBeNull();
+});
+
+it("asks to take the mission over when no Conductor holds it", async () => {
+  const lost = mission({ conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: true }, asks: [{ kind: "takeover", since_unix_ms: Date.now() }] });
+  const { host } = await mount(lost);
+  expect(host.querySelector("[data-thread-mission-ask='mission-140'] [data-thread-mission-takeover]")).not.toBeNull();
+});
+
+it("keeps a finished mission's report and pull requests past the head's eight chips", async () => {
+  // Review round 1, R3: one finished and eight open; the head's chips keep the eight open, the thread still ends the first.
+  const node = { key: "a", title: "a", kind: "change", depends_on: [], status: "done", pr: 11, pr_state: "mergeable", prs: [{ number: 11, state: "mergeable", url: null }] } as unknown as Mission["nodes"][number];
+  const done = mission({ id: "mission-1", status: "done", closed_at_unix_ms: 2, nodes: [node] });
+  const open = Array.from({ length: 8 }, (_, index) => mission({ id: `mission-${index + 2}` }));
+  const { host } = await mount([done, ...open], { asking: [], made: ["mission-1", ...open.map((one) => one.id)] });
+  const end = host.querySelector("[data-thread-mission-end='done'][data-thread-mission-id='mission-1']");
+  expect(end?.querySelector("[data-thread-mission-report]")).not.toBeNull();
+  expect(end?.querySelector("[data-thread-mission-pulls='1']")).not.toBeNull();
+});
+
+it("lists the files and pages the question shows, and a press opens one beside the thread without leaving it", async () => {
+  // Operator decision 2026-12-09: the mission screen's own list, and a press in the thread names the thread, open or closed.
+  const view = (kind: "file" | "browser", label: string, closed = false) => ({ device_id: "mac", checkout_path: "/repo", display_id: `d-${label}`, view: `t-${label}`, kind, label, by: "conductor" as const, closed });
+  const shown = { ...asking, decision_views: [view("file", "plan.md"), view("browser", "screens", true)] };
+  const { sent, host } = await mount(shown);
+  const rows = [...host.querySelectorAll("[data-thread-mission-ask='mission-140'] [data-mission-banner-view]")] as HTMLButtonElement[];
+  expect(rows.map((row) => row.getAttribute("data-mission-banner-view"))).toEqual(["d-plan.md", "d-screens"]);
+  expect(rows[1]!.getAttribute("data-linked-view-state")).toBe("closed");
+  const screen = useUiStore.getState().screen;
+
+  for (const row of rows) await act(async () => row.click());
+  expect(sent).toEqual([
+    { schema_version: 2, kind: "mission_view_reopen", payload: { mission: "mission-140", key: 3, view: "t-plan.md", thread: 7 } },
+    { schema_version: 2, kind: "mission_view_reopen", payload: { mission: "mission-140", key: 3, view: "t-screens", thread: 7 } },
+  ]);
+  expect(useUiStore.getState().deskRoom.left).toEqual({ session: null, tree: null, expanded: false, views: false, opened: [], cleared: [] });
+  expect(useUiStore.getState().screen).toEqual(screen);
+});

@@ -98,6 +98,11 @@ for name in ('relay.js', 'relay.d.ts', 'relay_bg.wasm'):
         program = '''#!/usr/bin/env python3
 import json, os, pathlib, shlex, subprocess, sys
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+# A script that gives tsc a heap runs it through node; that call is tsc's.
+if name == 'node':
+    tsc = [i for i, arg in enumerate(args) if arg.replace('\\\\', '/').endswith('typescript/bin/tsc')]
+    if tsc:
+        name, args = 'tsc', args[tsc[0] + 1:]
 with open(os.environ['RECORD'], 'a') as record:
     record.write(json.dumps({'argv': [name, *args], 'cwd': os.getcwd()}) + '\\n')
 if name == os.environ.get('FAIL_PROGRAM'):

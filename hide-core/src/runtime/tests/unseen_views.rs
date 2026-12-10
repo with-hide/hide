@@ -586,152 +586,6 @@ fn a_childs_unseen_view_turns_its_ancestors_unread_until_one_reads_it_or_the_ope
     assert!(row(&guard, "sender").look.is_none());
 }
 
-/// PRD hide-external-control B29 and operator decision 2026-11-14: a
-/// delegated child of an external tool's agent opening a View follows the
-/// rule every delegated child does. The child stays where it was, its root
-/// turns unread and stands in no Needs You, so the tool's work does not call
-/// the operator; once the tool's agent opens it again itself, its row draws
-/// the eye in the tool's cell, as on any root, and still calls no one.
-#[test]
-fn a_tools_delegated_childs_view_follows_every_delegated_childs_rule() {
-    let (_root, runtime) = fixture(true);
-    let mut guard = runtime.lock().unwrap();
-    let connection = super::tool_work::connect(
-        &mut guard,
-        "00000000000000b8",
-        "8",
-        crate::access::Mode::Own,
-    );
-    // The tool started `sender`, and `recipient` under it, as the started
-    // record keeps every agent delegated under the tool's.
-    guard.hide_started.tool_work = [("agent-1", "sender"), ("agent-2", "recipient")]
-        .map(|(agent, pane)| crate::coordination::started::ToolWork {
-            connection: connection.clone(),
-            name: "nightly".into(),
-            agent_id: agent.into(),
-            pane_id: pane.into(),
-            session: Some(format!("{pane}-session")),
-            ended: false,
-        })
-        .into();
-    guard.refresh_agent_lineage();
-    keyboard(&mut guard, Some("sender"));
-    keyboard(&mut guard, None);
-    let view = open(&mut guard, "recipient", "src/report.md");
-    let child = row(&guard, "recipient");
-    assert!(child.delegated && child.unlisted);
-    assert!(
-        child.look.is_none(),
-        "the child's View is a descendant signal"
-    );
-    let root = row(&guard, "sender");
-    assert!(root.tool.as_ref().is_some_and(|tool| tool.owns));
-    assert!(root.unread, "its root turns unread, as every root does");
-    assert_ne!(root.group, "needs_you");
-    assert!(root.unlisted, "and the tool's root still calls no one");
-    open(&mut guard, "sender", "src/report.md");
-    let root = row(&guard, "sender");
-    assert_eq!(root.look.as_ref().unwrap().view_id, view);
-    assert_ne!(root.group, "needs_you", "the eye calls no one");
-    assert!(root.unlisted, "and the operator's lists still leave it out");
-}
-
-/// PRD hide-external-control D-38, D-55, B29, D-52: a View an agent the tool
-/// keeps opened shows as any agent's does, inside the tool's cell: the row
-/// carries the eye and the View is in that session's Files list. It reaches
-/// nothing of the operator's, the phone's Views list included, and it neither
-/// moves the row into the tool's turn nor adds to the cell's number.
-#[test]
-fn a_view_a_tools_agent_opened_is_the_eye_on_its_row_in_the_tools_cell_only() {
-    let (_root, runtime) = fixture(false);
-    let mut guard = runtime.lock().unwrap();
-    let connection = super::tool_work::connect(
-        &mut guard,
-        "00000000000000b9",
-        "9",
-        crate::access::Mode::Own,
-    );
-    guard.hide_started.tool_work = vec![crate::coordination::started::ToolWork {
-        connection: connection.clone(),
-        name: "nightly".into(),
-        agent_id: "agent-1".into(),
-        pane_id: "recipient".into(),
-        session: Some("recipient-session".into()),
-        ended: false,
-    }];
-    guard.refresh_agent_lineage();
-    keyboard(&mut guard, Some("sender"));
-    keyboard(&mut guard, None);
-    let view = open(&mut guard, "recipient", "src/report.md");
-    stop(&mut guard, "recipient");
-    guard.sync_session_state();
-    guard.publish_mission_asks();
-    guard.refresh_agent_scopes();
-
-    // The stopped row draws the eye, and the View is in its session's list.
-    let agent = row(&guard, "recipient");
-    assert_eq!(agent.mark, RowMark::Look);
-    assert_eq!(agent.look.as_ref().unwrap().view_id, view);
-    assert!(
-        guard
-            .view_display(&key(), &view)
-            .is_some_and(|display| !display.openers.is_empty() && display.unseen.is_some())
-    );
-    // The tool's cell holds the row where its state puts it, and the eye
-    // does not make it the tool's turn.
-    let cell = &guard.snapshot.navigator.tools[0];
-    assert_eq!(cell.turn, 0);
-    let cards: Vec<_> = cell
-        .devices
-        .iter()
-        .flat_map(|device| &device.tasks.cards)
-        .collect();
-    assert_eq!(cards.len(), 1);
-    assert_ne!(
-        cards[0].state,
-        crate::agent_state::tally::tasks::TaskState::NeedsYou
-    );
-    // None of the operator's.
-    assert_ne!(agent.group, "needs_you");
-    assert!(agent.unlisted);
-    assert_eq!(
-        guard.snapshot.navigator.devices[0]
-            .agent_scope
-            .groups
-            .needs_you,
-        0
-    );
-    assert_eq!(phone_lists(&guard, "recipient"), None);
-    // The tool's agent ends and its row leaves while the pane lives: its
-    // work stays the tool's, so its Views still do not reach the phone.
-    guard.hide_started.tool_work[0].ended = true;
-    guard
-        .snapshot
-        .navigator
-        .agents
-        .retain(|agent| agent.pane_id != "recipient");
-    assert_eq!(phone_lists(&guard, "recipient"), None);
-    // Nor once its pane closed under the View, where the registration says
-    // whose pane it was, until the operator takes the tool's work over.
-    register(
-        &mut guard,
-        &[registration("agent-1", "recipient", "recipient-session")],
-    );
-    close_pane(&mut guard, "recipient");
-    assert_eq!(phone_lists(&guard, "recipient"), None);
-    // A later agent of the same id, of another session, is not the tool's.
-    let mut later = registration("agent-2", "recipient", "later-session");
-    later.terminal_id = Some("term-recipient".into());
-    register(&mut guard, &[later]);
-    assert_eq!(phone_lists(&guard, "recipient"), Some(vec![view.clone()]));
-    register(
-        &mut guard,
-        &[registration("agent-1", "recipient", "recipient-session")],
-    );
-    guard.hide_started.tool_work.clear();
-    assert_eq!(phone_lists(&guard, "recipient"), Some(vec![view]));
-}
-
 /// PRD hide-external-control D-55 (operator decision, session based): a View
 /// the tool itself opens with `hide file open`, from its connection and with
 /// no Hide session behind it, is the operator's own open as on any caller
@@ -744,7 +598,7 @@ fn a_tools_direct_open_is_the_operators_own_open() {
         &mut guard,
         "00000000000000ba",
         "a",
-        crate::access::Mode::Own,
+        crate::access::Mode::Full,
     );
     keyboard(&mut guard, Some("sender"));
     let caller = crate::workspace_control::access_caller_id(&connection, None);
@@ -961,10 +815,29 @@ fn open_outside(
     name: &str,
     request: &str,
 ) -> String {
+    open_outside_as(
+        runtime,
+        caller,
+        grant,
+        name,
+        crate::view_layout::ExternalKind::Html,
+        request,
+    )
+}
+
+/// `open_outside` for a file the window granted in `kind`'s viewer.
+fn open_outside_as(
+    runtime: &mut Runtime,
+    caller: &str,
+    grant: &str,
+    name: &str,
+    kind: crate::view_layout::ExternalKind,
+    request: &str,
+) -> String {
     let action = Action::OpenExternal {
         grant: grant.into(),
         name: name.into(),
-        kind: crate::view_layout::ExternalKind::Html,
+        kind,
     };
     let expected = runtime
         .workspace_control_query(
@@ -1127,10 +1000,180 @@ fn an_outside_page_is_routed_by_its_grant_and_its_name_alone() {
             url: "file:///room%20names.html".into(),
             load,
             grant: Some(grant),
+            outside_kind: Some(crate::view_layout::ExternalKind::Html),
         })
     );
     assert_eq!(
         guard.browser_route_source(&node, &checkout, &page, load + 1),
+        None
+    );
+}
+
+/// A link to a file outside every checkout that the operator pressed in
+/// `pane`'s terminal, as the shell sends it once the window granted it.
+fn click_outside(
+    runtime: &mut Runtime,
+    pane: &str,
+    grant: &str,
+    name: &str,
+    kind: crate::view_layout::ExternalKind,
+) -> String {
+    let (device_id, path) = key();
+    let event = json!({
+        "schema_version": 2,
+        "kind": "external_open",
+        "payload": {
+            "grant": grant, "name": name, "kind": kind,
+            "workspace": {"device_id": device_id, "path": path},
+            "opener_pane": pane,
+        },
+    });
+    runtime.dispatch_json(event.to_string().as_bytes());
+    assert_eq!(runtime.snapshot.status.last_error, None);
+    runtime.sync_workspace_view();
+    runtime
+        .view_displays(&key())
+        .find(|display| {
+            display
+                .external
+                .as_ref()
+                .is_some_and(|file| file.grant == grant)
+        })
+        .expect("the clicked file's tab")
+        .id
+        .clone()
+}
+
+/// What another machine's screen of this one is told of `view`'s file at
+/// its current load: its grant and viewer, or nothing.
+fn outside_source(
+    runtime: &Runtime,
+    view: &str,
+) -> Option<(String, crate::view_layout::ExternalKind)> {
+    let (node, checkout) = key();
+    let load = runtime
+        .view_displays(&(node.clone(), checkout.clone()))
+        .find(|display| display.id == view)?
+        .load;
+    let source = runtime.browser_route_source(&node, &checkout, view, load)?;
+    Some((source.grant?, source.outside_kind?))
+}
+
+/// Another machine's screen shows an image, a PDF or a text file outside
+/// every checkout that an agent here opened itself, and no outside file
+/// the operator only pressed in a terminal, an HTML page's included, nor
+/// one a pane with no agent opened (BROWSER_DISPLAYS, Its outside files):
+/// the core names the grant of an agent's open alone, a later click keeps
+/// it named, and a closed tab names nothing.
+#[test]
+fn only_an_outside_file_an_agent_opened_is_named_to_another_machines_screen() {
+    use crate::view_layout::ExternalKind;
+    let (_root, runtime) = fixture(false);
+    let mut guard = runtime.lock().unwrap();
+    keyboard(&mut guard, Some("sender"));
+    for (byte, name, kind) in [
+        ("a1", "shot.png", ExternalKind::Image),
+        ("a2", "paper.pdf", ExternalKind::Pdf),
+        ("a3", "notes.txt", ExternalKind::Text),
+    ] {
+        let grant = byte.repeat(16);
+        let view = open_outside_as(&mut guard, "recipient", &grant, name, kind, name);
+        assert_eq!(outside_source(&guard, &view), Some((grant, kind)), "{name}");
+    }
+    let video = open_outside_as(
+        &mut guard,
+        "recipient",
+        &"a4".repeat(16),
+        "clip.mp4",
+        ExternalKind::Video,
+        "clip",
+    );
+    assert_eq!(outside_source(&guard, &video), None, "a video is not read");
+
+    // A link the operator pressed in the agent's own terminal is that
+    // agent's View, and still not its open.
+    for (byte, name, kind) in [
+        ("b1", "clicked.png", ExternalKind::Image),
+        ("b2", "clicked.html", ExternalKind::Html),
+    ] {
+        let view = click_outside(&mut guard, "recipient", &byte.repeat(16), name, kind);
+        assert_eq!(outside_source(&guard, &view), None, "{name}");
+    }
+
+    // The agent's open of a file the operator clicked first names it, and a
+    // click after the agent's open keeps it named.
+    let grant = "b1".repeat(16);
+    let view = open_outside_as(
+        &mut guard,
+        "recipient",
+        &grant,
+        "clicked.png",
+        ExternalKind::Image,
+        "after",
+    );
+    assert_eq!(
+        outside_source(&guard, &view),
+        Some((grant.clone(), ExternalKind::Image))
+    );
+    let again = click_outside(
+        &mut guard,
+        "recipient",
+        &grant,
+        "clicked.png",
+        ExternalKind::Image,
+    );
+    assert_eq!(again, view);
+    assert_eq!(
+        outside_source(&guard, &view),
+        Some((grant, ExternalKind::Image))
+    );
+
+    // A pane with no agent whose sessions the core reads opens as the
+    // operator does.
+    guard
+        .snapshot
+        .navigator
+        .agents
+        .retain(|agent| agent.pane_id != "sender");
+    let shell = open_outside_as(
+        &mut guard,
+        "sender",
+        &"c1".repeat(16),
+        "shell.txt",
+        ExternalKind::Text,
+        "shell",
+    );
+    assert_eq!(outside_source(&guard, &shell), None);
+
+    // A closed tab names nothing.
+    let notes = guard
+        .view_displays(&key())
+        .find(|display| {
+            display
+                .external
+                .as_ref()
+                .is_some_and(|file| file.name == "notes.txt")
+        })
+        .unwrap()
+        .id
+        .clone();
+    let (node, checkout) = key();
+    let load = guard.view_display(&key(), &notes).unwrap().load;
+    guard.dispatch_json(
+        json!({"schema_version": 2, "kind": "view_layout", "payload": {
+            "action": "close", "display_id": notes,
+            "workspace": {"device_id": node, "path": checkout},
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+    assert!(
+        guard.view_display(&key(), &notes).is_none(),
+        "{:?}",
+        guard.snapshot.status.last_error
+    );
+    assert_eq!(
+        guard.browser_route_source(&node, &checkout, &notes, load),
         None
     );
 }

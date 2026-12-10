@@ -191,7 +191,7 @@ pub(crate) fn delivery_turns(
 pub(crate) enum Target {
     Agent(Box<crate::coordination::AgentRecord>),
     /// A spawn with no registration yet.
-    Spawn(Box<crate::coordination::SpawnRecord>),
+    Spawn,
     /// An agent the engine shows in a pane before it registers.
     Observed(Box<Observation>),
     /// An agent of another core, by its address
@@ -207,7 +207,7 @@ impl Target {
         match self {
             Target::Agent(record) => Some(&record.actor),
             Target::Observed(observation) => Some(&observation.actor),
-            Target::Spawn(_) | Target::Core(_) => None,
+            Target::Spawn | Target::Core(_) => None,
         }
     }
 
@@ -292,6 +292,16 @@ impl Observation {
     pub(crate) fn person_draft(&self) -> bool {
         self.unsent_draft() && self.pane_send_generation != Some(self.input_generation)
     }
+}
+
+/// Runtime-owned facts read under the runtime lock before `hide agent adopt`
+/// commits in the delivery store (`coordination::executor::adopt`).
+pub(crate) struct AdoptFacts {
+    pub(crate) mission_role: bool,
+    pub(crate) same_project: bool,
+    pub(crate) caller_project: Option<String>,
+    pub(crate) caller_record: Option<crate::coordination::AgentRecord>,
+    pub(crate) already_registered: bool,
 }
 
 impl Runtime {
@@ -989,7 +999,7 @@ impl Runtime {
 
     /// Asks the coordinator of `machine`, this one's or a connected
     /// device's, to read its session again and publish it.
-    pub(super) fn read_machine_again(&mut self, machine: &str) {
+    pub(crate) fn read_machine_again(&mut self, machine: &str) {
         if machine == self.node.as_str() {
             self.request_republish();
         } else if let Some(sync) = self
@@ -1083,6 +1093,102 @@ impl Runtime {
             None,
             project,
         ))
+    }
+
+    /// The project `(device_id, folder)` holding `checkout` on `device`: the
+    /// catalog's workspace whose folder, or one of whose checkouts, it is.
+    /// The one key `hide agent adopt` compares, for its caller and its
+    /// target alike, so two checkouts of one project never read as two.
+    fn project_holding(&self, device: &str, checkout: &str) -> Option<(String, String)> {
+        self.catalog_workspaces()
+            .find(|workspace| {
+                workspace.device_id == device
+                    && (workspace.path == checkout
+                        || workspace
+                            .checkouts
+                            .iter()
+                            .any(|listed| listed.path == checkout))
+            })
+            .map(|workspace| (workspace.device_id.clone(), workspace.path.clone()))
+    }
+
+    /// The project `record` belongs to, by [`Self::project_holding`] of the
+    /// checkout it runs in: the one whose tabs hold its pane while it has one;
+    /// else the one it was started or registered in (`AgentRecord::project`,
+    /// a spawned child's always); else, for an agent the engine registered,
+    /// which names none, the one its pane was in before a sleep or a close
+    /// kept for Reopen took the pane away (an orphan can be asleep or closed).
+    fn agent_project(&self, record: &crate::coordination::AgentRecord) -> Option<(String, String)> {
+        let pane = record.pane_on(self.node.as_str());
+        let checkout = self
+            .pane_checkout(&record.machine, &pane)
+            .map(|checkout| checkout.path.as_str())
+            .or(record.project.as_deref())
+            .or_else(|| {
+                self.snapshot
+                    .ui_state
+                    .agent_sleep
+                    .dormant
+                    .values()
+                    .find(|dormant| {
+                        dormant
+                            .registration
+                            .as_ref()
+                            .is_some_and(|held| held.id == record.id)
+                    })
+                    .map(|dormant| dormant.context.checkout_path.as_str())
+            })
+            .or_else(|| {
+                self.recent_closed
+                    .iter()
+                    .find_map(|item| item.registration_checkout_path(&record.id))
+            })?;
+        self.project_holding(&record.machine, checkout)
+    }
+
+    /// Runtime-owned admission facts for `hide agent adopt <target_id>`:
+    /// whether the target works or checks a node of an open mission, whether
+    /// it belongs to the caller's project, and the caller's registration
+    /// record when it has none yet.
+    pub(crate) fn adopt_facts(
+        &self,
+        actor: &Actor,
+        context: &Context,
+        target_id: &str,
+    ) -> Result<AdoptFacts, String> {
+        if self.missions.unreadable.is_some() {
+            return Err("mission_unavailable".into());
+        }
+        let ledger = self.delivery_state()?;
+        let caller_project = self.project_holding(&context.device_id, &context.checkout_path);
+        let same_project = match (
+            caller_project.as_ref(),
+            ledger.agents.iter().find(|record| record.id == target_id),
+        ) {
+            (Some(caller_proj), Some(target)) => {
+                self.agent_project(target).as_ref() == Some(caller_proj)
+            }
+            _ => false,
+        };
+        let mission_role = self.missions.book.open_node_role_in(&ledger, target_id);
+        let already_registered = crate::coordination::registered_id(&ledger, actor).is_some();
+        let mut caller_record = if already_registered {
+            None
+        } else {
+            self.party_registration(&ledger, actor)
+        };
+        if let Some(record) = caller_record.as_mut()
+            && record.project.is_none()
+        {
+            record.project = caller_project.as_ref().map(|(_, path)| path.clone());
+        }
+        Ok(AdoptFacts {
+            mission_role,
+            same_project,
+            caller_project: caller_project.map(|(_, path)| path),
+            caller_record,
+            already_registered,
+        })
     }
 
     /// Puts the registrations of the agents a restore did not resume on the
@@ -1748,7 +1854,10 @@ impl Runtime {
     /// the one `repo` names on the child's machine or, with no `repo`, the
     /// caller's own checkout. A Git project keeps both required, since its
     /// agent works in a worktree of its own. A machine the caller cannot
-    /// start on is refused as such before any folder there is judged.
+    /// start on is refused as such before any folder there is judged. A
+    /// paired machine keeps its projects in its own Hide, so a folder of
+    /// one this core lists no project for is named here as asked and judged
+    /// by that machine before the spawn reserves anything (`project_ask`).
     pub(super) fn spawn_place(
         &mut self,
         caller: &Context,
@@ -1756,7 +1865,7 @@ impl Runtime {
         repo: Option<String>,
         branch: Option<&str>,
     ) -> Result<String, String> {
-        use super::projects::CheckoutKind;
+        use super::CheckoutKind;
         if branch.is_some() {
             return repo.ok_or_else(|| "invalid_spawn".to_owned());
         }
@@ -1770,12 +1879,27 @@ impl Runtime {
             None if device == caller.device_id => caller.checkout_path.clone(),
             None => return Err("spawn_repo_required".into()),
         };
-        match self.checkout_kind(device, &folder) {
-            Some(CheckoutKind::Folder) => Ok(folder),
-            Some(CheckoutKind::Unread) => Err("spawn_project_loading".into()),
-            Some(CheckoutKind::Unreadable) => Err(crate::coordination::FOLDER_GONE.into()),
-            Some(CheckoutKind::Git) | None => Err("spawn_repo_required".into()),
+        // Asked of the device later, off this lock; what cannot be asked
+        // is refused now.
+        if self.project_ask(device, &folder)?.is_some() {
+            return Ok(folder);
         }
+        let kind = self.checkout_kind(device, &folder);
+        // A device's projects are listed with its first session; until then
+        // no folder of it can be told unheld.
+        if kind.is_none()
+            && device != self.node.as_str()
+            && !self
+                .snapshot
+                .status
+                .remote
+                .iter()
+                .any(|remote| remote.target_id == device && remote.session.is_some())
+        {
+            return Err("spawn_project_loading".into());
+        }
+        CheckoutKind::admit_spawn(kind, &folder)?;
+        Ok(folder)
     }
 
     pub(crate) fn prepare_delivery(
@@ -1784,7 +1908,7 @@ impl Runtime {
         caller: &str,
         expected: &Context,
         hint: Option<&str>,
-        mut command: Command,
+        command: Command,
     ) -> Result<Prepared, String> {
         // The engine numbers panes per machine and an agent learns the numbers from
         // its own machine's engine, so a bare pane id names a pane on the
@@ -1793,7 +1917,6 @@ impl Runtime {
         // already scoped to a device is a full address and stays as it is.
         let node = self.node.as_str().to_owned();
         let qualify = |pane: &str| crate::address::named_pane_id(&node, device, pane);
-        let mut listed = None;
         // Only Hide's pane attestation names the agent a command acts as; a
         // checkout-bound caller has no pane, and a hint cannot lend it one.
         // The Desk process acts as Hide's own `hide:desk` while it runs.
@@ -1810,14 +1933,10 @@ impl Runtime {
             if hint.is_some() {
                 return Err("caller_identity_conflict".into());
             }
-            // What its mode does not allow, a pane agent's own asks among
-            // them, is refused before any of it is read (B20-B23), and an
-            // own-mode bot's command is held to its own work (mission-87).
+            // What its kind does not allow, a pane agent's own asks among
+            // them, is refused before any of it is read (B20-B23).
             let (actor, _) =
                 self.access_authority(device, connection, crate::access::delivery_need(&command))?;
-            if let Some(own) = self.own_work(caller) {
-                listed = self.hold_delivery(device, &own, &mut command)?;
-            }
             (expected.clone(), actor)
         } else {
             let context = self
@@ -1842,7 +1961,6 @@ impl Runtime {
             return Err("caller_context_changed".into());
         }
         self.prepare_as(device, caller, context, Proven::Now, actor, command)
-            .map(|prepared| prepared.listing_only(listed))
     }
 
     /// What `key` names for `caller` on `device`: the one reading of a key
@@ -1868,9 +1986,7 @@ impl Runtime {
                 Some(crate::coordination::Named::Agent(record)) => {
                     Some(Target::Agent(Box::new(record.clone())))
                 }
-                Some(crate::coordination::Named::Spawn(spawn)) => {
-                    Some(Target::Spawn(Box::new(spawn.clone())))
-                }
+                Some(crate::coordination::Named::Spawn(_)) => Some(Target::Spawn),
                 None => None,
             },
             Err(_) => None,
@@ -1880,7 +1996,7 @@ impl Runtime {
         {
             return Ok(named);
         }
-        if let Some(Target::Spawn(_)) = &named {
+        if let Some(Target::Spawn) = &named {
             return Ok(named);
         }
         let mut seen = self.delivery_observations.values().filter(|observation| {
@@ -1902,7 +2018,7 @@ impl Runtime {
     fn delivery_target(&self, target: &Target, asleep: bool) -> Option<Observation> {
         let record = match target {
             Target::Observed(observation) => return Some((**observation).clone()),
-            Target::Spawn(_) | Target::Core(_) => return None,
+            Target::Spawn | Target::Core(_) => return None,
             Target::Agent(record) if record.ended => return None,
             Target::Agent(record) => record,
         };
@@ -1929,58 +2045,6 @@ impl Runtime {
                     .flatten()
             })
             .filter(|observation| observation.actor.same_identity(actor))
-    }
-
-    /// Holds an own-mode bot's delivery command to its own work (mission
-    /// -87): the agent it shows, ends, writes to or watches is one it
-    /// started or one started under those; a spawn, in any project on any
-    /// connected device, starts its own work; its own letters and watches
-    /// are its own. An agent list answers with its own work, which this
-    /// returns.
-    fn hold_delivery(
-        &self,
-        device: &str,
-        own: &super::access::OwnWork,
-        command: &mut Command,
-    ) -> Result<Option<std::collections::HashSet<String>>, String> {
-        use crate::coordination::Command as Agents;
-        // `show` reads its key as `resolve_target` does and takes the exact
-        // id it held as that one registration; `end` takes only an id. A
-        // letter's and a watch's target is held in `prepare_as`, on what it
-        // resolved once.
-        match command {
-            Command::Agents {
-                command: Agents::List { .. },
-            } => return Ok(Some(own.agents.clone())),
-            Command::Agents {
-                command: Agents::Show { id },
-            } => {
-                *id = self.own_target(own, device, id)?;
-            }
-            Command::Agents {
-                command: Agents::End { id, .. },
-            } => {
-                super::access::hold(own.agents.contains(id))?;
-            }
-            // A reply goes to the letter's sender, who must be its own work
-            // now, whatever the bot could reach when the letter came.
-            Command::Reply { id, .. } => {
-                let ledger = self.delivery_ledger.as_ref().map_err(Clone::clone)?;
-                let sender = ledger
-                    .letters
-                    .iter()
-                    .find(|letter| letter.id == *id)
-                    .map(|letter| &letter.sender);
-                let own_sender = sender.is_some_and(|sender| {
-                    ledger.agents.iter().any(|record| {
-                        own.agents.contains(&record.id) && record.actor.same_identity(sender)
-                    })
-                });
-                super::access::hold(own_sender)?;
-            }
-            _ => {}
-        }
-        Ok(None)
     }
 
     /// A letter a guest's node kept while this core was away (PRD
@@ -2318,8 +2382,8 @@ impl Runtime {
         // else got one under the intent. Another recipient, kind or body is
         // a new letter, sent to a target as any other.
         // The one agent the command names, read once (`resolve_target`):
-        // an own-mode bot's must be its own work, and the letter, its retry
-        // and the watch run on it, never on the key read again.
+        // the letter, its retry and the watch run on it, never on the key
+        // read again.
         let named = match &command {
             Command::Send { target, .. }
             | Command::WatchStart { target, .. }
@@ -2328,15 +2392,6 @@ impl Runtime {
             } => self.resolve_target(Some(&actor), device, target)?,
             _ => None,
         };
-        if matches!(
-            command,
-            Command::Send { .. } | Command::WatchStart { .. } | Command::WatchAssign { .. }
-        ) && let Some(own) = self.own_work(caller)
-        {
-            super::access::hold(
-                matches!(&named, Some(Target::Agent(record)) if own.agents.contains(&record.id)),
-            )?;
-        }
         let retry = match (&command, self.delivery_ledger.as_ref(), &named) {
             (
                 Command::Send {
@@ -2354,10 +2409,13 @@ impl Runtime {
                 |stored| named.names(stored),
                 unix_milliseconds(),
             )
-            .map(|letter| letter.recipient.clone()),
+            .map(|letter| (letter.recipient.clone(), letter.waits_for_intake())),
             _ => None,
         };
         let repeated = retry.is_some();
+        // Whether the retried letter still waits, so `--force` on this retry
+        // reads its recipient's composer as for a new forced letter.
+        let retry_waits = retry.as_ref().is_some_and(|(_, waits)| *waits);
         // An agent of another core is no pane of this one: it is the one
         // the key was read as, judged by how its machine stands.
         let core_target = if repeated {
@@ -2366,7 +2424,7 @@ impl Runtime {
             self.core_send_target(&actor, &command, named.as_ref())?
         };
         let target = match &command {
-            Command::Send { .. } if repeated => retry.map(|recipient| Observation {
+            Command::Send { .. } if repeated => retry.map(|(recipient, _)| Observation {
                 status: crate::agent_state::agent_turn::Screen::repeated(),
                 ..super::agent_sleep::letters::asleep_observation(recipient)
             }),
@@ -2437,7 +2495,7 @@ impl Runtime {
         // composer can be read; a sleeping recipient is woken by an ordinary
         // letter instead (PRD engine-bundle-1 D-14).
         let forced = match (&command, &target) {
-            (Command::Send { force: true, .. }, Some(target)) if !repeated => {
+            (Command::Send { force: true, .. }, Some(target)) if !repeated || retry_waits => {
                 let live = self
                     .delivery_observations
                     .get(&target.actor.pane_id)
@@ -3748,6 +3806,11 @@ pub(crate) mod tests {
     /// The banner's answer to that mission's decision.
     pub(crate) fn mission_answer(runtime: &Runtime) -> Option<crate::missions::Answer> {
         runtime.missions.book.missions[0].answer.clone()
+    }
+
+    /// The core observes no agent in `pane` any more.
+    pub(crate) fn forget_pane(runtime: &mut Runtime, pane: &str) {
+        runtime.delivery_observations.remove(pane).unwrap();
     }
 
     /// The pane as the core observes it now.

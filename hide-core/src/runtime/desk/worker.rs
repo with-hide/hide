@@ -2,8 +2,8 @@
 //! agent-wide piece of Desk (engineering practice: resident processes): the
 //! look at each agent, its adapter's install, the reader of the agents'
 //! commands, Hide AI's verdicts. Each seat's process is its runner's
-//! ([`super::seat`]): the worker starts at most
-//! [`crate::model::DESK_THREADS_CAP_MAX`] runners, one per seat, hands each
+//! ([`super::seat`]): the worker starts one runner per seat the runtime
+//! opened (`seats.rs`), hands each
 //! the orders for its seat and never waits on one, so a start, an end or a
 //! measure in one seat holds no other (D-06). What either learns reaches
 //! the runtime as a [`Report`] under a short lock. The worker ends every
@@ -27,7 +27,7 @@ use super::super::Runtime;
 use super::seat::{self, SeatOrder, SeatReport};
 use crate::desk::DeskPlatform;
 use crate::handle::ChangeNotifier;
-use crate::model::{DESK_THREADS_CAP_MAX, DeskAgentState};
+use crate::model::DeskAgentState;
 
 pub(super) enum Order {
     /// Hide AI read the reply: its line and whether it asks, or none.
@@ -253,7 +253,7 @@ struct Worker {
     lists: Option<super::lists::Reader>,
     open: OpenSessions,
     /// Each seat's runner, by seat, started on the seat's first order:
-    /// at most [`DESK_THREADS_CAP_MAX`], ended and joined on `Off` and with
+    /// one per seat the runtime opened, ended and joined on `Off` and with
     /// the worker. A runner whose seat closed holds no process (its `End`
     /// ended it) and waits for the seat's next thread.
     runners: Vec<Option<seat::Runner>>,
@@ -354,20 +354,12 @@ impl Worker {
     /// own, ends the turn a `Send` would have begun, as a process that did
     /// not start does; the seat's next `Send` starts a new runner.
     fn seat(&mut self, seat: usize, order: SeatOrder) {
-        if seat >= usize::from(DESK_THREADS_CAP_MAX) {
-            crate::diagnostic!(json!({
-                "component": "desk",
-                "kind": "desk.seat_unknown",
-                "seat": seat,
-            }));
-            return;
-        }
         if self.runners.len() <= seat {
             self.runners.resize_with(seat + 1, || None);
         }
         if self.runners[seat].is_none() {
             // An order for a seat with no process asks nothing of it.
-            if !matches!(order, SeatOrder::Send(_)) {
+            if !matches!(order, SeatOrder::Send(_) | SeatOrder::Open(_)) {
                 return;
             }
             match seat::Runner::start(
@@ -394,7 +386,8 @@ impl Worker {
     }
 
     /// Seat `seat` has no runner to take `order`: a `Send`'s turn ends as
-    /// one whose process did not start.
+    /// one whose process did not start, and an `Open` as an open that
+    /// failed.
     fn runner_failed(&self, seat: usize, order: SeatOrder, error: &str) {
         crate::diagnostic!(json!({
             "component": "desk",
@@ -402,16 +395,19 @@ impl Worker {
             "seat": seat,
             "error": error,
         }));
-        if let SeatOrder::Send(send) = order {
-            self.report(Report::Seat(
-                seat,
-                SeatReport::OpenFailed {
-                    adapter: send.adapter,
-                    error: OpenError::Failed(format!("the seat did not start: {error}")),
-                    turn: send.tag,
-                },
-            ));
-        }
+        let (adapter, turn) = match order {
+            SeatOrder::Send(send) => (send.adapter, send.tag),
+            SeatOrder::Open(open) => (open.adapter, open.tag),
+            _ => return,
+        };
+        self.report(Report::Seat(
+            seat,
+            SeatReport::OpenFailed {
+                adapter,
+                error: OpenError::Failed(format!("the seat did not start: {error}")),
+                turn,
+            },
+        ));
     }
 
     /// Ends every runner: asks each first, then waits for each, so they end
@@ -528,22 +524,16 @@ impl Worker {
             None => Err(InstallError::NodeMissing),
             Some(node) => install::check_node(node),
         };
-        let mut missing = Vec::new();
         let states: Vec<_> = AdapterId::all()
             .filter(|adapter| !self.installing.contains(adapter))
-            .filter_map(|adapter| {
-                match look(
+            .map(|adapter| {
+                let (state, detail) = look(
                     adapter,
                     &node_state,
                     &|cli| programs::find_cli(cli).is_some(),
                     &|adapter| install::installed(&places.adapters, adapter).is_some(),
-                ) {
-                    Look::State(state, detail) => Some((adapter, state, detail)),
-                    Look::Install => {
-                        missing.push(adapter);
-                        None
-                    }
-                }
+                );
+                (adapter, state, detail)
             })
             .collect();
         let ready = states
@@ -552,9 +542,6 @@ impl Worker {
             .map(|(adapter, _, _)| *adapter)
             .collect();
         self.report(Report::Availability(states));
-        for adapter in missing {
-            self.install(adapter, false);
-        }
         // Every look replaces what the reader reads, so an agent switched
         // off since leaves it.
         self.read_ahead(super::lists::Wanted::Look {
@@ -615,26 +602,48 @@ pub(super) fn launch_for(
     adapter: AdapterId,
     places: &crate::desk::DeskPlaces,
     capability: Option<&std::path::Path>,
-) -> Result<(adapter::Launch, Option<std::path::PathBuf>), String> {
+    profile: Option<&crate::launch::DeskRun>,
+) -> Result<(adapter::Launch, Option<std::path::PathBuf>), OpenError> {
+    let missing = |what: &str| OpenError::Failed(what.to_owned());
+    let profile = profile.map(crate::launch::DeskRun::as_run);
     let package = match adapter.pin() {
         Some(_) => Some((
             install::installed(&places.adapters, adapter)
-                .ok_or("the agent's adapter is not installed")?,
+                .ok_or_else(|| missing("the agent's adapter is not installed"))?,
             programs::find_cli("node")
-                .ok_or("node is missing")?
+                .ok_or_else(|| missing("node is missing"))?
                 .into_path(),
         )),
         None => None,
     };
-    let own_cli = match adapter.own_cli() {
-        Some(cli) => Some(
-            programs::find_cli(cli)
-                .ok_or_else(|| format!("{cli} is missing"))?
+    // A profile's own program in the CLI's place needs no CLI of the
+    // agent's own (`adapter::ProgramSlot`).
+    let replaced = profile.is_some_and(|profile| profile.program.is_some());
+    // A profile that sets its own `PATH` searches it where the account's
+    // would be searched, as a pane's start of it does (`hide agent exec`):
+    // its agent's CLI is found there and the process runs with it, after
+    // Desk's own folder (mission-132).
+    let search = profile
+        .and_then(|profile| {
+            profile
+                .env
+                .iter()
+                .find(|(name, _)| hide_desk::host::same_name("PATH".as_ref(), name.as_ref()))
+                .map(|(_, value)| std::ffi::OsString::from(value))
+        })
+        .or_else(programs::account_path);
+    let own_cli = if replaced {
+        None
+    } else {
+        let cli = adapter.own_cli();
+        Some(
+            search
+                .as_deref()
+                .and_then(|search| programs::Program::find(search, cli))
+                .ok_or_else(|| missing(&format!("{cli} is missing")))?
                 .into_path(),
-        ),
-        None => None,
+        )
     };
-    let search = programs::account_path();
     // From the same login shell read as the search, kept until a startup
     // file changes, so a start asks no shell of its own.
     let account = programs::account_environment();
@@ -650,40 +659,35 @@ pub(super) fn launch_for(
             account: account.as_deref(),
             desk: &places.desk,
             capability,
+            profile,
         },
     )?;
     Ok((launch, own_cli))
 }
 
-/// What looking at one agent found: its state, or an adapter to install.
-#[derive(Debug, PartialEq)]
-enum Look {
-    State(DeskAgentState, Option<String>),
-    Install,
-}
-
 /// Looks at `adapter` with the account's Node (`node`), whether a CLI is on
-/// the account's `PATH` and whether an adapter is installed.
+/// the account's `PATH` and whether an adapter is installed: its state and
+/// why. An adapter not in place is fetched by the first message to its
+/// agent, never by the look (PRD external-connections B44).
 fn look(
     adapter: AdapterId,
     node: &Result<(), InstallError>,
     cli_found: &dyn Fn(&str) -> bool,
     installed: &dyn Fn(AdapterId) -> bool,
-) -> Look {
-    if let Some(cli) = adapter.own_cli()
-        && !cli_found(cli)
-    {
-        return Look::State(DeskAgentState::CliMissing, Some(cli.to_owned()));
+) -> (DeskAgentState, Option<String>) {
+    let cli = adapter.own_cli();
+    if !cli_found(cli) {
+        return (DeskAgentState::CliMissing, Some(cli.to_owned()));
     }
     if adapter.pin().is_none() || installed(adapter) {
-        return Look::State(DeskAgentState::Ready, None);
+        return (DeskAgentState::Ready, None);
     }
     match node {
         Err(error) => {
             let (_, state, detail) = install_state(adapter, error);
-            Look::State(state, detail)
+            (state, detail)
         }
-        Ok(()) => Look::Install,
+        Ok(()) => (DeskAgentState::NotFetched, None),
     }
 }
 
@@ -740,7 +744,7 @@ mod tests {
         worker.runners = vec![Some(zero), Some(one)];
         let runners = |worker: &Worker| worker.runners.iter().flatten().count();
 
-        worker.seat(usize::from(DESK_THREADS_CAP_MAX), SeatOrder::Measure);
+        worker.seat(8, SeatOrder::Measure);
         worker.seat(2, SeatOrder::End);
         assert_eq!(runners(&worker), 2);
 
@@ -770,7 +774,7 @@ mod tests {
         node: Result<(), InstallError>,
         missing_cli: &[&str],
         installed: &[AdapterId],
-    ) -> Vec<(&'static str, Look)> {
+    ) -> Vec<(&'static str, (DeskAgentState, Option<String>))> {
         AdapterId::all()
             .map(|adapter| {
                 (
@@ -786,46 +790,45 @@ mod tests {
             .collect()
     }
 
+    /// PRD external-connections B44: switching Hide Bot on fetches nothing;
+    /// an adapter not in place waits for its agent's first message.
     #[test]
-    fn desk_turned_on_installs_every_adapter_not_in_place_at_once() {
+    fn hide_bot_on_fetches_no_adapter_and_names_each_one_its_first_message_fetches() {
+        let fetched = || (DeskAgentState::NotFetched, None);
         assert_eq!(
             looked(Ok(()), &[], &[]),
             [
-                ("claude", Look::Install),
-                ("codex", Look::Install),
-                ("grok", Look::State(DeskAgentState::Ready, None)),
-                ("pi", Look::Install),
-                ("omp", Look::State(DeskAgentState::Ready, None)),
-                ("agy", Look::State(DeskAgentState::Ready, None)),
+                ("claude", fetched()),
+                ("codex", fetched()),
+                ("grok", (DeskAgentState::Ready, None)),
+                ("pi", fetched()),
+                ("omp", (DeskAgentState::Ready, None)),
+                ("agy", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.
         assert_eq!(
             looked(Err(InstallError::NodeMissing), &[], &[AdapterId::CLAUDE])[0],
-            ("claude", Look::State(DeskAgentState::Ready, None))
+            ("claude", (DeskAgentState::Ready, None))
         );
     }
 
     #[test]
     fn an_agent_whose_own_cli_or_node_is_missing_says_which() {
-        let looked = looked(Err(InstallError::NodeMissing), &["omp", "pi"], &[]);
+        let looked = looked(Err(InstallError::NodeMissing), &["codex", "omp", "pi"], &[]);
+        assert_eq!(looked[0], ("claude", (DeskAgentState::NodeMissing, None)));
+        // A vendor's adapter runs the account's own CLI, as Codex's does `codex`.
         assert_eq!(
             looked[1],
-            ("codex", Look::State(DeskAgentState::NodeMissing, None))
+            ("codex", (DeskAgentState::CliMissing, Some("codex".into())))
         );
         assert_eq!(
             looked[3],
-            (
-                "pi",
-                Look::State(DeskAgentState::CliMissing, Some("pi".into()))
-            )
+            ("pi", (DeskAgentState::CliMissing, Some("pi".into())))
         );
         assert_eq!(
             looked[4],
-            (
-                "omp",
-                Look::State(DeskAgentState::CliMissing, Some("omp".into()))
-            )
+            ("omp", (DeskAgentState::CliMissing, Some("omp".into())))
         );
     }
 }

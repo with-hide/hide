@@ -1,5 +1,6 @@
 // A real Noise responder behind a local byte-forwarding relay. The device's
 // application is a fixture; every browser crypto byte goes through the shared Rust crate.
+import { expect, test as base, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createECDH } from "node:crypto";
 import { createServer } from "node:http";
@@ -10,7 +11,9 @@ import { fixtureExecutable } from "./platform-fixture.ts";
 import { ownUntilWorkerExit } from "./worker-owned.ts";
 import { servePhoneDist } from "./loopback-relay.ts";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-import type { LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, ServerFrame } from "../src/mobile/protocol";
+import type { BotSelect, LookHead, LookPageReason, LookResultState, LookRow, PhoneAgent, PhoneFileWire, ServerFrame } from "../src/mobile/protocol";
+import { MADE, MADE_PR, botRoom } from "./phone-bot-room-fixture.ts";
+import { pr, project as prProject } from "../src/mobile/prFixture";
 
 /** The fixture's own chunk and its chunks ahead of the last ack: what the phone is shown to handle is many chunks, confirmed one
  * by one, whatever size and pace hided picks (`hided/src/mobile/looks.rs` holds and tests its own). */
@@ -18,6 +21,22 @@ export const LOOK_CHUNK = 30_000;
 const LOOK_WINDOW = 3;
 /** A View the fixture's agent opened: bytes sent in chunks, or a `look_result` state alone (a page's with its address and why). */
 export type FixtureLook = { id: string; kind: LookRow["kind"]; name: string } & ({ mode: LookHead["mode"]; bytes: Buffer } | { result: LookResultState; url?: string; reason?: LookPageReason });
+
+/** The tray's agent (mission-135 tray-phone): the question its session asks, a child session and a subagent still running. */
+const TRAY_AGENT: Partial<PhoneAgent> = {
+  open_asks: [{ id: "q-1", text: "릴리즈 노트에 새 단축키도 넣을까요?", at_unix_ms: Date.now() - 4 * 60_000, quote: "새 단축키도 릴리즈 노트에 넣을까요?" }],
+  children_working: 1,
+  children: [{ ...({} as PhoneAgent), device_id: "local", pane_id: "pane-tray-child", root_pane_id: "pane-one", group: "working", mark: "going", wait: null, descendants_working: 0, agent_kind: "codex", title: "단축키 목록 정리", place: null, device_label: null, changed_at_unix_ms: Date.now() - 3 * 60_000, line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false, working: true, turn: { phase: "working", started_at_unix_ms: Date.now() - 3 * 60_000, left: { background: 0, children: 0, subagents: 0 } } }],
+  subagents: 1,
+  subagent_rows: [{ id: "a-1", kind: "Explore", task: "이전 릴리즈 노트 형식 찾기", started_unix_ms: Date.now() - 2 * 60_000 }],
+  turn: { phase: "working", started_at_unix_ms: Date.now() - 6 * 60_000, left: { background: 0, children: 0, subagents: 0 } },
+};
+
+/** The two Views the tray's agent opened that are not looked at yet. */
+const TRAY_VIEWS = (): LookRow[] => [
+  { id: "v-notes", kind: "doc", name: "release-notes.md", unseen: true, at: Date.now() - 60_000 },
+  { id: "v-shot", kind: "image", name: "shortcut-sheet.png", unseen: true, at: Date.now() - 2 * 60_000 },
+];
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 type Reply = { qr?: string; frames: string[]; text: string | null };
@@ -98,7 +117,47 @@ export async function startPhoneRelay(port = 0) {
     /** The computer's name as its hello says it, so two rooms read apart; the pairing's own name until a test sets one. */
     macName: null as string | null,
     /** The listed agent's pane, so the two rooms' rows read apart. */
-    pane: agent.pane_id };
+    pane: agent.pane_id,
+    /**
+     * The phone's screens (mission-131): the hello says the computer offers connections between Hides (`deviceConnect`) and sends
+     * automations, one of them listed (`automations`); Hide Bot is on with its bot (`bots`); a second agent works (`working`); the
+     * listed agent has asked since `requestSince`, its prompt three hours before; and the mission is the listed agent's to
+     * conduct (`conductor`) and asks the operator on 알림 (`missionAsk`).
+     */
+    deviceConnect: false, automations: false, bots: false, working: false, requestSince: null as number | null, conductor: false, missionAsk: false,
+    /**
+     * The core's notice list (mission-135): the mission finished and still asks (`finished`); Hide Bot's thread 5 holds a question
+     * the operator read and left (`botRead`) and thread 6 a finished reply not read (`botReply`); `pastFrame` more missions ask past
+     * the missions frame's caps and `pastList` items past the list's own budget, counted in 내 차례 all the same.
+     */
+    finished: false, botRead: false, botReply: false, pastFrame: 0, pastList: 0,
+    /** Hide Bot's room with the desktop's agents and picks, its threads read and its picks kept (`phone-bot-room-fixture.ts`, mission-135);
+     * `agentsOff`, no agent switched on, so a bot with no pick has none. */
+    botRoom: false, agentsOff: false,
+    /**
+     * Files (mission-135 phone-files): the hello says the computer takes a reply's files (`attachments`) and a bot post's, and reads a
+     * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
+     * phone uploads among them, `botFiles` are thread 41's message's files, and `said` is a line the operator said in the session.
+     */
+    attachments: false, sentFiles: false, sent: new Map<string, Buffer>(), botFiles: [] as PhoneFileWire[], said: null as string | null,
+    /**
+     * What a bot thread's sessions made (phone-thread-head): thread 42's row carries it, the PR list holds its pull request, and
+     * `thread_looks` lists its two Views, `look` opening one.
+     */
+    threadMade: false,
+    /**
+     * The tray over a conversation's box (mission-135 tray-phone): the agent's session asks a question, has two Views not looked at
+     * and a child session and a subagent running, and thread 42 asks, has its Views and runs its agent's work in the background.
+     */
+    tray: false };
+  // What the phone uploaded, by stage: its name and bytes once it ended.
+  const uploads = new Map<string, { name: string; parts: Buffer[]; ended: boolean }>();
+  const room = botRoom(() => state.agentsOff, () => state.botFiles, (stage) => {
+    const upload = uploads.get(stage);
+    if (!upload?.ended) return undefined;
+    state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
+    return upload.name;
+  }, () => state.threadMade, () => state.tray);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -115,17 +174,43 @@ export async function startPhoneRelay(port = 0) {
     }
   };
   const groups = (): ServerFrame => ({ type: "agents", interface_language: state.interfaceLanguage, color_theme: null, devices: [{ device_id: "local", label: null, local: true, connected: true, needs_you: 1, working: 2 }, ...(state.reached ? [{ device_id: "mini", label: "Mac mini", connected: true, needs_you: 0, working: 0, link: "ssh" as const }] : [])], groups: [
-    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}) } as PhoneAgent & { kind: "agent" }] },
-    { group: "working", count: 2, rows: [] },
+    { group: "needs_you", count: 1, rows: [{ kind: "agent", ...agent, pane_id: state.pane, root_pane_id: state.pane, ...(state.tray ? TRAY_AGENT : {}), ...(state.sleeping ? { sleep: { state: "sleeping", since_unix_ms: 1 } } : {}), ...(state.requestSince !== null ? { request_since_unix_ms: state.requestSince, changed_at_unix_ms: state.requestSince - 3 * 3_600_000 } : {}) } as PhoneAgent & { kind: "agent" }] },
+    state.working
+      ? { group: "working", count: 1, rows: [{ kind: "agent", ...agent, pane_id: `${state.pane}-work`, root_pane_id: `${state.pane}-work`, group: "working", mark: "going", title: "Tidy the install guide", status_code: "working", demand: "none", line: null, emphasized: false, holds_notification: false, changed_at_unix_ms: Date.now() - 60_000 }] }
+      : { group: "working", count: 2, rows: [] },
   ] });
-  // One mission that waits on the Conductor's question, as the core's `missions` frame lists it.
+  // One mission that waits on the Conductor's question, as the core's `missions` frame lists it; finished, it keeps a raise it asks.
   const missions = (): ServerFrame => ({ type: "missions", failed: false, items: [{
-    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, status: "running", decision: "Sign the build?",
-    question: { key: 2, why: "The certificate expired", options: ["Sign it", "Wait"], recommend: 1, node: null, asked_at_unix_ms: 1 },
-    answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, stale: false,
-    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: null },
-    nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, attention: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null }],
-  }] });
+    id: "mission-one", title: "Ship the release", device_id: "test-device", device_label: null, answer: null, answer_failed: null, landing_order: [], created_at_unix_ms: Date.now() - 5 * 3_600_000, started_at_unix_ms: Date.now() - 5 * 3_600_000, stale: false,
+    ...(state.finished
+      ? { status: "done", closed_at_unix_ms: Date.now() - 40 * 60_000, decision: null, question: null, asks: [{ kind: "attention", node: "a", since_unix_ms: 1 }] }
+      : { status: "running", closed_at_unix_ms: null, decision: "Sign the build?", question: { key: 2, why: "The certificate expired", options: ["Sign it", "Wait"], recommend: 1, node: null, asked_at_unix_ms: 1 } }),
+    conductor: { present: true, takes_answers: true, name: "Conductor", agent_kind: "claude", agent: state.conductor ? { device_id: agent.device_id, pane_id: state.pane } : null },
+    nodes: [{ key: "a", title: "Bump the version", kind: "change", depends_on: [], status: "done", blocked: null, delivery: "pr", pr: 7, pr_state: "merged", base_pr: null, stage: null, landing: null, agent_runtime: "ended", worker_agent: "claude", agent: null, escalation: null,
+      attention: state.finished ? { reason: "conductor_failed", pr: null, to: "operator", since_unix_ms: 1, choices: ["leave", "drop"] } : null }],
+  }] } as ServerFrame);
+  const botThread = (number: number, over: Record<string, unknown>) => ({ number, bot: "hide", at_unix_ms: Date.now() - 600_000, last_at_unix_ms: Date.now() - 120_000, last_reply_at_unix_ms: Date.now() - 120_000, agent: "claude", files: 0, replies: 1, sessions: 0, wait: null, blocked: null, rev: 1, unread: false, mark_read: false, ...over });
+  const bots = (): ServerFrame => state.botRoom ? room.frame() : ({ type: "bots", asks: [],
+    bots: [{ id: "hide", name: "Hide", default: true, look: null, agent: "claude", model: null, effort: null, unread: state.botReply, turn: false, counts: { asking: 0, active: 0 }, more: false }],
+    rows: [
+      ...(state.botRead ? [botThread(5, { title: "Rotate the signing key", state: "asking", mark: "turn", mark_read: true, line: { kind: "text", text: "Make a new key?" } })] : []),
+      ...(state.botReply ? [botThread(6, { title: "Summarise the release notes", state: "done", mark: "done", unread: true, line: { kind: "text", text: "The notes are ready" } })] : []),
+    ],
+    resting: state.botRead ? [{ id: "desk:5:9", thread: 5, bot: "hide", title: "Rotate the signing key", since_unix_ms: Date.now() - 120_000, ask: { kind: "bot", line: "Make a new key?" } }] : [],
+  } as ServerFrame);
+  // The core's notice list as a phone reads it: the agent's turn counted (its row is the agents frame's), the own lines with their
+  // places, and what a frame or the list's budget left out counted in 내 차례 too.
+  const notices = (): ServerFrame => {
+    const item = (kind: string, place: Record<string, unknown>, group: string) => ({ kind, place: { device: "test-device", ...place }, group, alerts: { dot: group !== "seen", count: group === "needs_you", push: group === "needs_you" } });
+    const asked = state.missionAsk || state.finished;
+    const items = [
+      ...(asked ? [item(state.finished ? "finished_mission_ask" : "mission_ask", { kind: "mission", id: "mission-one" }, "needs_you")] : []),
+      ...Array.from({ length: state.pastFrame }, (_, at) => item("mission_ask", { kind: "mission", id: `mission-past-${at}` }, "needs_you")),
+      ...(state.bots && state.botReply ? [item("bot_thread_unread_reply", { kind: "bot", bot: "hide", thread: 6 }, "done")] : []),
+      ...(state.bots && state.botRead ? [item("bot_thread_read_question", { kind: "bot", bot: "hide", thread: 5 }, "seen")] : []),
+    ];
+    return { type: "notices", items, omitted: state.pastList, needs_you: 1 + (asked ? 1 : 0) + state.pastFrame + state.pastList } as ServerFrame;
+  };
   const server = createServer(servePhoneDist);
   const relay = new WebSocketServer({ server, maxPayload: 65_536 });
   const send = async (id: number, frame: ServerFrame) => {
@@ -141,17 +226,28 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0 });
       await send(id, groups());
       await send(id, missions());
+      if (state.automations) await send(id, { type: "automations", zone: "UTC", items: [{ id: "nightly", name: "Nightly build", schedule: { kind: "weekdays", time: "09:00" }, next_run_at_unix_ms: Date.now() + 3_600_000, running: false, unseen: 0, records: [] }] });
+      if (state.bots) await send(id, bots());
+      if (state.threadMade) await send(id, { type: "prs", projects: [prProject()], items: [pr(MADE_PR.number, { title: MADE_PR.title, url: MADE_PR.url })], feedback: null });
+      await send(id, notices());
     } else if (data.type === "ping") await send(id, { type: "pong", id: Number(data.id) });
     else if (data.type === "open" || data.type === "view") {
-      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 }], before: null });
+      await send(id, { type: "conversation", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", mode: "reset", messages: [
+        { id: 1, who: "agent", text: "The encrypted connection is ready.", truncated: false, at_ms: 1 },
+        ...(state.said === null ? [] : [{ id: 2, who: "you" as const, text: state.said, truncated: false, at_ms: Date.now() - 60_000 }]),
+      ], before: null });
       await send(id, { type: "rows", device_id: agent.device_id, pane_id: agent.pane_id, state: "ok", text: state.rows, lines: 1, more: false });
       // An HTML file the agent opened, sent as hided sends it: one document with its files folded in.
       if (state.html !== null) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: "v-html", kind: "html", name: "mockup.html", unseen: true, at: Date.now() }], omitted: 0 });
+      else if (state.tray) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: TRAY_VIEWS(), omitted: 0 });
       else if (state.look) await send(id, { type: "looks", device_id: agent.device_id, pane_id: agent.pane_id, views: [{ id: state.look.id, kind: state.look.kind, name: state.look.name, unseen: true, at: Date.now() }], omitted: 0 });
+    } else if (data.type === "thread_looks" && (state.threadMade || state.tray)) {
+      const views: LookRow[] = (MADE.outputs ?? []).map((one, at) => ({ id: one.id, kind: one.kind, name: one.label, unseen: !one.seen, at: Date.now() - (at + 1) * 60_000 }));
+      await send(id, { type: "looks", thread: Number(data.thread), views, omitted: 0 });
     } else if (data.type === "look_open" && state.look) {
       const look = state.look;
       const request_id = String(data.request_id);
@@ -161,6 +257,28 @@ export async function startPhoneRelay(port = 0) {
       await send(id, { type: "look_head", request_id, view_id: look.id, mode: look.mode, size: look.bytes.length, total: look.bytes.length, truncated: false, chunks: parts.length });
       transfer = { id, requestId: request_id, viewId: look.id, parts, sent: 0, acked: 0, ended: false };
       await pump();
+    } else if (data.type === "still_open" && typeof data.sent === "string") {
+      // A sent picture by its stored name, in the transfer a look takes; a name Hide keeps no picture under is not found.
+      const request_id = String(data.request_id);
+      const bytes = state.sent.get(data.sent);
+      if (!state.sentFiles || !bytes) { await send(id, { type: "look_result", request_id, view_id: data.sent, state: "not_found" }); return; }
+      const parts: string[] = [];
+      for (let at = 0; at < bytes.length; at += LOOK_CHUNK) parts.push(bytes.subarray(at, at + LOOK_CHUNK).toString("base64"));
+      // A picture as its image, any other sent file as hided reads a document: Markdown by its name, else its text.
+      const mode = /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(data.sent) ? "image" : data.sent.endsWith(".md") ? "markdown" : "text";
+      await send(id, { type: "look_head", request_id, view_id: data.sent, mode, size: bytes.length, total: bytes.length, truncated: false, chunks: parts.length });
+      transfer = { id, requestId: request_id, viewId: data.sent, parts, sent: 0, acked: 0, ended: false };
+      await pump();
+    } else if (data.type === "attach_begin") {
+      uploads.set(String(data.stage), { name: String(data.name), parts: [], ended: false });
+      await send(id, { type: "attach_ack", stage: String(data.stage), begun: true });
+    } else if (data.type === "attach_chunk") {
+      uploads.get(String(data.stage))?.parts.push(Buffer.from(String(data.data), "base64"));
+      await send(id, { type: "attach_ack", stage: String(data.stage), seq: Number(data.seq) });
+    } else if (data.type === "attach_end") {
+      const upload = uploads.get(String(data.stage));
+      if (upload) upload.ended = true;
+      await send(id, { type: "attach_ack", stage: String(data.stage), done: true });
     } else if (data.type === "look_ack") {
       if (transfer && transfer.requestId === data.request_id) transfer.acked = Math.max(transfer.acked, Number(data.seq) + 1);
       await pump();
@@ -188,6 +306,14 @@ export async function startPhoneRelay(port = 0) {
     else if (data.type === "start_sheet" && data.open) await send(id, { type: "start_catalog", targets: [{ id: "checkout-one", device_id: "test-device", place: "project · main", device_label: null, connected: true }], core_platform: "macos aarch64", kinds: [{ id: "claude", models: [] }], remembered: { kind: "claude", models: {} } });
     else if (data.type === "start_agent") await send(id, { type: "start_result", request_id: String(data.request_id), ok: true, reason: null, device_id: agent.device_id, pane_id: agent.pane_id });
     else if (data.type === "answer_mission") await send(id, { type: "mission_result", request_id: String(data.request_id), mission: String(data.mission), ok: !state.refuseMission, reason: state.refuseMission || null });
+    else if (data.type === "bot_thread" && state.botRoom) {
+      const call = data.call as Record<string, Record<string, unknown>>;
+      const result = room.answer(call);
+      await send(id, { type: "bot_thread_result", request_id: String(data.request_id), ...result });
+      // A post the core took is a new row in the room, sent as the core's next bots frame.
+      if (call.send && result.ok) await send(id, bots());
+    }
+    else if (data.type === "bot_select" && state.botRoom) { room.select(data.select as BotSelect); await send(id, bots()); }
     else if (data.type === "wake_agent") { state.sleeping = false; await send(id, { type: "sleep_result", request_id: String(data.request_id), sleep_id: `${agent.device_id}|${agent.pane_id}`, ok: true, reason: null }); await send(id, groups()); }
   };
   relay.on("connection", (ws) => {
@@ -226,4 +352,54 @@ export async function startPhoneRelay(port = 0) {
       stop: async () => { for (const socket of relay.clients) socket.terminate(); relay.close(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); await peer.stop(); },
     };
   } catch (error) { relay.close(); server.close(); await peer.stop(); throw error; }
+}
+
+/**
+ * A Playwright test with a fake computer behind the relay (`startPhoneRelay`): the page's socket to the external relay is routed to
+ * the fixture's own server and its native Noise peer, by room, so a test that adds a second computer's room to `relayEndpoints`
+ * reaches it too.
+ */
+export const relayTest = base.extend<{ relay: Awaited<ReturnType<typeof startPhoneRelay>> }>({
+  relay: async ({ page }, use, info) => {
+    const relay = await startPhoneRelay();
+    // Replace only the external relay endpoint; frames pass through its local server and native Noise peer.
+    await page.routeWebSocket("wss://relay.withhide.dev/ws", (socket) => {
+      let upstream: WebSocket | null = null;
+      const pending: (string | Buffer)[] = [];
+      socket.onMessage((frame) => {
+        if (!upstream) {
+          const url = relay.relayEndpoints.get(JSON.parse(String(frame)).room);
+          if (!url) { socket.close(); return; }
+          const next = new WebSocket(url); upstream = next;
+          next.on("open", () => { for (const item of pending.splice(0)) next.send(item); });
+          next.on("message", (bytes, binary) => socket.send(binary ? Buffer.from(bytes as Buffer) : bytes.toString()));
+          next.on("close", () => socket.close());
+          next.on("error", () => socket.close());
+        }
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(frame);
+        else if (pending.length < 16) pending.push(frame);
+        else socket.close();
+      });
+      socket.onClose(() => upstream?.close());
+    });
+    try { await use(relay); } finally {
+      if (info.status !== info.expectedStatus) console.warn("phone fixture failure", {
+        types: relay.received.slice(-16).map((message) => message.type ?? message.client_kind), errors: relay.errors.slice(-8),
+        browser: await page.evaluate(async () => ({ permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
+          workers: (await navigator.serviceWorker.getRegistrations()).map((worker) => ({ scope: new URL(worker.scope).pathname.startsWith("/push/") ? "device" : "root", active: worker.active?.state, installing: worker.installing?.state })) })).catch(() => "page unavailable"),
+      });
+      await page.goto("about:blank"); await relay.stop();
+    }
+  },
+});
+
+/**
+ * Pairs the page with the fake computer through its QR, as a person does, and waits for its list; `origin` is the page's own
+ * origin when it already keeps another computer, whose relay routes this one's room (the phone keeps its computers per origin).
+ */
+export async function pairRelay(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, origin = relay.origin): Promise<void> {
+  await page.goto(origin + "/" + new URL(relay.qr).hash);
+  // The page's own words: Connect, or 연결 on a phone in Korean.
+  await page.getByRole("button", { name: /^(Connect|연결)$/ }).click();
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
 }

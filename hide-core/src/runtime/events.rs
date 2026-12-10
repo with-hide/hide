@@ -1177,6 +1177,8 @@ pub(super) struct MissionMaterialPayload {
 /// its link's token: an open one takes its area, a closed one opens again
 /// from what the link kept (PRD mission-human-gate D-20). Exactly one of
 /// `key` and `node` names the row's owner; any other press opens nothing.
+/// A press in a Hide Bot thread names `thread`, and the View opens on that
+/// thread's desk instead (operator decision 2026-12-09).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionViewReopenPayload {
@@ -1191,6 +1193,9 @@ pub(super) struct MissionViewReopenPayload {
     /// (`LinkedView::reopen`); the phone's names one, the desktop's none.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// The Hide Bot thread the press was made in, whose desk it opens on.
+    #[serde(default)]
+    pub(super) thread: Option<u64>,
 }
 
 /// `mission_end`: the operator's `미션 종료` from a mission's map: the
@@ -1200,6 +1205,19 @@ pub(super) struct MissionViewReopenPayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionEndPayload {
     pub(super) mission: String,
+}
+
+/// `mission_rename`: a person names a mission from its map, or with `node`
+/// one of its nodes, or goes back to the plan's title with `null`
+/// (with-hide/hide#3465), answered on `status.mission_rename`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionRenamePayload {
+    pub(super) request_id: String,
+    pub(super) mission: String,
+    #[serde(default)]
+    pub(super) node: Option<String>,
+    pub(super) title: Option<String>,
 }
 
 /// `mission_handover`: the operator's 이어받기 of a Conductor that is still
@@ -1550,6 +1568,15 @@ pub(super) struct PeerMachinesPayload {
     pub(super) machines: Vec<crate::peer_machines::PeerMachine>,
 }
 
+/// How this machine's own Hide takes an update and whether it keeps itself
+/// matched, sent by hided when either changes (with-hide/hide#3786).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OwnUpdatesPayload {
+    pub(super) takes: crate::peer_machines::PeerTakes,
+    pub(super) auto_match: bool,
+}
+
 /// The panes of other machines' work on this machine, sent by hided
 /// whenever a guest's node said its panes changed (PRD device-connect-iroh
 /// D-77 (5)). The whole list each time, as the paired machines are.
@@ -1707,6 +1734,18 @@ pub(super) struct FirstRunDraftPayload {
     pub(super) devices: Option<Vec<String>>,
     pub(super) project_device: Option<String>,
     pub(super) project_form: Option<crate::model::FirstRunProjectForm>,
+    /// Absent leaves the way as it is; `null` takes it back (Back to the
+    /// picker), a way sets it.
+    #[serde(default, deserialize_with = "present")]
+    pub(super) way: Option<Option<crate::model::FirstRunWay>>,
+}
+
+/// A field that is present, `null` included, as `Some`; serde's `default`
+/// leaves an absent one `None`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1988,6 +2027,7 @@ pub(super) enum Event {
     MachineProfileConnect(MachineProfileConnectPayload),
     UiAttached(UiAttachedPayload),
     PeerMachines(PeerMachinesPayload),
+    OwnUpdates(OwnUpdatesPayload),
     GuestPanes(GuestPanesPayload),
     PeerWork(PeerWorkPayload),
     DeviceSwitch(DeviceSwitchPayload),
@@ -2034,6 +2074,7 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
     MissionAttention(super::mission_health::MissionAttentionPayload),
@@ -2410,6 +2451,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 _ => Err(invalid_payload("device_switch")),
             })
         }
+        "own_updates" => decode!(OwnUpdatesPayload, OwnUpdates),
         "peer_machines" => {
             decode!(PeerMachinesPayload, PeerMachines).and_then(|event| match &event {
                 Event::PeerMachines(payload) if crate::peer_machines::valid(&payload.machines) => {
@@ -2468,6 +2510,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
         "mission_attention" => decode!(
@@ -2874,6 +2917,15 @@ impl Runtime {
             }
             Event::PeerWork(payload) => self.take_peer_work(&payload.key, payload.work),
             Event::DeviceSwitch(payload) => self.device_switch(payload),
+            Event::OwnUpdates(payload) => {
+                let told = Some(crate::peer_machines::OwnUpdates {
+                    takes: payload.takes,
+                    auto_match: payload.auto_match,
+                });
+                let changed = self.snapshot.navigator.own_updates != told;
+                self.snapshot.navigator.own_updates = told;
+                changed
+            }
             Event::PeerMachines(payload) => {
                 let mut machines = payload.machines;
                 self.name_helper_devices(&mut machines);
@@ -2885,7 +2937,8 @@ impl Runtime {
                     self.feed_usage_sources();
                 }
                 self.core_machines_told();
-                changed
+                let failed = changed && self.note_peer_update_failures();
+                changed || failed
             }
             Event::AiSettings(payload) => self.apply_ai_settings(payload),
             Event::RetryConnect(payload) => self.retry_remote_device(&payload.target_id),
@@ -4657,6 +4710,7 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)
             }

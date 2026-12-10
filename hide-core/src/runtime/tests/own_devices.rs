@@ -27,6 +27,7 @@ impl NodeLink for HolderNode {
                 call: PaneCall::Recovered { .. },
             } => Ok(serde_json::to_value(HolderRecovery {
                 owner: 1,
+                last_request: 0,
                 closed: Vec::new(),
                 ended: Vec::new(),
                 present: Vec::new(),

@@ -11,12 +11,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::bots::PhoneThreadRow;
+use super::bots::{PhoneBotAskKind, PhoneThreadRow, phone_ask_kind};
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::model::{
     DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskContextUsage,
-    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyState, DeskThreadRow,
+    DeskMention, DeskMentionKind, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskReplyState,
+    DeskSelection, DeskThreadAskKind, DeskThreadRow, ThreadChoice,
 };
 use hide_desk::AdapterId;
 
@@ -50,6 +51,56 @@ pub struct PhoneThreadPage {
     /// unknown, and from a computer whose page carries none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<DeskContextUsage>,
+    /// The thread's agent, model, effort and profile, the desktop page's
+    /// own (`DeskThreadPage`), which the phone's reply box draws in the
+    /// desktop's agent bar, its agent fixed (D-10, mission-135). An
+    /// addition an older phone page reads past.
+    pub selection: DeskSelection,
+    /// The model and the effort the bar shows, each with where it came from,
+    /// the desktop page's own (`DeskThreadPage::choice`): what was picked,
+    /// else what the thread's session ran with. Absent where neither says,
+    /// so an older phone reads past it.
+    #[serde(skip_serializing_if = "ThreadChoice::is_empty")]
+    pub choice: ThreadChoice,
+    /// What the thread asks, read or not, until it is answered or folded
+    /// (`DeskThreadPage::question`): the 확인할 것 of the tray over its box,
+    /// as the desktop's tray reads it; the pane of a session it names stays
+    /// on the Mac. Absent while none stands, so an older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<PhoneThreadQuestion>,
+    /// The question the thread holds while `question` is another ask before
+    /// it (`DeskThreadPage::held_question`), the tray's second line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_question: Option<PhoneThreadQuestion>,
+}
+
+/// A thread's question as the phone is sent it: its id, since when it
+/// asks and its words (`PhoneBotAskKind`, as the bot's 내 차례 line).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneThreadQuestion {
+    pub id: String,
+    pub since_unix_ms: u64,
+    pub ask: PhoneBotAskKind,
+}
+
+/// The page's question as the core writes it (`DeskThreadPage::question`),
+/// read only as far as the phone shows it, its words through the one
+/// mapping a 내 차례 line takes (`phone_ask_kind`).
+#[derive(Deserialize)]
+struct QuestionIn {
+    id: String,
+    since_unix_ms: u64,
+    ask: DeskThreadAskKind,
+}
+
+impl From<QuestionIn> for PhoneThreadQuestion {
+    fn from(question: QuestionIn) -> Self {
+        Self {
+            id: question.id,
+            since_unix_ms: question.since_unix_ms,
+            ask: phone_ask_kind(&question.ask),
+        }
+    }
 }
 
 fn is_zero(value: &usize) -> bool {
@@ -81,8 +132,30 @@ pub struct PhoneThreadHead {
     #[serde(skip_serializing_if = "is_false")]
     pub truncated: bool,
     pub mentions: Vec<PhoneMention>,
-    pub files: Vec<String>,
+    pub files: Vec<PhoneFile>,
     pub at_unix_ms: u64,
+}
+
+/// A file the operator sent with a message: the name it had, and the name
+/// Hide kept it under when it has that shape (`stored`, the desktop's
+/// `SentAttachment::stored`), by which the phone reads a picture back
+/// (`still_open` with `sent`); the folder it is kept in stays on the Mac.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneFile {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored: Option<String>,
+}
+
+impl From<FileIn> for PhoneFile {
+    fn from(file: FileIn) -> Self {
+        let last = file.path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let stored = hide_node_link::attachments::sent_name(last).then(|| last.to_owned());
+        Self {
+            name: file.name,
+            stored,
+        }
+    }
 }
 
 /// A chip in the operator's words: its kind and name, the token in the
@@ -130,7 +203,12 @@ pub enum PhoneItem {
         truncated: bool,
         at_ms: u64,
         mentions: Vec<PhoneMention>,
-        files: Vec<String>,
+        files: Vec<PhoneFile>,
+        /// The outside connection that wrote it, by its name then (PRD
+        /// external-connections B11, B38), which the phone names it under;
+        /// absent for the operator's and an older phone reads past it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection: Option<String>,
     },
     /// The bot's reply: its words with `@session(<pane> <name>)` and
     /// `@mission(<id> <title>)` as the core read them.
@@ -157,6 +235,10 @@ pub enum PhoneItem {
         /// Present for a reply without closing words.
         #[serde(skip_serializing_if = "Option::is_none")]
         command_finished: Option<bool>,
+        /// Why a stopped reply ended and how long it worked, the end line
+        /// the phone draws under it (mission-132); none from a Mac before.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        end: Option<DeskReplyEnd>,
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
@@ -244,6 +326,20 @@ struct PageIn {
     cards: Vec<CardIn>,
     #[serde(default)]
     context: Option<DeskContextUsage>,
+    #[serde(default)]
+    agent: Option<AdapterId>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    choice: ThreadChoice,
+    #[serde(default)]
+    question: Option<QuestionIn>,
+    #[serde(default)]
+    held_question: Option<QuestionIn>,
 }
 
 #[derive(Deserialize)]
@@ -260,6 +356,8 @@ struct HeadIn {
 #[derive(Deserialize)]
 struct FileIn {
     name: String,
+    #[serde(default)]
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -308,6 +406,8 @@ enum ItemIn {
         mentions: Vec<DeskMention>,
         #[serde(default)]
         attachments: Vec<FileIn>,
+        #[serde(default)]
+        author: crate::model::DeskThreadOpener,
     },
     Reply {
         id: u64,
@@ -325,6 +425,8 @@ enum ItemIn {
         lines: Vec<ReplyLineIn>,
         #[serde(default)]
         lines_cut: u32,
+        #[serde(default)]
+        end: Option<DeskReplyEnd>,
     },
     Letter {
         id: u64,
@@ -427,7 +529,7 @@ impl PhoneThreadPage {
                     .head
                     .attachments
                     .into_iter()
-                    .map(|file| file.name)
+                    .map(PhoneFile::from)
                     .collect(),
                 at_unix_ms: page.head.at_unix_ms,
             },
@@ -443,6 +545,15 @@ impl PhoneThreadPage {
                 .collect(),
             queued_cut: 0,
             context: page.context,
+            selection: DeskSelection {
+                agent: page.agent,
+                model: page.model,
+                effort: page.effort,
+                profile: page.profile,
+            },
+            choice: page.choice,
+            question: page.question.map(PhoneThreadQuestion::from),
+            held_question: page.held_question.map(PhoneThreadQuestion::from),
         };
         // Queued posts the phone shows whole until they and the newest item
         // pass the budget: then each is cut to its start, the oldest first,
@@ -623,6 +734,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             mentions,
             attachments,
+            author,
         } => {
             let (text, truncated) = capped(plain_mentions(&text, &mentions));
             PhoneItem::User {
@@ -631,7 +743,12 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 truncated,
                 at_ms,
                 mentions: phone_mentions(&mentions),
-                files: attachments.into_iter().map(|file| file.name).collect(),
+                files: attachments.into_iter().map(PhoneFile::from).collect(),
+                connection: match author {
+                    crate::model::DeskThreadOpener::Connection { name, .. } => Some(name),
+                    crate::model::DeskThreadOpener::Operator
+                    | crate::model::DeskThreadOpener::Automation { .. } => None,
+                },
             }
         }
         ItemIn::Reply {
@@ -645,6 +762,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             automations,
             lines,
             lines_cut,
+            end,
         } => {
             // As on desktop, a turn with visible work has an activity
             // line. Only a successful empty reply with no activity shows
@@ -685,6 +803,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 progress,
                 progress_cut: false,
                 command_finished,
+                end,
             }
         }
         ItemIn::Letter {
@@ -893,6 +1012,48 @@ mod tests {
         assert_eq!(wire["items"][2]["command_finished"], true);
     }
 
+    /// PRD external-connections B11, B38: a post an outside connection
+    /// wrote names it on the phone, by the name it kept; the operator's
+    /// and an automation's posts carry no name there.
+    #[test]
+    fn a_connections_post_names_the_connection_on_the_phone() {
+        let wire = page(json!([
+            {"kind": "user", "id": 7, "text": "mine", "at_ms": 7},
+            {"kind": "user", "id": 8, "text": "theirs", "at_ms": 8,
+                "author": {"kind": "connection", "id": "00000000000000a7", "name": "Hermes"}},
+            {"kind": "user", "id": 9, "text": "scheduled", "at_ms": 9,
+                "author": {"kind": "automation", "id": "a1", "name": "daily", "day": "12-06"}}
+        ]));
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let named: Vec<_> = wire["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.get("connection").cloned())
+            .collect();
+        assert_eq!(named, [None, Some(json!("Hermes")), None]);
+        assert!(!wire.to_string().contains("00000000000000a7"));
+    }
+
+    /// A stopped reply reaches the phone with the end the core wrote, which
+    /// it draws as the desktop's end line; a reply without one carries none.
+    #[test]
+    fn a_stopped_replys_end_reaches_the_phone() {
+        let wire = page(json!([
+            {"kind": "reply", "id": 10, "agent": "claude", "text": "Reading", "at_ms": 10, "state": "stopped",
+                "end": {"reason": "interrupted", "worked_ms": 25000}},
+            {"kind": "reply", "id": 11, "agent": "claude", "text": "Kept before", "at_ms": 11, "state": "stopped"}
+        ]));
+        let wire = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let replies = wire["items"].as_array().unwrap();
+        let end = |id: u64| replies.iter().find(|item| item["id"] == id).unwrap()["end"].clone();
+        assert_eq!(
+            end(10),
+            json!({"reason": "interrupted", "worked_ms": 25000})
+        );
+        assert_eq!(end(11), Value::Null);
+    }
+
     #[test]
     fn the_newest_reply_keeps_its_latest_progress_when_activity_fills_the_frame() {
         // JSON escapes each newline, so activity alone can push this bounded
@@ -924,6 +1085,60 @@ mod tests {
         assert_eq!(*command_finished, Some(false));
     }
 
+    /// mission-135 phone-files: a sent file reaches the phone as its name and
+    /// the name Hide kept it under, the folder never; a path whose last part
+    /// is not a name Hide gives (a file named in place) has no stored name.
+    #[test]
+    fn a_sent_file_carries_the_name_hide_kept_it_under_and_no_folder() {
+        let stored = "01234567-0123-4123-8123-0123456789ab-0-화면.png";
+        let files = |path: &str| {
+            let mut wire = page(json!([
+                {"kind": "user", "id": 2, "text": "봐 줘", "at_ms": 2, "mentions": [],
+                    "attachments": [{"name": "화면.png", "bytes": 3, "path": path}]},
+            ]));
+            wire["head"]["attachments"] = json!([{"name": "화면.png", "bytes": 3, "path": path}]);
+            let page = PhoneThreadPage::of_wire(wire).unwrap();
+            let PhoneItem::User { files, .. } = &page.items[0] else {
+                panic!("the operator's message");
+            };
+            assert_eq!(
+                &page.head.files, files,
+                "the first post's files as a message's"
+            );
+            serde_json::to_value(files).unwrap()
+        };
+        for folder in ["/secret/state/desk/", "C:\\secret\\state\\desk\\"] {
+            let sent = files(&format!("{folder}{stored}"));
+            assert_eq!(sent, json!([{"name": "화면.png", "stored": stored}]));
+            assert!(!sent.to_string().contains("secret"), "{sent}");
+        }
+        assert_eq!(
+            files("/secret/notes/화면.png"),
+            json!([{"name": "화면.png"}])
+        );
+    }
+
+    /// mission-135 tray-phone: the page carries the thread's question as
+    /// the desktop's tray reads it, its words cut to one line and the pane of
+    /// a session it names left on the Mac; a page with none carries none.
+    #[test]
+    fn a_page_carries_its_question_for_the_tray_without_a_pane() {
+        let mut wire = page(json!([]));
+        wire["question"] = json!({"id": "desk:4:9", "thread": 4, "bot": "b", "title": "t", "since_unix_ms": 9,
+            "ask": {"kind": "session", "name": "release-check", "pane_id": "secret-pane-1", "line": "키를 바꿀까요?\n둘째 줄"},
+            "menu": {"replies": 1, "unread": false, "running": 0}});
+        let sent = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(
+            sent["question"],
+            json!({"id": "desk:4:9", "since_unix_ms": 9,
+                "ask": {"kind": "session", "name": "release-check", "line": "키를 바꿀까요?"}})
+        );
+        assert!(!sent.to_string().contains("secret-pane"), "{sent}");
+        let none =
+            serde_json::to_value(PhoneThreadPage::of_wire(page(json!([]))).unwrap()).unwrap();
+        assert!(none.get("question").is_none());
+    }
+
     /// B36, B46, B49: the thread's words, its letters, what the bot
     /// answered, its question card and the missions a reply names reach the
     /// phone; no path, tool call, letter body, record or output does.
@@ -949,7 +1164,13 @@ mod tests {
         ])))
         .unwrap();
         assert_eq!(page.head.text, "@hide-site 서명 확인해 줘");
-        assert_eq!(page.head.files, ["a.png"]);
+        assert_eq!(
+            page.head.files,
+            [PhoneFile {
+                name: "a.png".to_owned(),
+                stored: None
+            }]
+        );
         let kinds: Vec<&str> = page
             .items
             .iter()

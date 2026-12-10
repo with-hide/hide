@@ -78,10 +78,11 @@ A new platform is one entry here, a runner that builds it, and its row in [docs/
 
 # Peer link
 
-`peer-link.json` is what two machines that each run Hide say to each other on their one connection ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#the-peer-connection)): the ALPN, the spelling of a key, the hello and the link versions this build speaks, every stream kind with its tag, its priority and whether it needs a grant, the close codes, the pairing, revoke and management messages, the messages of the two cores' own stream, the event a core hands another and the limits of the box that keeps it, the limits of a build a guest sends and the programs a host runs its node with, a guest node's launch contract (its arguments, its folder and socket names with the longest socket tail they make, its ready and idle lines and exit codes, how many guests a host has at work at once, and how a guest's installation is named in the host account's agent settings, where the guest's build writes its hook entries and the host's build takes them out), the tap's frames and its cap, and the list of panes a guest keeps.
+`peer-link.json` is what two machines that each run Hide say to each other on their one connection ([docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md#the-peer-connection)): the ALPN, the spelling of a key, the hello and the link versions this build speaks, every stream kind with its tag, its priority and whether it needs a grant, the close codes, the pairing, revoke and management messages, the messages of the two cores' own stream and the fields, kinds and limits of the work list a machine tells (`told`), the event a core hands another and the limits of the box that keeps it, the limits of a build a guest sends and the programs a host runs its node with, a guest node's launch contract (its arguments, its folder and socket names with the longest socket tail they make, its ready and idle lines and exit codes, how many guests a host has at work at once, and how a guest's installation is named in the host account's agent settings, where the guest's build writes its hook entries and the host's build takes them out), the tap's frames and its cap, and the list of panes a guest keeps.
 `hide-peer-protocol` is the writer: `contract::shape` builds the file's content from the crate's own constants and types, and its test `the_committed_contract_is_what_the_code_speaks` fails until this file matches.
 The crate also includes the file in its source, and a build that is not a release sends the file's hash in its hello, so two development builds of different contracts refuse each other instead of misreading one another.
 A change to it is a change to what a peer of another build reads: add a field or a message type an older reader skips, and raise the link version (`hello::NEWEST_LINK`) for anything an older reader would misread.
+Four fields of `told` the file lists as `{}` are carried whole in the shape hide-core gives its phones: an agent row's `line` (`tally::phone::Line`), `turn` (`AgentTurnSnapshot`) and `ask` (`agent_state::turn::Ask`), and a mission line's `mission` (`PhoneMission`); a change to one of those types is a change to this wire too, which `PHONE_PROTOCOL` does not guard, and a reader of another build draws a row whose shape it cannot read as from a build that told none (`withoutToldShapes`, `web/src/guestWork.ts`).
 `fixtures/peer-link/event-box.jsonl` is a guest node's box as recorded: its first line as this build writes one, its second with fields a later build of the same guest might add.
 A `letter` event's body is the guest's own build's on both ends (`pane`, the `terminal` the node proved its sender in, and the `command`), so the peer contract names only the line around it.
 The node's tests read it as the box an earlier node left (`hided/src/guest_node/event_box.rs`, `hided/tests/it/guest_node.rs`): every line goes to the guest's core as it was written, and this build's own line matches the first field for field, so the build before and the build after read the same box.
@@ -91,6 +92,19 @@ Regenerate `peer-link.json` from that crate alone, so the keys come out in one o
 ```sh
 bash scripts/verify-cargo.sh build -p hide-peer-protocol --example export_contract
 target/debug/examples/export_contract > contracts/peer-link.json
+```
+
+# Notice surfaces
+
+`notice-surfaces.json` is the notice table: every kind of item the operator can be shown (an agent's turn, a mission's ask, an automation stopped for a person, a Hide Bot thread's question, a paired machine's line, and the rest) against every surface that shows one (the sidebar's 내 차례 and 읽을 것, the task list, a row's mark, a bot's tile, the automation line's number, the Missions screen, the phone's lists and 알림 tab, a notice, the app's number and the device tile), and the cells where a surface does not show an item as its row says yet (`known_gaps`), each with its number on the notice map of 2026-12-05 and whether a list of the core's or a screen's own derivation decides it.
+`hide-core/src/agent_state/notice_table.rs` is the writer: `row` is a `match` over the kinds, so a new kind does not compile until its row says where it shows, and `contract` builds this file, which its test `the_committed_contract_is_what_the_table_says` holds equal.
+The core keeps one list of notice items that names each item's kind (`navigator.notices`, `hide-core/src/agent_state/notices.rs`), which the desktop's screens draw: the build refuses a kind without a row, and the core test refuses a new kind of own line (`OwnGroups`) without one; a new state of an existing list is held by review (`docs/CODE_REVIEW.md`, Fragmentation).
+`hide-core/src/runtime/tests/notice_table.rs` checks the core's own lists against it, one fixture per kind, and `web/src/noticeSurfaces.test.ts` reads this file to check what the screens draw of that list; a known gap is held to what it shows today until it closes and is struck, and a gap not pinned in `notice_table.rs` fails, so the list only shrinks.
+Regenerate it from that crate alone and never edit it by hand:
+
+```sh
+bash scripts/verify-cargo.sh build -p hide-core --example export_notice_surfaces
+target/debug/examples/export_notice_surfaces > contracts/notice-surfaces.json
 ```
 
 # App identity
@@ -105,3 +119,8 @@ The usage sentences but the local network one are Electron's own; `desktop/scrip
 `fixtures/mission-card.json` is the table of cases that holds the phone's copy of the desktop card's rules equal to the desktop's: a mission step (`node`) and the machine's profiles and model lists in, the worker row (`run`) and the steps bar (`step_bar`) the card draws out, and for a case with a plan's `gate` (`when`, `after`) the cells before its 👤 pin (`pin`), which the core decides (`gate_pin`) and both screens draw.
 The core reads it in `a_steps_card_facts_are_the_ones_the_desktop_decides` (`hide-core/src/agent_state/tally/phone/missions.rs`), which builds the phone frame from each case, and the web shell in `web/src/missionCard.test.ts`, which runs the desktop's own `nodeRun` and `nodeSteps` on it; both compare with the same expected values, so a rule changed on one side fails the other's test.
 Add a case when either side's rule gains a branch; the expected values are the card's, written by hand, never copied from either side's output.
+
+# Outside reads
+
+`outside-reads.json` is the most of an outside file one read asks of a desktop window (`max_read_bytes`): the window refuses a larger ask (`desktop/src/main/browserCdp.ts` reads the file), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, which its test holds equal to the file, with every caller's ask inside it).
+Another computer's screen reads an outside page's files and an outside image, PDF or text file up to it ([docs/browser-displays/other-computer.md](../docs/browser-displays/other-computer.md#a-page-in-another-computers-screen), Its outside files); the phone asks less.

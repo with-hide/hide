@@ -1,45 +1,12 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test as base, type Page } from "@playwright/test";
-import { WebSocket } from "ws";
+import { expect, type Page } from "@playwright/test";
 import qrcode from "qrcode-generator";
 import { screenshot } from "./wire";
-import { LOOK_CHUNK, startPhoneRelay } from "./phone-relay-fixture";
+import { LOOK_CHUNK, pairRelay, relayTest, startPhoneRelay } from "./phone-relay-fixture";
 import { installBrowserPush } from "./phone-push-platform";
 import { PHONE_PROTOCOL } from "../src/mobile/phoneVersion";
-const test = base.extend<{ relay: Awaited<ReturnType<typeof startPhoneRelay>> }>({
-  relay: async ({ page }, use, info) => {
-    const relay = await startPhoneRelay();
-    // Replace only the external relay endpoint; frames pass through its local server and native Noise peer.
-    await page.routeWebSocket("wss://relay.withhide.dev/ws", (socket) => {
-      let upstream: WebSocket | null = null;
-      const pending: (string | Buffer)[] = [];
-      socket.onMessage((frame) => {
-        if (!upstream) {
-          const url = relay.relayEndpoints.get(JSON.parse(String(frame)).room);
-          if (!url) { socket.close(); return; }
-          const next = new WebSocket(url); upstream = next;
-          next.on("open", () => { for (const item of pending.splice(0)) next.send(item); });
-          next.on("message", (bytes, binary) => socket.send(binary ? Buffer.from(bytes as Buffer) : bytes.toString()));
-          next.on("close", () => socket.close());
-          next.on("error", () => socket.close());
-        }
-        if (upstream.readyState === WebSocket.OPEN) upstream.send(frame);
-        else if (pending.length < 16) pending.push(frame);
-        else socket.close();
-      });
-      socket.onClose(() => upstream?.close());
-    });
-    try { await use(relay); } finally {
-      if (info.status !== info.expectedStatus) console.warn("phone fixture failure", {
-        types: relay.received.slice(-16).map((message) => message.type ?? message.client_kind), errors: relay.errors.slice(-8),
-        browser: await page.evaluate(async () => ({ permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
-          workers: (await navigator.serviceWorker.getRegistrations()).map((worker) => ({ scope: new URL(worker.scope).pathname.startsWith("/push/") ? "device" : "root", active: worker.active?.state, installing: worker.installing?.state })) })).catch(() => "page unavailable"),
-      });
-      await page.goto("about:blank"); await relay.stop();
-    }
-  },
-});
+const test = relayTest;
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US" });
 
 test.describe("narrow heads", () => {
@@ -62,10 +29,15 @@ test.describe("narrow heads", () => {
     expect((await childrenChip.boundingBox())!.x).toBeGreaterThanOrEqual(0);
     const spill = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await spill()).toBeLessThanOrEqual(0);
-    // The operator's words stand right, in a bubble narrower than the screen (Doop 02).
-    const mine = (await page.locator('[data-phone-message="you"] p').first().boundingBox())!;
-    expect(mine.x + mine.width).toBeGreaterThan(320 - 24);
-    expect(mine.x).toBeGreaterThan(24);
+    // The operator's words are a message of their own, as the desktop's are, in the phone's form (option B, operator 2026-12-07): the
+    // `나` face beside the name on the head row, and the words under it from the same inset, inside the screen.
+    const mine = (await page.locator('[data-desk-thread-line="user"] p').first().boundingBox())!;
+    const face = (await page.locator('[data-desk-message="me"] [data-message-face="head"]').first().boundingBox())!;
+    expect(mine.y).toBeGreaterThanOrEqual(face.y + face.height);
+    expect(Math.abs(mine.x - face.x)).toBeLessThanOrEqual(1);
+    // At the message's own 16 px inset, with no second padding round the list.
+    expect(Math.abs(mine.x - 16)).toBeLessThanOrEqual(1);
+    expect(mine.x + mine.width).toBeLessThanOrEqual(320);
 
     await page.locator('[data-phone-back="true"]').tap();
     await page.locator('[data-phone-agent="local|a2"]').tap();
@@ -147,11 +119,7 @@ test.describe("mission graph touch", () => {
   });
 });
 
-async function pair(page: import("@playwright/test").Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>) {
-  await page.goto(relay.origin + "/" + new URL(relay.qr).hash);
-  await page.getByRole("button", { name: "Connect", exact: true }).click();
-  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
-}
+const pair = pairRelay;
 
 test("QR clears its secret, pairs over Noise and uses the shared conversation, terminal and reply UI", async ({ page, relay }) => {
   // A camera/link can return to a root page that is already open (same-document navigation).
@@ -390,9 +358,10 @@ test("the device list marks a device that refuses its status check as disconnect
     relay.state.refusal = "revoked";
     await page.getByRole("button", { name: second.pairing.name, exact: true }).click();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toContainText("Disconnected");
-    // The root list watches the live device to its counts and never dials the revoked one.
+    // The list of computers, asked for (`list`) since the app opens straight on the one it can reach (mission-131), watches the
+    // live device to its counts and never dials the revoked one.
     relay.plaintext.length = 0;
-    await page.goto(relay.origin + "/");
+    await page.goto(relay.origin + "/?list=1");
     await expect(page.getByText("Needs you 1 · Working 2", { exact: true })).toBeVisible();
     await expect(page.locator(`[data-phone-host-revoked="${relay.pairing.room}"]`)).toBeVisible();
     expect(relay.plaintext).toEqual([]);
@@ -911,8 +880,11 @@ test.describe("Korean phone screens", () => {
 });
 
 test("the missions tab lists a mission, and its answer reaches the device as one request that a refusal does not lose", async ({ page, relay }) => {
+  // The core's notice list holds the mission that asks, which stands it in the tab's 내 차례 (mission-135).
+  relay.state.missionAsk = true;
   await pair(page, relay);
-  await expect(page.locator('[data-phone-tab="missions"]')).toHaveAttribute("data-phone-tab-count", "1");
+  // Only 에이전트 carries a number on the bar (mission-135); the mission waiting on the operator says so in its group.
+  await expect(page.locator('[data-phone-tab="missions"]')).not.toHaveAttribute("data-phone-tab-count");
   await page.locator('[data-phone-tab="missions"]').click();
   await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
   await expect(page.locator("[data-phone-tabs]")).toBeVisible();
@@ -940,6 +912,41 @@ test("the missions tab lists a mission, and its answer reaches the device as one
   expect(answers()[0]!.request_id).not.toBe(answers()[1]!.request_id);
 });
 
+// mission-135: the phone stands its own lines where the core's notice list does, as the desktop draws them.
+test("a finished mission that still asks stands in the Missions tab's 내 차례", async ({ page, relay }) => {
+  relay.state.finished = true;
+  await pair(page, relay);
+  await page.locator('[data-phone-tab="missions"]').click();
+  await expect(page.locator('[data-phone-mission-group="turn"] [data-phone-mission="mission-one"]')).toContainText("Ship the release");
+  await expect(page.locator('[data-phone-mission-group="closed"] [data-phone-mission="mission-one"]')).toHaveCount(0);
+  // It is no longer under way: the subtitle counts open missions only.
+  await expect(page.locator("[data-phone-missions-open]")).toHaveAttribute("data-phone-missions-open", "0");
+});
+
+test("a read bot question rests in 쉬는 중, and a thread's unread reply is one line of 읽을 것 until read, never counted in 내 차례", async ({ page, relay }) => {
+  relay.state.bots = true;
+  relay.state.botRead = true;
+  relay.state.botReply = true;
+  await pair(page, relay);
+  const reply = page.locator('[data-phone-group="done"] [data-phone-bot-read="6"]');
+  await expect(reply).toContainText("Summarise the release notes");
+  await expect(page.locator('[data-phone-bot-read]')).toHaveCount(1);
+  // 내 차례 counts the agent alone: the reply is to read, not the operator's turn.
+  await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
+  // 쉬는 중 folds whole, the read question too, as the desktop's does; 더 보기 counts it and opens it.
+  const rest = page.locator('[data-phone-group="seen"] [data-phone-bot-ask="desk:5:9"]');
+  await expect(rest).toHaveCount(0);
+  await page.locator('[data-phone-group="seen"] [data-phone-fold]').click();
+  await expect(rest).toHaveAttribute("data-phone-bot-ask-rest", "true");
+  await expect(rest).toContainText("Make a new key?");
+  // Read on the computer, the core takes the reply off its list and the line leaves.
+  relay.state.botReply = false;
+  relay.disconnect();
+  await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
+  await expect(page.locator('[data-phone-bot-read]')).toHaveCount(0);
+  await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "1");
+});
+
 test.describe("the Android app's notifications", () => {
   // The page as the Android app serves it: the phone bundle at Capacitor's `https://localhost` origin, with a stand-in of
   // Capacitor's bridge in place of the app (its `HidePush` answers as `HidePushPlugin` does: Google's token, named by its
@@ -948,14 +955,15 @@ test.describe("the Android app's notifications", () => {
   const REGISTRATION = { token: "c".repeat(26) + ":APA91b" + "d".repeat(120), p256dh: "P".repeat(87), auth: "A".repeat(22) };
   const dist = fileURLToPath(new URL("../phone-dist/", import.meta.url));
 
-  async function openAndroidApp(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>) {
+  /** Opens the app on the computer, then its settings unless `list`; `shows` the computers whose notices the stand-in says it shows. */
+  async function openAndroidApp(page: Page, relay: Awaited<ReturnType<typeof startPhoneRelay>>, { list = false, shows = [] as string[] } = {}) {
     await page.route("https://localhost/**", async (route) => {
       const pathname = new URL(route.request().url()).pathname;
       const file = path.resolve(dist, "." + (pathname.endsWith("/") ? pathname + "index.html" : pathname));
       if (!file.startsWith(dist)) return route.fulfill({ status: 403 });
       return route.fulfill({ path: file, headers: { "Cache-Control": "no-store" } });
     });
-    await page.addInitScript(({ link, registration }) => {
+    await page.addInitScript(({ link, registration, shows }) => {
       const read = (key: string) => JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, { noiseKey: string; credential?: string }>;
       const granted = () => localStorage.getItem("fixture.permission") === "granted";
       const answer = () => ({ found: true, service: "fcm", ...registration });
@@ -978,9 +986,9 @@ test.describe("the Android app's notifications", () => {
         "HidePush.registration": () => granted() ? answer() : { found: false },
         "HidePush.forget": () => ({}),
         "HidePush.takeOpen": () => ({}),
-        // No notification is shown in this page's stand-in, so there is nothing to close.
-        "HidePush.notices": () => ({ rooms: [], delivered: [] }),
-        "HidePush.settle": () => ({ closed: 0 }),
+        // No notification is shown in this page's stand-in, so there is nothing to close; the icon number it is given is kept.
+        "HidePush.notices": () => ({ rooms: shows, delivered: [] }),
+        "HidePush.settle": ({ count }) => { if (count !== undefined) localStorage.setItem("fixture.icon", String(count)); return { closed: 0 }; },
       };
       Object.assign(window, { Capacitor: {
         getPlatform: () => "android",
@@ -992,14 +1000,33 @@ test.describe("the Android app's notifications", () => {
         },
         addListener: () => ({ remove: () => undefined }),
       } });
-    }, { link: relay.qr, registration: REGISTRATION });
+    }, { link: relay.qr, registration: REGISTRATION, shows });
     await page.goto("https://localhost/");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await expect(page.locator('[data-phone-connected="true"]')).toBeVisible();
     expect(await page.evaluate(() => window.location.origin)).toBe("https://localhost");
+    if (list) return null;
     await page.locator('[data-phone-settings-open]').click();
     return page.getByRole("switch", { name: "Receive notifications", exact: true });
   }
+
+  // mission-135: the 에이전트 tab and the app's icon show the one count the computer's core makes of 내 차례, past what any frame or
+  // the list itself carries, so with many items the two still say the same number.
+  test("the 에이전트 tab and the app's icon show the core's one count of 내 차례 with many items", async ({ page, relay }) => {
+    relay.state.missionAsk = true;
+    relay.state.pastFrame = 30;
+    relay.state.pastList = 12;
+    relay.state.macName = "MacBook Pro";
+    await openAndroidApp(page, relay, { list: true, shows: [relay.pairing.room] });
+    await expect(page.locator('[data-phone-tab="agents"]')).toHaveAttribute("data-phone-tab-count", "44");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("fixture.icon"))).toBe("44");
+    // The rows it can draw stand in 내 차례: the agent and the mission; its head counts all 44 as the tab does, and one dim line at
+    // its end says how many more the computer holds (operator decision 2026-12-07).
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-agent="test-device|pane-one"]')).toBeVisible();
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-mission="mission-one"]')).toBeVisible();
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-group-count]')).toHaveAttribute("data-phone-group-count", "44");
+    await expect(page.locator('[data-phone-group="needs_you"] [data-phone-turn-beyond]')).toHaveText("42 more on MacBook Pro");
+  });
 
   const registrations = (relay: Awaited<ReturnType<typeof startPhoneRelay>>) => relay.received.filter((frame) => String(frame.type).endsWith("_registration"));
   const sessions = (relay: Awaited<ReturnType<typeof startPhoneRelay>>) => relay.received.filter((frame) => frame.client_kind === "phone").length;

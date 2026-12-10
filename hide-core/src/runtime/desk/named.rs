@@ -79,10 +79,7 @@ impl Runtime {
             pane_id: row.pane_id.clone(),
             session: self.row_session(row)?,
             agent_kind: row.agent_kind.clone(),
-            thread: self
-                .delivery_observations
-                .get(&row.pane_id)
-                .and_then(|observation| observation.thread.clone()),
+            thread: self.pane_thread_reference(&row.pane_id),
         })
     }
 
@@ -414,6 +411,7 @@ mod tests {
         let conversation = runtime.test_conversation();
         let id = conversation.next_id();
         conversation.push(DeskItem::Reply {
+            end: None,
             id,
             agent: hide_desk::AdapterId::CLAUDE,
             text: String::new(),
@@ -435,6 +433,7 @@ mod tests {
                 .collect(),
             missions: Vec::new(),
             automations: Vec::new(),
+            files: Vec::new(),
         });
     }
 
@@ -799,6 +798,38 @@ mod tests {
         assert_eq!(
             (unknown.pane, unknown.failure, unknown.machine),
             (ThreadPane::Gone, Some(ThreadFailure::NoRecord), None)
+        );
+    }
+
+    /// A session a chip names that sleeps before its pane closes: its row
+    /// stands while the engine no longer lists its agent, so where its thread
+    /// is read comes from its sleep record, and once the pane is gone its
+    /// conversation still opens where it ran rather than as no record.
+    #[test]
+    fn a_chipped_session_that_sleeps_before_its_pane_closes_still_opens_its_thread() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _orders) = super::super::tests::runtime(root.path());
+        runtime.snapshot.navigator.agents = vec![row("p1", SESSION)];
+        runtime.snapshot.ui_state.agent_sleep.records.insert(
+            "p1".into(),
+            serde_json::from_value(json!({
+                "phase": "sleeping", "kind": "codex", "session_id": SESSION,
+                "identity_label": "builder", "last_activity": "0", "workspace_label": "Fixture",
+                "since_unix_ms": 1_000, "cwd": "/checkouts/fixture",
+            }))
+            .unwrap(),
+        );
+        reply_naming(&mut runtime, &["p1"]);
+        runtime.refresh_desk_jobs();
+
+        runtime.snapshot.navigator.agents.clear();
+        runtime.snapshot.ui_state.agent_sleep.records.clear();
+        runtime.refresh_desk_jobs();
+        runtime.open_session_thread(serde_json::from_value(json!({"pane_id": "p1"})).unwrap());
+        let thread = runtime.snapshot.session_thread.as_deref().unwrap();
+        assert_eq!(
+            (thread.pane, thread.machine.as_deref()),
+            (ThreadPane::Gone, Some("test-node"))
         );
     }
 }

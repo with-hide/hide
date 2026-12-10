@@ -6,7 +6,7 @@ import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
-import { DESK_ROOM_CLOSED } from "./deskRoom";
+import { DESK_ROOM_CLOSED, leftSession } from "./deskRoom";
 import { configureDeskThreadCalls } from "./deskThreadCall";
 import { observePaletteVisit, resetRecent } from "./recent";
 import { clientI18n } from "./i18n/translator";
@@ -108,7 +108,7 @@ describe("⌘K on Desk", () => {
   };
 
   it("opens with recent visits, bot chips and commands in one list", async () => {
-    observePaletteVisit(rest, { kind: "desk" }, { session: "p1", thread: null });
+    observePaletteVisit(rest, { kind: "desk" }, { left: { session: { pane: "p1", terminal: false }, tree: null, expanded: false, views: false, opened: [], cleared: [] }, thread: null });
     await open("");
     expect(groups()).toEqual(["recent", "bots", "commands"]);
     expect(document.querySelector('[data-palette-row="agent:p1"]')).not.toBeNull();
@@ -168,12 +168,12 @@ describe("⌘K on Desk", () => {
     expect(threadCalls()).toHaveLength(0);
   });
 
-  it("opens a matching session beside Desk on Enter", async () => {
+  it("opens a matching session at the left of Desk on Enter", async () => {
     await open("login");
     expect(groups()).toEqual(expect.arrayContaining(["agents", "pull-requests", "missions"]));
     await highlight("agents");
     await press({});
-    expect(useUiStore.getState().deskRoom.session).toBe("p1");
+    expect(leftSession(useUiStore.getState().deskRoom)).toBe("p1");
     expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     expect(threadCalls()).toHaveLength(0);
   });
@@ -191,7 +191,7 @@ describe("⌘K on Desk", () => {
     await open("Deploy");
     expect(groups()).toEqual(["bots"]);
     await press({});
-    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b-deploy", thread: null, session: null });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "b-deploy", thread: null, left: null });
     expect(threadCalls()).toHaveLength(0);
   });
 
@@ -205,7 +205,7 @@ describe("⌘K on Desk", () => {
       expect(focused()).toEqual([]);
       await press(held);
       expect(focused()).toEqual(["p1"]);
-      expect(useUiStore.getState().deskRoom.session).toBeNull();
+      expect(leftSession(useUiStore.getState().deskRoom)).toBeNull();
       expect(threadCalls()).toHaveLength(0);
     },
   );
@@ -217,14 +217,14 @@ describe("⌘K on Desk", () => {
     expect(mission.textContent).toContain("1/2 · fixture");
     await act(async () => mission.click());
     let room = useUiStore.getState().deskRoom;
-    expect(room.session).toBeNull();
+    expect(leftSession(room)).toBeNull();
     expect(cards().at(-1)).toEqual({ kind: "mission", mission: "mission-a" });
 
     await act(async () => useUiStore.setState({ overlay: "search", deskRoom: DESK_ROOM_CLOSED }));
     await open("12345");
     await press({});
     room = useUiStore.getState().deskRoom;
-    expect(room.session).toBeNull();
+    expect(leftSession(room)).toBeNull();
     expect(cards().at(-1)).toMatchObject({ kind: "pull_request", number: 12345 });
   });
 
@@ -238,9 +238,38 @@ describe("⌘K on Desk", () => {
     expect(threadCalls()).toHaveLength(0);
   });
 
-  it("lists no mission on any other screen", async () => {
+  it("finds a mission and an automation on any other screen too, and opens the automation on its screen", async () => {
     useUiStore.setState({ screen: { kind: "workspace" } });
+    useShellStore.setState({ automations: { unseen: 0, items: [{ id: "nightly", name: "Login digest", task: "Sum up the logins", schedule: { kind: "daily", time: "09:00" }, reads_as: { kind: "daily", time: "09:00" }, next_run_at_unix_ms: 1, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [] }] } as never });
     await open("login");
-    expect(groups()).not.toContain("missions");
+    expect(groups()).toEqual(expect.arrayContaining(["missions", "automations"]));
+    expect(document.querySelector('[data-palette-row="mission:mission-a"] [data-kind-icon="mission"]')).not.toBeNull();
+    await act(async () => document.querySelector<HTMLElement>('[data-palette-row="automation:nightly"]')!.click());
+    expect(useUiStore.getState().screen).toEqual({ kind: "automations" });
+    expect(useUiStore.getState().automations.selected).toBe("nightly");
+  });
+
+  it("never folds the agents a pull request's number names, however many", async () => {
+    useUiStore.setState({ screen: { kind: "workspace" } });
+    const linked = Array.from({ length: 6 }, (_, index) => legacyAgentRow({ id: `a${index}`, pane_id: `p${index}`, identity_label: `Retry step ${index}`, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: null, emphasized: false, unread: false, request: { pull_requests: [{ number: 12345, title: "Login retry", url: "https://github.com/o/r/pull/12345", head_branch: "fix" }] } as never }));
+    useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator!, agents: linked } } as SnapshotRest });
+    await open("12345");
+    const agentRows = [...document.querySelectorAll('[data-palette-group="agents"] [data-palette-row]')].map((row) => row.getAttribute("data-palette-row"));
+    expect(agentRows).toEqual(["agent:p0", "agent:p1", "agent:p2", "agent:p3", "agent:p4", "agent:p5"]);
+  });
+
+  it("folds a kind past four results under one row that Enter unfolds and folds again", async () => {
+    const many = Array.from({ length: 6 }, (_, index) => legacyAgentRow({ id: `a${index}`, pane_id: `p${index}`, identity_label: `Login step ${index}`, agent_kind: "claude", mark: "going", group: "working", status_code: "working", changed_at_unix_ms: null, emphasized: false, unread: false }));
+    useShellStore.setState({ rest: { ...rest, navigator: { ...rest.navigator!, agents: many } } as SnapshotRest });
+    await open("login step");
+    const agentRows = () => [...document.querySelectorAll('[data-palette-group="agents"] [data-palette-row]')].map((row) => row.getAttribute("data-palette-row"));
+    expect(agentRows()).toEqual(["agent:p0", "agent:p1", "agent:p2", "agent:p3", "more:agents"]);
+    expect(document.querySelector('[data-palette-row="more:agents"]')!.textContent).toContain("Show 2 more");
+    for (let step = 0; step < 4; step += 1) await act(async () => document.querySelector("[data-palette-input]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    await press({});
+    expect(agentRows()).toEqual(["agent:p0", "agent:p1", "agent:p2", "agent:p3", "more:agents", "agent:p4", "agent:p5"]);
+    expect(useUiStore.getState().overlay).toBe("search");
+    await press({});
+    expect(agentRows()).toHaveLength(5);
   });
 });

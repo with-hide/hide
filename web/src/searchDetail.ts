@@ -9,7 +9,7 @@ import type { InterfaceLanguage } from "./i18n/locale";
 import { relationRows, relationsOf, type RelationTarget, type Relations } from "./relations";
 import type { EntryStatus, SearchEntry } from "./search";
 import { lastReadWords } from "./searchGithub";
-import { searchDevices } from "./search";
+import { NEEDS_YOU_GROUP, searchDevices } from "./search";
 import { reviewWord } from "./prMark";
 import type { LinkSummaries, SnapshotRest } from "./snapshot";
 import { sameIssue } from "./linkPanel";
@@ -91,7 +91,9 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
     case "bot":
       return { ...base, title: entry.title, kind: t("search.group.bots"), facts: [], action: t("common.open") };
     case "automation":
-      return { ...base, title: entry.title, kind: t("automationScreen.title"), facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("common.open") };
+      // A 내 차례 line says what it asks; a found automation, its schedule and why it is paused.
+      if (entry.group.id === NEEDS_YOU_GROUP.id) return { ...base, title: entry.title, kind: t("automationScreen.title"), facts: present([[t("work.group.needs_you"), entry.subtitle]]), action: t("common.open") };
+      return { ...base, title: entry.title, kind: t("automationScreen.title"), tags: [entry.subtitle], pills: entry.status ? [entry.status] : [], facts: [], action: t("common.open") };
     case "thread": {
       const row = entry.thread?.row;
       const preview = row?.preview;
@@ -186,7 +188,7 @@ export function detailOf(rest: SnapshotRest | null, entry: SearchEntry, now: num
     case "device":
       return { ...base, kind: t("search.kind.device"), title: entry.title, facts: present([[t("search.fact.type"), entry.subtitle]]), action: t("search.goToDevice") };
     case "command": {
-      const action = { open_url: t("search.openUrl"), start_agent: t("search.openStartPanel"), more_project: entry.title };
+      const action = { open_url: t("search.openUrl"), start_agent: t("search.openStartPanel"), more: entry.title };
       return { ...base, kind: t("search.kind.command"), title: entry.title, facts: [], action: entry.dimmed || !entry.command ? "" : action[entry.command] };
     }
   }

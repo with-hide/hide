@@ -310,7 +310,84 @@
           "description": "What Hide AI's own calls cost in the seven days, kept apart from every task (PRD project-panel-results D-10, B24); absent until a build succeeded.",
           "type": "integer",
           "minimum": 0
+        },
+        "bots": {
+          "description": "Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. A thread keeps one session of its own agent, so the calls of a session that could not be loaded and was replaced leave the week unmarked. Amounts are millionths of a dollar.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/botWeek"
+          }
         }
+      }
+    },
+    "botWeek": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bot", "micro_usd", "tokens", "days", "models", "models_more", "projects", "projects_more", "costly", "threads", "replies", "sessions", "worked_ms", "missions", "missions_ended", "unpriced_agents", "partial", "waiting", "stale", "limited"],
+      "properties": {
+        "bot": { "type": "string" },
+        "micro_usd": { "type": "integer", "minimum": 0 },
+        "tokens": { "description": "New tokens of the seven days' calls: input, output and cache writes.", "type": "integer", "minimum": 0 },
+        "days": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date", "micro_usd"],
+            "properties": { "date": { "type": "string" }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "models": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "model", "micro_usd"],
+            "properties": { "agent": { "type": "string" }, "model": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "models_more": { "description": "The priced models past the sixteen models names.", "type": "integer", "minimum": 0 },
+        "projects_more": { "description": "The priced projects past the sixteen projects names.", "type": "integer", "minimum": 0 },
+        "projects": {
+          "description": "Each project's priced amount, largest first; workspace_id null is the calls outside every project.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workspace_id", "micro_usd"],
+            "properties": { "workspace_id": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "costly": {
+          "description": "The costliest threads, at most three.",
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title", "micro_usd", "unpriced"],
+            "properties": {
+              "number": { "type": "integer", "minimum": 0 },
+              "title": { "type": "string" },
+              "micro_usd": { "type": "integer", "minimum": 0 },
+              "unpriced": { "description": "Some of its calls had no price, so its amount is a lower bound.", "type": "boolean" }
+            }
+          }
+        },
+        "threads": { "description": "The bot's threads that moved in the seven days.", "type": "integer", "minimum": 0 },
+        "replies": { "description": "Those threads' replies.", "type": "integer", "minimum": 0 },
+        "sessions": { "description": "The bot's sessions that made a call in the seven days.", "type": "integer", "minimum": 0 },
+        "worked_ms": { "description": "Their working time added up: the gaps between a session's calls up to five minutes.", "type": "integer", "minimum": 0 },
+        "missions": { "description": "The missions whose Conductor is among those sessions.", "type": "integer", "minimum": 0 },
+        "missions_ended": { "type": "integer", "minimum": 0 },
+        "unpriced_agents": { "type": "array", "items": { "type": "string" } },
+        "partial": { "type": "boolean" },
+        "waiting": { "type": "boolean" },
+        "stale": { "type": "boolean" },
+        "limited": { "type": "boolean" }
       }
     },
     "projectCost": {
@@ -899,7 +976,7 @@
               "pane_id": { "type": "string" },
               "title": { "type": "string" },
               "state": { "description": "`needs_you`; `done` only on a notice an older machine handed over, which the window does not show.", "type": "string", "enum": ["needs_you", "done"] },
-              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "list"] },
+              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a connection request's (`connection`, tag `hide:connection|<line>`, the line a newer request of the same name keeps; its `title` the name that asks, its `detail` the bot it asks to talk with, absent for a full connection; only this machine's own, never in a `list` and never another machine's), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "connection", "list"] },
               "count": { "description": "How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.", "type": "integer", "minimum": 1 },
               "place": { "type": "string" },
               "status_code": { "description": "The root row's status word code, or `look` for a View the operator has not looked at, worded as the eye mark (`To look at`, `볼 것`) with the View's name as detail. Optional for older frames.", "type": ["string", "null"], "enum": ["error", "question", "approval", "working", "done", "idle", "unknown", "starting", "waiting", "unfinished", "stopped", "attached", "sleeping", "waking", "sleep_failed", "look", null] },
@@ -987,6 +1064,17 @@
       "additionalProperties": false,
       "required": ["wanted"],
       "properties": { "wanted": { "type": "boolean" }, "needs_you": { "type": "boolean", "description": "Sent by a window from before the Done notice was removed, whose Needs You switch it was; the window wants notices only when both are true. Absent means wanted." } }
+    },
+    "deskTypingPayload": {
+      "description": "Payload of the `desk_typing` client event (mission-132): the operator started writing in a Hide Bot box (`typing` true) or cleared it or left it (false). `thread` names a thread's reply box; without it the box is bot `bot`'s for a new post, none being the default bot `hide`. The daemon keeps each connection's boxes, at most sixteen, the oldest let go past it, and tells the core every box some connection writes in, the sixteen started last; a connection that closes lets go of its boxes. The core opens each box's seat process ahead of its post while the seats leave one empty seat for a post sent meanwhile and no thread waits for a seat; a send from the box hands that seat to its message, and the box let go by every connection, its thread's profile switched, its bot's pick moved or its bot edited (closed and opened again as it would now), its thread or bot deleted, Hide Bot turned off or a failed open closes it; a thread's model or effort switch reaches that process. A box a message was sent from, or whose open failed, opens nothing again until every connection let it go. The daemon refuses a payload naming both `thread` and `bot`, or one of the wrong type, with its reason.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["typing"],
+      "properties": {
+        "thread": { "type": "integer", "minimum": 1 },
+        "bot": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "typing": { "type": "boolean" }
+      }
     },
     "clientEvent": {
       "type": "object",
@@ -1113,25 +1201,44 @@
       }
     },
     "accessMode": {
-      "description": "What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.",
+      "description": "A connection's kind (PRD external-connections D-10): `bot` talks with Hide Bot bot `bot`, by its id, which a rename of the bot leaves as it is: its threads, posts, replies and files and nothing else of Hide; `full` runs every command the operator runs but adding or removing a device.",
       "oneOf": [
-        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "all" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "own" } } }
+        { "type": "object", "additionalProperties": false, "required": ["kind", "bot"], "properties": { "kind": { "const": "bot" }, "bot": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "full" } } }
       ]
     },
-    "botStarter": {
-      "description": "The bot that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no bot started (mission-87). Set from the coordination ledger for every bot-started root whatever the bot's mode, and shown, not an owner: `owns` is true only while the bot stands in own mode and keeps the work in its own cell; a bot of the whole Hide works as the operator, so its work is the operator's (false), as it is once the bot disconnects.",
+    "linkedView": {
+      "description": "A View linked to a mission's open decision (`missions.items[].decision_views`) or to a done node's results (`missions.items[].nodes[].views`), open or closed (`LinkedView` in `hide-core/src/runtime/mission_views.rs`).",
       "type": "object",
       "additionalProperties": false,
-      "required": ["connection", "name", "owns"],
+      "required": ["device_id", "checkout_path", "display_id", "view", "kind", "label", "by"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "checkout_path": { "type": "string" },
+        "display_id": { "description": "The View's id; once it closed, the link's, which no View has.", "type": "string" },
+        "view": { "description": "The name a press asks for its View by, which says no path (`ViewLink::token`).", "type": "string" },
+        "kind": { "type": "string", "enum": ["file", "diff", "browser", "external", "card"] },
+        "label": { "description": "Its name as its tab says it.", "type": "string" },
+        "unseen": { "description": "The operator has not looked at it since it was opened; absent once they have.", "type": "boolean", "const": true },
+        "closed": { "description": "It closed since it was linked: the row stays and opens it again from what the link kept.", "type": "boolean", "const": true },
+        "by": { "description": "Who linked it (`mission_decision_view_by` in snapshot-wire-enums.json).", "type": "string", "enum": ["conductor", "worker"] },
+        "pane_id": { "description": "The pane of the agent that opened it, while that agent is open.", "type": "string" },
+        "reopens": { "description": "Each kept press that asked it to open again, oldest first.", "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["request_id"], "properties": { "request_id": { "type": "string" }, "refused": { "type": "boolean", "const": true } } } },
+        "still": { "description": "The name of the kept picture of a node's page as it last drew (mission-136): an opaque name, never a path, read as a JPEG by a `file_bytes` read with `still` on the shell's token-gated socket (`requestStillBytes`). A later picture of the same View replaces it under a new name, and it still reads after the View closed. Absent for a file or diff View, a page whose drawing failed, one not yet shown on screen or shown while no desktop window was attached, a decision's own link, and a picture dropped at its node's or the total cap (`docs/ui-behavior/missions.md`, Node pictures).", "type": "string", "pattern": "^[0-9a-f]{32}$" }
+      }
+    },
+    "botStarter": {
+      "description": "The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's (PRD external-connections D-12).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connection", "name"],
       "properties": {
         "connection": { "description": "The bot's connection id (`accessConnection.id`); a new connection of the same name is another id.", "type": "string" },
-        "name": { "description": "The name the bot connected with.", "type": "string" },
-        "owns": { "type": "boolean" }
+        "name": { "description": "The name the bot connected with.", "type": "string" }
       }
     },
     "accessSnapshot": {
-      "description": "The core's `access` section (PRD hide-external-control B2, B11, B17; mission-87): the requests waiting for the operator, the bots the operator made that wait for a program to join, and the approved bots. Absent until the connection list is restored at start.",
+      "description": "The core's `access` section (PRD hide-external-control B2, B11, B17; PRD external-connections B1, B26): the requests waiting for the operator, the connections the operator made that wait for a program to join, and the approved connections. Absent until the connection list is restored at start.",
       "type": "object",
       "additionalProperties": false,
       "required": ["machine", "limit", "pending", "invites", "connections"],
@@ -1139,17 +1246,18 @@
         "machine": { "description": "The core's machine, where every bot runs.", "type": "string" },
         "limit": { "description": "How many bots may connect.", "type": "integer", "minimum": 0 },
         "pending": { "description": "Requests waiting for the operator, oldest first.", "type": "array", "items": { "$ref": "#/$defs/accessPending" } },
-        "invites": { "description": "Bots the operator made in Settings that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
-        "connections": { "description": "Approved bots, in the order they were approved.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
+        "invites": { "description": "Connections the operator made that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
+        "connections": { "description": "Approved connections, in the order they were approved.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
       }
     },
     "accessPending": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "program", "requested_ms"],
+      "required": ["id", "name", "mode", "program", "requested_ms"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
+        "mode": { "description": "What the tool asked for (`hide bot request --bot <id|name>` or `--full`), which an approval gives it as it is.", "$ref": "#/$defs/accessMode" },
         "program": { "description": "The program that asked, as the kernel named it; null when the system did not say.", "type": ["string", "null"] },
         "requested_ms": { "type": "integer", "minimum": 0 }
       }
@@ -1163,13 +1271,13 @@
         "name": { "type": "string" },
         "mode": { "$ref": "#/$defs/accessMode" },
         "created_ms": { "description": "When its code was drawn: made, or given a new code.", "type": "integer", "minimum": 0 },
-        "expires_ms": { "description": "When its code stops joining, ten minutes after it was made or renewed. Before it the bot holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.", "type": "integer", "minimum": 0 }
+        "expires_ms": { "description": "When its code stops joining, ten minutes after it was made or renewed. Before it the connection holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.", "type": "integer", "minimum": 0 }
       }
     },
     "accessConnection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "mode", "program", "created_ms", "last_used_ms", "agent_count", "mission_count"],
+      "required": ["id", "name", "mode", "program", "created_ms", "last_used_ms", "post_count", "agent_count", "mission_count"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
@@ -1177,26 +1285,13 @@
         "program": { "type": ["string", "null"] },
         "created_ms": { "type": "integer", "minimum": 0 },
         "last_used_ms": { "description": "Moved at most once a minute.", "type": "integer", "minimum": 0 },
-        "agent_count": { "description": "Live agents this bot started; they stay the bot's work in either mode while it is connected.", "type": "integer", "minimum": 0 },
+        "post_count": { "description": "The posts and replies its bot's threads took from it (`글 n개`).", "type": "integer", "minimum": 0 },
+        "agent_count": { "description": "Live agents this connection started, which are the operator's work.", "type": "integer", "minimum": 0 },
         "mission_count": { "description": "Open missions those agents conduct.", "type": "integer", "minimum": 0 }
       }
     },
-    "accessApprovePayload": {
-      "description": "Payload of access_approve, taken only from a window's connection: the waiting request `id` becomes a bot in `mode`. A request gone, a full list or a taken name changes nothing.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "mode"],
-      "properties": { "id": { "type": "string" }, "mode": { "$ref": "#/$defs/accessMode" } }
-    },
-    "accessModePayload": {
-      "description": "Payload of access_mode, taken only from a window's connection: connected bot `id` runs its next command in `mode`, and its work moves on the same event: own to all hands it to the operator, all to own takes it back.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "mode"],
-      "properties": { "id": { "type": "string" }, "mode": { "$ref": "#/$defs/accessMode" } }
-    },
     "accessIdPayload": {
-      "description": "Payload of access_refuse (a waiting request `id`), access_revoke (a connected bot `id`, whose work becomes the operator's at once) and access_invite_cancel (a made bot `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.",
+      "description": "Payload of access_approve (a waiting request `id`, which becomes a connection of the kind it asked for; a request gone, a full list or a taken name changes nothing), access_refuse (a waiting request `id`), access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id"],
@@ -1463,7 +1558,7 @@
       }
     },
     "deskThreadCall": {
-      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?}, a post without `thread` and a reply with it, `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `read` {thread or pane, before?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id; `list` {before, bot?}, the threads older than that number, one bot's alone when it names one; `cancel` {thread}, a post that still waits for a seat taken back; `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
+      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?}, a post without `thread` and a reply with it, `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `read` {thread or pane, before?, through?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id, `through` an item id the page reaches back to whatever its bounds (a find's hit, refused `item_not_found` when the thread holds no such item before `before`); `list` {before, bot?, through?}, the threads older than that number, one bot's alone when it names one, back at least to the thread `through` names; `cancel` {thread}, a post that still waits for a seat taken back; `stop` {thread}, ■ on the thread's turn under way: it stops with its cards and the messages waiting behind it pause, and when the agent had written nothing, made no call, opened no file and asked no card, the operator's message that began the turn comes back to the window that pressed it, its files held for ten minutes as a taken-back post's, while the message stays in the thread as sent; a second ■ before the turn ends gives nothing more (mission-135); `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {
@@ -1497,7 +1592,8 @@
               "properties": {
                 "thread": { "type": "integer", "minimum": 1 },
                 "pane": { "type": "string" },
-                "before": { "type": "integer", "minimum": 0 }
+                "before": { "type": "integer", "minimum": 0 },
+                "through": { "type": "integer", "minimum": 0 }
               }
             },
             "list": {
@@ -1506,10 +1602,17 @@
               "required": ["before"],
               "properties": {
                 "before": { "type": "integer", "minimum": 1 },
-                "bot": { "type": ["string", "null"] }
+                "bot": { "type": ["string", "null"] },
+                "through": { "type": "integer", "minimum": 1 }
               }
             },
             "cancel": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 } }
+            },
+            "stop": {
               "type": "object",
               "additionalProperties": false,
               "required": ["thread"],
@@ -1573,7 +1676,7 @@
       }
     },
     "deskThreadResult": {
-      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
+      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `stop`: {back}, the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1586,7 +1689,7 @@
       }
     },
     "accessCall": {
-      "description": "A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.",
+      "description": "A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a connection of kind `mode` (a bot connection names its bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {
@@ -1604,7 +1707,7 @@
       }
     },
     "accessResult": {
-      "description": "Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_call_invalid`, `access_unavailable`), which the window words.",
+      "description": "Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_bot_unknown`, `access_bot_off`, `access_call_invalid`, `access_unavailable`), which the window words.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1787,18 +1890,30 @@
         "offset": { "type": "integer", "minimum": 0 },
         "length": { "type": ["integer", "null"], "minimum": 0 },
         "device_id": { "type": "string" },
-        "root": { "type": "string" }
+        "root": { "type": "string" },
+        "outside": {
+          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole through the desktop window that granted it, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["device_id", "checkout_path", "display_id", "load"],
+          "properties": {
+            "device_id": { "type": "string" },
+            "checkout_path": { "type": "string" },
+            "display_id": { "type": "string" },
+            "load": { "type": "integer", "minimum": 0 }
+          }
+        }
       }
     },
     "fileBytesError": {
-      "description": "Payload of a file_bytes_error frame: the read that failed and why. `relay_busy` and `busy` refuse a read while the phone's relay, or another machine's view, already has as many reads under way as it may; `bulk_missing` is another machine's view whose file stream is not open.",
+      "description": "Payload of a file_bytes_error frame: the read that failed and why. `relay_busy` and `busy` refuse a read while the phone's relay, or another machine's view, already has as many reads under way as it may; `bulk_missing` is another machine's view whose file stream is not open; `view_unavailable` is an `outside` read this machine does not answer.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "path", "reason"],
       "properties": {
         "request_id": { "type": "string" },
         "path": { "type": "string" },
-        "reason": { "type": "string", "enum": ["too_large", "read_failed", "relay_busy", "busy", "bulk_missing"] }
+        "reason": { "type": "string", "enum": ["too_large", "read_failed", "relay_busy", "busy", "bulk_missing", "view_unavailable"] }
       }
     },
     "refused": {

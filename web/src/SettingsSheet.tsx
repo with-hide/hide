@@ -5,9 +5,10 @@
 // shows as pending until the snapshot says it landed. The sheet is the shell:
 // each page is its own module under `settings/`.
 
-import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, FlaskConicalIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, BirdIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
+import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, CableIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 import type { Actions } from "./actions";
+import { BotFaceGlyph } from "./components/bot-mark";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
@@ -25,7 +26,7 @@ import { DevicesTab } from "./settings/DevicesTab";
 import { GeneralTab } from "./settings/GeneralTab";
 import { RemoteRepositoriesTab } from "./settings/RemoteRepositoriesTab";
 import { HideAiTab } from "./settings/HideAiTab";
-import { LabsTab } from "./settings/LabsTab";
+import { BotsTab } from "./settings/BotsTab";
 import { UsageTab } from "./settings/UsageTab";
 import { NotificationsTab } from "./settings/NotificationsTab";
 import { ShortcutsTab } from "./settings/ShortcutsTab";
@@ -42,7 +43,7 @@ export function SettingsGate({ actions }: { actions: Actions }) {
 }
 
 /** Each page's mark in the list. */
-const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
+const TAB_ICONS: Record<SettingsTab, LucideIcon | typeof BotFaceGlyph> = {
   general: SlidersHorizontalIcon,
   notifications: BellIcon,
   usage: GaugeIcon,
@@ -53,9 +54,9 @@ const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
   skills: BlocksIcon,
   hideAi: SparklesIcon,
   conductor: ListTreeIcon,
-  externalTools: BirdIcon,
+  bots: BotFaceGlyph,
+  externalTools: CableIcon,
   github: FolderGit2Icon,
-  labs: FlaskConicalIcon,
   about: InfoIcon,
   privacy: ShieldIcon,
 };
@@ -154,7 +155,7 @@ function SettingsSheet({ actions }: { actions: Actions }) {
               {tab === "conductor" ? <ConductorTab actions={actions} /> : null}
               {tab === "externalTools" ? <ExternalToolsTab actions={actions} /> : null}
               {tab === "github" ? <RemoteRepositoriesTab actions={actions} /> : null}
-              {tab === "labs" ? <LabsTab actions={actions} /> : null}
+              {tab === "bots" ? <BotsTab actions={actions} /> : null}
               {tab === "about" ? <AboutTab actions={actions} /> : null}
               {tab === "privacy" ? <PrivacyTab actions={actions} /> : null}
             </TabsContent>
