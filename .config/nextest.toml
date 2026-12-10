@@ -43,8 +43,8 @@ slow-timeout = { period = "60s", terminate-after = 4 }
 # it ran 211 s on an M-series Mac, a 25 s pause for a local screen capture
 # included, and on the Linux runner it was still in its second absence when
 # the default guard ended it at 120 s (2026-12-10).
-# With 30 s windows it is ended at 240 s, and two hung attempts still end
-# inside its step's 20-minute limit.
+# With 30 s windows it took 102 to 109 s there in 10 runs; it is ended at
+# 240 s, and two hung attempts still end inside its step's 20-minute limit.
 [[profile.ci.overrides]]
 filter = 'binary_id(hided::it) & test(/^pairing::away::/)'
 slow-timeout = { period = "60s", terminate-after = 4 }
