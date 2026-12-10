@@ -134,6 +134,7 @@ const MARKS: [RowMark, StatusTone["kind"], RequestVerb][] = [
   ["done", "success", "review"], ["done", "success", "review"], ["going", "working", "working"],
   ["going", "working", "waiting"], ["quiet", "subtle", "idle"], ["quiet", "subtle", "result"],
   ["turn", "warning", "answer"], ["turn", "warning", "answer"], ["waiting", "working", "waiting"], ["waiting", "working", "waiting"], ["turn", "warning", "answer"],
+  ["turn", "warning", "answer"], ["turn", "warning", "answer"],
 ];
 
 /**
@@ -199,7 +200,7 @@ export function SessionWorkflowScene({ scene: kind, theme, content, scale, width
       }
     }
     const feature = { ...checkout, id: "session-ui", label: "prd/session-ui", branch: "prd/session-ui" };
-    const scope = { ...project.agent_scope, members: agents.map((agent, index) => ({ pane_id: agent.pane_id, project_id: project.id, checkout_id: index === 5 ? checkout.id : feature.id })), work: { s3: { pull: 0, more: 0, issues: [], issue_chips: [] }, s4: { pull: 0, more: 0, issues: [], issue_chips: [] }, s5: { pull: null, more: 0, issues: ["issue-219"], issue_chips: ["issue-219"] }, s6: { pull: 0, more: 0, issues: [], issue_chips: [] } }, tasks: { cards: tasks.map(([member, state, group]) => ({ root: agents[member]!.pane_id, state, group, members: [agents[member]!.pane_id], checkouts: [member === 5 ? checkout.id : feature.id], recency: "", ...(EXAMPLES[member]?.read ? { read: true as const } : {}) })), needs_you: 5, recency: "" } };
+    const scope = { ...project.agent_scope, members: agents.map((agent, index) => ({ pane_id: agent.pane_id, project_id: project.id, checkout_id: index === 5 ? checkout.id : feature.id })), work: { s3: { pull: 0, more: 0, issues: [], issue_chips: [] }, s4: { pull: 0, more: 0, issues: [], issue_chips: [] }, s5: { pull: null, more: 0, issues: ["issue-219"], issue_chips: ["issue-219"] }, s6: { pull: 0, more: 0, issues: [], issue_chips: [] } }, tasks: { cards: tasks.map(([member, state, group]) => ({ root: agents[member]!.pane_id, state, group, members: [agents[member]!.pane_id], checkouts: [member === 5 ? checkout.id : feature.id], recency: "", ...(EXAMPLES[member]?.read ? { read: true as const } : {}) })), needs_you: tasks.filter(([, , group]) => group === "needs_you").length, recency: "" } };
     project.agent_scope = scope;
     project.tasks = { source: null, overflow: false, tasks: [{ key: "issue-219", source: "github", id: `#${219}`, url: "https://example.invalid/issue/219", title: "세션 패널 구현", open: true }] };
     checkout.agent_scope = { ...scope, members: [scope.members[5]!] };
