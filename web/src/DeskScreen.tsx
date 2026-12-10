@@ -20,7 +20,7 @@ import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-m
 import { useConversationFoot } from "./useConversationFoot";
 import { threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
-import { deskOn, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
+import { deskOn, ENDED_JOB_STATES, threadTurnLine, laneCards, livePane, recordCard, type DeskItem, type DeskRecord, type DeskJob, type DeskOutput, type DeskQueuedMessage, type DeskSessionRef } from "./desk";
 import { agentShowDesk, DEFAULT_BOT, deskShown, deskThread, endTerminal, findsIn, followMoved, leftSession, openSession, outputNamed, rightSide, takeAnswer, takeReply, type DeskLeftSession } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botNumbers, botOf, botThreads, handingCard, HIDE_FACE, roomProjects, roomRows, rowBot, rowBotFace } from "./deskBots";
@@ -30,7 +30,7 @@ import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
 import { DeskThreadList, type ListFailure } from "./components/desk/desk-thread-list";
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
-import { ENDED_STATES, standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
+import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useDeskThreadPage, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./components/desk/desk-thread-panel";
 import { ThreadList, type ThreadListActions } from "./components/desk/thread-list";
 import { ThreadViews, type ViewOrigin } from "./components/desk/thread-views";
 import { layoutDisplays, listKey, staleListKeys, threadList, type ListSession, type ThreadListModel } from "./threadList";
@@ -1001,7 +1001,7 @@ function DeskThreadView({ thread, older, actions, room, onThread }: { thread: nu
 /** A session as a list draws it: its sidebar row's name, the mark its card or row wears, and that mark in the task list's words; an ended one in its card's words. */
 function sessionLine(t: TFunction<"translation">, pane: string, card: DeskJob | null, row: AgentRow | undefined): ListSession | null {
   if (!card && !row) return null;
-  const ended = card !== null && ENDED_STATES.has(card.state);
+  const ended = card !== null && ENDED_JOB_STATES.has(card.state);
   const mark = ended ? null : (card?.mark ?? row?.mark ?? null);
   const read = card?.mark_read ?? false;
   const words = (ended ? null : taskListWord(t, mark, read)) ?? (card ? jobStateWords(t, card) : "");

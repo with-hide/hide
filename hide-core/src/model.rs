@@ -12840,6 +12840,7 @@ mod wire_enum_tests {
                 DeskJobState::Queued,
                 DeskJobState::Starting,
                 DeskJobState::Open,
+                DeskJobState::Ended,
                 DeskJobState::Failed,
                 DeskJobState::Cancelled,
                 DeskJobState::Closed,
@@ -12876,7 +12877,6 @@ mod wire_enum_tests {
             "desk_job_reason",
             &[
                 DeskJobReason::SpawnFailed,
-                DeskJobReason::Exited,
                 DeskJobReason::DeviceDisconnected,
             ],
         );

@@ -42,6 +42,6 @@ it("offers 다시 시도 only for a start that failed, never for a session that 
   await act(async () => retry!.click());
   expect(onRetry).toHaveBeenCalledTimes(1);
   expect((await render(<StartTrail job={job({ reason: "device_disconnected", failure: "device_unavailable" })} actions={actions} />)).querySelector("[data-desk-job-action='retry']")).not.toBeNull();
-  const ended = await render(<StartTrail job={job({ pane_id: "w1:p2", agent_id: "agent-2", reason: "exited" })} actions={actions} />);
+  const ended = await render(<StartTrail job={job({ state: "ended", pane_id: "w1:p2", agent_id: "agent-2" })} actions={actions} />);
   expect(ended.innerHTML).toBe("");
 });
