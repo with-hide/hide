@@ -1762,6 +1762,21 @@ impl LabelWorker {
     }
 
     fn log_failure(&mut self, pane_id: &str, kind: &str, reason: &str) {
+        if let Some(thread) = self.threads.get_mut(pane_id) {
+            let key = format!("{kind}:{reason}");
+            if thread.last_failure.as_deref() != Some(key.as_str()) {
+                thread.last_failure = Some(key);
+                crate::diagnostic!(json!({
+                    "component": "labels",
+                    "kind": kind,
+                    "target": self.target,
+                    "pane_id": pane_id,
+                    "generation": thread.generation,
+                    "reason": reason,
+                }));
+            }
+            return;
+        }
         let Some(pane) = self.panes.get_mut(pane_id) else {
             return;
         };

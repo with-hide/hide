@@ -180,7 +180,7 @@ impl Bench {
                 return *record;
             }
             assert!(Instant::now() < deadline, "the record was not written");
-            std::thread::sleep(Duration::from_millis(50)); // wait-ok: the links worker's queued writes
+            let _ = self.woken.recv_timeout(Duration::from_millis(50));
         }
     }
 }
@@ -282,7 +282,7 @@ fn a_childs_letter_is_no_request_and_the_question_its_reply_relays_stays_the_chi
     let mut bench = bench(&harness, &desk, harness.store());
     desk.push(user(1, "릴리스 준비해줘"));
     desk.push(reply(2, "worker를 시작했어요."));
-    harness.backend.answer("릴리스 준비", "done", "");
+    harness.backend.answer("릴리스 준비 작업", "done", "");
     bench.turn(&harness, false, 1, 1);
     bench.worker.take_thread_labels();
 
@@ -320,7 +320,7 @@ fn a_childs_letter_is_no_request_and_the_question_its_reply_relays_stays_the_chi
     assert_eq!(label.verdict, Some((question.to_owned(), true)));
     assert_eq!(
         label.title.as_deref(),
-        Some("릴리스 준비"),
+        Some("릴리스 준비 작업"),
         "a letter's turn does not move the goal"
     );
 
@@ -353,7 +353,7 @@ fn a_thread_reads_on_after_a_restart_and_stays_one_conversation_across_a_profile
         let mut bench = bench(&harness, &desk, Arc::clone(&store));
         desk.push(user(10, "로그인 고쳐줘"));
         desk.push(reply(11, "고쳤어요."));
-        harness.backend.answer("로그인 수정", "done", "");
+        harness.backend.answer("로그인 오류 수정", "done", "");
         bench.turn(&harness, false, 1, 1);
         desk.push(DeskItem::Profile {
             id: 12,
@@ -361,7 +361,7 @@ fn a_thread_reads_on_after_a_restart_and_stays_one_conversation_across_a_profile
         });
         desk.push(user(13, "테스트도 추가해줘"));
         desk.push(reply(14, "추가했어요."));
-        harness.backend.answer("로그인 수정", "done", "");
+        harness.backend.answer("로그인 오류 수정", "done", "");
         bench.turn(&harness, false, 2, 2);
         assert_eq!(harness.backend.calls(), 2);
     }
@@ -370,7 +370,7 @@ fn a_thread_reads_on_after_a_restart_and_stays_one_conversation_across_a_profile
     let mut bench = bench(&harness, &desk, harness.store());
     desk.push(user(15, "배포해줘"));
     desk.push(reply(16, "배포했어요."));
-    harness.backend.answer("로그인 수정", "done", "");
+    harness.backend.answer("로그인 오류 수정", "done", "");
     bench.turn(&harness, false, 1, 3);
     assert_eq!(harness.backend.calls(), 3, "no judged turn is asked again");
     assert_eq!(
